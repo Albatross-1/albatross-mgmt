@@ -19,12 +19,13 @@ flowchart LR
         Monitoring --> API
     end
     subgraph Demo["데모"]
-        Seed["11_demo_seed.sql"]
-        DemoDB[("PostgreSQL · albatross_demo")]
-        Export["export_demo.py"]
-        Files["environment.json · metrics.json"]
+        Seed["schema · 10_demo_schema.sql / 11_demo_seed.sql"]
+        DemoDB[("PostgreSQL · demo-database")]
+        DemoAPI["mgmt-fastapi · /api/demo"]
         Dev["mgmt-fe · dev"]
-        Seed --> DemoDB --> Export --> Files --> Dev
+        Seed --> DemoDB
+        Dev <-->|"환경·노드 지표 요청"| DemoAPI
+        DemoAPI -->|"fixture_document 조회"| DemoDB
     end
 ```
 
@@ -58,7 +59,7 @@ erDiagram
 | 물리 테이블 | 사용 위치 | 관계 |
 | --- | --- | --- |
 | `public.albatross_audit_run` | 운영 관리 DB `albatross` | 등록 대상과 `node_id` 및 `enrollment_hash`로 매칭 |
-| `albatross_demo.fixture_document` | 데모 DB `albatross_demo` | `fixture_key`로 각 JSON 문서 조회 |
+| `albatross_demo.fixture_document` | dev 전용 PostgreSQL 볼륨 `demo-database` | `fixture_key`로 문서 조회 및 노드별 지표 선택 |
 
 등록 대상은 외부 인벤토리에서 읽습니다. 검증한 호스트 키는 별도 등록 설정에서 관리하고, `enrollment_hash`는 `NodeSettings`의 지문을 저장합니다. 테이블 사이에 외래 키가 필요 없는 구조입니다.
 
@@ -78,4 +79,4 @@ erDiagram
 | `environment` | AWS·VMware 구성, VPN, 노드·실행 서비스, CCE 대상·가이드·예시 리비전, 비용 데이터 |
 | `metrics` | 데모 노드 ID를 키로 쓰는 메트릭 스냅샷 객체 |
 
-두 문서의 노드 ID를 내보낼 때 대조합니다. JSONB는 기존 관리 화면의 데모 데이터 계약을 유지합니다. [데모 데이터 원본](https://github.com/Albatross-1/mgmt-fe/tree/e9d883117e148627d2b32ce08cc6a706638fc19a/fixtures) · [프런트 데이터 로더](https://github.com/Albatross-1/mgmt-fe/blob/e9d883117e148627d2b32ce08cc6a706638fc19a/src/demoData.ts)
+FastAPI는 환경 문서와 선택한 노드의 지표를 요청마다 조회합니다. Compose에서 시드를 재실행하면 기존 문서를 보존합니다. [데모 시드 SQL](../sql/11_demo_seed.sql) · [프런트 데이터 로더](https://github.com/Albatross-1/mgmt-fe/blob/main/src/demoData.ts)

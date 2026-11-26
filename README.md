@@ -8,9 +8,13 @@
 | `sql/10_demo_schema.sql` | 데모 데이터용 `albatross_demo.fixture_document` |
 | `sql/11_demo_seed.sql` | 인벤토리, 서비스, CCE 가이드, 비용, 8대 노드의 가상 메트릭 |
 | `sql/12_export_demo.sql` | 두 문서를 같은 PostgreSQL 스냅샷에서 조회 |
-| `scripts/export_demo.py` | 조회 결과를 관리 화면의 `environment.json`과 `metrics.json`으로 내보내기 |
+| `scripts/export_demo.py` | 점검이나 데이터 이전용으로 `environment.json`과 `metrics.json`을 내보내기 |
 
-## 데모 DB 시작
+## Compose에서 데모 실행
+
+[mgmt-docker](https://github.com/Albatross-1/mgmt-docker#데모-실행)의 `MGMT_ENV=dev` 모드가 `10_demo_schema.sql`과 `11_demo_seed.sql`을 자동 적용합니다. 관리 화면은 FastAPI를 통해 `albatross_demo.fixture_document`를 조회합니다. 시드와 DB 파일은 dev 전용 볼륨 `demo-database`를 사용합니다.
+
+## 단독 데모 PostgreSQL 시작
 
 다음 명령은 저장소 디렉터리에서 실행합니다. PostgreSQL 이미지는 [mgmt-docker](https://github.com/Albatross-1/mgmt-docker)의 Compose와 같은 `postgres:18.6`을 사용합니다. 데이터는 `albatross-db-demo` 볼륨에 저장되고, PC의 로컬 포트 `55432`로 접속할 수 있습니다. [PostgreSQL Docker 공식 이미지](https://hub.docker.com/_/postgres)
 
@@ -56,7 +60,7 @@ psql -X -h 127.0.0.1 -p 55432 -U albatross -d albatross_demo
 
 `psql`에서 `\dt public.*`와 `\dt albatross_demo.*`로 테이블을 확인하고 `\q`로 종료합니다. [psql 매뉴얼](https://www.postgresql.org/docs/18/app-psql.html)
 
-## 데모 화면에 DB 데이터 사용
+## 데모 데이터 확인과 내보내기
 
 내보내기는 Python 3.10 이상에서 실행합니다. PostgreSQL의 두 문서를 조회해 UTF-8 JSON으로 만듭니다.
 
@@ -70,25 +74,6 @@ python scripts/export_demo.py --container albatross-db-demo --output demo-fixtur
 psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5432 -U albatross -d albatross_demo -c '\encoding UTF8' -f sql/00_audit_schema.sql -f sql/10_demo_schema.sql -f sql/11_demo_seed.sql
 python scripts/export_demo.py --host 127.0.0.1 --port 5432 --user albatross --database albatross_demo --output demo-fixtures
 ```
-
-내보낸 파일 두 개를 [mgmt-fe](https://github.com/Albatross-1/mgmt-fe)의 `fixtures/`에 복사한 후 데모 모드로 실행합니다.
-
-```bash
-cp demo-fixtures/environment.json demo-fixtures/metrics.json ../mgmt-fe/fixtures/
-cd ../mgmt-fe
-npm ci
-MGMT_ENV=dev npm run dev
-```
-
-```powershell
-Copy-Item demo-fixtures/environment.json, demo-fixtures/metrics.json ../mgmt-fe/fixtures/
-Set-Location ../mgmt-fe
-npm ci
-$env:MGMT_ENV = 'dev'
-npm run dev
-```
-
-정적 데모를 만들 때는 같은 환경 변수로 `npm run build`를 실행합니다. 데모 화면은 시작 또는 빌드 때 준비된 JSON을 읽습니다. 화면에서 실행하는 데모 점검과 조치 시나리오는 브라우저 세션에서 계산됩니다. 운영 화면은 관리 API를 조회합니다.
 
 ## 운영 관리 DB
 

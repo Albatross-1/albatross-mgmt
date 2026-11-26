@@ -1,4 +1,4 @@
-"""Export the PostgreSQL demo fixtures for the mgmt-fe Vite build."""
+"""Export the PostgreSQL demo documents for inspection or transfer."""
 
 import argparse
 import json
