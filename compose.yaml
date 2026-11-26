@@ -1,10 +1,14 @@
-x-management-image: &management-image
-  image: albatross/management-api:local
+x-management-build: &management-build
   build:
     context: ../mgmt-fastapi
     args:
       MGMT_UID: ${MGMT_UID:-1000}
       MGMT_GID: ${MGMT_GID:-1000}
+
+x-live-service: &live-service
+  extends:
+    file: compose.${MGMT_ENV:-prod}.yaml
+    service: live
 
 x-database-env: &database-env
   MGMT_DB_HOST: postgres
@@ -28,6 +32,9 @@ x-aws-env: &aws-env
 
 services:
   postgres:
+    extends:
+      file: compose.${MGMT_ENV:-prod}.yaml
+      service: postgres
     image: postgres:18.6
     restart: unless-stopped
     environment:
@@ -35,8 +42,6 @@ services:
       POSTGRES_USER: ${MGMT_DB_USER:-albatross}
       POSTGRES_PASSWORD_FILE: /run/secrets/db_password
     secrets: [db_password]
-    volumes:
-      - database:/var/lib/postgresql
     healthcheck:
       test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
       interval: 5s
@@ -44,8 +49,11 @@ services:
       retries: 20
 
   schema:
-    <<: *management-image
-    command: [python, -m, app.audit_worker, --init-only]
+    <<: *management-build
+    image: albatross/management-api:schema
+    extends:
+      file: compose.${MGMT_ENV:-prod}.yaml
+      service: schema
     environment:
       <<: *database-env
     secrets: [db_password]
@@ -55,7 +63,11 @@ services:
     restart: "no"
 
   api:
-    <<: *management-image
+    <<: *management-build
+    image: albatross/management-api:local
+    extends:
+      file: compose.${MGMT_ENV:-prod}.yaml
+      service: api
     restart: unless-stopped
     environment:
       <<: [*database-env, *audit-env, *aws-env]
@@ -72,12 +84,6 @@ services:
       MGMT_PROMETHEUS_HEALTH_METRIC: albatross_service_health
       MGMT_PROMETHEUS_SERVICE_LABEL: service
       GIT_SSH_COMMAND: ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -o UserKnownHostsFile=/run/git-auth/known_hosts -i /run/git-auth/deploy_key
-    volumes:
-      - ${MGMT_AUDIT_REPO_DIR:-../mgmt-ansible}:/srv/audit-checkout
-      - ${MGMT_OPS_DIR:-./ops}/inventory:/etc/albatross:ro
-      - ${MGMT_OPS_DIR:-./ops}/aws:/run/aws:ro
-      - ${MGMT_OPS_DIR:-./ops}/git:/run/git-auth:ro
-      - ./monitoring/metrics-display.json:/run/monitoring/metrics-display.json:ro
     secrets: [db_password]
     depends_on:
       schema:
@@ -89,7 +95,8 @@ services:
       retries: 10
 
   worker:
-    <<: *management-image
+    <<: [*management-build, *live-service]
+    image: albatross/management-api:worker
     command: [python, -m, app.audit_worker]
     restart: unless-stopped
     environment:
@@ -105,8 +112,11 @@ services:
         condition: service_completed_successfully
 
   db-recovery:
-    <<: *management-image
-    profiles: [db-recovery]
+    <<: *management-build
+    image: albatross/management-api:db-recovery
+    extends:
+      file: compose.${MGMT_ENV:-prod}.yaml
+      service: db-recovery
     command:
       - python
       - -m
@@ -139,7 +149,8 @@ services:
       - ../mgmt-ansible:/srv/mgmt-ansible:ro
 
   monitoring-config:
-    <<: *management-image
+    <<: [*management-build, *live-service]
+    image: albatross/management-api:monitoring-config
     user: "0:0"
     command: [python, /monitoring/render.py]
     environment:
@@ -154,6 +165,7 @@ services:
     restart: "no"
 
   prometheus:
+    <<: *live-service
     image: prom/prometheus:v3.16.0
     user: "${MGMT_UID:-1000}:${MGMT_GID:-1000}"
     command:
@@ -175,6 +187,7 @@ services:
         condition: service_healthy
 
   grafana:
+    <<: *live-service
     image: grafana/grafana:13.3.2
     restart: unless-stopped
     environment:
@@ -200,6 +213,7 @@ services:
 
 volumes:
   database:
+  demo-database:
   prometheus-config:
   prometheus-data:
   grafana-data:

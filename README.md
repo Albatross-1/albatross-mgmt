@@ -2,18 +2,31 @@
 
 VMware의 Linux MGMT에서 Nginx 관리 화면, FastAPI, CCE 워커, 관리 PostgreSQL, Prometheus와 Grafana를 Docker Compose로 실행합니다. 관리 HTTP 포트만 호스트에 공개합니다. PostgreSQL 보고서, Prometheus 시계열, Grafana 설정은 각각 볼륨에 보존합니다.
 
-## 시작
+## 데모 실행
+
+`mgmt-docker`, `mgmt-fastapi`, `mgmt-fe`, [mgmt-db](https://github.com/Albatross-1/mgmt-db)를 같은 상위 디렉터리에 둡니다. `mgmt-db`의 위치가 다르면 `MGMT_DB_SQL_DIR`에 해당 체크아웃의 `sql` 디렉터리를 지정합니다.
+
+```sh
+sh init.sh
+MGMT_ENV=dev docker compose up -d --build --wait
+```
+
+기본 주소는 `http://127.0.0.1:8080`입니다. PostgreSQL이 준비되면 `schema` 서비스가 [mgmt-db](https://github.com/Albatross-1/mgmt-db/tree/main/sql)의 `10_demo_schema.sql`과 `11_demo_seed.sql`을 적용합니다. 관리 화면은 FastAPI의 `/api/demo/environment`와 `/api/demo/metrics/{node_id}`에서 시드 데이터를 조회합니다.
+
+데모는 `demo-database` 볼륨을 사용합니다. 시드가 재실행되면 누락된 문서를 추가하고 이미 저장된 문서를 보존합니다. 현재 시드 상태는 `MGMT_ENV=dev docker compose logs schema`에서 확인합니다.
+
+## 운영 시작
 
 `mgmt-docker`, `mgmt-fastapi`, `mgmt-fe`, `mgmt-ansible`을 같은 상위 디렉터리에 둡니다.
 
 ```sh
 sh init.sh
-docker compose up -d --build --wait
+MGMT_ENV=prod docker compose up -d --build --wait
 ```
 
 `init.sh`는 비어 있는 등록 파일과 로컬 암호를 처음 한 번 생성합니다. `.env`의 `MGMT_UID`와 `MGMT_GID`는 Linux MGMT에서 인벤토리와 Git 체크아웃을 읽는 계정의 숫자 ID에 맞춥니다. 네트워크로 연결할 때는 `MGMT_HTTP_BIND`를 관리망 IP로 지정하고 `MGMT_HTTP_ORIGIN`에 관리자가 실제로 접속하는 주소를 지정합니다. 초기값은 로컬 접속용입니다.
 
-관리 화면은 `MGMT_HTTP_ORIGIN`에서 시작합니다. Grafana는 같은 주소의 `/grafana/`에 있으며 초기 관리 계정 `admin`의 암호는 `ops/secrets/grafana_password`에서 확인합니다. 홈 화면의 구성도·점검·보고서는 `MGMT_ENV=prod`에서 운영 API를 사용합니다.
+관리 화면은 `MGMT_HTTP_ORIGIN`에서 시작합니다. Grafana는 같은 주소의 `/grafana/`에 있으며 초기 관리 계정 `admin`의 암호는 `ops/secrets/grafana_password`에서 확인합니다. 운영 모드는 `database` 볼륨의 CCE 결과와 실제 AWS 인벤토리, Prometheus 지표를 사용합니다.
 
 ## 인벤토리와 권한
 

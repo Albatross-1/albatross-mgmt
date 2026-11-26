@@ -1,0 +1,20 @@
+services:
+  postgres:
+    volumes:
+      - database:/var/lib/postgresql
+
+  schema:
+    command: [python, -m, app.audit_worker, --init-only]
+
+  api:
+    volumes:
+      - ${MGMT_AUDIT_REPO_DIR:-../mgmt-ansible}:/srv/audit-checkout
+      - ${MGMT_OPS_DIR:-./ops}/inventory:/etc/albatross:ro
+      - ${MGMT_OPS_DIR:-./ops}/aws:/run/aws:ro
+      - ${MGMT_OPS_DIR:-./ops}/git:/run/git-auth:ro
+      - ./monitoring/metrics-display.json:/run/monitoring/metrics-display.json:ro
+
+  live: {}
+
+  db-recovery:
+    profiles: [db-recovery]
