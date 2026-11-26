@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
 from time import monotonic
-from typing import Literal
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import boto3
@@ -24,6 +24,7 @@ from fastapi.responses import JSONResponse
 
 from .audit_api import router as audit_router
 from .audit_runner import AuditUnavailable, vmware_nodes
+from .demo_data import DemoDataUnavailable, read_demo_data
 from .inventory import AwsInventory, MultipleProjectVpcs, query_inventory
 from .metrics import MetricsSnapshot, ServiceSnapshot, node_metrics, read_metric_display, service_observations
 from .recovery_status import WATCH_FILENAME, RecoveryStatus, RecoveryWatch, read_recovery_status, read_recovery_watch
@@ -48,6 +49,23 @@ def mode() -> Literal["dev", "prod"]:
 def require_prod_audits():
     if mode() != "prod":
         raise error(409, "AUDIT_DISABLED", "운영 점검 API는 prod 환경에서 연결됩니다.")
+
+
+def require_dev_demo():
+    if mode() != "dev":
+        raise error(409, "DEMO_DISABLED", "데모 데이터는 dev 환경에서 사용할 수 있습니다.")
+
+
+@app.exception_handler(DemoDataUnavailable)
+async def demo_data_unavailable(_: Request, _error: DemoDataUnavailable):
+    return JSONResponse(
+        status_code=503,
+        content={"detail": {
+            "code": "DEMO_DATA_UNAVAILABLE",
+            "message": "데모 PostgreSQL 연결과 mgmt-db 시드 상태를 확인하세요.",
+        }},
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.exception_handler(AuditUnavailable)
@@ -93,6 +111,24 @@ def traffic_state(region: str, project: str, slot: int, origin: str, paths: str,
 @app.get("/api/health")
 def health():
     return {"status": "ok", "environment": mode()}
+
+
+@app.get("/api/demo/environment", dependencies=[Depends(require_dev_demo)])
+def demo_environment(response: Response) -> dict[str, Any]:
+    data = read_demo_data("environment")
+    if data is None:
+        raise DemoDataUnavailable
+    response.headers["Cache-Control"] = "no-store"
+    return data
+
+
+@app.get("/api/demo/metrics/{node_id}", dependencies=[Depends(require_dev_demo)])
+def demo_metrics(node_id: str, response: Response) -> dict[str, Any]:
+    data = read_demo_data("metrics", node_id=node_id)
+    if data is None:
+        raise error(404, "DEMO_NODE_NOT_FOUND", "이 노드의 데모 지표가 없습니다.")
+    response.headers["Cache-Control"] = "no-store"
+    return data
 
 
 @app.get("/api/inventory/vmware", response_model=VmwareInventory)

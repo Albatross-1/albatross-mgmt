@@ -1,6 +1,6 @@
 # Albatross 관리 API
 
-관리 화면에 AWS 인벤토리, Prometheus 지표와 서비스 상태, Ansible 점검 및 PostgreSQL 보고서 API를 제공합니다. `MGMT_ENV=dev`인 경우 프런트가 자체 데모 데이터를 사용합니다. 운영 API는 `MGMT_ENV=prod`일 때 열립니다.
+관리 화면에 AWS 인벤토리, Prometheus 지표와 서비스 상태, Ansible 점검 및 PostgreSQL 보고서 API를 제공합니다. `MGMT_ENV=dev`에서는 PostgreSQL에 시드한 데모 데이터를 제공합니다. 운영 API는 `MGMT_ENV=prod`일 때 열립니다.
 
 ## 실행
 
@@ -18,9 +18,22 @@ uv run --env-file .env uvicorn app.main:app --host 127.0.0.1 --port 8001
 
 ## API 사용법
 
-위 실행 명령을 사용하면 `http://127.0.0.1:8001/docs`에서 요청과 응답 스키마를 확인할 수 있습니다. 아래 운영 요청은 `MGMT_ENV=prod`로 실행한 API를 사용합니다.
+위 실행 명령을 사용하면 `http://127.0.0.1:8001/docs`에서 요청과 응답 스키마를 확인할 수 있습니다.
+
+### 데모
+
+`mgmt-docker`의 dev Compose가 데모 스키마와 시드를 적용합니다. 이 API만 로컬에서 실행한다면 `.env`에 `MGMT_ENV=dev`와 데모 DB의 `MGMT_DB_DSN`을 지정한 뒤 `uv run --env-file .env python -m app.demo_data ../mgmt-db/sql`로 초기화합니다. [Compose 안내](https://github.com/Albatross-1/mgmt-docker#데모-실행)
+
+| 메서드 | 경로 | 반환 내용 |
+| --- | --- | --- |
+| GET | `/api/demo/environment` | 데모 구성도, 노드, 서비스, CCE 기준과 예시 비용 |
+| GET | `/api/demo/metrics/{node_id}` | 선택한 데모 노드의 지표 시계열 |
+
+두 경로는 `dev`에서 열립니다. 등록되지 않은 데모 노드의 지표는 `404`, DB 접속 또는 시드 오류는 `503`, 운영 환경의 데모 요청은 `409`를 반환합니다.
 
 ### 인벤토리·모니터링
+
+아래 운영 요청은 `MGMT_ENV=prod`로 실행한 API를 사용합니다.
 
 | 메서드 | 경로 | 반환 내용 |
 | --- | --- | --- |
