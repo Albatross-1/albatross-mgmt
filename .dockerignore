@@ -6,8 +6,6 @@
 !package-lock.json
 !src/
 !src/**
-!fixtures/
-!fixtures/**
 !public/
 !public/**
 !deploy/

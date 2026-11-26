@@ -8,7 +8,8 @@ export default defineConfig(({ mode }) => {
   if (environment !== 'dev' && environment !== 'prod') {
     throw new Error('MGMT_ENV must be dev or prod')
   }
-  const proxy = env.MGMT_API_TARGET ? { '/api': { target: env.MGMT_API_TARGET } } : undefined
+  const target = env.MGMT_API_TARGET || (environment === 'dev' ? 'http://127.0.0.1:8001' : undefined)
+  const proxy = target ? { '/api': { target } } : undefined
 
   return {
     plugins: [react()],

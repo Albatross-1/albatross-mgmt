@@ -4,7 +4,6 @@ COPY package.json package-lock.json ./
 RUN npm ci
 COPY index.html tsconfig.json vite.config.ts ./
 COPY src/ ./src/
-COPY fixtures/ ./fixtures/
 COPY public/ ./public/
 ARG MGMT_ENV=prod
 ENV MGMT_ENV=${MGMT_ENV}

@@ -6,7 +6,7 @@ UI 레이아웃과 버튼, 배지, 진행 표시는 Bootstrap 6을 사용합니�
 
 | 환경 | 표시 데이터 |
 | --- | --- |
-| `dev` | `fixtures`에서 가져온 예시 인벤토리, 지표, 비용과 데모 점검 결과 |
+| `dev` | FastAPI가 데모 PostgreSQL에서 조회한 예시 인벤토리, 지표, 비용과 CCE 기준 |
 | `prod` | AWS 인벤토리, Prometheus 서비스 상태와 서버 지표, 관리 DB의 Ansible 점검 및 보고서 |
 
 ## 화면 미리보기
@@ -55,14 +55,16 @@ Git 점검 스크립트를 동기화하고 대상 노드와 점검 범위를 고
 
 ## 개발 화면
 
-Node.js 24와 npm을 사용합니다.
+Compose에서는 `mgmt-docker`의 `MGMT_ENV=dev` 실행이 데모 DB를 초기화하고 관리 화면을 제공합니다. [데모 실행](https://github.com/Albatross-1/mgmt-docker#데모-실행)
+
+프런트 코드를 로컬에서 개발할 때는 Node.js 24와 npm을 사용하고, 시드한 PostgreSQL에 연결된 dev FastAPI를 준비합니다.
 
 ```shell
 npm ci
 npm run dev
 ```
 
-`npm run dev`는 기본으로 `dev`를 선택합니다. `MGMT_ENV=dev`를 설정하면 빌드한 화면에서도 데모를 실행할 수 있습니다.
+`npm run dev`는 기본으로 `dev`를 선택하고 `http://127.0.0.1:8001`에 `/api/` 요청을 전달합니다. 이미 Compose 데모를 실행 중이면 `MGMT_API_TARGET=http://127.0.0.1:8080`으로 게이트웨이를 지정할 수 있습니다. 데모 빌드는 `MGMT_ENV=dev`로 실행하고 같은 출처의 `/api/`를 dev FastAPI에 연결합니다.
 
 ## 운영 화면
 
