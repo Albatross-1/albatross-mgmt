@@ -4,7 +4,7 @@ import { Audit } from './Audit'
 import { Costs } from './Costs'
 import { Overview } from './Overview'
 import { Reports } from './Reports'
-import { COLLECTION_MS, initialReport, JOB_STEPS, makeReport, RESTORE_STEPS } from './demo'
+import { COLLECTION_MS, initialReport, JOB_STEPS, makeReport, RESTORE_STEPS, saveDemoReport } from './demo'
 import type { Alert, DemoEnvironment, DrillCollection, Job, Report, Revision } from './demo'
 import { loadDemoEnvironment } from './demoData'
 
@@ -32,6 +32,7 @@ function DemoConsole({ data }: { data: DemoEnvironment }) {
   const [job, setJob] = useState<Job>()
   const [labFixed, setLabFixed] = useState(false)
   const [reports, setReports] = useState(() => [initialReport(data)])
+  const nextReport = useRef(2)
   const [reportId, setReportId] = useState(reports[0].id)
   const [requestedDown, setRequestedDown] = useState(() => new Set<string>())
   const requestedNodes = useRef(requestedDown)
@@ -74,15 +75,15 @@ function DemoConsole({ data }: { data: DemoEnvironment }) {
       }
 
       const fixed = labFixed || job.kind === 'recheck'
-      const report = makeReport(data, job, reports.length + 1, fixed)
+      const report = makeReport(data, job, nextReport.current++, fixed)
       setLabFixed(fixed)
-      setReports((previous) => [report, ...previous])
+      setReports((previous) => saveDemoReport(previous, report))
       setReportId(report.id)
       setJob({ ...job, reportId: report.id })
     }, 700)
 
     return () => window.clearTimeout(timer)
-  }, [data, job, labFixed, reports.length])
+  }, [data, job, labFixed])
 
   const isBusy = Boolean(job && !job.reportId)
 
@@ -99,7 +100,7 @@ function DemoConsole({ data }: { data: DemoEnvironment }) {
   function startRecheck(report: Report) {
     if (isBusy || labFixed || !report.findings.some((finding) => finding.nodeId === data.audit.remediationNodeId && !finding.passed)) return
 
-    setJob({ kind: 'recheck', targetIds: [data.audit.remediationNodeId], revision: report.revision, stage: 0, basedOn: report.id })
+    setJob({ kind: 'recheck', targetIds: [data.audit.remediationNodeId], revision: report.revision, stage: 0 })
     navigate('audit')
   }
 

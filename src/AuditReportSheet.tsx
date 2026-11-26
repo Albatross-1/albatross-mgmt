@@ -67,14 +67,8 @@ function ReportDetail({ row, assetName }: { row: ReportRow; assetName?: string }
         <h3>{row.title}</h3>
         <p>{[assetName, row.scope, itemCategory(row)].filter(Boolean).join(' · ')}</p>
       </header>
-      {row.previous && (
-        <div className="report-comparison">
-          <span>이전 <VerdictBadge status={row.previous} /></span>
-          <span aria-hidden="true">→</span>
-          <span>현재 <VerdictBadge status={row.status} /></span>
-        </div>
-      )}
       <dl className="report-evidence">
+        {row.checked_at && <div><dt>점검 시각</dt><dd><time dateTime={row.checked_at}>{formatDateTime(Date.parse(row.checked_at))} KST</time></dd></div>}
         {row.guide && <div><dt>점검 방법</dt><dd>{row.guide.check}</dd></div>}
         <div><dt>현황 · 근거</dt><dd className="report-observation">{row.evidence || '저장된 근거 없음'}</dd></div>
         {row.guide && <div className="report-remedy">
@@ -106,7 +100,7 @@ function ReportDetail({ row, assetName }: { row: ReportRow; assetName?: string }
   )
 }
 
-export function AuditReportSheet({ report, onPrevious }: { report: ReportDocument; onPrevious: (id: string) => void }) {
+export function AuditReportSheet({ report }: { report: ReportDocument }) {
   const [sheet, setSheet] = useState<Sheet>('details')
   const [filter, setFilter] = useState<ReportFilter>('all')
   const [scope, setScope] = useState('')
@@ -137,7 +131,7 @@ export function AuditReportSheet({ report, onPrevious }: { report: ReportDocumen
           <h2>{name}</h2>
           <div className="report-cover-meta">
             <time dateTime={new Date(report.createdAt).toISOString()}>{formatDateTime(report.createdAt)} KST</time>
-            <span>{report.scope}</span>
+            <span>최근 점검 범위 · {report.scope}</span>
             {report.assets.length === 1 && <span>{report.assets[0].platform}</span>}
           </div>
         </div>
@@ -146,7 +140,6 @@ export function AuditReportSheet({ report, onPrevious }: { report: ReportDocumen
             <div><dt>보고서</dt><dd><code title={report.id}>{report.id.slice(0, 12)}</code></dd></div>
             <div><dt>점검 버전</dt><dd><code title={report.revision}>{report.revision.slice(0, 12)}</code></dd></div>
           </dl>
-          {report.previousId && <button className="btn btn-text ops-button" type="button" onClick={() => onPrevious(report.previousId!)}>이전 보고서</button>}
         </div>
       </header>
       <div className="report-counts" aria-label="항목별 판정 집계">
@@ -164,7 +157,6 @@ export function AuditReportSheet({ report, onPrevious }: { report: ReportDocumen
         {sheets.map(({ id, label, icon: Icon }) => (
           <button type="button" key={id} aria-pressed={sheet === id} onClick={() => setSheet(id)}><Icon size={16} aria-hidden="true" />{label}</button>
         ))}
-        {totals.improved > 0 && <span className="report-improved"><StatusMark tone="good" />양호 전환 {totals.improved}건</span>}
       </nav>
       {sheet === 'summary' && (
         <div className="report-table-scroll">

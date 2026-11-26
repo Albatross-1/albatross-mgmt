@@ -15,7 +15,7 @@ export type ReportAsset = {
   services: string[]
 }
 
-export type ReportRow = Finding & { id: string; assetId: string; previous?: Verdict }
+export type ReportRow = Finding & { id: string; assetId: string }
 
 export type ReportDocument = {
   id: string
@@ -23,14 +23,12 @@ export type ReportDocument = {
   revision: string
   scope: string
   demo?: boolean
-  previousId?: string | null
   assets: ReportAsset[]
   rows: ReportRow[]
 }
 
 export function savedReport(detail: AuditDetail, scope: string): ReportDocument | undefined {
   if (!detail.report) return
-  const previous = new Map(detail.previous_findings.map((item) => [item.code, item]))
   const asset = {
     id: detail.node_id,
     name: detail.node_name,
@@ -38,25 +36,13 @@ export function savedReport(detail: AuditDetail, scope: string): ReportDocument 
     address: detail.report.address,
     services: [...new Set(detail.report.services.map(({ name }) => name))],
   }
-  const rows: ReportRow[] = detail.report.findings.map((item) => {
-    const prior = previous.get(item.code)
-    previous.delete(item.code)
-    return { ...item, id: `${asset.id}:${item.code}`, assetId: asset.id, previous: prior?.status }
-  })
-  for (const item of previous.values()) {
-    rows.push({
-      ...item, id: `${asset.id}:${item.code}`, assetId: asset.id, previous: item.status, status: 'unknown',
-      evidence: '이번 점검에서 이 항목의 결과를 수집하지 못했습니다.',
-    })
-  }
   return {
     id: detail.id,
     createdAt: Date.parse(detail.finished_at ?? detail.requested_at),
     revision: detail.revision,
     scope,
-    previousId: detail.previous_id,
     assets: [asset],
-    rows,
+    rows: detail.report.findings.map((item) => ({ ...item, id: `${asset.id}:${item.scope}:${item.code}`, assetId: asset.id })),
   }
 }
 
@@ -74,10 +60,9 @@ export function itemRecheck(row: ReportRow) {
 }
 
 export function counts(rows: ReportRow[]) {
-  const result = { pass: 0, fail: 0, unknown: 0, improved: 0, total: rows.length }
+  const result = { pass: 0, fail: 0, unknown: 0, total: rows.length }
   for (const row of rows) {
     result[row.status] += 1
-    if (row.previous === 'fail' && row.status === 'pass') result.improved += 1
   }
   return result
 }

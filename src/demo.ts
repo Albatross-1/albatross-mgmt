@@ -91,7 +91,6 @@ export type Job = {
   revision: Revision
   targetIds: string[]
   stage: number
-  basedOn?: string
   reportId?: string
 }
 
@@ -112,7 +111,6 @@ export type Report = {
   targetIds: string[]
   revision: Revision
   findings: Finding[]
-  basedOn?: string
 }
 
 export function makeReport(environment: DemoEnvironment, job: Job, sequence: number, labFixed: boolean, createdAt = Date.now()): Report {
@@ -149,8 +147,17 @@ export function makeReport(environment: DemoEnvironment, job: Job, sequence: num
     targetIds: job.targetIds,
     revision: job.revision,
     findings,
-    basedOn: job.basedOn,
   }
+}
+
+export function saveDemoReport(reports: Report[], report: Report): Report[] {
+  const scanned = new Set(report.targetIds)
+  const current = reports.map((item) => ({
+    ...item,
+    targetIds: item.targetIds.filter((id) => !scanned.has(id)),
+    findings: item.findings.filter(({ nodeId }) => !scanned.has(nodeId)),
+  }))
+  return [report, ...current.filter(({ targetIds }) => targetIds.length > 0)]
 }
 
 export function initialReport(environment: DemoEnvironment) {

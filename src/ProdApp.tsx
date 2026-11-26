@@ -10,15 +10,15 @@ const LiveReports = lazy(() => import('./LiveReports').then(({ LiveReports }) =>
 export default function ProdApp() {
   const page = usePage()
   const [auditSelection, setAuditSelection] = useState<{ nodeId: string; scope: AuditScope }>()
-  const [reportId, setReportId] = useState<string>()
+  const [reportNodeId, setReportNodeId] = useState<string>()
 
   function openAudit(nodeId: string, scope: AuditScope = 'auto') {
     setAuditSelection({ nodeId, scope })
     navigate('audit')
   }
 
-  function openReport(id: string) {
-    setReportId(id)
+  function openReport(nodeId: string) {
+    setReportNodeId(nodeId)
     navigate('reports')
   }
 
@@ -30,7 +30,7 @@ export default function ProdApp() {
       {page === 'audit' && <LiveAudit nodeId={auditSelection?.nodeId} initialScope={auditSelection?.scope} onReport={openReport} />}
       {page === 'reports' && (
         <Suspense fallback={<p className="panel-body subtle" role="status">보고서 화면 준비 중</p>}>
-          <LiveReports preferredId={reportId} onSelect={setReportId} onAuditRequested={openAudit} />
+          <LiveReports preferredNodeId={reportNodeId} onSelect={setReportNodeId} onAuditRequested={openAudit} />
         </Suspense>
       )}
       {page === 'costs' && (

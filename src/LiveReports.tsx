@@ -1,56 +1,47 @@
 import { ChevronDown, RefreshCw, Wrench } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { AuditReportSheet } from './AuditReportSheet'
-import { auditScopeLabel, coversLinux, getAuditReport, getCatalog, pendingRun, requestRecheck, requestRepair, useAuditHistory } from './auditApi'
-import type { AuditDetail, AuditScope, Catalog } from './auditApi'
+import { auditScopeLabel, getAuditReport, pendingRun, requestRecheck, requestRepair, useAuditCatalog, useAuditRuns } from './auditApi'
+import type { AuditDetail, AuditScope } from './auditApi'
 import { ReportDownloadButtons } from './ReportDownloadButtons'
 import { savedReport } from './reportDocument'
-import { formatDateTime } from './time'
 
-export function LiveReports({ preferredId, onSelect, onAuditRequested }: {
-  preferredId?: string
-  onSelect: (id: string) => void
+export function LiveReports({ preferredNodeId, onSelect, onAuditRequested }: {
+  preferredNodeId?: string
+  onSelect: (nodeId: string) => void
   onAuditRequested: (nodeId: string, scope?: AuditScope) => void
 }) {
-  const history = useAuditHistory()
-  const runs = history.runs ?? []
+  const jobs = useAuditRuns()
+  const { catalog } = useAuditCatalog(true)
+  const runs = jobs.runs ?? []
   const reports = runs.filter((run) => run.state === 'succeeded')
-  const selectedId = preferredId ?? reports[0]?.id
+  const selection = reports.find(({ node_id }) => node_id === preferredNodeId) ?? reports[0]
+  const selectedId = selection?.id
   const [detail, setDetail] = useState<AuditDetail>()
-  const [catalog, setCatalog] = useState<Catalog>()
   const [loadError, setLoadError] = useState<string>()
   const [action, setAction] = useState<'repair' | 'recheck'>()
   const [actionError, setActionError] = useState<string>()
   const dialog = useRef<HTMLDialogElement>(null)
 
   useEffect(() => {
-    if (!selectedId) return
-    const controller = new AbortController()
     setLoadError(undefined)
     setActionError(undefined)
+    if (!selectedId) return
+    const controller = new AbortController()
     getAuditReport(selectedId, controller.signal)
       .then((data) => { if (!controller.signal.aborted) setDetail(data) })
       .catch((error) => { if (!controller.signal.aborted) setLoadError(error.message) })
     return () => controller.abort()
   }, [selectedId])
 
-  useEffect(() => {
-    const controller = new AbortController()
-    getCatalog(controller.signal)
-      .then((result) => { if (!controller.signal.aborted) setCatalog(result) })
-      .catch(() => {})
-    return () => controller.abort()
-  }, [])
-
-  const selected = detail?.id === selectedId ? detail : undefined
-  const currentForNode = reports.find((run) => run.node_id === selected?.node_id && coversLinux(run))
+  const selected = detail?.id === selectedId && detail?.node_id === selection?.node_id ? detail : undefined
   const report = selected && savedReport(selected, auditScopeLabel(catalog, selected.audit_scope))
-  const hasPendingRun = runs.some((run) => run.node_id === selected?.node_id && pendingRun(run))
+  const latestAttempt = runs.find((run) => run.node_id === selection?.node_id)
+  const hasPendingRun = latestAttempt && pendingRun(latestAttempt)
   const target = catalog?.targets.find(({ id }) => id === selected?.node_id)
   const canRecheck = selected && target && catalog?.ready && catalog.revision === selected.revision && !hasPendingRun
-  const canRepair = canRecheck && selected.id === currentForNode?.id && target.allow_auditd_repair &&
+  const canRepair = canRecheck && target.allow_auditd_repair &&
     selected.report?.findings.some(({ status, remedy }) => status === 'fail' && remedy === 'enable_auditd')
-  const selectedInList = reports.some((run) => run.id === selectedId)
 
   async function submit(kind: 'repair' | 'recheck') {
     if (!selected) return
@@ -71,12 +62,11 @@ export function LiveReports({ preferredId, onSelect, onAuditRequested }: {
   return (
     <div className="page report-page">
       <header className="page-heading"><h1 tabIndex={-1}>점검 보고서</h1></header>
-      {(history.error || loadError || actionError) && <p className="subtle" role="alert">{actionError ?? loadError ?? history.error}</p>}
-      {(reports.length > 0 || selected) && <div className="report-toolbar">
-        <label className="report-select"><span>보고서 선택</span>
-          <span className="select-wrap"><select className="form-control" value={selectedId ?? ''} onChange={(event) => onSelect(event.target.value)}>
-            {selected && !selectedInList && <option value={selected.id}>{selected.node_name} · {selected.id.slice(0, 8)}</option>}
-            {reports.map((run) => <option value={run.id} key={run.id}>{run.node_name} · {formatDateTime(Date.parse(run.finished_at ?? run.requested_at))}</option>)}
+      {(jobs.error || loadError || actionError) && <p className="subtle" role="alert">{actionError ?? loadError ?? jobs.error}</p>}
+      {selection && <div className="report-toolbar">
+        <label className="report-select"><span>점검 서버</span>
+          <span className="select-wrap"><select className="form-control" value={selection.node_id} onChange={(event) => onSelect(event.target.value)}>
+            {reports.map((run) => <option value={run.node_id} key={run.node_id}>{run.node_name} · {run.node_id}</option>)}
           </select><ChevronDown size={16} aria-hidden="true" /></span>
         </label>
         {report && <div className="button-group">
@@ -86,9 +76,10 @@ export function LiveReports({ preferredId, onSelect, onAuditRequested }: {
           {canRepair && <button className="btn btn-solid ops-button" type="button" disabled={Boolean(action)} onClick={() => dialog.current?.showModal()}><Wrench size={16} aria-hidden="true" />auditd 조치 후 재점검</button>}
         </div>}
       </div>}
-      {report ? <AuditReportSheet key={report.id} report={report} onPrevious={onSelect} /> : !loadError && (
+      {report && latestAttempt?.state === 'failed' && <p className="subtle" role="status">최근 점검 실패 · 마지막으로 완료한 결과입니다.</p>}
+      {report ? <AuditReportSheet key={report.id} report={report} /> : !loadError && (
         <section className="card panel"><p className="panel-body subtle" role="status">
-          {selectedId ? '점검 결과 조회 중' : history.runs ? '저장된 보고서 없음' : '보고서 조회 중'}
+          {selectedId ? '점검 결과 조회 중' : jobs.runs ? '완료된 점검 없음' : '보고서 조회 중'}
         </p></section>
       )}
         <dialog ref={dialog} aria-labelledby="live-repair-title">

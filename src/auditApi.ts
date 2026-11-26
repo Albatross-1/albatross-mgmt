@@ -28,6 +28,7 @@ export type Finding = {
   cce?: string | null
   remedy?: 'enable_auditd' | null
   guide?: FindingGuide | null
+  checked_at?: string | null
 }
 export type AuditRun = {
   id: string
@@ -37,7 +38,6 @@ export type AuditRun = {
   audit_scope?: AuditScope
   kind: 'scan' | 'repair'
   state: 'queued' | 'running' | 'succeeded' | 'failed'
-  previous_id: string | null
   requested_at: string
   started_at: string | null
   finished_at: string | null
@@ -45,11 +45,9 @@ export type AuditRun = {
 }
 export type AuditDetail = AuditRun & {
   report: { platform: { label: string }; address?: string | null; services: { name: string; unit: string }[]; findings: Finding[] } | null
-  previous_findings: Finding[]
 }
 
 export const pendingRun = (run: AuditRun) => run.state === 'queued' || run.state === 'running'
-export const coversLinux = (run: AuditRun) => !run.audit_scope || run.audit_scope === 'auto' || run.audit_scope === 'linux'
 
 export function auditScopeLabel(catalog?: Catalog, scope: AuditScope = 'auto') {
   return catalog?.scopes?.find(({ id }) => id === scope)?.label ?? (scope === 'auto' ? '운영체제와 발견한 서비스' : scope)
@@ -81,6 +79,7 @@ export const requestRecheck = (id: string) => post<AuditRun>(`/runs/${encodeURIC
 
 export function useAuditCatalog(active: boolean) {
   const [state, setState] = useState<{ catalog?: Catalog; error?: string }>({})
+  const [request, setRequest] = useState(0)
 
   useEffect(() => {
     if (!active) {
@@ -103,26 +102,28 @@ export function useAuditCatalog(active: boolean) {
     }
     void load()
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [active])
+  }, [active, request])
 
-  return state
+  return { ...state, reload: () => setRequest((previous) => previous + 1) }
 }
 
-export function useAuditHistory() {
+export function useAuditRuns() {
   const [state, setState] = useState<{ runs?: AuditRun[]; error?: string }>({})
   const [refresh, setRefresh] = useState(0)
   useEffect(() => {
     const controller = new AbortController()
     let timer: number | undefined
     async function load() {
+      let delay = 5_000
       try {
         const runs = await auditRequest<AuditRun[]>('/runs', { signal: controller.signal })
         if (controller.signal.aborted) return
         setState({ runs })
-        if (runs.some(pendingRun)) timer = window.setTimeout(load, 2000)
+        if (runs.some(pendingRun)) delay = 2_000
       } catch (error) {
-        if (!controller.signal.aborted) setState((previous) => ({ ...previous, error: String(error instanceof Error ? error.message : error) }))
+        if (!controller.signal.aborted) setState({ error: error instanceof Error ? error.message : '점검 상태를 조회하지 못했습니다.' })
       }
+      if (!controller.signal.aborted) timer = window.setTimeout(load, delay)
     }
     void load()
     return () => { controller.abort(); window.clearTimeout(timer) }

@@ -10,9 +10,9 @@ function table(headers: string[], rows: (string | number)[][]) {
 }
 
 const assetHeaders = ['호스트명', '자산 ID', 'IP 주소', '운영체제', '발견한 서비스']
-const summaryHeaders = ['범위', '분류', '전체', '양호', '취약', '미확인', '양호 전환']
+const summaryHeaders = ['범위', '분류', '전체', '양호', '취약', '미확인']
 const detailHeaders = [
-  '호스트명', '범위', '분류', '항목 코드', '점검 항목', '중요도', '이전 판정', '현재 판정',
+  '호스트명', '범위', '분류', '항목 코드', '점검 항목', '중요도', '현재 판정', '점검 시각 (KST)',
   '현황 · 근거', '점검 방법', '조치 방법', '재점검 방법', '조치 유형', '기준',
 ]
 
@@ -21,14 +21,14 @@ function assetRows(report: ReportDocument) {
 }
 
 function summaryRows(report: ReportDocument) {
-  return reportGroups(report.rows).map((group) => [group.scope, group.category, group.total, group.pass, group.fail, group.unknown, group.improved])
+  return reportGroups(report.rows).map((group) => [group.scope, group.category, group.total, group.pass, group.fail, group.unknown])
 }
 
 function detailRows(report: ReportDocument) {
   const names = new Map(report.assets.map((asset) => [asset.id, asset.name]))
   return report.rows.map((item) => [
     names.get(item.assetId) ?? item.assetId, item.scope, itemCategory(item), itemCode(item), item.title, item.guide?.severity ?? '—',
-    item.previous ? verdicts[item.previous].label : '—', verdicts[item.status].label, item.evidence,
+    verdicts[item.status].label, item.checked_at ? formatDateTime(Date.parse(item.checked_at)) : '—', item.evidence,
     item.guide?.check ?? '—', item.guide?.remediation ?? '—', itemRecheck(item), itemAction(item), itemSource(item),
   ])
 }
@@ -42,9 +42,8 @@ export function exportReportHtml(report: ReportDocument) {
 <style>body{font:15px/1.5 system-ui,sans-serif;color:#182c44;margin:28px}table{border-collapse:collapse;width:100%;margin-bottom:20px}
 th,td{border:1px solid #d2deee;text-align:left;padding:7px;vertical-align:top;white-space:pre-wrap;overflow-wrap:anywhere}th{background:#e7f0fd}
 h1,h2{line-height:1.3}code{overflow-wrap:anywhere}.table{overflow:auto}.table table{min-width:1260px}</style></head>
-<body><h1>${title}</h1><p>${report.demo ? '데모 · ' : ''}${escapeHtml(time)} KST · ${escapeHtml(report.scope)}</p>
+<body><h1>${title}</h1><p>${report.demo ? '데모 · ' : ''}${escapeHtml(time)} KST · 최근 점검 범위 ${escapeHtml(report.scope)}</p>
 <p>보고서 <code>${escapeHtml(report.id)}</code> · 점검 버전 <code>${escapeHtml(report.revision)}</code></p>
-${report.previousId ? `<p>이전 보고서 <code>${escapeHtml(report.previousId)}</code></p>` : ''}
 <h2>자산목록</h2>${table(assetHeaders, assetRows(report))}
 <h2>종합결과</h2>${table(summaryHeaders, summaryRows(report))}
 <h2>상세결과</h2><div class="table">${table(detailHeaders, detailRows(report))}</div></body></html>`)
@@ -87,16 +86,14 @@ export async function exportReportXlsx(report: ReportDocument) {
     ['취약점 점검 상세 결과보고서', 'Albatross'],
     ['보고서 ID', report.id],
     ['점검일시 (KST)', new Date(report.createdAt + KST_OFFSET)],
-    ['점검 범위', report.scope],
+    ['최근 점검 범위', report.scope],
     ['점검 버전', report.revision],
-    ['이전 보고서 ID', report.previousId ?? '—'],
     ['환경', report.demo ? '데모' : '운영'],
     ['자산 수', report.assets.length],
     ['전체 항목', totals.total],
     ['양호', totals.pass],
     ['취약', totals.fail],
     ['미확인', totals.unknown],
-    ['양호 전환', totals.improved],
   ], [34, 60], 0)
   const unique = new Map(report.rows.map((row) => [`${row.scope}:${itemCode(row)}`, row]))
   const criteriaRows = [...unique.values()].map((row) => [
@@ -110,9 +107,9 @@ export async function exportReportXlsx(report: ReportDocument) {
       ['범위', '분류', '항목 코드', '점검 항목', '중요도', '점검 방법', '확인 방식', '기준'], ...criteriaRows,
     ], [24, 23, 23, 38, 11, 58, 16, 32]),
     reportSheet('종합결과', [
-      summaryHeaders, ...summaryRows(report), ['합계', '', totals.total, totals.pass, totals.fail, totals.unknown, totals.improved],
-    ], [26, 26, 12, 12, 12, 12, 14]),
-    reportSheet('상세결과', [detailHeaders, ...detailRows(report)], [26, 24, 24, 18, 38, 11, 12, 12, 50, 61, 61, 46, 22, 32], 1, 1),
+      summaryHeaders, ...summaryRows(report), ['합계', '', totals.total, totals.pass, totals.fail, totals.unknown],
+    ], [26, 26, 12, 12, 12, 12]),
+    reportSheet('상세결과', [detailHeaders, ...detailRows(report)], [26, 24, 24, 18, 38, 11, 12, 29, 50, 61, 61, 46, 22, 32], 1, 1),
   ]
   const file = await writeExcel(sheets, { fontFamily: '맑은 고딕', fontSize: 10 }).toBlob()
   downloadFile(`${report.id}.xlsx`, file)

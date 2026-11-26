@@ -18,30 +18,27 @@ type ReportsProps = {
   onOpenAudit: () => void
 }
 
-function demoReport(report: Report, prior: Report | undefined, nodes: ServerNode[]): ReportDocument {
-  const previous = new Map(prior?.findings.map((item) => [item.id, item.passed]))
+function demoReport(report: Report, nodes: ServerNode[]): ReportDocument {
   return {
     id: report.id,
     createdAt: report.createdAt,
     revision: report.revision.commit,
     scope: '운영체제와 발견한 서비스',
     demo: true,
-    previousId: report.basedOn,
     assets: nodes.filter((node) => report.targetIds.includes(node.id)).map((node) => ({
       id: node.id, name: node.name ?? node.id, platform: osForNode(node), services: node.services.map(({ name }) => name),
     })),
     rows: report.findings.map((item) => ({
       assetId: item.nodeId, id: item.id, code: item.code ?? item.id, title: item.label, scope: item.scope,
       status: item.passed ? 'pass' : 'fail', evidence: item.evidence, guide: item.guide,
-      previous: previous.has(item.id) ? previous.get(item.id) ? 'pass' : 'fail' : undefined,
+      checked_at: new Date(report.createdAt).toISOString(),
     })),
   }
 }
 
 export function Reports({ nodes, remediationNodeId, reports, selectedId, onSelect, busy, labFixed, onRecheck, onOpenAudit }: ReportsProps) {
   const report = reports.find(({ id }) => id === selectedId) ?? reports[0]
-  const prior = reports.find(({ id }) => id === report?.basedOn)
-  const sheet = report && demoReport(report, prior, nodes)
+  const sheet = report && demoReport(report, nodes)
   const dialog = useRef<HTMLDialogElement>(null)
   const canRecheck = !labFixed && report?.findings.some((item) => item.nodeId === remediationNodeId && !item.passed)
 
@@ -54,9 +51,9 @@ export function Reports({ nodes, remediationNodeId, reports, selectedId, onSelec
       {report && sheet ? (
         <>
           <div className="report-toolbar">
-            <label className="report-select"><span>보고서 선택</span>
+            <label className="report-select"><span>현재 보고서</span>
               <span className="select-wrap"><select className="form-control" value={report.id} onChange={(event) => onSelect(event.target.value)}>
-                {reports.map((item) => <option key={item.id} value={item.id}>{item.id} · {formatDateTime(item.createdAt)} · {item.basedOn ? '재점검' : '설정 점검'}</option>)}
+                {reports.map((item) => <option key={item.id} value={item.id}>{item.targetIds.join(', ')} · {formatDateTime(item.createdAt)}</option>)}
               </select><ChevronDown size={16} aria-hidden="true" /></span>
             </label>
             <div className="button-group">
@@ -66,10 +63,10 @@ export function Reports({ nodes, remediationNodeId, reports, selectedId, onSelec
               </button>}
             </div>
           </div>
-          <AuditReportSheet key={report.id} report={sheet} onPrevious={onSelect} />
+          <AuditReportSheet key={report.id} report={sheet} />
           <dialog ref={dialog} aria-labelledby="demo-repair-title">
             <h2 id="demo-repair-title">조치 후 재점검</h2>
-            <p><code>{remediationNodeId}</code>의 감사 서비스에 데모 조치를 적용하고 {report.id}와 판정을 비교합니다.</p>
+            <p><code>{remediationNodeId}</code>의 감사 서비스에 데모 조치를 적용하고 현재 점검 결과를 갱신합니다.</p>
             <form method="dialog" className="button-group">
               <button className="btn btn-outline ops-button" autoFocus>취소</button>
               <button className="btn btn-solid ops-button" type="button" onClick={() => { dialog.current?.close(); onRecheck(report) }}>데모 조치 실행</button>
