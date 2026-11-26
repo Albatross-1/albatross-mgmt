@@ -1,0 +1,68 @@
+# Albatross 관리 서버
+
+VMware의 Linux MGMT에서 Nginx 관리 화면, FastAPI, CCE 워커, 관리 PostgreSQL, Prometheus와 Grafana를 Docker Compose로 실행합니다. 관리 HTTP 포트만 호스트에 공개합니다. PostgreSQL 보고서, Prometheus 시계열, Grafana 설정은 각각 볼륨에 보존합니다.
+
+## 시작
+
+`mgmt-docker`, `mgmt-fastapi`, `mgmt-fe`, `mgmt-ansible`을 같은 상위 디렉터리에 둡니다.
+
+```sh
+sh init.sh
+docker compose up -d --build --wait
+```
+
+`init.sh`는 비어 있는 등록 파일과 로컬 암호를 처음 한 번 생성합니다. `.env`의 `MGMT_UID`와 `MGMT_GID`는 Linux MGMT에서 인벤토리와 Git 체크아웃을 읽는 계정의 숫자 ID에 맞춥니다. 네트워크로 연결할 때는 `MGMT_HTTP_BIND`를 관리망 IP로 지정하고 `MGMT_HTTP_ORIGIN`에 관리자가 실제로 접속하는 주소를 지정합니다. 초기값은 로컬 접속용입니다.
+
+관리 화면은 `MGMT_HTTP_ORIGIN`에서 시작합니다. Grafana는 같은 주소의 `/grafana/`에 있으며 초기 관리 계정 `admin`의 암호는 `ops/secrets/grafana_password`에서 확인합니다. 홈 화면의 구성도·점검·보고서는 `MGMT_ENV=prod`에서 운영 API를 사용합니다.
+
+## 인벤토리와 권한
+
+- `.env`에 Terraform의 `AWS_REGION`과 `MGMT_AWS_PROJECT`를 설정합니다. MGMT용 AWS 프로필의 `config`, `credentials` 파일은 `ops/aws/`에 둡니다. AWS 조회 권한은 관리 API README에 있고, Prometheus에도 `ec2:DescribeInstances` 권한이 필요합니다.
+- Terraform의 `audit_nodes` JSON을 `ops/inventory/audit-aws.json`에 둡니다. VMware 노드는 같은 형식으로 `vmware.json`에 등록합니다. 두 인벤토리의 노드 ID는 고유해야 합니다.
+- `ops/inventory/ssh-known-hosts`에는 검증한 SSH 호스트 키를 노드 ID 별칭으로 등록합니다. 점검용 개인키는 `ops/ssh/node_key`에 둡니다.
+- `MGMT_AUDIT_REPO_DIR`은 승인된 점검 레포의 실제 체크아웃입니다. `MGMT_AUDIT_REVISION`은 읽을 Git 커밋의 전체 SHA입니다. SSH 원격에서 가져올 때는 전용 Git 읽기 키 `ops/git/deploy_key`와 검증한 `ops/git/known_hosts`를 사용합니다.
+
+## Terraform에서 배포로 연결
+
+MGMT에서 먼저 Terraform과 같은 AWS 프로필·리전·프로젝트를 설정하고 관리 화면을 실행합니다. 프로젝트 VPC 생성 전에는 운영 화면에 **Terraform 인프라 생성 대기**가 표시됩니다. **배포 관측**을 켜면 5초 간격으로 AWS를 조회하며 VPC, 서브넷, EC2와 서비스 상태가 관측된 시각을 표시합니다. Terraform 계획을 적용한 뒤 Linux MGMT의 `mgmt-docker`에서 운영 설정을 가져옵니다.
+
+```sh
+python3 sync-terraform.py --enroll-ssh
+docker compose --env-file .env --env-file ops/inventory/terraform.env up -d --wait
+```
+
+동기화 명령이 현재 Terraform 상태에서 Compose 변수, Ansible 인벤토리, AWS CCE 등록 파일과 DB 복구 변수를 생성합니다. 생성 위치는 `ops/inventory/`입니다. `MGMT_OPS_DIR`을 다르게 지정했다면 `--ops-dir`과 Compose의 두 번째 `--env-file` 경로를 같은 디렉터리에 맞춥니다. HTTPS ALB의 응답 확인에는 `.env`의 `MGMT_ALB_PROBE_ORIGIN`에 ACM 인증서와 일치하는 서비스 URL을 넣습니다. HTTP 실습 ALB는 Terraform의 DNS 이름을 사용합니다.
+
+동기화 명령은 호스트 AWS CLI에도 `ops/aws/config`와 `ops/aws/credentials`를 사용합니다. 기존 AWS 파일 경로 환경변수가 있으면 그 값을 우선합니다. 이름 있는 프로필을 사용하면 `.env`의 `AWS_PROFILE`과 같은 값을 `--aws-profile`로 지정합니다. 각 AZ에 Web과 API 배포 대상이 한 대 이상 있어야 하며, S3 복구 대상까지 설정했다면 해당 노드에도 `ssh_user`를 지정합니다.
+
+`--enroll-ssh`는 같은 AWS CLI v2 프로파일로 EC2 ID, VPC, 프라이빗 IP와 프로젝트·역할 태그를 확인합니다. 새 인스턴스의 부팅 콘솔에서 공개 호스트 키와 SHA-256 지문을 맞춰 본 뒤, 실제 EC2 ID 별칭으로 `ops/inventory/ssh-known-hosts`에 추가합니다. 관리 프로파일에는 `ec2:DescribeInstances`와 `ec2:GetConsoleOutput` 읽기 권한이 필요합니다. [AWS의 호스트 지문 확인 절차](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/connection-prereqs-general.html)
+
+자동 등록은 공개 호스트 키와 지문을 콘솔에 출력하는 AMI에서 지원합니다. 다른 AMI는 신뢰할 수 있는 경로에서 확인한 호스트 키를 같은 파일에 EC2 ID 별칭으로 등록하고 `python3 sync-terraform.py`를 실행합니다. 배포와 CCE 점검은 VPN으로 프라이빗 IP에 접속하고, `ops/ssh/node_key`와 이 호스트 키 목록을 사용합니다. 배포 순서와 앱 비밀 변수는 [Ansible 배포 문서](../mgmt-ansible/README.md#첫-배포)를 참고합니다.
+
+## 지표와 장애
+
+### PostgreSQL 복구 감시
+
+Terraform의 `database-recovery.json`을 동기화하고 복구 AZ의 EC2를 등록합니다. 애플리케이션 배포와 S3 백업이 끝나면 사용한 Ansible Vault를 `ops/recovery/workloads.vault.yml`, 대응하는 암호 파일을 `ops/recovery/vault-password`에 둡니다. 두 파일은 MGMT 실행 계정이 읽을 수 있게 준비합니다. 복구 대상에는 기존 SSH 호스트 키 등록과 VPN 경로를 사용합니다.
+
+```sh
+docker compose --env-file .env --env-file ops/inventory/terraform.env \
+  up -d --build db-recovery
+docker compose --env-file .env --env-file ops/inventory/terraform.env logs -f db-recovery
+```
+
+`db-recovery`는 별도로 시작하는 Compose 서비스입니다. Terraform에 복구 EC2가 한 대 등록된 구성을 사용합니다. Vault를 확인한 뒤 운영 DB EC2를 5초 간격으로 확인하고, 중지·종료가 확인되면 검증된 백업을 복원합니다. 복구 확인이 끝나면 사설 DNS를 전환하고 작업을 종료합니다. 운영 화면 **PostgreSQL 복구**에서 감시 상태, 복원, DNS, FastAPI의 실제 DB 조회를 확인할 수 있습니다. [복구에 필요한 AWS 권한](../mgmt-fastapi/README.md#복구-노드로-사설-dns-전환)
+
+감시를 먼저 멈추거나 호스트에서 별도 복구 명령을 실행해야 할 때는 `docker compose stop db-recovery`를 사용합니다. 감시와 수동 복구 명령은 같은 인벤토리에서 하나씩 실행됩니다.
+
+작업 노드에는 Ansible의 `deploy-observability.yml`로 Telegraf를 설치합니다. AWS 수집기는 `Project` 태그와 실제 EC2 ID로 탐색합니다. VMware 수집기는 관리 API에 등록된 주소를 주기적으로 읽습니다. 수집 대상 주소의 TCP 9273이 MGMT에서 도달 가능해야 합니다.
+
+Prometheus는 Telegraf 지표와 상태를 5초 간격으로 수집합니다. 관리 화면에는 서비스 헬스체크와 수집기 연결 상태가 표시됩니다. Prometheus는 실패 판정이 10초간 지속될 때 `AlbatrossServiceDown` 규칙을 발화합니다. Grafana의 Prometheus 데이터 소스에서 지표와 규칙을 조회할 수 있습니다.
+
+`monitoring/metrics-display.json`에서 수집 지표의 표시 이름, 단위와 기본 차트 위치를 지정할 수 있습니다. `match`에 적은 라벨에 일치하는 시계열에만 적용됩니다. 다른 지표도 화면의 차트 선택기와 원본 표에서 볼 수 있습니다.
+
+리전·프로젝트 설정을 바꾸면 사용하는 Compose 환경 파일과 함께 관리 서버를 다시 올려 수집 구성을 갱신합니다.
+
+```sh
+docker compose up -d --build --force-recreate --wait
+```
