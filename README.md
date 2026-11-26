@@ -67,7 +67,7 @@ python scripts/export_demo.py --container albatross-db-demo --output demo-fixtur
 설치된 PostgreSQL의 데모 DB를 사용하려면 호스트와 포트, 사용자, DB 이름을 맞춰 실행합니다.
 
 ```shell
-psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5432 -U albatross -d albatross_demo -f sql/00_audit_schema.sql -f sql/10_demo_schema.sql -f sql/11_demo_seed.sql
+psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5432 -U albatross -d albatross_demo -c '\encoding UTF8' -f sql/00_audit_schema.sql -f sql/10_demo_schema.sql -f sql/11_demo_seed.sql
 python scripts/export_demo.py --host 127.0.0.1 --port 5432 --user albatross --database albatross_demo --output demo-fixtures
 ```
 
