@@ -196,7 +196,7 @@ export function TerraformActions({ stack, active, run, onRun, onApplyPending }: 
         {preview?.status === 'ready' && <div className="console-destroy-result">
           {preview.resources.length ? <>
             <p className="console-destroy-state"><ClipboardList size={16} aria-hidden="true" />삭제할 리소스 {preview.resources.length}개</p>
-            <ul>{preview.resources.map((address) => <li key={address}><code>{address}</code></li>)}</ul>
+            <ul tabIndex={0} aria-label="삭제 예정 리소스">{preview.resources.map((address) => <li key={address}><code>{address}</code></li>)}</ul>
             {preview.expires_at && <p className="console-destroy-state"><Clock3 size={16} aria-hidden="true" />
               <span>계획 만료 <time dateTime={preview.expires_at}>{formatTime(Date.parse(preview.expires_at))} KST</time></span></p>}
           </> : <p className="console-destroy-state"><ListX size={16} aria-hidden="true" />삭제 대상 없음</p>}

@@ -1,4 +1,4 @@
-import { LoaderCircle, Plug, RefreshCw, SquareTerminal, Unplug } from 'lucide-react'
+import { ArrowDown, LoaderCircle, Plug, SquareTerminal, Unplug } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { formatTime } from './time'
 
@@ -122,8 +122,8 @@ export function InfrastructureConsole({ stackId, active }: { stackId: string; ac
     <div className="infrastructure-console-footer">
       <span className="subtle">KST</span>
       <button className="btn btn-text ops-button infrastructure-console-follow" type="button"
-        aria-label="최신 로그로 이동" title="최신 로그로 이동" aria-disabled={following} onClick={() => { if (!following) setFollowing(true) }}>
-        <RefreshCw size={17} aria-hidden="true" />
+        aria-label="로그 맨 아래로 이동" title="로그 맨 아래로 이동" aria-disabled={following} onClick={() => { if (!following) setFollowing(true) }}>
+        <ArrowDown size={17} aria-hidden="true" />
       </button>
     </div>
   </section>

@@ -210,15 +210,11 @@ body {
   overflow: auto;
   overscroll-behavior: contain;
   overflow-anchor: none;
-  scrollbar-color: color-mix(in srgb, var(--muted) 75%, var(--surface-soft)) var(--raised);
   padding: 10px 16px;
   background: var(--surface-soft);
   font: .78rem/1.6 var(--mono);
 }
 .infrastructure-console-output:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
-@media (forced-colors: active) {
-  .infrastructure-console-output { scrollbar-color: auto; }
-}
 .infrastructure-console-entries { list-style: none; margin: 0; padding: 0; }
 .infrastructure-console-entries li { display: grid; grid-template-columns: 8ch 9ch minmax(0, 1fr); gap: 8px; }
 .infrastructure-console-entries li > :last-child { white-space: pre-wrap; overflow-wrap: anywhere; }
