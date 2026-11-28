@@ -199,6 +199,26 @@ body {
 .console-inline-empty { display: flex; align-items: center; gap: 6px; margin-top: 7px; padding: 10px; border-radius: 7px; background: var(--surface-soft); color: var(--muted); font-size: .83rem; }
 .console-observation-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 14px; align-items: start; }
 .console-observation-grid:empty { display: none; }
+.infrastructure-console { grid-column: 1 / -1; min-width: 0; }
+.infrastructure-console-status { display: flex; flex-wrap: wrap; gap: 10px; }
+.infrastructure-console-output {
+  min-height: 150px;
+  max-height: 300px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  padding: 10px 16px;
+  background: var(--surface-soft);
+  font: .78rem/1.6 var(--mono);
+}
+.infrastructure-console-output:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.infrastructure-console-entries { list-style: none; margin: 0; padding: 0; }
+.infrastructure-console-entries li { display: grid; grid-template-columns: 8ch 9ch minmax(0, 1fr); gap: 8px; }
+.infrastructure-console-entries li > :last-child { white-space: pre-wrap; overflow-wrap: anywhere; }
+.infrastructure-console-entries li > time, .infrastructure-console-entries li > :nth-child(2) { color: var(--muted); }
+.infrastructure-console-entries li[data-error='true'] > :last-child { color: var(--red, #a12d29); }
+.infrastructure-console-footer { display: flex; align-items: center; justify-content: space-between; padding: 4px 12px 4px 16px; }
+.infrastructure-console-footer button[aria-disabled='true'] { opacity: .55; cursor: default; }
 .console-related { padding: 12px 14px; }
 .console-related summary { color: var(--blue-dark); font-weight: 650; cursor: pointer; }
 
