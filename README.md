@@ -4,6 +4,14 @@ VMware의 Linux MGMT에서 Nginx 관리 화면, FastAPI, CCE 워커, 관리 Post
 
 새 팀원 VM에서 조직 이미지를 받아 운영하려면 [VMware 초기 설정과 GHCR 배포](TEAM-VMWARE.md)를 따릅니다.
 
+## 배포 버전 호환성
+
+여러 AWS 스택과 사고 타임라인을 사용하려면 스택 선택·사고 화면이 들어 있는 FE, `app.stacks`·`app.incidents`·`app.terraform_runs`가 들어 있는 FastAPI, 그리고 해당 앱과 호환되는 `mgmt-db` 리비전을 함께 준비합니다. GHCR로 배포할 때는 이 조합에 해당하는 승인된 FE·FastAPI 태그 또는 다이제스트를 `.env.images`에 설정합니다. 운영 DB에는 `00_audit_schema.sql`과 `01_incident_schema.sql`이 필요합니다. 새 dev 데모에는 `01_incident_schema.sql`, `10_demo_schema.sql`, `11_demo_seed.sql`, `13_demo_incidents.sql`, `14_demo_web16.sql`이 필요합니다.
+
+2026-11-28에 확인한 온보딩 태그는 FE `v0.0.0-onboarding.2`와 FastAPI `v0.0.0-onboarding.3`입니다. 이 FastAPI 이미지에는 `app.stacks`가 없어 `MGMT_STACKS_FILE`을 설정하면 `monitoring-config`가 실패합니다. 같은 날 확인한 `mgmt-db` 원격 `main`의 `fe22bd5`에는 `01_incident_schema.sql`이 없습니다. 사고 기능이 들어 있는 FastAPI를 이 리비전과 사용하면 `schema`가 실패해 API 기동이 중단됩니다.
+
+기존 단일 환경은 위 온보딩 FE·FastAPI 조합과 `00_audit_schema.sql`이 있는 호환 DB 리비전으로 실행할 수 있습니다. `MGMT_STACKS_FILE`을 비워 두고 기존 `AWS_REGION`, `MGMT_AWS_PROJECT`와 호스트 인벤토리 설정을 사용합니다.
+
 ## 데모 실행
 
 `mgmt-docker`, `mgmt-fastapi`, `mgmt-fe`, [mgmt-db](https://github.com/Albatross-1/mgmt-db)를 같은 상위 디렉터리에 둡니다. `mgmt-db`의 위치가 다르면 `MGMT_DB_SQL_DIR`에 해당 체크아웃의 `sql` 디렉터리를 지정합니다.
@@ -13,7 +21,7 @@ sh init.sh
 MGMT_ENV=dev docker compose up -d --build --wait
 ```
 
-기본 주소는 `http://127.0.0.1:8080`입니다. PostgreSQL이 준비되면 `schema` 서비스가 [mgmt-db](https://github.com/Albatross-1/mgmt-db/tree/main/sql)의 데모 시드를 적용합니다. **장애 타임라인**에서 시드 사고를 열고 **사고 보고서 보기**로 이동할 수 있습니다. 타임라인과 보고서는 FastAPI의 `/api/incidents`에서 조회합니다.
+기본 주소는 `http://127.0.0.1:8080`입니다. PostgreSQL이 준비되면 `schema` 서비스가 호환 `mgmt-db` 체크아웃의 데모 시드를 적용합니다. **장애 타임라인**에서 시드 사고를 열고 **사고 보고서 보기**로 이동할 수 있습니다. 타임라인과 보고서는 FastAPI의 `/api/incidents`에서 조회합니다.
 
 데모는 `demo-database` 볼륨을 사용합니다. 시드가 재실행되면 누락된 문서를 추가하고 이미 저장된 문서를 보존합니다. 현재 시드 상태는 `MGMT_ENV=dev docker compose logs schema`에서 확인합니다.
 
@@ -50,6 +58,11 @@ MGMT_ENV=prod docker compose up -d --build --wait
 2. Terraform 상태별로 생성한 `audit-aws.json`을 예시의 스택별 하위 디렉터리에 둡니다. 등록 파일에 상대 경로로 적은 CCE 인벤토리와 복구 상태는 `stacks.json`이 있는 디렉터리를 기준으로 찾습니다. CCE 워커는 공용 `ops/inventory/ssh-known-hosts`를 읽으므로 파일에 점검하는 모든 노드의 검증된 호스트 키를 등록합니다.
 3. `.env`에 `MGMT_STACKS_FILE=/etc/albatross/stacks.json`을 설정합니다. `GET /api/stacks`를 지원하는 FastAPI 버전이 필요합니다. API와 워커가 등록 파일·인벤토리를 읽고, Prometheus는 같은 등록 파일의 스택별 리전과 프로젝트 태그를 수집 대상으로 사용합니다. AWS 프로필은 모든 등록 리전에서 필요한 조회 권한을 가져야 합니다. 기존 VPC·서브넷·인스턴스·라우팅 조회에 더해 `ec2:DescribeInternetGateways`와 `ec2:DescribeNatGateways`가 필요합니다.
 4. 유효한 등록 파일로 스택을 시작한 뒤 `/api/stacks`에서 등록과 기본값을 확인하고 Prometheus의 대상에서 스택별 `telegraf-ec2-<stack_id>` 작업을 확인합니다. 등록 설정이 없는 기존 설치는 `AWS_REGION`과 `MGMT_AWS_PROJECT`를 계속 사용합니다.
+
+스택별 선택 설정은 다음과 같습니다.
+
+- `expected_topology_file`에 Terraform의 기대 구성 JSON 경로를 지정할 수 있습니다. 예시의 `rocky/expected-topology.json`은 호스트의 `ops/inventory/rocky/expected-topology.json`에 해당하며, API는 기존 읽기 전용 마운트의 `/etc/albatross/rocky/expected-topology.json`에서 읽습니다. 파일의 `stack_id`는 등록한 스택과 같아야 합니다. 설정을 생략하거나 파일이 아직 생성되지 않으면 `/api/stacks/<stack_id>/expected-topology`는 `null`을 반환합니다.
+- `network_interface_pattern`은 네트워크 수신·송신 지표를 집계할 때 Prometheus의 `interface` 라벨에 적용하는 정규식입니다. 생략하면 `eth.*|en.*`를 사용합니다. 다른 이름의 인터페이스를 수집하는 스택은 해당 라벨 값에 맞춰 지정합니다.
 
 등록한 스택에 복구 감시를 연결하려면 해당 스택의 하위 디렉터리에 `database-recovery.json`, `deployment.json`과 검증한 `ssh-known-hosts`를 둡니다. `MGMT_RECOVERY_INVENTORY_DIR=/etc/albatross/<stack_id>`를 지정하면 선택 서비스 `db-recovery`는 그곳에 상태를 기록합니다. `recovery_status_file`은 그 디렉터리의 `database-recovery-status.json`을 가리켜야 합니다. 기존 복구 명령의 Vault·SSH 개인키·AWS 프로필은 해당 대상에 맞는 값을 사용합니다. 등록만으로 복구 감시가 시작되지는 않습니다.
 

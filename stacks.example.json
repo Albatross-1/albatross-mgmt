@@ -9,6 +9,8 @@
       "region": "ap-northeast-2",
       "audit_nodes_file": "rocky/audit-aws.json",
       "recovery_status_file": "rocky/database-recovery-status.json",
+      "expected_topology_file": "rocky/expected-topology.json",
+      "network_interface_pattern": "eth.*|en.*",
       "database_endpoint": {"hostname": "db.rocky.example.test", "port": 5432},
       "alb_probe": {
         "origin": "https://rocky.example.test",
@@ -24,6 +26,8 @@
       "region": "ap-northeast-2",
       "audit_nodes_file": "ubuntu/audit-aws.json",
       "recovery_status_file": "ubuntu/database-recovery-status.json",
+      "expected_topology_file": "ubuntu/expected-topology.json",
+      "network_interface_pattern": "eth.*|en.*",
       "database_endpoint": {"hostname": "db.ubuntu.example.test", "port": 5432},
       "alb_probe": {
         "origin": "https://ubuntu.example.test",
