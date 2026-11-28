@@ -14,6 +14,7 @@ export type ResourceStatus = { label: string; tone: Tone }
 const serviceMarks = new Map([['NGINX', 'nginx'], ['FastAPI', 'fastapi'], ['PostgreSQL', 'postgresql']])
 const exposure = { public: '퍼블릭 서브넷', private: '프라이빗 서브넷', unknown: '서브넷' }
 const exposureIcon = { public: Globe, private: Lock, unknown: Layers }
+const exposureOrder = { public: 0, private: 1, unknown: 2 }
 
 export function WorkloadMark({ names }: { names: readonly string[] }) {
   const mark = names.map((name) => serviceMarks.get(name)).find(Boolean)
@@ -152,7 +153,8 @@ export function ArchitectureMap({ inventory, traffic, local = [], serviceNamesBy
           <h3><button className="flow-resource-button" id={'topology-az:' + zone} {...binding('zone', zone)}>
             <Layers size={16} aria-hidden="true" /><strong>{'AZ ' + zone.slice(-1).toUpperCase()}</strong><code>{zone}</code>
           </button></h3>
-          {subnets.filter(({ availability_zone }) => zone === availability_zone).map((subnet) => {
+          {subnets.filter(({ availability_zone }) => zone === availability_zone)
+            .sort((a, b) => exposureOrder[a.exposure] - exposureOrder[b.exposure]).map((subnet) => {
             const ExposureIcon = exposureIcon[subnet.exposure] ?? Layers
             const nats = inventory?.nat_gateways?.filter(({ subnet_id }) => subnet_id === subnet.id) ?? []
             const edges = traffic?.edges.filter(({ subnet_ids }) => subnet_ids?.includes(subnet.id)) ?? []
