@@ -4,16 +4,9 @@ services:
       - demo-database:/var/lib/postgresql
 
   schema:
-    command: [python, -m, app.demo_data, /run/demo-sql]
+    command: [python, -m, app.demo_data, /run/mgmt-sql]
     environment:
       MGMT_ENV: dev
-    volumes:
-      - type: bind
-        source: ${MGMT_DB_SQL_DIR:-../mgmt-db/sql}
-        target: /run/demo-sql
-        read_only: true
-        bind:
-          create_host_path: false
 
   api: {}
 

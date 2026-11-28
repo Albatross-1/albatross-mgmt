@@ -56,6 +56,13 @@ services:
       service: schema
     environment:
       <<: *database-env
+    volumes:
+      - type: bind
+        source: ${MGMT_DB_SQL_DIR:-../mgmt-db/sql}
+        target: /run/mgmt-sql
+        read_only: true
+        bind:
+          create_host_path: false
     secrets: [db_password]
     depends_on:
       postgres:
@@ -77,6 +84,7 @@ services:
       MGMT_ALB_PROBE_NAME: ${MGMT_ALB_PROBE_NAME:-}
       MGMT_ALB_PROBE_PATHS: ${MGMT_ALB_PROBE_PATHS:-}
       MGMT_DB_RECOVERY_STATUS_FILE: /etc/albatross/database-recovery-status.json
+      MGMT_ANSIBLE_PROGRESS_DIR: /etc/albatross/ansible-progress
       MGMT_PROMETHEUS_URL: http://prometheus:9090
       MGMT_PROMETHEUS_NODE_LABEL: instance_id
       MGMT_PROMETHEUS_PROJECT_LABEL: project
@@ -140,13 +148,21 @@ services:
       - --apply
     restart: "no"
     environment:
-      <<: *aws-env
+      <<: [*aws-env, *database-env]
+      MGMT_ENV: ${MGMT_ENV:-prod}
+      MGMT_DR_RTO_SECONDS: ${MGMT_DR_RTO_SECONDS:-}
+      MGMT_DR_RPO_SECONDS: ${MGMT_DR_RPO_SECONDS:-}
+      MGMT_ANSIBLE_PROGRESS_DIR: /etc/albatross/ansible-progress
     volumes:
       - ${MGMT_OPS_DIR:-./ops}/inventory:/etc/albatross
       - ${MGMT_OPS_DIR:-./ops}/aws:/run/aws:ro
       - ${MGMT_OPS_DIR:-./ops}/ssh:/run/audit-auth:ro
       - ${MGMT_OPS_DIR:-./ops}/recovery:/run/recovery:ro
       - ../mgmt-ansible:/srv/mgmt-ansible:ro
+    secrets: [db_password]
+    depends_on:
+      schema:
+        condition: service_completed_successfully
 
   monitoring-config:
     <<: [*management-build, *live-service]

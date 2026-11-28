@@ -3,17 +3,19 @@ set -eu
 cd "$(dirname "$0")"
 
 umask 077
-mkdir -p ops/inventory ops/aws ops/git ops/ssh ops/secrets ops/recovery
+ops_dir=${MGMT_OPS_DIR:-./ops}
+mkdir -p "$ops_dir/inventory/ansible-progress" "$ops_dir/aws" "$ops_dir/git" \
+    "$ops_dir/ssh" "$ops_dir/secrets" "$ops_dir/recovery"
 for file in audit-aws.json vmware.json; do
-    if [ ! -e "ops/inventory/$file" ]; then
-        printf '{}\n' > "ops/inventory/$file"
+    if [ ! -e "$ops_dir/inventory/$file" ]; then
+        printf '{}\n' > "$ops_dir/inventory/$file"
     fi
 done
-if [ ! -e ops/inventory/ssh-known-hosts ]; then
-    touch ops/inventory/ssh-known-hosts
+if [ ! -e "$ops_dir/inventory/ssh-known-hosts" ]; then
+    touch "$ops_dir/inventory/ssh-known-hosts"
 fi
 for service in db grafana; do
-    file="ops/secrets/${service}_password"
+    file="$ops_dir/secrets/${service}_password"
     if [ ! -e "$file" ]; then
         openssl rand -hex 32 > "$file"
     fi
