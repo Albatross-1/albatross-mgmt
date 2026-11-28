@@ -1,4 +1,5 @@
 import asyncio
+import http.client
 import json
 import logging
 import os
@@ -33,6 +34,7 @@ from .audit_store import AuditStore
 from .database_settings import database_dsn
 from .demo_data import DemoDataUnavailable, read_demo_data
 from .deployment_console import MAX_CURSOR, ConsoleSpool, console_directory, spool_path
+from .example_web import example_path, read_example_page
 from .incidents import Incident, IncidentCce, IncidentDetail, IncidentStore, Scope
 from .inventory import AwsInventory, MultipleProjectVpcs, find_project_vpc, query_inventory
 from .metrics import MetricsSnapshot, ServiceSnapshot, node_metrics, read_metric_display, service_observations
@@ -45,7 +47,7 @@ from .stacks import (
 from .terraform_runs import TerraformRunDetail, TerraformRunStore, TerraformRuns
 from .terraform_api import router as terraform_router
 from .terraform_topology import dashboard_topology
-from .traffic import Edge, TrafficSnapshot, discover_edges, snapshot
+from .traffic import Edge, TrafficSnapshot, discover_edges, example_edge, snapshot
 from .vmware import ScrapeTarget, VmwareInventory, inventory_from, scrape_targets
 
 logger = logging.getLogger(__name__)
@@ -143,10 +145,10 @@ def traffic_catalog(region: str, project: str, refresh_slot: int) -> tuple[AwsIn
 
 @lru_cache(maxsize=8)
 def traffic_state(region: str, project: str, slot: int, origin: str, paths: str, name: str,
-                  *, refresh_topology: bool = False) -> TrafficSnapshot:
+                  *, refresh_topology: bool = False, ca_file: str | None = None) -> TrafficSnapshot:
     catalog_slot = slot if refresh_topology else slot - slot % 12
     inventory, edges = traffic_catalog(region, project, catalog_slot)
-    return snapshot(elb_client(region), inventory, edges, origin, paths, name)
+    return snapshot(elb_client(region), inventory, edges, origin, paths, name, ca_file)
 
 
 @app.get("/api/health")
@@ -514,7 +516,7 @@ def traffic(response: Response, stack: StackSelection) -> TrafficSnapshot:
     region, project = aws_scope(stack)
     with aws_read_errors("관리 백엔드의 IAM 역할에 ALB 리스너와 대상 상태 조회 권한이 필요합니다.", "ALB 대상"):
         traffic = traffic_state(region, project, int(monotonic() // 5), *traffic_probe_settings(stack),
-                                refresh_topology=stack is not None)
+                                refresh_topology=stack is not None, ca_file=traffic_probe_ca(stack))
     response.headers["Cache-Control"] = "no-store"
     return traffic.model_copy(update={"stack_id": stack.stack_id}) if stack else traffic
 
@@ -526,6 +528,47 @@ def traffic_probe_settings(stack: StackConfig | None = None) -> tuple[str, str, 
             os.getenv("MGMT_ALB_PROBE_NAME", ""))
 
 
+def traffic_probe_ca(stack: StackConfig | None) -> str | None:
+    return str(stack.alb_probe.ca_file) if stack and stack.alb_probe and stack.alb_probe.ca_file else None
+
+
+@app.get("/api/stacks/{stack_id}/example/nginx/{resource:path}")
+def nginx_example(stack_id: str, resource: str, request: Request) -> Response:
+    # The gateway serves examples from isolated loopback hostnames, separate from the management UI.
+    if mode() != "prod" or request.url.hostname != f"{stack_id}.albatross.localhost":
+        raise error(404, "EXAMPLE_NOT_FOUND", "예시 페이지를 찾을 수 없습니다.")
+    stack = selected_stack(stack_id)
+    path = example_path(resource)
+    if not stack or not path:
+        raise error(404, "EXAMPLE_NOT_FOUND", "예시 페이지를 찾을 수 없습니다.")
+    origin, paths, edge_name = traffic_probe_settings(stack)
+    if not origin:
+        raise error(404, "EXAMPLE_NOT_CONFIGURED", "예시 NGINX 주소를 등록한 뒤 열 수 있습니다.")
+    region, project = aws_scope(stack)
+    ca_file = traffic_probe_ca(stack)
+    slot = int(monotonic() // 5)
+    with aws_read_errors("ALB 조회 권한을 확인하세요.", "예시 NGINX"):
+        _, edges = traffic_catalog(region, project, slot)
+        observed = traffic_state(region, project, slot, origin, paths, edge_name, refresh_topology=True, ca_file=ca_file)
+    edge = example_edge(edges, edge_name)
+    if not edge or not observed.example_origin:
+        raise error(404, "EXAMPLE_NOT_READY", "예시 NGINX를 연결할 ALB가 아직 준비되지 않았습니다.")
+    try:
+        upstream = read_example_page(edge, observed.example_origin, ca_file, path)
+    except (OSError, http.client.HTTPException, ValueError):
+        raise error(502, "EXAMPLE_UNAVAILABLE", "예시 NGINX 페이지가 응답하지 않습니다.") from None
+    if upstream is None:
+        raise error(404, "EXAMPLE_NOT_FOUND", "예시 페이지를 찾을 수 없습니다.")
+    body, kind = upstream
+    return Response(body, media_type=kind, headers={
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+                                   "connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
+    })
+
+
 def verify_pending_incidents(stack: StackConfig | None = None):
     region, project = aws_scope(stack)
     store = incident_store()
@@ -533,7 +576,7 @@ def verify_pending_incidents(stack: StackConfig | None = None):
     if not pending:
         return
     observed = traffic_state(region, project, int(monotonic() // 5), *traffic_probe_settings(stack),
-                             refresh_topology=stack is not None)
+                             refresh_topology=stack is not None, ca_file=traffic_probe_ca(stack))
     for incident in pending:
         if incident.vpc_id != observed.vpc_id or incident.dns_ready_at is None:
             continue

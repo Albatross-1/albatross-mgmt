@@ -20,6 +20,7 @@ class AlbProbeSettings(BaseModel):
     origin: str
     name: str
     paths: list[str] = Field(min_length=1, max_length=4)
+    ca_file: Path | None = None
 
     def arguments(self) -> tuple[str, str, str]:
         return self.origin, json.dumps(self.paths), self.name

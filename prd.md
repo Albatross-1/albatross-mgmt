@@ -21,7 +21,8 @@
 | `GET /api/inventory/aws?stack_id=…`, `GET /api/inventory/vmware` | 선택 스택의 리전·`Project` 태그에서 확인한 VPC와 실제 리소스 및 등록된 VMware 노드를 전달한다. AWS `Name`이 비어 있으면 화면에서 해당 리소스 ID를 사용한다. |
 | `GET /api/metrics/nodes/{node_id}` | Prometheus에서 노드 ID와 프로젝트 라벨에 일치하는 최근 시계열을 조회한다. 이름·단위·값·라벨과 수집 시각을 제공한다. |
 | `GET /api/metrics/service-health`, `GET /api/metrics/vmware-targets` | 관측된 서비스 상태와 수집기 상태를 구분한다. 등록된 VMware 노드의 수집 주소를 Prometheus에 제공한다. |
-| `GET /api/traffic/alb?stack_id=…` | 선택 스택의 VPC에서 ALB 서브넷·리스너 규칙·대상 그룹·등록 대상 상태·프로브 결과를 제공한다. 응답의 노드 식별값을 실제 대상과 대조해 처리한 노드를 확인한다. |
+| `GET /api/traffic/alb?stack_id=…` | 선택 스택의 VPC에서 ALB 서브넷·리스너 규칙·대상 그룹·등록 대상 상태·프로브 결과를 제공한다. 등록된 활성 퍼블릭 ALB의 `/healthz`가 같은 VPC에서 실행 중인 Web EC2로 확인되면 `example_origin`도 제공한다. |
+| `GET /api/stacks/{stack_id}/example/nginx/{resource}` | 격리된 스택별 로컬 게이트웨이 호스트에 예시 웹의 허용된 문서와 정적 파일을 제공한다. 활성 ALB와 Web EC2 응답을 재확인하고 설정된 서비스 이름으로 TLS를 검증한다. |
 | `GET /api/operations/runs?vpc_id=<VPC ID>` | 지정 VPC에서 관측한 Ansible 배포·복원 실행을 `{ "runs": [...] }`로 제공한다. 프런트는 5초마다 조회한다. |
 | `GET /api/database/recovery`, `GET /api/database/recovery-watch` | 백업 복원·DNS 전환 결과와 복구 감시 상태를 제공한다. |
 | `GET /api/incidents`, `GET /api/incidents/{incident_id}` | 환경과 프로젝트의 사고 요약 및 시각순 이벤트를 제공한다. 사고 상세에는 복구 EC2 ID와 일치하는 최신 CCE 결과를 연결한다. |
@@ -31,6 +32,7 @@
 - `MGMT_STACKS_FILE`에 등록한 스택은 VPC 생성 전부터 고정된 `stack_id`로 선택한다. 등록 파일을 사용하는 운영 조회의 기본 범위는 `default_stack_id`다. 미등록 ID는 `404`다. 기존 단일 프로젝트 환경변수와 Ansible의 `vpc_id` 전용 조회를 지원한다. 사고 및 복구 상태는 선택적으로 `vpc_id`까지 제한할 수 있다.
 - 리전과 `Project` 태그에 일치하는 VPC를 AWS에서 확인하면 `vpc_id`와 `vpc_status: observed`를 반환한다. VPC가 아직 없으면 `not_created`, 권한·연결·범위 오류면 `unavailable`, AWS 조회를 수행하지 않는 환경이면 `not_checked`다. 최초 배포 전에는 안내 상태를 표시한다.
 - AWS 인벤토리는 서브넷의 AZ와 유효 `route_table_id`, IPv4·IPv6 기본 경로의 대상 ID·타입·상태, IGW의 VPC 연결, NAT의 상태·소속 서브넷, EC2의 서브넷과 역할을 제공한다. 라우트 연결 전환 중 유효 경로가 불명확하면 해당 서브넷은 `unknown`으로 표시한다. 게이트웨이 수집 성공 후 빈 목록과 조회 불가를 `gateway_status`로 구분한다.
+- NAT의 `availability_mode`는 AWS가 제공한 `zonal` 또는 `regional`이다. AWS 응답에 필드가 없으면 null을 제공한다.
 - ALB의 스킴·상태·서브넷·리스너 ARN과 대상 그룹·등록 대상은 선택 VPC의 AWS 응답으로 제공한다. 구성도는 배포 중 확인된 리소스와 연결선부터 채운다. Terraform 기대 구성은 논리 키와 AWS ID의 매핑에 사용한다. Terraform 실행 상태, AWS 리소스 관측, 서비스 준비는 각 출처의 근거를 따른다.
 - 노드 개요는 선택한 EC2 한 대의 동일 시각축에서 CPU·메모리 `%`와 RX/TX `B/s`를 제공한다. 측정값이 없으면 `null`이며 관측·누락·조회 불가 상태를 구분한다. 전체 탭은 이 노드의 CPU·메모리·같은 시각의 RX+TX를 겹쳐 표시한다. 네트워크 비율 기준은 실측 링크 용량이며, 용량 정보가 없으면 표시 구간 최고값을 썼음을 화면에 명시한다.
 - Terraform 실행과 이벤트는 신뢰한 실행기의 공개용 자료를 관리 DB에 적재한다. 스택·외부 실행 식별자, 실행 UUID와 이벤트 시퀀스로 이력을 분리하고 재전송을 처리한다. FE는 진행을 5초마다 조회하고 새로고침 시 서버 이력에서 복원한다. 연결 오류 시 같은 스택·VPC의 마지막 정상 응답과 관측 시각을 표시한다.

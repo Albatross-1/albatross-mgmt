@@ -2,6 +2,8 @@ import hashlib
 import http.client
 import json
 import re
+import socket
+import ssl
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Literal
@@ -24,6 +26,7 @@ class Forward(BaseModel):
 
 class Route(BaseModel):
     id: str
+    priority: int | None = None
     paths: list[str]
     hosts: list[str]
     other_conditions: list[str]
@@ -67,6 +70,7 @@ class Edge(BaseModel):
     subnet_ids: list[str] = Field(default_factory=list)
     scheme: str | None = None
     state: str | None = None
+    dns_name: str | None = Field(default=None, exclude=True)
 
 
 class Probe(BaseModel):
@@ -90,6 +94,7 @@ class TrafficSnapshot(BaseModel):
     probes: list[Probe]
     probe_error: str | None = None
     stack_id: str | None = None
+    example_origin: str | None = None
 
 
 def forward_groups(actions: list[dict]) -> list[Forward]:
@@ -119,6 +124,7 @@ def read_route(rule: dict) -> Route:
             other.append(field)
     return Route(
         id=rule["RuleArn"], paths=paths, hosts=hosts, other_conditions=other,
+        priority=int(rule["Priority"]) if str(rule.get("Priority", "")).isdigit() else None,
         default=rule.get("IsDefault", False), forward=forward_groups(rule.get("Actions", [])),
     )
 
@@ -150,7 +156,8 @@ def discover_edges(elb: BaseClient, vpc_id: str) -> list[Edge]:
             edges.append(Edge(arn=arn, name=balancer["LoadBalancerName"], listeners=listeners, groups=groups,
                               subnet_ids=sorted({zone["SubnetId"] for zone in balancer.get("AvailabilityZones", [])
                                                  if zone.get("SubnetId")}),
-                              scheme=balancer.get("Scheme"), state=balancer.get("State", {}).get("Code")))
+                              scheme=balancer.get("Scheme"), state=balancer.get("State", {}).get("Code"),
+                              dns_name=balancer.get("DNSName")))
     return sorted(edges, key=lambda edge: edge.name)
 
 
@@ -192,9 +199,21 @@ def probe_paths(value: str) -> list[str]:
     return list(dict.fromkeys(paths))
 
 
+class TlsAlbConnection(http.client.HTTPSConnection):
+    def __init__(self, alb_host: str, tls_name: str, port: int | None, context: ssl.SSLContext):
+        super().__init__(alb_host, port, timeout=PROBE_TIMEOUT_SECONDS, context=context)
+        self.tls_name = tls_name
+        self.ssl_context = context
+
+    def connect(self):
+        with socket.create_connection((self.host, self.port), timeout=self.timeout) as connection:
+            self.sock = self.ssl_context.wrap_socket(connection, server_hostname=self.tls_name)
+
+
 def observe_traffic(
     origin: str, configured_paths: str, edge_name: str, edges: list[Edge], health: list[GroupHealth],
     database_nodes: dict[str, str] | None = None, *, api_nodes: set[str] | None = None,
+    ca_file: str | None = None,
 ) -> list[Probe]:
     url = urlsplit(origin)
     if (
@@ -212,12 +231,25 @@ def observe_traffic(
     }
     connection_type = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
     paths = probe_paths(configured_paths)
+    context = None
+    if ca_file:
+        if url.scheme != "https" or not selected.dns_name:
+            raise ValueError("A private CA probe needs HTTPS and an AWS-discovered ALB DNS name")
+        try:
+            context = ssl.create_default_context(cafile=ca_file)
+        except OSError as exc:
+            raise ValueError("Unable to load the configured probe CA") from exc
 
     def check(path: str) -> Probe:
         started_at = datetime.now(UTC)
-        connection = connection_type(url.hostname, url.port, timeout=PROBE_TIMEOUT_SECONDS)
+        headers = {"Cache-Control": "no-cache"}
+        if context:
+            connection = TlsAlbConnection(selected.dns_name, url.hostname, url.port, context)
+            headers["Host"] = url.netloc
+        else:
+            connection = connection_type(url.hostname, url.port, timeout=PROBE_TIMEOUT_SECONDS)
         try:
-            connection.request("GET", path, headers={"Cache-Control": "no-cache"})
+            connection.request("GET", path, headers=headers)
             response = connection.getresponse()
             node_id = nodes.get(response.getheader(NODE_HEADER, ""))
             database_token = response.getheader(DATABASE_HEADER, "")
@@ -244,7 +276,7 @@ def observe_traffic(
 
 def snapshot(
     elb: BaseClient, inventory: AwsInventory, edges: list[Edge],
-    probe_origin: str, paths: str, edge_name: str,
+    probe_origin: str, paths: str, edge_name: str, ca_file: str | None = None,
 ) -> TrafficSnapshot:
     health = target_health(elb, edges, inventory)
     probes, probe_error = [], None
@@ -255,10 +287,23 @@ def snapshot(
         }
         api_nodes = {node.id for node in inventory.instances if node.role == "api"}
         try:
-            probes = observe_traffic(probe_origin, paths, edge_name, edges, health, database_nodes, api_nodes=api_nodes)
+            probes = observe_traffic(probe_origin, paths, edge_name, edges, health, database_nodes,
+                                     api_nodes=api_nodes, ca_file=ca_file)
         except ValueError:
             probe_error = "응답 확인용 URL과 ALB 이름, 경로 설정을 확인하세요."
+    web_edge = example_edge(edges, edge_name)
+    web_nodes = {node.id for node in inventory.instances if node.role == "web" and node.state == "running"}
+    web_ready = web_edge and any(
+        probe.edge_arn == web_edge.arn and probe.path == "/healthz" and probe.outcome == "observed"
+        and probe.status_code == 200 and probe.node_id in web_nodes for probe in probes
+    )
     return TrafficSnapshot(
         vpc_id=inventory.vpc.id if inventory.vpc else None, collected_at=datetime.now(UTC),
         edges=edges, health=health, probes=probes, probe_error=probe_error,
+        example_origin=probe_origin.rstrip("/") if web_ready else None,
     )
+
+
+def example_edge(edges: list[Edge], name: str) -> Edge | None:
+    return next((edge for edge in edges if edge.name == name and edge.scheme == "internet-facing"
+                 and edge.state == "active" and edge.dns_name), None)

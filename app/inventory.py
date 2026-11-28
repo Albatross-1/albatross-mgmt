@@ -59,6 +59,7 @@ class NatGateway(BaseModel):
     subnet_id: str | None
     state: str
     connectivity_type: str | None
+    availability_mode: str | None = None
 
 
 class Instance(BaseModel):
@@ -244,7 +245,8 @@ def query_inventory(ec2: BaseClient, project: str, *, include_gateways: bool = F
         )
         nat_gateways = [NatGateway(id=item["NatGatewayId"], name=tag(item, "Name"), vpc_id=vpc.id,
                                    subnet_id=item.get("SubnetId"), state=item["State"],
-                                   connectivity_type=item.get("ConnectivityType"))
+                                   connectivity_type=item.get("ConnectivityType"),
+                                   availability_mode=item.get("AvailabilityMode"))
                         for item in gateways if item.get("VpcId") == vpc.id and item["State"] != "deleted"]
     return AwsInventory(
         region=region, project=project, collected_at=datetime.now(UTC), vpc=vpc,
