@@ -4,7 +4,9 @@ services:
       - database:/var/lib/postgresql
 
   schema:
-    command: [python, -m, app.audit_worker, --init-only, --sql-directory, /run/mgmt-sql]
+    command: [python, -m, scripts.apply_prod_sql]
+    volumes:
+      - ./scripts:/srv/mgmt/scripts:ro
 
   api:
     environment:

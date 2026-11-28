@@ -19,7 +19,7 @@ MGMT_ENV=dev docker compose up -d --build --wait
 
 ## 운영 시작
 
-`mgmt-docker`, `mgmt-fastapi`, `mgmt-fe`, `mgmt-ansible`, `mgmt-db`를 같은 상위 디렉터리에 둡니다. 관리 API는 `audit_worker --sql-directory`를 지원하는 버전을 사용합니다. 운영의 `schema` 서비스는 CCE 저장소를 초기화하고 `mgmt-db/sql/01_incident_schema.sql`을 적용합니다.
+`mgmt-docker`, `mgmt-fastapi`, `mgmt-fe`, `mgmt-ansible`, `mgmt-db`를 같은 상위 디렉터리에 둡니다. 운영의 `schema` 서비스는 CCE 저장소를 초기화하고 `mgmt-db/sql`에서 `00_audit_schema.sql`, `01_incident_schema.sql` 등 운영 SQL을 순서대로 적용합니다.
 
 ```sh
 sh init.sh
@@ -69,6 +69,16 @@ docker compose --env-file .env --env-file ops/inventory/terraform.env up -d --wa
 `--enroll-ssh`는 같은 AWS CLI v2 프로파일로 EC2 ID, VPC, 프라이빗 IP와 프로젝트·역할 태그를 확인합니다. 새 인스턴스의 부팅 콘솔에서 공개 호스트 키와 SHA-256 지문을 맞춰 본 뒤, 실제 EC2 ID 별칭으로 `ops/inventory/ssh-known-hosts`에 추가합니다. 관리 프로파일에는 `ec2:DescribeInstances`와 `ec2:GetConsoleOutput` 읽기 권한이 필요합니다. [AWS의 호스트 지문 확인 절차](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/connection-prereqs-general.html)
 
 자동 등록은 공개 호스트 키와 지문을 콘솔에 출력하는 AMI에서 지원합니다. 다른 AMI는 신뢰할 수 있는 경로에서 확인한 호스트 키를 같은 파일에 EC2 ID 별칭으로 등록하고 `python3.12 sync-terraform.py`를 실행합니다. 배포와 CCE 점검은 VPN으로 프라이빗 IP에 접속하고, `ops/ssh/node_key`와 이 호스트 키 목록을 사용합니다. 배포 순서와 앱 비밀 변수는 [Ansible 배포 문서](../mgmt-ansible/README.md#첫-배포)를 참고합니다.
+
+### Terraform 실행 기록
+
+Terraform 이력을 지원하는 API 이미지에서는 운영의 `schema` 서비스가 관리 PostgreSQL에 이력 테이블을 초기화합니다. 실제 실행에서 생성한 정규화된 스냅샷을 `ops/inventory/terraform-run.json`에 놓고 다음 명령으로 적재합니다. GHCR 배포에서는 같은 `exec` 인자를 `sh scripts/team-compose.sh`에 전달합니다.
+
+```sh
+docker compose exec -T api python -m app.terraform_runs record /etc/albatross/terraform-run.json
+```
+
+적재한 기록은 `/api/stacks/<stack_id>/terraform/runs`에서 볼 수 있습니다. 기록은 운영 DB 볼륨에 저장되며 입력 스냅샷에는 실행 상태와 확인된 단계만 담습니다. 명령 원문, Terraform 상태 파일, 키와 토큰은 적재하지 않습니다.
 
 ## 지표와 장애
 
