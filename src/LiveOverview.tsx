@@ -316,7 +316,7 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit }: {
         disconnected={terraform.error} requesting={applyPending} inventoryError={Boolean(error)} trafficError={Boolean(traffic.error)}
         controls={inventory && !inventory.vpc ? inventoryControls : undefined}
         actions={stack && <TerraformActions stack={stack} active={active} run={terraform.run} onRun={terraform.track} onApplyPending={setApplyPending} />} />}
-      {inventory?.vpc && !watching && <InventorySummary
+      {inventory?.vpc && !requiresWatch && !needsProvisioningWatch(inventory) && <InventorySummary
         localCount={vmware.nodes.length}
         health={inventory.instances.map((node) => statusFor(node, false))}
         collectors={inventory.instances.map(({ id }) => collectorStatus(serviceHealth.servicesByNode.get(id) ?? []))}
