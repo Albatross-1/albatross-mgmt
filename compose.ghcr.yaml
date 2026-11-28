@@ -75,29 +75,14 @@ services:
   prometheus:
     volumes:
       - ${MGMT_OPS_DIR:-./ops}/aws:/run/aws:ro,z
-    healthcheck:
-      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:9090/-/ready"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
 
   grafana:
     secrets: !reset []
     volumes:
       - ${MGMT_OPS_DIR:-./ops}/secrets/grafana_password:/run/secrets/grafana_password:ro,z
       - ./monitoring/grafana:/etc/grafana/provisioning:ro,z
-    healthcheck:
-      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:3000/grafana/api/health"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
 
   gateway:
     build: !reset null
     image: "${MGMT_FE_IMAGE:?Set MGMT_FE_IMAGE in .env.images}"
     pull_policy: missing
-    healthcheck:
-      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1/"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
