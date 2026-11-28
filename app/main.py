@@ -40,6 +40,7 @@ from .stacks import (
     load_stack_registry, selected_stack,
 )
 from .terraform_runs import TerraformRunDetail, TerraformRunStore, TerraformRuns
+from .terraform_api import router as terraform_router
 from .traffic import Edge, TrafficSnapshot, discover_edges, snapshot
 from .vmware import ScrapeTarget, VmwareInventory, inventory_from, scrape_targets
 
@@ -113,6 +114,7 @@ async def audit_database_error(_: Request, exc: psycopg.Error):
 
 
 app.include_router(audit_router, dependencies=[Depends(require_prod_audits)])
+app.include_router(terraform_router)
 
 
 @lru_cache(maxsize=8)

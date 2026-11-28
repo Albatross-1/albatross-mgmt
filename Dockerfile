@@ -1,7 +1,9 @@
 FROM ghcr.io/astral-sh/uv:0.10.7 AS uv
+FROM hashicorp/terraform:1.17.2 AS terraform
 FROM python:3.12-slim-bookworm
 
 COPY --from=uv /uv /usr/local/bin/uv
+COPY --from=terraform /bin/terraform /usr/local/bin/terraform
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates git gosu openssh-client \
     && rm -rf /var/lib/apt/lists/*
