@@ -1,0 +1,35 @@
+from unittest import TestCase
+
+from app.terraform_topology import topology_from_state
+
+
+def resource(kind, *items, mode="managed"):
+    return {"mode": mode, "type": kind, "instances": [{"attributes": item} for item in items]}
+
+
+class TerraformTopologyTests(TestCase):
+    def test_exposes_current_managed_ids_and_subnet_associations_only(self):
+        state = {"outputs": {"secret": {"value": "sensitive"}}, "resources": [
+            resource("aws_vpc", {"id": "vpc-001", "tags": {"secret": "sensitive"}}),
+            resource("aws_subnet", {"id": "subnet-001"}, {"id": "subnet-002"}),
+            resource("aws_route_table", {"id": "rtb-001"}),
+            resource("aws_route_table_association", {"subnet_id": "subnet-001", "route_table_id": "rtb-001"},
+                     {"subnet_id": "subnet-002", "route_table_id": "rtb-001"}),
+            resource("aws_vpc", {"id": "vpc-002"}, mode="data"),
+            resource("aws_instance", {"id": "i-001"}),
+            {"mode": "managed", "type": "aws_instance",
+             "instances": [{"deposed": "previous", "attributes": {"id": "i-002"}}]},
+            resource("local_file", {"id": "sensitive-file", "content": "sensitive"}),
+        ]}
+        topology = topology_from_state("amazon", "revision", state)
+        self.assertEqual(topology.source, "terraform-state")
+        self.assertEqual(topology.revision, "revision")
+        self.assertEqual({item.aws_id for item in topology.resources},
+                         {"vpc-001", "subnet-001", "subnet-002", "rtb-001", "i-001"})
+        self.assertEqual([(link.from_key, link.to_key, link.kind) for link in topology.links],
+                         [("subnet-001", "rtb-001", "subnet_route_table"), ("subnet-002", "rtb-001", "subnet_route_table")])
+        self.assertNotIn("sensitive", topology.model_dump_json())
+
+    def test_malformed_resource_ids_fail_closed(self):
+        with self.assertRaises(ValueError):
+            topology_from_state("ubuntu", "revision", {"resources": [resource("aws_subnet", {"id": "not-an-id"})]})

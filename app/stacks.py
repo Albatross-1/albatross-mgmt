@@ -103,7 +103,7 @@ class ExpectedLink(BaseModel):
 
 class ExpectedTopology(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    source: Literal["terraform-expected"] = "terraform-expected"
+    source: Literal["terraform-expected", "terraform-state"] = "terraform-expected"
     stack_id: StackId
     revision: str = Field(min_length=1)
     resources: list[ExpectedResource]

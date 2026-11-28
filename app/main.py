@@ -41,6 +41,7 @@ from .stacks import (
 )
 from .terraform_runs import TerraformRunDetail, TerraformRunStore, TerraformRuns
 from .terraform_api import router as terraform_router
+from .terraform_topology import dashboard_topology
 from .traffic import Edge, TrafficSnapshot, discover_edges, snapshot
 from .vmware import ScrapeTarget, VmwareInventory, inventory_from, scrape_targets
 
@@ -183,8 +184,10 @@ def stacks(response: Response) -> StackList:
 def expected_topology(stack_id: str, response: Response) -> ExpectedTopology | None:
     stack = selected_stack(stack_id)
     response.headers["Cache-Control"] = "no-store"
-    if stack is None or stack.expected_topology_file is None:
+    if stack is None:
         return None
+    if stack.expected_topology_file is None:
+        return dashboard_topology(stack)
     try:
         topology = ExpectedTopology.model_validate_json(stack.expected_topology_file.read_bytes())
         if topology.stack_id != stack_id:
