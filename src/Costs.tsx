@@ -37,17 +37,17 @@ export function Costs({ costData }: { costData: DemoEnvironment['costs'] }) {
   const last = latestWeek.at(-1)
 
   return (
-    <div className="page">
+    <div className="page console-costs">
       <header className="page-heading">
         <h1 tabIndex={-1}>AWS 비용</h1>
         <span className="subtle mono">Project={costData.project}</span>
       </header>
       <div className="summary-strip row g-0">
-        <section className="stat col"><h2>월 누계</h2><div className="stat-value mono">{usd(monthly)}</div>{first && last && <p>{formatCostDate(Date.parse(first.date))}–{formatCostDate(Date.parse(last.date))} · UTC</p>}</section>
+        <section className="stat col"><h2>이번 달 누계</h2><div className="stat-value mono">{usd(monthly)}</div>{first && last && <p>{formatCostDate(Date.parse(first.date))}–{formatCostDate(Date.parse(last.date))} · UTC</p>}</section>
         <section className="stat col"><h2>최근 집계일</h2><div className="stat-value mono">{last ? usd(last.cost) : '—'}</div>{last && <p>{formatCostDate(Date.parse(last.date))} · UTC</p>}</section>
       </div>
-      <div className="row g-3">
-        <div className="col-12 xl:col-8">
+      <div className="console-cost-grid">
+        <div>
           <section className="card panel" aria-labelledby="daily-cost">
             <header className="panel-heading"><h2 id="daily-cost">최근 7일 비용</h2><span className="subtle mono">USD · UTC</span></header>
             <div className="cost-chart">
@@ -59,7 +59,7 @@ export function Costs({ costData }: { costData: DemoEnvironment['costs'] }) {
             </details>
           </section>
         </div>
-        <div className="col-12 xl:col-4">
+        <div>
           <section className="card panel" aria-labelledby="service-cost">
             <header className="panel-heading"><h2 id="service-cost">서비스별 비용</h2><span className="subtle">월 누계</span></header>
             <div className="cost-table"><DataGrid rows={serviceRows} columns={serviceColumns} label="서비스별 AWS 비용" /></div>

@@ -19,7 +19,10 @@ export function revealMetrics() {
     const section = document.getElementById('node-metrics')
     if (!section) return
     const { top } = section.getBoundingClientRect()
-    if (top < 0 || top + 288 > window.innerHeight) {
+    const { scrollPaddingTop, scrollPaddingBottom } = getComputedStyle(document.documentElement)
+    const header = Number.parseFloat(scrollPaddingTop) || 0
+    const footer = Number.parseFloat(scrollPaddingBottom) || 0
+    if (top < header || top + 288 > window.innerHeight - footer) {
       section.scrollIntoView({ block: 'start' })
       section.focus({ preventScroll: true })
     }

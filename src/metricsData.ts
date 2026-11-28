@@ -1,3 +1,4 @@
+import { scopedApi } from './stackScope'
 export type MetricPoint = { at: number; value: number | null }
 
 export type MetricSeries = {
@@ -15,12 +16,14 @@ export type MetricsSnapshot = {
   collected_at: string
   series: MetricSeries[]
   limited: boolean
+  network_capacity_bytes_per_second?: number | null
+  demo_note?: string
 }
 
 export type MetricsLoader = (nodeId: string, signal: AbortSignal) => Promise<MetricsSnapshot>
 
 export async function fetchNodeMetrics(nodeId: string, signal: AbortSignal): Promise<MetricsSnapshot> {
-  const response = await fetch(`/api/metrics/nodes/${encodeURIComponent(nodeId)}`, { signal, cache: 'no-store' })
+  const response = await fetch(scopedApi(`/api/metrics/nodes/${encodeURIComponent(nodeId)}`), { signal, cache: 'no-store' })
   const payload = await response.json().catch(() => null)
   if (!response.ok) {
     const message = payload?.detail?.message

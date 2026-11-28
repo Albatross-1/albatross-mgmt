@@ -1,9 +1,14 @@
+import { scopedApi } from './stackScope'
 import { useEffect, useState } from 'react'
 
 export type AlbEdge = {
   arn: string
   name: string
+  subnet_ids?: string[]
+  scheme?: string
+  state?: string
   listeners: {
+    arn?: string
     protocol: string
     port: number
     routes: { id: string; paths: string[]; hosts: string[]; other_conditions: string[]; default: boolean; forward: { group_arn: string; weight: number | null }[] }[]
@@ -52,7 +57,7 @@ export function useAlbTraffic(vpcId?: string): TrafficState {
 
     async function load() {
       try {
-        const response = await fetch('/api/traffic/alb', { signal: controller.signal, cache: 'no-store' })
+        const response = await fetch(scopedApi('/api/traffic/alb'), { signal: controller.signal, cache: 'no-store' })
         const payload = await response.json().catch(() => null)
         if (!response.ok) throw new Error(payload?.detail?.message ?? 'ALB 상태를 조회하지 못했습니다.')
         if (payload?.source !== 'aws-elbv2' || !Array.isArray(payload.edges) || !Array.isArray(payload.health) || !Array.isArray(payload.probes)) {

@@ -1,5 +1,5 @@
 .inventory-actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: end; gap: 8px; }
-.inventory-actions .inventory-watch[aria-pressed='true'] { color: var(--blue-dark); background: var(--paper); border-color: var(--paper); }
+.inventory-actions .inventory-watch[aria-pressed='true'] { color: var(--blue-dark); background: var(--blue-bg); }
 .provisioning-log { max-height: 280px; overflow-y: auto; scrollbar-gutter: stable; }
 .provisioning-list li {
   display: grid;
@@ -19,9 +19,7 @@
 .availability-event { display: grid; gap: 4px; overflow-wrap: anywhere; }
 .availability-event p { font-size: .8125rem; }
 .availability-event p svg { margin-inline: 4px; vertical-align: middle; color: var(--muted); }
-.inventory-updated time { color: var(--ink); }
-.stat .live-region { font-size: 1.15rem; font-weight: 600; color: var(--ink); margin-block: 8px; }
-.live-stats .stat p { overflow-wrap: anywhere; }
+.inventory-updated { font-size: .8125rem; }
 .live-vpc-label { margin-bottom: 8px; }
 .live-vpc-label span { overflow-wrap: anywhere; }
 .live-zone-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 168px), 1fr)); align-items: start; }
@@ -85,9 +83,8 @@
 .live-empty { color: var(--muted); font-size: .8125rem; line-height: 1.5; }
 .live-ungrouped { margin-top: 8px; }
 .live-ungrouped h4 { font-size: .8125rem; margin-bottom: 8px; }
-.live-instance-details h3, .live-instance-details dd { overflow-wrap: anywhere; }
-.live-instance-details h3 { font-size: 1.125rem; font-weight: 600; }
-.live-instance-details dl { margin-block: 0; }
+.live-instance-details dd { overflow-wrap: anywhere; }
+.live-instance-details dl { margin: 8px 0 0; }
 
 .live-instance-details dl > div {
   display: grid;
@@ -105,8 +102,8 @@
 .live-services { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft); }
 .live-services header, .live-services li { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .live-services header { margin-bottom: 8px; flex-wrap: wrap; }
-.live-services h4, .live-services li { font-size: .8125rem; }
-.live-services h4 { font-weight: 600; }
+.live-services h3, .live-services li { font-size: .8125rem; }
+.live-services h3 { font-weight: 600; }
 .live-services header > span { font-size: .75rem; }
 .live-services ul { display: grid; gap: 6px; }
 .live-services li > span:first-child { min-width: 0; overflow-wrap: anywhere; }
@@ -153,6 +150,23 @@
 
 @media (max-width: 500px) {
   .inventory-actions { justify-content: start; }
-  .stat .live-region { font-size: .95rem; }
   .live-zone-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+.operation-run-list { display: grid; gap: 9px; padding: 10px 16px 14px; font-size: .82rem; min-width: 0; }
+.operation-feed { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 10px; color: var(--muted); }
+.operation-feed > span:empty { position: absolute; }
+.operation-feed strong { color: var(--bad); }
+.operation-runs, .operation-run-group { display: grid; gap: 7px; min-width: 0; }
+.operation-run-group h6 { margin: 0; color: var(--muted); font-size: .78rem; font-weight: 620; }
+.operation-run { display: grid; gap: 7px; padding: 9px; min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
+.operation-run > header, .operation-run-time { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 4px 8px; }
+.operation-run code, .operation-run time { font-size: .73rem; color: var(--muted); }
+.operation-run code { display: block; overflow-wrap: anywhere; }
+.operation-mark { display: inline-grid; place-items: center; min-width: 24px; min-height: 24px; padding: 2px; border-radius: 50%; flex: none; }
+.operation-steps li { display: grid; align-items: start; grid-template-columns: auto minmax(0, 1fr) auto; gap: 5px 8px; padding-block: 5px; border-top: 1px solid var(--light-line); }
+.operation-steps strong { font-weight: 620; }
+.operation-steps p { color: var(--muted); overflow-wrap: anywhere; }
+.recovery-operations { border-top: 1px solid var(--line); padding-top: 9px; }
+.recovery-operations h5 { font-size: .82rem; font-weight: 650; }
+.recovery-operations .operation-run-list { padding: 6px 0 2px; }

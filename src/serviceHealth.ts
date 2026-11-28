@@ -1,3 +1,4 @@
+import { scopedApi } from './stackScope'
 import { useEffect, useState } from 'react'
 
 export type ServiceObservation = {
@@ -16,7 +17,7 @@ type HealthState = {
 export const healthPollInterval = 5_000
 
 async function fetchServiceHealth(signal: AbortSignal): Promise<HealthState> {
-  const response = await fetch('/api/metrics/service-health', { signal, cache: 'no-store' })
+  const response = await fetch(scopedApi('/api/metrics/service-health'), { signal, cache: 'no-store' })
   const payload = await response.json().catch(() => null)
   if (!response.ok) {
     const message = payload?.detail?.message

@@ -37,10 +37,10 @@ export function ProvisioningPanel({ inventory, services, healthAt }: {
   return (
     <section className="card panel" aria-labelledby="provisioning-title">
       <header className="panel-heading">
-        <h2 id="provisioning-title"><ListTree size={16} aria-hidden="true" />배포 관측</h2>
+        <h2 id="provisioning-title"><ListTree size={16} aria-hidden="true" />AWS 배포 관측</h2>
         <span className="subtle mono">AWS {provisioningPollInterval / 1000}초 · KST</span>
       </header>
-      <div className="provisioning-log" role="log" aria-label="배포 관측 기록" tabIndex={0}>
+      <div className="provisioning-log" role="log" aria-label="AWS 배포 관측 기록" tabIndex={0}>
         {timeline.events.length ? (
           <ol className="provisioning-list">
             {[...timeline.events].reverse().map((event) => {

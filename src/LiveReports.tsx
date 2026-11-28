@@ -1,10 +1,12 @@
 import { ChevronDown, RefreshCw, Wrench } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { AuditReportSheet } from './AuditReportSheet'
+import { ReportSections } from './AppShell'
 import { auditScopeLabel, getAuditReport, pendingRun, requestRecheck, requestRepair, useAuditCatalog, useAuditRuns } from './auditApi'
 import type { AuditDetail, AuditScope } from './auditApi'
 import { ReportDownloadButtons } from './ReportDownloadButtons'
 import { savedReport } from './reportDocument'
+import { LiveWeb16Action } from './Web16Action'
 
 export function LiveReports({ preferredNodeId, onSelect, onAuditRequested }: {
   preferredNodeId?: string
@@ -39,9 +41,11 @@ export function LiveReports({ preferredNodeId, onSelect, onAuditRequested }: {
   const latestAttempt = runs.find((run) => run.node_id === selection?.node_id)
   const hasPendingRun = latestAttempt && pendingRun(latestAttempt)
   const target = catalog?.targets.find(({ id }) => id === selected?.node_id)
-  const canRecheck = selected && target && catalog?.ready && catalog.revision === selected.revision && !hasPendingRun
-  const canRepair = canRecheck && target.allow_auditd_repair &&
+  const currentCatalog = selected && target && catalog?.ready && catalog.revision === selected.revision && !hasPendingRun
+  const canRecheck = currentCatalog && selected.audit_scope !== 'fastapi'
+  const canRepair = currentCatalog && target.allow_auditd_repair &&
     selected.report?.findings.some(({ status, remedy }) => status === 'fail' && remedy === 'enable_auditd')
+  const canPlanWeb16 = target && catalog?.web16_ready && catalog.revision === selected?.revision
 
   async function submit(kind: 'repair' | 'recheck') {
     if (!selected) return
@@ -62,6 +66,7 @@ export function LiveReports({ preferredNodeId, onSelect, onAuditRequested }: {
   return (
     <div className="page report-page">
       <header className="page-heading"><h1 tabIndex={-1}>점검 보고서</h1></header>
+      <ReportSections />
       {(jobs.error || loadError || actionError) && <p className="subtle" role="alert">{actionError ?? loadError ?? jobs.error}</p>}
       {selection && <div className="report-toolbar">
         <label className="report-select"><span>점검 서버</span>
@@ -76,8 +81,13 @@ export function LiveReports({ preferredNodeId, onSelect, onAuditRequested }: {
           {canRepair && <button className="btn btn-solid ops-button" type="button" disabled={Boolean(action)} onClick={() => dialog.current?.showModal()}><Wrench size={16} aria-hidden="true" />auditd 조치 후 재점검</button>}
         </div>}
       </div>}
-      {report && latestAttempt?.state === 'failed' && <p className="subtle" role="status">최근 점검 실패 · 마지막으로 완료한 결과입니다.</p>}
-      {report ? <AuditReportSheet key={report.id} report={report} /> : !loadError && (
+      {report && latestAttempt?.state === 'failed' && <p className="subtle" role="status">
+        실행 오류 · {latestAttempt.error ?? '마지막으로 완료한 결과를 표시합니다.'}
+      </p>}
+      {report && selected?.web16_plan_id && <p className="subtle" role="status">WEB-16 재점검 완료 · 현재 보고서 갱신</p>}
+      {report && selected ? <AuditReportSheet key={report.id} report={report} highlightWeb16={selected.audit_scope === 'nginx'}
+        renderWeb16={(row) => row.guide?.script && canPlanWeb16 ? <LiveWeb16Action reportId={report.id}
+          nodeName={selected.node_name} evidence={row.evidence} busy={Boolean(hasPendingRun || action)} latestAttempt={latestAttempt} reloadRuns={jobs.reload} /> : undefined} /> : !loadError && (
         <section className="card panel"><p className="panel-body subtle" role="status">
           {selectedId ? '점검 결과 조회 중' : jobs.runs ? '완료된 점검 없음' : '보고서 조회 중'}
         </p></section>

@@ -1,14 +1,21 @@
+import { scopedApi } from './stackScope'
 import { useEffect, useState } from 'react'
 
 export type AuditTarget = { id: string; name: string; allow_auditd_repair: boolean }
-export type AuditScope = 'auto' | 'linux' | 'nginx' | 'fastapi' | 'postgresql'
+export type CceScope = 'linux' | 'nginx' | 'postgresql'
+export type ScanScope = 'auto' | CceScope
+export type AuditScope = ScanScope | 'fastapi'
+export type CceCheck = { code: string; scope: CceScope; title: string; script?: string | null }
 export type Catalog = {
   revision: string
   ready: boolean
+  web16_ready?: boolean
   targets: AuditTarget[]
-  scopes?: { id: AuditScope; label: string; service: string | null }[]
+  scopes?: { id: ScanScope; label: string; service: string | null }[]
+  checks?: CceCheck[]
 }
 export type Verdict = 'pass' | 'fail' | 'unknown'
+export type Assessment = 'automatic' | 'manual' | 'not_applicable' | 'error'
 export type FindingGuide = {
   edition?: number | null
   page?: number | null
@@ -24,6 +31,7 @@ export type Finding = {
   scope: string
   title: string
   status: Verdict
+  assessment?: Assessment | null
   evidence: string
   cce?: string | null
   remedy?: 'enable_auditd' | null
@@ -42,21 +50,48 @@ export type AuditRun = {
   started_at: string | null
   finished_at: string | null
   error: string | null
+  web16_plan_id?: string | null
+  progress?: { stage: 'discovering' | 'staging' | 'checking' | 'collecting'; scopes: CceScope[]; codes: string[]; platform?: string | null } | null
 }
 export type AuditDetail = AuditRun & {
   report: { platform: { label: string }; address?: string | null; services: { name: string; unit: string }[]; findings: Finding[] } | null
 }
 
+export type Web16Change = {
+  file: string
+  directive: string
+  edits: number
+  before: { status: Verdict; evidence: string }
+  message: string
+}
+
+export type Web16Plan = {
+  id: string
+  state: 'queued' | 'running' | 'ready' | 'failed' | 'used'
+  change: Web16Change | null
+  error: string | null
+}
+
 export const pendingRun = (run: AuditRun) => run.state === 'queued' || run.state === 'running'
 
+export const auditScopeLabels = { auto: '서버별 자동 선택', linux: 'Unix', nginx: 'Web · Nginx', postgresql: 'DB · PostgreSQL' } satisfies Record<ScanScope, string>
+
+export function selectedCceScopes(scope: ScanScope, services: string[]): CceScope[] {
+  if (scope !== 'auto') return [scope]
+  const scopes: CceScope[] = ['linux']
+  if (services.includes('Nginx')) scopes.push('nginx')
+  if (services.includes('PostgreSQL')) scopes.push('postgresql')
+  return scopes
+}
+
 export function auditScopeLabel(catalog?: Catalog, scope: AuditScope = 'auto') {
-  return catalog?.scopes?.find(({ id }) => id === scope)?.label ?? (scope === 'auto' ? '운영체제와 발견한 서비스' : scope)
+  return catalog?.scopes?.find(({ id }) => id === scope)?.label ?? (scope === 'fastapi' ? 'FastAPI' : auditScopeLabels[scope])
 }
 
 async function auditRequest<T>(path: string, options?: RequestInit): Promise<T> {
-  const response = await fetch(`/api/audit${path}`, { cache: 'no-store', ...options })
-  const body = await response.json().catch(() => null)
-  if (!response.ok || body === null) {
+  const response = await fetch(scopedApi(`/api/audit${path}`), { cache: 'no-store', ...options })
+  const body = await response.json().catch(() => undefined)
+  if (!response.ok || body === undefined) {
     const detail = body?.detail
     const message = typeof detail === 'string' ? detail : detail?.message
     throw new Error(message ?? '점검 API에 연결하지 못했습니다.')
@@ -70,12 +105,16 @@ function post<T>(path: string, body: object = {}) {
 
 export const getCatalog = (signal: AbortSignal) => auditRequest<Catalog>('/catalog', { signal })
 export const syncCatalog = () => post<Catalog>('/catalog/sync')
-export const startScans = (nodeIds: string[], scope: AuditScope = 'auto') => post<AuditRun[]>('/runs', {
+export const startScans = (nodeIds: string[], scope: ScanScope = 'auto') => post<AuditRun[]>('/runs', {
   node_ids: nodeIds, ...(scope === 'auto' ? {} : { audit_scope: scope }),
 })
 export const getAuditReport = (id: string, signal: AbortSignal) => auditRequest<AuditDetail>(`/runs/${encodeURIComponent(id)}`, { signal })
 export const requestRepair = (id: string) => post<AuditRun>(`/runs/${encodeURIComponent(id)}/repair`)
 export const requestRecheck = (id: string) => post<AuditRun>(`/runs/${encodeURIComponent(id)}/recheck`)
+const web16Path = (id: string) => `/runs/${encodeURIComponent(id)}/web16-plan`
+export const getWeb16Plan = (id: string, signal: AbortSignal) => auditRequest<Web16Plan | null>(web16Path(id), { signal })
+export const requestWeb16Plan = (id: string) => post<Web16Plan>(web16Path(id))
+export const applyWeb16Plan = (id: string, planId: string) => post<AuditRun>(`${web16Path(id)}/${encodeURIComponent(planId)}/apply`)
 
 export function useAuditCatalog(active: boolean) {
   const [state, setState] = useState<{ catalog?: Catalog; error?: string }>({})

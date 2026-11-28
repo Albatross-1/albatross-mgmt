@@ -1,10 +1,14 @@
-import { ArrowRight, Database } from 'lucide-react'
+import { Activity, ArrowRight, Database } from 'lucide-react'
 import type { AwsInstance } from './awsInventory'
 import type { DatabaseEvidence } from './databaseEvidence'
+import { OperationRunFeed, OperationRunList } from './OperationRunsPanel'
+import { recoveryOperationRuns } from './operationRuns'
+import type { OperationRunState } from './operationRuns'
 import type { RecoveryStatus, RecoveryWatch } from './recoveryStatus'
 import { StatusMark } from './visuals'
 import type { Tone } from './visuals'
 import { formatDateTime, formatTime } from './time'
+import { incidentHref } from './incidentData'
 
 type Marker = { label: string; tone: Tone }
 const watchStates: Record<RecoveryWatch['phase'], Marker> = {
@@ -32,10 +36,11 @@ function RecoveryNode({ title, node, id, onSelect }: { title: string; node?: Aws
   )
 }
 
-export function RecoveryPanel({ status, watch, error, instances, evidence, onSelect }: {
+export function RecoveryPanel({ status, watch, error, operations, instances, evidence, onSelect }: {
   status?: RecoveryStatus
   watch?: RecoveryWatch | null
   error?: string
+  operations: OperationRunState
   instances: AwsInstance[]
   evidence: DatabaseEvidence
   onSelect: (id: string) => void
@@ -47,6 +52,9 @@ export function RecoveryPanel({ status, watch, error, instances, evidence, onSel
     ?? instances.find(({ role }) => role === 'db_restore')
   if (!target) return null
 
+  const incidentId = status?.target_id === target.id ? status?.incident_id : undefined
+  const automatedRuns = incidentId ? recoveryOperationRuns(operations.runs, incidentId, target.id) : []
+  const manualRuns = recoveryOperationRuns(operations.runs, null, target.id)
   const phase = status?.phase
   const watcher = watchMarker(watch?.target_id === target.id ? watch : watch === null ? null : undefined)
   const updatedAt = status?.updated_at ?? watch?.updated_at
@@ -71,6 +79,7 @@ export function RecoveryPanel({ status, watch, error, instances, evidence, onSel
         <div className="recovery-watch">
           {watcher && <span className={`badge tag ${watcher.tone}`} role="status"><StatusMark tone={watcher.tone} />{watcher.label}</span>}
           {updatedAt && <time className="mono" dateTime={updatedAt} title="최근 DB 복구 기록 (KST)">{formatTime(Date.parse(updatedAt))} KST</time>}
+          <a className="btn btn-outline ops-button" href={incidentHref(false, status?.incident_id)}><Activity size={15} aria-hidden="true" />장애 타임라인</a>
         </div>
       </header>
       <div className="recovery-route">
@@ -91,6 +100,21 @@ export function RecoveryPanel({ status, watch, error, instances, evidence, onSel
           <time className="mono" dateTime={proof.at} title="DB 조회 요청 시각 (KST)">{formatTime(Date.parse(proof.at))} KST</time>
         </div>
       )}
+      {(incidentId || manualRuns.length > 0) && <section className="recovery-operations" aria-labelledby="recovery-operations-title">
+        <h5 id="recovery-operations-title">Ansible 복구 단계</h5>
+        <div className="operation-run-list">
+          <OperationRunFeed state={operations} />
+          {incidentId && <section className="operation-run-group" aria-label="사고 연동 실행">
+            <h6>사고 연동 실행</h6>
+            <OperationRunList runs={automatedRuns}
+              emptyLabel={operations.checkedAt !== undefined ? '이 사고와 복구 대상에 연결된 Ansible 실행 기록이 없습니다.' : undefined} />
+          </section>}
+          {manualRuns.length > 0 && <section className="operation-run-group" aria-label="수동 실행">
+            <h6>수동 실행</h6>
+            <OperationRunList runs={manualRuns} />
+          </section>}
+        </div>
+      </section>}
       {status && <footer>
         <code title={status.endpoint}>{status.endpoint}</code>
         <span className="mono" title={status.backup_id}>백업 {status.backup_id.slice(0, 8)}</span>

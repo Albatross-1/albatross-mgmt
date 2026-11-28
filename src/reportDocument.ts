@@ -1,4 +1,4 @@
-import type { AuditDetail, Finding, Verdict } from './auditApi'
+import type { Assessment, AuditDetail, Finding, Verdict } from './auditApi'
 import type { Tone } from './visuals'
 
 export const verdicts = {
@@ -6,6 +6,13 @@ export const verdicts = {
   fail: { label: '취약', tone: 'bad' },
   unknown: { label: '미확인', tone: 'muted' },
 } satisfies Record<Verdict, { label: string; tone: Tone }>
+
+export const assessmentLabels = {
+  automatic: '자동 판정',
+  manual: '수동 확인',
+  not_applicable: '해당 없음',
+  error: '실행 오류',
+} satisfies Record<Assessment, string>
 
 export type ReportAsset = {
   id: string
@@ -51,8 +58,20 @@ export const itemCategory = (row: ReportRow) => row.guide?.category ?? '설정 �
 export const itemSource = (row: ReportRow) =>
   row.guide?.edition && row.guide.page ? `${row.guide.edition} KISA 상세가이드 p. ${row.guide.page}` :
     row.guide ? '프로젝트 기준' : row.cce ? 'OpenSCAP · CCE' : '—'
-export const itemMethod = (row: ReportRow) =>
-  row.guide?.method === 'manual' ? '수동 확인' : row.guide ? '설정 수집' : '—'
+export function itemAssessment(row: ReportRow): Assessment | undefined {
+  return row.assessment ?? (row.guide?.method === 'manual' ? 'manual' : row.status !== 'unknown' ? 'automatic' : undefined)
+}
+export function displayedVerdict(row: ReportRow): { label: string; tone: Tone } {
+  const method = itemAssessment(row)
+  return row.status === 'unknown' && method && method !== 'automatic'
+    ? { label: assessmentLabels[method], tone: method === 'error' ? 'bad' : 'muted' }
+    : verdicts[row.status]
+}
+export const isWeb16 = (row: ReportRow) => row.scope === 'Nginx' && row.code === 'WEB-16'
+export function itemMethod(row: ReportRow) {
+  const method = itemAssessment(row)
+  return method ? assessmentLabels[method] : '—'
+}
 export const itemAction = (row: ReportRow) => row.guide?.script ? '항목별 스크립트' : row.remedy ? '화면에서 조치' : row.guide ? '직접 조치' : '—'
 export function itemRecheck(row: ReportRow) {
   if (!row.guide) return '—'
@@ -60,9 +79,9 @@ export function itemRecheck(row: ReportRow) {
 }
 
 export function counts(rows: ReportRow[]) {
-  const result = { pass: 0, fail: 0, unknown: 0, total: rows.length }
+  const result = { pass: 0, fail: 0, unknown: 0, not_applicable: 0, total: rows.length }
   for (const row of rows) {
-    result[row.status] += 1
+    result[itemAssessment(row) === 'not_applicable' ? 'not_applicable' : row.status] += 1
   }
   return result
 }

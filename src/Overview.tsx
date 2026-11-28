@@ -1,23 +1,33 @@
-import { Bell, BellOff, Box, Check, ChevronDown, Cloud, Database, Globe, Layers, Network, Play, Server, ShieldCheck, Square, TriangleAlert } from 'lucide-react'
-import { COLLECTION_MS, formatDateTime, formatTime, osForNode, RESTORE_STEPS, scopesForNode } from './demo'
+import { useEffect, useState } from 'react'
+import { Activity, ArrowUpRight, Bell, BellOff, Check, ChevronDown, Database, Play, ServerOff, ShieldCheck, Square, TriangleAlert } from 'lucide-react'
+import { formatDateTime, formatTime, osForNode, RESTORE_STEPS, scopesForNode } from './demo'
+import { AuditScopeTags } from './AuditCheckPlan'
+import type { ScanScope } from './auditApi'
 import type { Alert, DemoEnvironment, DrillCollection, Report, ServerNode } from './demo'
 import { loadDemoMetrics } from './demoData'
-import { NodeMetrics, revealMetrics } from './NodeMetrics'
-import { StatusMark } from './visuals'
+import { incidentHref } from './incidentData'
+import { ArchitectureMap, NetworkInspector, ResourceMark, WorkloadMark, workloadName } from './ArchitectureMap'
+import type { ResourceSelection } from './ArchitectureMap'
+import { OverviewWorkbench } from './OverviewWorkbench'
+import { ServerMetrics } from './ServerMetrics'
+import { demoStageCount, TerraformProgress } from './TerraformProgress'
+import { demoArchitecture } from './demoArchitecture'
+import type { AwsInstance } from './awsInventory'
+import { StackSelector } from './StackSelector'
+import { FleetStatusBar, StatusMark } from './visuals'
 import type { Tone } from './visuals'
 
 type OverviewProps = {
   data: DemoEnvironment
-  node?: ServerNode
-  onNodeChange: (id: string) => void
   collection: DrillCollection
   requestedDown: ReadonlySet<string>
-  onToggleNode: (id: string) => void
+  onToggleNode: (id: string, kind?: 'service' | 'server') => void
+  faultKinds: ReadonlyMap<string, 'service' | 'server'>
   restoreStep: number | null
   onRestoreDb: () => void
   latestReport: Report
   onViewReport: () => void
-  onPrepareAudit: (id?: string) => void
+  onPrepareAudit: (id?: string, scope?: ScanScope) => void
 }
 
 function nodeState(node: ServerNode, down: ReadonlySet<string>, restored: boolean): { tone: Tone; label: string } {
@@ -26,140 +36,27 @@ function nodeState(node: ServerNode, down: ReadonlySet<string>, restored: boolea
   return { tone: 'good', label: '정상' }
 }
 
-function NodeCard({ node, selected, state, onSelect }: { node: ServerNode; selected: boolean; state: { tone: Tone; label: string }; onSelect: () => void }) {
-  const Icon = { web: Globe, api: Layers, db: Database, management: Box, lab: Server }[node.layer]
-  const name = node.name ?? node.id
-  const services = node.standby && state.tone === 'muted' ? '' : node.serviceLabel ?? node.services.map((service) => service.name).join(' · ')
-  const label = [name, services, state.label].filter(Boolean).join(' ')
-
-  return (
-    <button
-      type="button"
-      className={`node-card map-node ${selected ? 'selected' : ''}`}
-      aria-pressed={selected}
-      aria-label={label}
-      aria-controls="node-inspector node-metrics"
-      title={label}
-      onClick={onSelect}
-    >
-      <span className={`node-icon node-${node.layer}`}><Icon size={17} aria-hidden="true" /></span>
-      <span className="node-text"><strong className="mono">{name}</strong>{services && <small>{services}</small>}</span>
-      <StatusMark tone={state.tone} />
-    </button>
-  )
-}
-
-function Topology({ data, selected, down, restored, onSelect }: {
-  data: DemoEnvironment
-  selected?: string
-  down: ReadonlySet<string>
-  restored: boolean
-  onSelect: (id: string) => void
-}) {
-  const { cloud, local, vpn } = data
-  const db = cloud.databaseRoute
-  const database = data.nodes.find((node) => node.id === (restored ? db.restoreNodeId : db.primaryNodeId) && !down.has(node.id))
-  const routes = cloud.ingress.routes.map((route) => {
-    const candidates = data.nodes.filter((item) => item.layer === route.layer && cloud.zones.some((zone) => zone.id === item.location))
-    const targets = candidates.filter((item) => !down.has(item.id))
-    return { ...route, targets, degraded: targets.length < candidates.length }
-  })
-  const nodeCards = (location: string) => data.nodes.filter((item) => item.location === location).map((item) => (
-    <NodeCard key={item.id} node={item} selected={item.id === selected} state={nodeState(item, down, restored)} onSelect={() => onSelect(item.id)} />
-  ))
-
-  return (
-    <section className="card panel topology-panel" aria-labelledby="topology-title">
-      <header className="panel-heading">
-        <h2 id="topology-title">하이브리드 구성도</h2>
-        <span className="clock"><span className="status-dot" />상태 {COLLECTION_MS / 1000}초 수집</span>
-      </header>
-      <div className="topology diagram-surface">
-        <section className="cloud-block" aria-labelledby="aws-topology">
-          <header className="environment-label">
-            <h3 id="aws-topology"><Cloud size={18} aria-hidden="true" />{cloud.name}</h3>
-            <span className="mono">VPC · {cloud.cidr}</span>
-          </header>
-          <div className="ingress-group">
-            <details>
-              <summary className="ingress">
-                <span className="ingress-icon"><Network size={16} aria-hidden="true" /></span>
-                <strong>{cloud.ingress.name}</strong><small className="mono">{cloud.ingress.protocol}</small><ChevronDown size={14} aria-hidden="true" />
-              </summary>
-              <ul className="ingress-routes mono" aria-label="로드밸런서 라우팅">
-                {routes.map(({ path, service, targets }) => <li key={path}><code>{path}</code><span>{service} · {targets.map((item) => item.name ?? item.id).join(', ') || '정상 대상 없음'}</span></li>)}
-              </ul>
-            </details>
-          </div>
-          {routes.some((route) => route.degraded) && (
-            <ul className="route-events" aria-label="로드밸런서 전환" aria-live="polite">
-              {routes.filter((route) => route.degraded).map(({ path, service, targets }) => (
-                <li key={path}><Network size={14} aria-hidden="true" /><span>{service} → {targets.map((item) => `${item.name ?? item.id} (AZ ${item.location})`).join(', ') || '정상 대상 없음'}</span></li>
-              ))}
-            </ul>
-          )}
-          <div className="branch-line" aria-hidden="true" />
-          <div className="zone-grid">
-            {cloud.zones.map((zone) => (
-              <section className="zone" key={zone.id} aria-labelledby={`zone-${zone.id}`}>
-                <header className="zone-label"><h4 id={`zone-${zone.id}`}>AZ {zone.id}</h4><span className="mono">{zone.name}</span></header>
-                <div className="zone-nodes schematic-nodes">{nodeCards(zone.id)}</div>
-              </section>
-            ))}
-          </div>
-          <div className="db-route" role="status"><Database size={13} aria-hidden="true" /><span>{db.service} → <code>{db.endpoint}</code> → {database ? <strong className="mono">{database.name ?? database.id}</strong> : '연결 대기'}</span></div>
-        </section>
-        <div className="vpn-link" title={vpn.detail}><ShieldCheck size={14} aria-hidden="true" /><span>{vpn.name}</span></div>
-        <section className="local-block" aria-labelledby="local-topology">
-          <header className="environment-label"><h3 id="local-topology"><Box size={17} aria-hidden="true" />{local.name}</h3><span className="mono">{local.network}</span></header>
-          <div className="local-nodes">{nodeCards(local.id)}</div>
-        </section>
-      </div>
-      <ul className="map-legend" aria-label="노드 상태 범례">
-        <li><StatusMark tone="good" />정상</li>
-        <li><StatusMark tone="bad" />장애</li>
-        <li><StatusMark tone="muted" />복구 대기</li>
-      </ul>
-    </section>
-  )
-}
-
-function NodeDetails({ node, data, collection, requestedDown, onToggleNode, onPrepareAudit, restoreStep, onRestoreDb }: Omit<OverviewProps, 'node' | 'onNodeChange' | 'latestReport' | 'onViewReport'> & { node: ServerNode }) {
+function NodeDetails({ node, instance, data, collection, requestedDown, onPrepareAudit, restoreStep, onRestoreDb }: Omit<OverviewProps, 'latestReport' | 'onViewReport'> & { node: ServerNode; instance: AwsInstance }) {
   const { local, cloud: { databaseRoute: db } } = data
-  const requestedStop = requestedDown.has(node.id)
-  const pending = collection.downNodes.has(node.id) !== requestedStop
   const restored = restoreStep === RESTORE_STEPS.length
   const state = nodeState(node, collection.downNodes, restored)
   const scopes = scopesForNode(node)
   const awaitingRestore = collection.downNodes.has(db.primaryNodeId) && [db.primaryNodeId, db.restoreNodeId].includes(node.id)
-  const drillLocked = node.id === db.primaryNodeId && restoreStep !== null
-  const subject = node.services.length === 1 ? node.services[0].name : '노드'
 
   return (
-    <section id="node-inspector" className="card panel details-panel" aria-label="선택한 노드 상태">
-      <header className="panel-heading">
-        <h2><span className="mono">{node.name ?? node.id}</span><small className="subtle">{node.location === local.id ? local.id : `AZ ${node.location}`} · {node.network}</small></h2>
-        <span className={`badge tag ${state.tone}`}><StatusMark tone={state.tone} />{state.label}</span>
-      </header>
-      <div className="details-content">
-        {(!node.standby || restored) && <details className="detail-disclosure">
-          <summary>서비스·점검 범위 <ChevronDown size={16} aria-hidden="true" /></summary>
-          <div className="service-list">
-            <p className="subtle">{osForNode(node)}</p>
-            <ul>{node.services.map((service) => <li key={service.name}><strong>{service.name}</strong><small>{service.evidence}</small></li>)}</ul>
-            {scopes.length > 0 && <div className="tag-list" aria-label="자동 선택된 점검 범위">{scopes.map((scope) => <span className="badge tag muted" key={scope.label}>{scope.label}</span>)}</div>}
-          </div>
-        </details>}
-        {(node.drill || node.scan) && (
-          <div className="node-actions">
-            {node.drill && <button type="button" className="btn btn-outline ops-button" disabled={pending || drillLocked} onClick={() => onToggleNode(node.id)}>
-              {requestedStop ? <Play size={14} aria-hidden="true" /> : <Square size={14} aria-hidden="true" />}
-              {subject} {requestedStop ? '시작' : '중지'} 시연
-            </button>}
+    <div className="console-inspector-body">
+      <div className="console-selected-service"><WorkloadMark node={instance} /><div><h3>{workloadName(instance)}</h3><p>{node.name ?? node.id}</p></div>
+        <span className="flow-compute-label">{node.location === local.id ? 'VMware' : 'EC2'}</span><ResourceMark status={state} /></div>
+      <div className="console-live-detail">
+        {(node.scan || [db.primaryNodeId, db.restoreNodeId].includes(node.id)) && <div className="node-actions">
             {node.scan && <button type="button" className="btn btn-outline ops-button" onClick={() => onPrepareAudit(node.id)}><ShieldCheck size={16} aria-hidden="true" />이 노드 점검</button>}
-          </div>
-        )}
-        {pending && <p className="subtle" role="status">다음 수집 대기</p>}
+            {node.scan && node.services.some(({ scope }) => scope === 'nginx') && <button type="button" className="btn btn-outline ops-button" onClick={() => onPrepareAudit(node.id, 'nginx')}>Nginx 점검</button>}
+            {[db.primaryNodeId, db.restoreNodeId].includes(node.id) && <a className="btn btn-outline ops-button" href={incidentHref(false)}><Activity size={15} aria-hidden="true" />장애 타임라인</a>}
+          </div>}
+        <dl className="console-resource-facts">
+          <div><dt>서비스 헬스체크</dt><dd><ResourceMark status={state} /></dd></div>
+          <div><dt>서버 환경</dt><dd>{osForNode(node)}</dd></div>
+        </dl>
         {awaitingRestore && (
           <div className="db-recovery">
             {restoreStep === null ? (
@@ -176,8 +73,16 @@ function NodeDetails({ node, data, collection, requestedDown, onToggleNode, onPr
             )}
           </div>
         )}
+        {(!node.standby || restored) && <details className="detail-disclosure">
+          <summary>서비스·점검 범위 <ChevronDown size={16} aria-hidden="true" /></summary>
+          <div className="service-list">
+            <p className="subtle">{osForNode(node)}</p>
+            <ul>{node.services.map((service) => <li key={service.name}><strong>{service.name}</strong><small>{service.evidence}</small></li>)}</ul>
+            {scopes.length > 0 && <div aria-label="자동 선택된 점검 범위"><AuditScopeTags scopes={scopes} /></div>}
+          </div>
+        </details>}
       </div>
-    </section>
+    </div>
   )
 }
 
@@ -204,41 +109,86 @@ function Alerts({ alerts, nodes }: { alerts: Alert[]; nodes: ServerNode[] }) {
 }
 
 export function Overview(props: OverviewProps) {
-  const { data, node, collection } = props
-  const failures = props.latestReport.findings.filter(({ passed }) => !passed).length
+  const { data, collection } = props
+  const [selection, setSelection] = useState<ResourceSelection>()
+  const [deployment, setDeployment] = useState<number | null>(() =>
+    window.sessionStorage.getItem('albatross:demo-deployed') === 'yes' ? demoStageCount : null)
+  const [revealing, setRevealing] = useState(false)
+  const deployed = deployment === demoStageCount
+  useEffect(() => {
+    if (deployment === null || deployed) return
+    const timer = window.setTimeout(() => {
+      const next = deployment + 1
+      if (next === demoStageCount) window.sessionStorage.setItem('albatross:demo-deployed', 'yes')
+      setDeployment(next)
+    }, 1500)
+    return () => window.clearTimeout(timer)
+  }, [deployment, deployed])
+  useEffect(() => {
+    if (!deployed || !revealing) return
+    const timer = window.setTimeout(() => setRevealing(false), 800)
+    return () => window.clearTimeout(timer)
+  }, [deployed, revealing])
+  const { inventory, traffic, local } = demoArchitecture(data, deployment, collection.downNodes)
+  const node = selection?.kind === 'node' ? data.nodes.find(({ id }) => id === selection.id) : undefined
+  const instance = [...inventory.instances, ...local].find(({ id }) => id === node?.id)
+  const failures = props.latestReport.findings.filter(({ status }) => status === 'fail').length
   const restored = props.restoreStep === RESTORE_STEPS.length
   const states = data.nodes.map((item) => nodeState(item, collection.downNodes, restored))
   const active = states.filter((state) => state.tone === 'good').length
   const standby = states.filter((state) => state.tone === 'muted').length
-  const localCount = data.nodes.filter((item) => item.location === data.local.id).length
+  const unavailable = states.length - active - standby
+  const pending = node ? collection.downNodes.has(node.id) !== props.requestedDown.has(node.id) : false
+  const fault = node ? props.faultKinds.get(node.id) : undefined
+  const stopRequested = node && props.requestedDown.has(node.id)
+  const serverDown = Boolean(node && fault === 'server' && collection.downNodes.has(node.id))
 
-  return (
-    <div className="page overview-page">
-      <header className="page-heading">
-        <h1 tabIndex={-1}>운영 현황</h1>
-        <button className="btn btn-solid ops-button" type="button" onClick={() => props.onPrepareAudit()}><ShieldCheck size={16} aria-hidden="true" />새 CCE 점검</button>
-      </header>
-      <div className="summary-strip row g-0">
-        <section className="stat col">
-          <h2>관리 노드</h2><div className="stat-value">{data.nodes.length}<span>대</span></div><p>AWS {data.nodes.length - localCount} · {data.local.id} {localCount}</p>
-        </section>
-        <section className="stat col">
-          <h2>정상 노드</h2><div className="stat-value">{active}<span>대</span></div><p>대기 {standby} · 장애 {states.length - active - standby}</p>
-        </section>
-        <button className="stat stat-link col" type="button" title={formatDateTime(props.latestReport.createdAt)} onClick={props.onViewReport}>
-          <span className="stat-label">점검 미충족</span><span className="stat-value">{failures}<span>건</span></span><span className="stat-caption mono">{props.latestReport.id}</span>
-        </button>
-      </div>
-      <div className="overview-workbench">
-        <div className="workbench-map panel-stack">
-          <Topology data={data} selected={node?.id} down={collection.downNodes} restored={restored} onSelect={(id) => { props.onNodeChange(id); revealMetrics() }} />
-          {node && <NodeDetails {...props} node={node} />}
-        </div>
-        <div className="panel-stack">
-          {node && <NodeMetrics nodeId={node.id} nodeName={node.name ?? node.id} load={loadDemoMetrics} />}
-          <Alerts alerts={collection.alerts} nodes={data.nodes} />
-        </div>
-      </div>
-    </div>
-  )
+  function select(resource: ResourceSelection) {
+    setSelection(resource)
+  }
+
+  function close() {
+    setSelection(undefined)
+    if (selection) window.requestAnimationFrame(() => document.getElementById('topology-' + selection.kind + ':' + selection.id)?.focus({ preventScroll: true }))
+  }
+
+  return <div className="page overview-page console-overview">
+    <header className="page-heading">
+      <div><h1 tabIndex={-1}>운영 현황</h1><p>{data.cloud.region} · {data.local.name}</p></div>
+      <button className="btn btn-outline ops-button" type="button" onClick={() => props.onPrepareAudit()}><ShieldCheck size={16} aria-hidden="true" />새 CCE 점검</button>
+    </header>
+    <StackSelector stacks={[{ stack_id: 'demo-aws', display_name: data.cloud.name + ' 데모', os: null,
+      project: inventory.project, region: inventory.region, vpc_id: inventory.vpc?.id ?? null }]} active="demo-aws" onSelect={() => {}} />
+    {(!deployed || revealing) && <TerraformProgress inventory={inventory} demoStage={deployment} onDemoStart={() => { close(); setRevealing(true); setDeployment(0) }} />}
+    {deployed && <section className="summary-strip overview-summary" aria-label="운영 요약">
+      <section className="stat"><h2>등록된 서버</h2><div className="stat-value">{data.nodes.length}<span>대</span></div>
+        <p>AWS {inventory.instances.length} · VMware {local.length}</p></section>
+      <section className="stat fleet-stat"><h2>서비스 헬스체크</h2><div className="stat-value">{active}<span> / {states.length}</span></div>
+        <FleetStatusBar segments={[{ tone: 'good', count: active }, { tone: 'muted', count: standby }, { tone: 'bad', count: unavailable }]} /></section>
+      <button className="stat stat-link" type="button" title={formatDateTime(props.latestReport.createdAt)} onClick={props.onViewReport}>
+        <span className="stat-label">점검 미충족</span><span className="stat-value">{failures}<span>건</span></span><span className="stat-caption">현재 CCE 결과<ArrowUpRight size={14} aria-hidden="true" /></span>
+      </button>
+    </section>}
+    {deployment !== null && <OverviewWorkbench selection={selection} onClose={close} map={
+      <ArchitectureMap inventory={inventory} traffic={traffic} local={deployed ? local : []} selection={selection} onSelect={select}
+        nodeStatus={(item) => {
+          if (item.state === 'pending') return { label: 'EC2 시작 중', tone: 'blue' }
+          const original = data.nodes.find(({ id }) => id === item.id)
+          return original ? nodeState(original, collection.downNodes, restored) : { label: '확인 대기', tone: 'muted' }
+        }} />}>
+      {node && instance ? <>
+        <NodeDetails {...props} node={node} instance={instance} />
+        <ServerMetrics key={node.id} nodeId={node.id} load={loadDemoMetrics} paused={serverDown} />
+        {node.drill && deployed && <div className="console-demo-actions">
+          {stopRequested ? <button type="button" className="btn btn-outline ops-button" disabled={pending || (node.id === data.cloud.databaseRoute.primaryNodeId && props.restoreStep !== null)}
+            onClick={() => props.onToggleNode(node.id)}><Play size={15} aria-hidden="true" />{fault === 'server' ? '서버 복구' : '서비스 다시 시작'}</button> : <>
+            <button type="button" className="btn btn-outline ops-button" disabled={pending} onClick={() => props.onToggleNode(node.id, 'service')}><Square size={15} aria-hidden="true" />서비스 중단</button>
+            <button type="button" className="btn btn-outline ops-button" disabled={pending} onClick={() => props.onToggleNode(node.id, 'server')}><ServerOff size={15} aria-hidden="true" />서버 장애</button>
+          </>}
+          <span className="subtle">모의 동작</span>{pending && <p className="subtle" role="status">다음 수집 대기</p>}
+        </div>}
+      </> : selection && <NetworkInspector selection={selection} inventory={inventory} traffic={traffic} />}
+    </OverviewWorkbench>}
+    {deployed && <Alerts alerts={collection.alerts} nodes={data.nodes} />}
+  </div>
 }

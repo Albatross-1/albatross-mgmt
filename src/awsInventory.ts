@@ -1,3 +1,11 @@
+import { scopedApi } from './stackScope'
+export type AwsRoute = {
+  destination: string
+  target_id: string | null
+  target_type: string | null
+  state: string | null
+}
+
 export type AwsSubnet = {
   id: string
   name: string | null
@@ -5,6 +13,9 @@ export type AwsSubnet = {
   state: string
   cidrs: string[]
   exposure: 'public' | 'private' | 'unknown'
+  route_table_id?: string | null
+  default_routes?: AwsRoute[]
+  map_public_ip_on_launch?: boolean | null
 }
 
 export type AwsInstance = {
@@ -18,6 +29,9 @@ export type AwsInstance = {
   role?: string | null
 }
 
+export type AwsNatGateway = { id: string; name?: string | null; subnet_id: string | null; state: string; connectivity_type?: string | null }
+export type AwsInternetGateway = { id: string; name?: string | null; state?: string | null }
+
 export type AwsInventory = {
   source: 'aws'
   region: string
@@ -26,10 +40,16 @@ export type AwsInventory = {
   vpc: { id: string; name: string | null; cidrs: string[]; state: string } | null
   subnets: AwsSubnet[]
   instances: AwsInstance[]
+  stack_id?: string | null
+  internet_gateways?: AwsInternetGateway[]
+  nat_gateways?: AwsNatGateway[]
+  gateway_status?: Record<string, 'observed' | 'unavailable' | 'not_collected'>
+  database_endpoint?: { hostname: string; port: number } | null
+  database_route?: { endpoint: string; port: number; target_id: string | null } | null
 }
 
 export async function fetchAwsInventory(signal: AbortSignal): Promise<AwsInventory> {
-  const response = await fetch('/api/inventory/aws', { signal, cache: 'no-store' }).catch(() => {
+  const response = await fetch(scopedApi('/api/inventory/aws'), { signal, cache: 'no-store' }).catch(() => {
     throw new Error('관리 API에 연결하지 못했습니다.')
   })
   const payload = await response.json().catch(() => null)

@@ -1,10 +1,12 @@
 import { ChevronDown, ShieldCheck, Wrench } from 'lucide-react'
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 import { AuditReportSheet } from './AuditReportSheet'
-import { formatDateTime, osForNode } from './demo'
-import type { Report, ServerNode } from './demo'
+import { ReportSections } from './AppShell'
+import { demoScopeLabels, formatDateTime, osForNode } from './demo'
+import type { DemoWeb16, Report, ServerNode } from './demo'
 import { ReportDownloadButtons } from './ReportDownloadButtons'
 import type { ReportDocument } from './reportDocument'
+import { Web16Action } from './Web16Action'
 
 type ReportsProps = {
   nodes: ServerNode[]
@@ -16,6 +18,9 @@ type ReportsProps = {
   labFixed: boolean
   onRecheck: (report: Report) => void
   onOpenAudit: () => void
+  web16?: DemoWeb16
+  web16Running: boolean
+  onApplyWeb16: (report: Report, nodeId: string) => void
 }
 
 function demoReport(report: Report, nodes: ServerNode[]): ReportDocument {
@@ -23,24 +28,27 @@ function demoReport(report: Report, nodes: ServerNode[]): ReportDocument {
     id: report.id,
     createdAt: report.createdAt,
     revision: report.revision.commit,
-    scope: '운영체제와 발견한 서비스',
+    scope: demoScopeLabels[report.scope],
     demo: true,
     assets: nodes.filter((node) => report.targetIds.includes(node.id)).map((node) => ({
       id: node.id, name: node.name ?? node.id, platform: osForNode(node), services: node.services.map(({ name }) => name),
     })),
     rows: report.findings.map((item) => ({
       assetId: item.nodeId, id: item.id, code: item.code ?? item.id, title: item.label, scope: item.scope,
-      status: item.passed ? 'pass' : 'fail', evidence: item.evidence, guide: item.guide,
-      checked_at: new Date(report.createdAt).toISOString(),
+      status: item.status, assessment: item.assessment, evidence: item.evidence, guide: item.guide,
+      checked_at: new Date(item.checkedAt).toISOString(),
     })),
   }
 }
 
-export function Reports({ nodes, remediationNodeId, reports, selectedId, onSelect, busy, labFixed, onRecheck, onOpenAudit }: ReportsProps) {
+export function Reports({ nodes, remediationNodeId, reports, selectedId, onSelect, busy, labFixed, onRecheck, onOpenAudit,
+  web16, web16Running, onApplyWeb16 }: ReportsProps) {
   const report = reports.find(({ id }) => id === selectedId) ?? reports[0]
   const sheet = report && demoReport(report, nodes)
   const dialog = useRef<HTMLDialogElement>(null)
-  const canRecheck = !labFixed && report?.findings.some((item) => item.nodeId === remediationNodeId && !item.passed)
+  const [plannedReport, setPlannedReport] = useState<string>()
+  const canRecheck = !labFixed && report?.findings.some((item) => item.nodeId === remediationNodeId &&
+    item.code === 'linux.auditd.service' && item.status === 'fail')
 
   return (
     <div className="page report-page">
@@ -48,6 +56,7 @@ export function Reports({ nodes, remediationNodeId, reports, selectedId, onSelec
         <h1 tabIndex={-1}>점검 보고서</h1>
         <button className="btn btn-outline ops-button" type="button" onClick={onOpenAudit}><ShieldCheck size={16} aria-hidden="true" />새 CCE 점검</button>
       </header>
+      <ReportSections />
       {report && sheet ? (
         <>
           <div className="report-toolbar">
@@ -63,7 +72,13 @@ export function Reports({ nodes, remediationNodeId, reports, selectedId, onSelec
               </button>}
             </div>
           </div>
-          <AuditReportSheet key={report.id} report={sheet} />
+          {report.kind === 'web16' && <p className="subtle" role="status">WEB-16 재점검 완료 · 현재 보고서 갱신</p>}
+          <AuditReportSheet key={report.id} report={sheet} highlightWeb16={report.scope === 'nginx'}
+            renderWeb16={(row) => web16 && row.assetId === web16.nodeId ? <Web16Action
+              nodeName={sheet.assets.find(({ id }) => id === row.assetId)?.name ?? row.assetId} evidence={row.evidence}
+              change={plannedReport === report.id ? web16.plan : undefined} busy={busy}
+              progress={web16Running ? 'WEB-16 적용 및 재점검 중' : undefined}
+              onPlan={() => setPlannedReport(report.id)} onApply={() => onApplyWeb16(report, row.assetId)} /> : undefined} />
           <dialog ref={dialog} aria-labelledby="demo-repair-title">
             <h2 id="demo-repair-title">조치 후 재점검</h2>
             <p><code>{remediationNodeId}</code>의 감사 서비스에 데모 조치를 적용하고 현재 점검 결과를 갱신합니다.</p>

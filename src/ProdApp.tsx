@@ -1,14 +1,32 @@
 import { Plug } from 'lucide-react'
 import { lazy, Suspense, useState } from 'react'
-import { AppShell, navigate, usePage } from './AppShell'
+import type { ReactNode } from 'react'
+import { AppShell, navigate, useRoute } from './AppShell'
 import type { AuditScope } from './auditApi'
 import { LiveAudit } from './LiveAudit'
 import { LiveOverview } from './LiveOverview'
+import { Incidents } from './Incidents'
+import { useStackDirectory } from './stackScope'
+import { StackSelector } from './StackSelector'
 
 const LiveReports = lazy(() => import('./LiveReports').then(({ LiveReports }) => ({ default: LiveReports })))
 
 export default function ProdApp() {
-  const page = usePage()
+  const { page } = useRoute()
+  const directory = useStackDirectory()
+  const selector = <StackSelector stacks={directory.stacks} active={directory.active?.stack_id} onSelect={directory.select} />
+  return <AppShell page={page} environment="prod">
+    {page !== 'overview' && selector}
+    {directory.loading ? <p className="panel-body subtle" role="status">AWS 환경 목록을 불러오는 중입니다.</p>
+      : directory.error ? <section className="card panel live-waiting" role="alert">
+        <p>{directory.error}</p>
+        <button type="button" className="btn btn-outline ops-button" onClick={directory.refresh}>다시 불러오기</button>
+      </section> : <ScopedViews key={directory.active?.stack_id ?? 'legacy'} stackId={directory.active?.stack_id} selector={selector} />}
+  </AppShell>
+}
+
+function ScopedViews({ stackId, selector }: { stackId?: string; selector: ReactNode }) {
+  const { page, incidentReport, incidentId } = useRoute()
   const [auditSelection, setAuditSelection] = useState<{ nodeId: string; scope: AuditScope }>()
   const [reportNodeId, setReportNodeId] = useState<string>()
 
@@ -23,12 +41,13 @@ export default function ProdApp() {
   }
 
   return (
-    <AppShell page={page} environment="prod">
+    <>
       <div hidden={page !== 'overview'}>
-        <LiveOverview active={page === 'overview'} onAudit={openAudit} />
+        <LiveOverview active={page === 'overview'} stackId={stackId} stackSelector={selector} onAudit={openAudit} />
       </div>
       {page === 'audit' && <LiveAudit nodeId={auditSelection?.nodeId} initialScope={auditSelection?.scope} onReport={openReport} />}
-      {page === 'reports' && (
+      {(page === 'incidents' || incidentReport) && <Incidents id={incidentId} report={incidentReport} />}
+      {page === 'reports' && !incidentReport && (
         <Suspense fallback={<p className="panel-body subtle" role="status">보고서 화면 준비 중</p>}>
           <LiveReports preferredNodeId={reportNodeId} onSelect={setReportNodeId} onAuditRequested={openAudit} />
         </Suspense>
@@ -39,6 +58,6 @@ export default function ProdApp() {
           <section className="card panel live-waiting"><div className="waiting-icon"><Plug size={28} aria-hidden="true" /></div><p className="subtle">운영 비용 데이터 소스 연결 대기 중입니다.</p></section>
         </div>
       )}
-    </AppShell>
+    </>
   )
 }

@@ -1,3 +1,4 @@
+import { scopedApi } from './stackScope'
 import { useEffect, useState } from 'react'
 import { healthPollInterval } from './serviceHealth'
 
@@ -10,6 +11,7 @@ export type RecoveryStatus = {
   primary_id: string
   target_id: string
   backup_id: string
+  incident_id?: string | null
   backup_created_at?: string | null
   endpoint: string
   phase: RecoveryPhase
@@ -43,7 +45,7 @@ export function useRecoveryStatus(vpcId?: string): RecoveryState {
     let timer: number | undefined
 
     async function recoveryStatus() {
-      const response = await fetch('/api/database/recovery', { signal: controller.signal, cache: 'no-store' })
+      const response = await fetch(scopedApi('/api/database/recovery?' + new URLSearchParams({ vpc_id: vpcId! })), { signal: controller.signal, cache: 'no-store' })
       if (!response.ok) throw new Error('DB 복구 기록을 조회하지 못했습니다.')
       const status: RecoveryStatus | null = await response.json()
       if (status && (!phases.includes(status.phase) || typeof status.backup_id !== 'string' || !Number.isFinite(Date.parse(status.updated_at)))) {
@@ -53,7 +55,7 @@ export function useRecoveryStatus(vpcId?: string): RecoveryState {
     }
 
     async function recoveryWatch() {
-      const response = await fetch('/api/database/recovery-watch', { signal: controller.signal, cache: 'no-store' })
+      const response = await fetch(scopedApi('/api/database/recovery-watch?' + new URLSearchParams({ vpc_id: vpcId! })), { signal: controller.signal, cache: 'no-store' })
       if (response.status === 404) return undefined
       if (!response.ok) throw new Error('DB 복구 감시 상태를 조회하지 못했습니다.')
       const watch: RecoveryWatch | null = await response.json()
@@ -66,10 +68,15 @@ export function useRecoveryStatus(vpcId?: string): RecoveryState {
     async function load() {
       const [recovery, observer] = await Promise.allSettled([recoveryStatus(), recoveryWatch()])
       if (controller.signal.aborted) return
-      setState({
-        vpcId,
-        ...(recovery.status === 'fulfilled' ? { status: recovery.value } : { error: recovery.reason.message }),
-        ...(observer.status === 'fulfilled' ? { watch: observer.value } : { watchError: observer.reason.message }),
+      setState((previous) => {
+        const last = previous.vpcId === vpcId ? previous : undefined
+        return {
+          vpcId,
+          status: recovery.status === 'fulfilled' ? recovery.value : last?.status,
+          watch: observer.status === 'fulfilled' ? observer.value : last?.watch,
+          error: recovery.status === 'rejected' ? recovery.reason.message : undefined,
+          watchError: observer.status === 'rejected' ? observer.reason.message : undefined,
+        }
       })
       if (!controller.signal.aborted) timer = window.setTimeout(load, healthPollInterval)
     }

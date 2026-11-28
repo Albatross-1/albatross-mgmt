@@ -1,4 +1,5 @@
-import type { FindingGuide } from './auditApi'
+import { auditScopeLabels, selectedCceScopes } from './auditApi'
+import type { Assessment, CceCheck, CceScope, FindingGuide, ScanScope, Verdict, Web16Change } from './auditApi'
 
 export type Service = {
   name: string
@@ -45,44 +46,63 @@ export type DemoEnvironment = {
     initialTargetIds: string[]
     remediationNodeId: string
     guides?: Record<string, { code: string; label: string; guide: FindingGuide }>
+    web16?: DemoWeb16
   }
   costs: { project: string; services: string[]; days: { date: string; cents: number[] }[] }
 }
 
-const SCOPES = {
-  ubuntu: { label: 'Ubuntu 24.04', script: 'ubuntu-24.04-audit.sh' },
-  rocky: { label: 'Rocky Linux 9', script: 'rocky-9-audit.sh' },
-  nginx: { label: 'Nginx', script: 'nginx-audit.sh' },
-  fastapi: { label: 'FastAPI 설정', script: 'fastapi-config-audit.sh' },
-  postgresql: { label: 'PostgreSQL', script: 'postgresql-audit.sh' },
+const scopeNames = {
+  ubuntu: 'Ubuntu 24.04', rocky: 'Rocky Linux 9', nginx: 'Nginx', postgresql: 'PostgreSQL',
 }
 
-export function scopesForNode(node: ServerNode) {
+export const demoScopeLabels = auditScopeLabels
+
+export function scopesForNode(node: ServerNode, scope: ScanScope = 'auto') {
   if (!node.scan) return []
 
-  return [SCOPES[node.os], ...node.services.flatMap((service) => service.scope ? [SCOPES[service.scope]] : [])]
+  return selectedCceScopes(scope, node.services.map(({ name }) => name))
+}
+
+export function demoChecks(data: DemoEnvironment): CceCheck[] {
+  const checks: CceCheck[] = []
+  for (const { code, label, guide } of Object.values(data.audit.guides ?? {})) {
+    if (guide.method !== 'automatic') continue
+    let scope: CceScope
+    if (code.startsWith('U-') || code === 'linux.auditd.service') scope = 'linux'
+    else if (code.startsWith('WEB-')) scope = 'nginx'
+    else if (code.startsWith('D-')) scope = 'postgresql'
+    else continue
+    checks.push({ code, scope, title: label })
+  }
+  return checks
 }
 
 export function osForNode(node: ServerNode) {
-  return SCOPES[node.os].label
+  return scopeNames[node.os]
 }
 
 export type Revision = { version: string; commit: string }
 
-export type JobKind = 'scan' | 'recheck'
+export type JobKind = 'scan' | 'recheck' | 'web16'
 
 export const JOB_STEPS = {
   scan: [
-    { title: '스크립트 배포', detail: 'OS와 서비스에 맞는 파일을 선택합니다.' },
+    { title: 'OS·서비스 확인', detail: '운영체제와 설치된 서비스를 확인합니다.' },
+    { title: '스크립트 전송', detail: '선택한 점검 파일을 노드로 보냅니다.' },
     { title: 'Ansible 점검', detail: '노드별 설정을 읽고 점검 기준과 비교합니다.' },
     { title: '결과 수집', detail: '항목별 판정과 근거를 모읍니다.' },
-    { title: '보고서 생성', detail: '대상 노드와 스크립트 버전을 기록합니다.' },
   ],
   recheck: [
     { title: '조치 적용', detail: '선택한 실습 노드에 승인된 변경을 적용합니다.' },
     { title: '설정 재점검', detail: '같은 기준으로 조치 결과를 확인합니다.' },
-    { title: '판정 비교', detail: '조치 전후의 항목별 결과를 비교합니다.' },
-    { title: '보고서 생성', detail: '새 결과를 원본 점검과 연결합니다.' },
+    { title: '판정 수집', detail: '항목별 현재 결과를 수집합니다.' },
+    { title: '보고서 갱신', detail: '노드의 최신 판정과 근거를 저장합니다.' },
+  ],
+  web16: [
+    { title: 'Nginx 설정 변경', detail: '승인한 WEB-16 변경을 적용합니다.' },
+    { title: '구문 검사 및 reload', detail: '설정 문법과 Nginx 상태를 확인합니다.' },
+    { title: 'WEB-16 재점검', detail: '로컬 HTTP 응답을 확인합니다.' },
+    { title: '현재 보고서 갱신', detail: '현재 판정과 근거를 갱신합니다.' },
   ],
 }
 
@@ -90,6 +110,7 @@ export type Job = {
   kind: JobKind
   revision: Revision
   targetIds: string[]
+  scope?: ScanScope
   stage: number
   reportId?: string
 }
@@ -99,8 +120,10 @@ export type Finding = {
   nodeId: string
   scope: string
   label: string
-  passed: boolean
+  status: Verdict
+  assessment: Assessment
   evidence: string
+  checkedAt: number
   code?: string
   guide?: FindingGuide
 }
@@ -110,32 +133,50 @@ export type Report = {
   createdAt: number
   targetIds: string[]
   revision: Revision
+  scope: ScanScope
+  kind: JobKind
   findings: Finding[]
 }
 
-export function makeReport(environment: DemoEnvironment, job: Job, sequence: number, labFixed: boolean, createdAt = Date.now()): Report {
+export type DemoWeb16 = {
+  nodeId: string
+  plan: Web16Change
+  afterEvidence: string
+}
+
+export function makeReport(environment: DemoEnvironment, job: Job, sequence: number, labFixed: boolean, web16Fixed: boolean, createdAt = Date.now()): Report {
   const findings: Finding[] = []
+  const scope = job.scope ?? 'auto'
 
   for (const node of environment.nodes.filter(({ id }) => job.targetIds.includes(id))) {
-    const check = (scope: ScopeId, key: string, label: string, passed: boolean, evidence: string) => {
+    const check = (scopeId: keyof typeof scopeNames, key: string, label: string, status: Verdict, evidence: string, assessment: Assessment = 'automatic') => {
       const guide = environment.audit.guides?.[key]
-      findings.push({ id: `${node.id}-${key}`, nodeId: node.id, scope: SCOPES[scope].label, label, passed, evidence, ...guide })
+      findings.push({ id: `${node.id}-${key}`, nodeId: node.id, scope: scopeNames[scopeId], label, status, assessment,
+        evidence, checkedAt: createdAt, ...guide })
     }
 
-    const auditActive = node.id !== environment.audit.remediationNodeId || labFixed
-    check(node.os, 'ssh', 'SSH root 직접 로그인 제한', true, 'PermitRootLogin no')
-    check(node.os, 'auditd', '감사 서비스 활성화', auditActive, auditActive ? 'auditd.service active' : 'auditd.service inactive')
+    if (scope === 'auto' || scope === 'linux') {
+      const auditActive = node.id !== environment.audit.remediationNodeId || labFixed
+      check(node.os, 'auditd', '감사 서비스 활성화', auditActive ? 'pass' : 'fail', auditActive ? 'auditd.service active' : 'auditd.service inactive')
+    } else if (!node.services.some((service) => service.scope === scope)) {
+      check(scope, 'service', '서비스 점검 대상 확인', 'unknown', '데모 인벤토리에 선택한 서비스가 없습니다.', 'not_applicable')
+    }
 
     for (const service of node.services) {
+      if (scope !== 'auto' && service.scope !== scope) continue
       switch (service.scope) {
-        case 'nginx':
-          check('nginx', 'tokens', '서버 버전 표시 제한', true, 'nginx.conf · server_tokens off')
+        case 'nginx': {
+          const scenario = environment.audit.web16
+          if (scenario?.nodeId === node.id) {
+            check('nginx', 'tokens', '서버 버전 표시 제한', web16Fixed ? 'pass' : scenario.plan.before.status,
+              web16Fixed ? scenario.afterEvidence : scenario.plan.before.evidence)
+          } else {
+            check('nginx', 'tokens', '서버 버전 표시 제한', 'pass', 'nginx.conf · server_tokens off')
+          }
           break
-        case 'fastapi':
-          check('fastapi', 'reload', '운영 자동 재로드 비활성화', true, 'Uvicorn 배포 설정 · reload=false')
-          break
+        }
         case 'postgresql':
-          check('postgresql', 'auth', 'PostgreSQL 비밀번호 저장 방식', true, '기본값 scram-sha-256 · SCRAM이 아닌 비밀번호 0개')
+          check('postgresql', 'auth', 'PostgreSQL 비밀번호 저장 방식', 'pass', '기본값 scram-sha-256 · SCRAM이 아닌 비밀번호 0개')
           break
       }
     }
@@ -146,23 +187,28 @@ export function makeReport(environment: DemoEnvironment, job: Job, sequence: num
     createdAt,
     targetIds: job.targetIds,
     revision: job.revision,
+    scope,
+    kind: job.kind,
     findings,
   }
 }
 
 export function saveDemoReport(reports: Report[], report: Report): Report[] {
   const scanned = new Set(report.targetIds)
+  const scannedScopes = new Set(report.findings.map(({ nodeId, scope }) => `${nodeId}:${scope}`))
+  const otherScopes = report.scope === 'auto' ? [] : reports.filter((item) => item.revision.commit === report.revision.commit)
+    .flatMap((item) => item.findings.filter(({ nodeId, scope }) => scanned.has(nodeId) && !scannedScopes.has(`${nodeId}:${scope}`)))
   const current = reports.map((item) => ({
     ...item,
     targetIds: item.targetIds.filter((id) => !scanned.has(id)),
     findings: item.findings.filter(({ nodeId }) => !scanned.has(nodeId)),
   }))
-  return [report, ...current.filter(({ targetIds }) => targetIds.length > 0)]
+  return [{ ...report, findings: [...report.findings, ...otherScopes] }, ...current.filter(({ targetIds }) => targetIds.length > 0)]
 }
 
 export function initialReport(environment: DemoEnvironment) {
   const { initialTargetIds, revisions } = environment.audit
-  return makeReport(environment, { kind: 'scan', targetIds: initialTargetIds, revision: revisions[0], stage: 0 }, 1, false, Date.now() - 15 * 60_000)
+  return makeReport(environment, { kind: 'scan', targetIds: initialTargetIds, revision: revisions[0], stage: 0 }, 1, false, false, Date.now() - 15 * 60_000)
 }
 
 export type Alert = { at: number; nodeId: string; running: boolean }

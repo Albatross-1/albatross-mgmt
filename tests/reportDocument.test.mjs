@@ -13,7 +13,7 @@ test('the report shows the current control and its own verification time', () =>
     report: { platform: { label: 'Linux' }, services: [], findings: [current] },
   }, '자동')
   assert.deepEqual(report.rows, [{ ...current, id: 'i-00000000000000001:Nginx:WEB-16', assetId: 'i-00000000000000001' }])
-  assert.deepEqual(counts(report.rows), { pass: 1, fail: 0, unknown: 0, total: 1 })
+  assert.deepEqual(counts(report.rows), { pass: 1, fail: 0, unknown: 0, not_applicable: 0, total: 1 })
 })
 
 test('an inventory selector with pattern syntax cannot become a copied command', () => {

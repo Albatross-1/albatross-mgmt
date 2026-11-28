@@ -1,19 +1,19 @@
 import type { SheetData } from 'write-excel-file/universal'
-import { counts, itemAction, itemCategory, itemCode, itemMethod, itemRecheck, itemSource, reportGroups, verdicts } from './reportDocument'
+import { counts, displayedVerdict, itemAction, itemCategory, itemCode, itemMethod, itemRecheck, itemSource, reportGroups } from './reportDocument'
 import type { ReportDocument } from './reportDocument'
 import { downloadFile, downloadHtml, escapeHtml } from './reportDownload'
 import { formatDateTime } from './time'
 
-function table(headers: string[], rows: (string | number)[][]) {
+export function reportTable(headers: string[], rows: (string | number)[][]) {
   const content = rows.map((row) => `<tr>${row.map((value) => `<td>${escapeHtml(String(value))}</td>`).join('')}</tr>`).join('')
   return `<table><thead><tr>${headers.map((label) => `<th scope="col">${escapeHtml(label)}</th>`).join('')}</tr></thead><tbody>${content}</tbody></table>`
 }
 
 const assetHeaders = ['호스트명', '자산 ID', 'IP 주소', '운영체제', '발견한 서비스']
-const summaryHeaders = ['범위', '분류', '전체', '양호', '취약', '미확인']
+const summaryHeaders = ['범위', '분류', '전체', '양호', '취약', '미확인', '해당 없음']
 const detailHeaders = [
   '호스트명', '범위', '분류', '항목 코드', '점검 항목', '중요도', '현재 판정', '점검 시각 (KST)',
-  '현황 · 근거', '점검 방법', '조치 방법', '재점검 방법', '조치 유형', '기준',
+  '현황 · 근거', '판정 방식', '점검 방법', '조치 방법', '재점검 방법', '조치 유형', '기준',
 ]
 
 function assetRows(report: ReportDocument) {
@@ -21,15 +21,15 @@ function assetRows(report: ReportDocument) {
 }
 
 function summaryRows(report: ReportDocument) {
-  return reportGroups(report.rows).map((group) => [group.scope, group.category, group.total, group.pass, group.fail, group.unknown])
+  return reportGroups(report.rows).map((group) => [group.scope, group.category, group.total, group.pass, group.fail, group.unknown, group.not_applicable])
 }
 
 function detailRows(report: ReportDocument) {
   const names = new Map(report.assets.map((asset) => [asset.id, asset.name]))
   return report.rows.map((item) => [
     names.get(item.assetId) ?? item.assetId, item.scope, itemCategory(item), itemCode(item), item.title, item.guide?.severity ?? '—',
-    verdicts[item.status].label, item.checked_at ? formatDateTime(Date.parse(item.checked_at)) : '—', item.evidence,
-    item.guide?.check ?? '—', item.guide?.remediation ?? '—', itemRecheck(item), itemAction(item), itemSource(item),
+    displayedVerdict(item).label, item.checked_at ? formatDateTime(Date.parse(item.checked_at)) : '—', item.evidence,
+    itemMethod(item), item.guide?.check ?? '—', item.guide?.remediation ?? '—', itemRecheck(item), itemAction(item), itemSource(item),
   ])
 }
 
@@ -44,14 +44,14 @@ th,td{border:1px solid #d2deee;text-align:left;padding:7px;vertical-align:top;wh
 h1,h2{line-height:1.3}code{overflow-wrap:anywhere}.table{overflow:auto}.table table{min-width:1260px}</style></head>
 <body><h1>${title}</h1><p>${report.demo ? '데모 · ' : ''}${escapeHtml(time)} KST · 최근 점검 범위 ${escapeHtml(report.scope)}</p>
 <p>보고서 <code>${escapeHtml(report.id)}</code> · 점검 버전 <code>${escapeHtml(report.revision)}</code></p>
-<h2>자산목록</h2>${table(assetHeaders, assetRows(report))}
-<h2>종합결과</h2>${table(summaryHeaders, summaryRows(report))}
-<h2>상세결과</h2><div class="table">${table(detailHeaders, detailRows(report))}</div></body></html>`)
+<h2>자산목록</h2>${reportTable(assetHeaders, assetRows(report))}
+<h2>종합결과</h2>${reportTable(summaryHeaders, summaryRows(report))}
+<h2>상세결과</h2><div class="table">${reportTable(detailHeaders, detailRows(report))}</div></body></html>`)
 }
 
 type CellValue = string | number | Date
 
-function reportSheet(sheet: string, rows: CellValue[][], widths: number[], stickyRowsCount = 1, stickyColumnsCount = 0) {
+export function reportSheet(sheet: string, rows: CellValue[][], widths: number[], stickyRowsCount = 1, stickyColumnsCount = 0) {
   const data: SheetData = rows.map((row, index) => {
     const header = index === 0
     const lineCounts = row.map((value, column) => {
@@ -94,6 +94,7 @@ export async function exportReportXlsx(report: ReportDocument) {
     ['양호', totals.pass],
     ['취약', totals.fail],
     ['미확인', totals.unknown],
+    ['해당 없음', totals.not_applicable],
   ], [34, 60], 0)
   const unique = new Map(report.rows.map((row) => [`${row.scope}:${itemCode(row)}`, row]))
   const criteriaRows = [...unique.values()].map((row) => [
@@ -107,9 +108,9 @@ export async function exportReportXlsx(report: ReportDocument) {
       ['범위', '분류', '항목 코드', '점검 항목', '중요도', '점검 방법', '확인 방식', '기준'], ...criteriaRows,
     ], [24, 23, 23, 38, 11, 58, 16, 32]),
     reportSheet('종합결과', [
-      summaryHeaders, ...summaryRows(report), ['합계', '', totals.total, totals.pass, totals.fail, totals.unknown],
-    ], [26, 26, 12, 12, 12, 12]),
-    reportSheet('상세결과', [detailHeaders, ...detailRows(report)], [26, 24, 24, 18, 38, 11, 12, 29, 50, 61, 61, 46, 22, 32], 1, 1),
+      summaryHeaders, ...summaryRows(report), ['합계', '', totals.total, totals.pass, totals.fail, totals.unknown, totals.not_applicable],
+    ], [26, 26, 12, 12, 12, 12, 14]),
+    reportSheet('상세결과', [detailHeaders, ...detailRows(report)], [26, 24, 24, 18, 38, 11, 15, 29, 50, 15, 61, 61, 46, 22, 32], 1, 1),
   ]
   const file = await writeExcel(sheets, { fontFamily: '맑은 고딕', fontSize: 10 }).toBlob()
   downloadFile(`${report.id}.xlsx`, file)
