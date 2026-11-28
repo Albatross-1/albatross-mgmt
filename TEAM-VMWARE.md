@@ -102,7 +102,7 @@ Windows에서 VM 게이트웨이에 접근할 때는 VM의 `MGMT_HTTP_BIND=127.0
 
 API 이미지에서 `python -m app.terraform_execution digest <루트>`로 루트 구성의 다이제스트를 구하고, `terraform.tfstate`에서 lineage를 읽습니다. 실행 대상 JSON 배열의 각 항목에 등록된 `stack_id`, `project`, `region`, 컨테이너의 `root`(`/srv/terraform/amazon` 또는 `/srv/terraform/ubuntu`), `lineage`, `configuration_sha256`, `aws_account_id`를 지정합니다. 파일을 검토한 운영자만 변경할 수 있도록 관리합니다. 구성이나 입력을 변경할 때는 다시 검토한 뒤 다이제스트를 갱신합니다.
 
-별도의 운영 환경 파일에 `MGMT_TERRAFORM_TARGETS_HOST`, `MGMT_TERRAFORM_AMAZON_HOST`, `MGMT_TERRAFORM_UBUNTU_HOST`와 `MGMT_TERRAFORM_RUN_HOST`를 절대 경로로 설정합니다. 실행 디렉터리는 API UID가 읽고 쓸 수 있는 모드 0700 디렉터리로 준비합니다. `MGMT_HTTP_ORIGIN`에는 브라우저 루프백 주소와 포트를 지정합니다.
+별도의 운영 환경 파일에 `MGMT_TERRAFORM_TARGETS_HOST`, `MGMT_TERRAFORM_AMAZON_HOST`, `MGMT_TERRAFORM_UBUNTU_HOST`와 `MGMT_TERRAFORM_RUN_HOST`를 절대 경로로 설정합니다. 실행 디렉터리는 API UID가 읽고 쓸 수 있는 모드 0700 디렉터리로 준비합니다. 브라우저 루프백 주소는 기본적으로 `MGMT_HTTP_ORIGIN`을 사용합니다. SSH 포워딩을 사용해 브라우저 포트가 다르면 `MGMT_TERRAFORM_BROWSER_ORIGIN`을 지정합니다.
 
 ```sh
 export MGMT_TERRAFORM_ENABLED=1

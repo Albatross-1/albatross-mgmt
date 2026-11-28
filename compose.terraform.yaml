@@ -5,7 +5,7 @@ services:
   api:
     ports: !reset []
     environment:
-      MGMT_TERRAFORM_ORIGIN: ${MGMT_HTTP_ORIGIN:?Set the browser loopback origin}
+      MGMT_TERRAFORM_ORIGIN: ${MGMT_TERRAFORM_BROWSER_ORIGIN:-${MGMT_HTTP_ORIGIN:?Set the browser loopback origin}}
       MGMT_TERRAFORM_TARGETS_FILE: /run/terraform-targets.json
       MGMT_TERRAFORM_RUN_DIR: /var/lib/albatross-terraform
     volumes:
