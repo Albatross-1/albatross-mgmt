@@ -1,4 +1,4 @@
-import { Activity, ArrowDownToLine, ChevronDown, Eye, RefreshCw, Server, ShieldCheck, TriangleAlert } from 'lucide-react'
+import { Activity, ArrowDownToLine, ChevronDown, RefreshCw, Server, ShieldCheck, Timer, TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { AlbTopology, albStatus } from './AlbTopology'
@@ -201,7 +201,8 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit }: {
 }) {
   const stackId = stack?.stack_id
   const [selection, setSelection] = useState<ResourceSelection>()
-  const [inventoryRequest, setInventoryRequest] = useState<{ watch?: boolean }>({})
+  const [refreshRequest, setRefreshRequest] = useState(0)
+  const [watchOverride, setWatchOverride] = useState<boolean>()
   const [state, setState] = useState<InventoryState>({ loading: true, watching: false })
   const [applyPending, setApplyPending] = useState(false)
 
@@ -212,35 +213,36 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit }: {
   const { awaitingInventory } = applyProgress({ inventory: state.inventory, traffic: traffic.snapshot,
     run: terraform.run, expected, inventoryError: Boolean(state.error), trafficError: Boolean(traffic.error),
     disconnected: terraform.error, requesting: applyPending })
+  const requiresWatch = terraformActive || awaitingInventory
 
   useEffect(() => {
     if (!active) return
     const controller = new AbortController()
     let timer: number | undefined
-    let watching = inventoryRequest.watch
+    let watching = watchOverride
 
     async function load() {
       try {
         const inventory = await fetchAwsInventory(controller.signal)
         if (stackId && inventory.stack_id && inventory.stack_id !== stackId) throw new Error('선택한 환경의 응답과 일치하지 않습니다.')
         if (!controller.signal.aborted) {
-          watching ??= needsProvisioningWatch(inventory)
+          watching = watchOverride ?? needsProvisioningWatch(inventory)
           setState({ inventory, watching, loading: false })
         }
       } catch (error) {
         const message = error instanceof Error ? error.message : 'AWS 인벤토리 조회에 실패했습니다.'
         if (!controller.signal.aborted) setState((previous) => ({ ...previous, loading: false, error: message }))
       }
-      if (!controller.signal.aborted) timer = window.setTimeout(load, watching || terraformActive || awaitingInventory ? provisioningPollInterval : pollInterval)
+      if (!controller.signal.aborted) timer = window.setTimeout(load, watching || requiresWatch ? provisioningPollInterval : pollInterval)
     }
 
     setState((previous) => ({ ...previous, loading: true }))
     void load()
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [active, inventoryRequest, stackId, terraformActive, awaitingInventory])
+  }, [active, refreshRequest, stackId, watchOverride, requiresWatch])
 
   const { inventory, loading, error } = state
-  const watching = terraformActive || awaitingInventory || (inventoryRequest.watch ?? state.watching)
+  const watching = requiresWatch || (watchOverride ?? state.watching)
   const vmware = useVmwareInventory()
   const serviceHealth = useServiceHealth(Boolean(inventory?.instances.length || vmware.nodes.length))
   const operationRuns = useOperationRuns(inventory?.vpc?.id)
@@ -283,8 +285,13 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit }: {
 
   const inventoryControls = (
     <div className="inventory-actions">
-      <button className="btn btn-text ops-button inventory-watch" type="button" aria-pressed={watching} onClick={() => setInventoryRequest({ watch: !watching })}><Eye size={16} aria-hidden="true" />배포 관측</button>
-      <button className="btn btn-solid ops-button" type="button" disabled={loading} onClick={() => setInventoryRequest({ watch: watching })}><RefreshCw size={16} aria-hidden="true" />{loading ? '불러오는 중' : '새로 불러오기'}</button>
+      <button className="btn btn-text ops-button inventory-watch" type="button" aria-pressed={watching} disabled={requiresWatch}
+        title={requiresWatch ? 'Terraform 작업 중에는 AWS 구성을 5초마다 갱신합니다.' : 'AWS 구성 조회 간격을 60초와 5초 사이에서 전환'}
+        onClick={() => setWatchOverride(!watching)}><Timer size={16} aria-hidden="true" />5초 자동 갱신</button>
+      <button className="btn btn-solid ops-button inventory-refresh" type="button" disabled={loading} aria-busy={loading}
+        title="AWS 구성 새로고침" onClick={() => setRefreshRequest((previous) => previous + 1)}>
+        <RefreshCw size={16} aria-hidden="true" />새로고침
+      </button>
     </div>
   )
 

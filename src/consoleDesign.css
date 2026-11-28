@@ -262,6 +262,7 @@ body {
 .console-destroy-state.is-error { color: var(--bad); }
 @media (prefers-reduced-motion: no-preference) {
   .console-destroy-loader > svg { animation: console-spin 800ms linear infinite; }
+  .inventory-refresh[aria-busy='true'] > svg { animation: console-spin 800ms linear infinite; }
   .console-destroy-result { animation: console-destroy-reveal 180ms ease-out both; }
 }
 @keyframes console-destroy-reveal { from { opacity: 0; } to { opacity: 1; } }
