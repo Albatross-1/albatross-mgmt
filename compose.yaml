@@ -110,6 +110,7 @@ services:
     environment:
       <<: [*database-env, *audit-env]
       MGMT_AUDIT_SSH_KEY: ${MGMT_AUDIT_SSH_KEY:-/run/audit-auth/node_key}
+      MGMT_STACKS_FILE: ${MGMT_STACKS_FILE:-}
     volumes:
       - ${MGMT_AUDIT_REPO_DIR:-../mgmt-ansible}:/srv/audit-checkout:ro
       - ${MGMT_OPS_DIR:-./ops}/inventory:/etc/albatross:ro
@@ -130,9 +131,9 @@ services:
       - -m
       - app.db_recovery
       - --config
-      - /etc/albatross/database-recovery.json
+      - ${MGMT_RECOVERY_INVENTORY_DIR:-/etc/albatross}/database-recovery.json
       - --inventory
-      - /etc/albatross/deployment.json
+      - ${MGMT_RECOVERY_INVENTORY_DIR:-/etc/albatross}/deployment.json
       - --variables
       - /run/recovery/workloads.vault.yml
       - --vault-password-file
@@ -142,7 +143,7 @@ services:
       - --ssh-key
       - /run/audit-auth/node_key
       - --known-hosts
-      - /etc/albatross/ssh-known-hosts
+      - ${MGMT_RECOVERY_INVENTORY_DIR:-/etc/albatross}/ssh-known-hosts
       - --latest
       - --watch
       - --apply
@@ -170,12 +171,15 @@ services:
     user: "0:0"
     command: [python, /monitoring/render.py]
     environment:
+      PYTHONPATH: /srv/mgmt
       AWS_REGION: ${AWS_REGION:-}
       MGMT_AWS_PROJECT: ${MGMT_AWS_PROJECT:-}
+      MGMT_STACKS_FILE: ${MGMT_STACKS_FILE:-}
       MGMT_UID: ${MGMT_UID:-1000}
       MGMT_GID: ${MGMT_GID:-1000}
     volumes:
       - ./monitoring:/monitoring:ro
+      - ${MGMT_OPS_DIR:-./ops}/inventory:/etc/albatross:ro
       - prometheus-config:/generated
       - prometheus-data:/prometheus
     restart: "no"

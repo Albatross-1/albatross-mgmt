@@ -5,7 +5,24 @@ from pathlib import Path
 from shutil import copyfile
 
 
-def monitoring_config(region: str, project: str) -> dict:
+def ec2_scopes() -> list[tuple[str, str, str]]:
+    if os.getenv("MGMT_STACKS_FILE", "").strip():
+        from app.stacks import load_stack_registry
+
+        registry = load_stack_registry()
+        if registry is not None:
+            return [(f"telegraf-ec2-{stack.stack_id}", stack.region, stack.project) for stack in registry.stacks]
+
+    region = os.getenv("AWS_REGION", "")
+    project = os.getenv("MGMT_AWS_PROJECT", "")
+    if region and project:
+        if not re.fullmatch(r"[a-z][a-z0-9-]{1,22}", project):
+            raise ValueError("MGMT_AWS_PROJECT must match the Terraform Project tag format")
+        return [("telegraf-ec2", region, project)]
+    return []
+
+
+def monitoring_config(scopes: list[tuple[str, str, str]]) -> dict:
     jobs = [{
         "job_name": "telegraf-vmware",
         "http_sd_configs": [{
@@ -13,11 +30,9 @@ def monitoring_config(region: str, project: str) -> dict:
             "refresh_interval": "10s",
         }],
     }]
-    if region and project:
-        if not re.fullmatch(r"[a-z][a-z0-9-]{1,22}", project):
-            raise ValueError("MGMT_AWS_PROJECT must match the Terraform Project tag format")
+    for job_name, region, project in scopes:
         jobs.append({
-            "job_name": "telegraf-ec2",
+            "job_name": job_name,
             "ec2_sd_configs": [{
                 "region": region, "port": 9273, "refresh_interval": "15s",
                 "filters": [
@@ -39,7 +54,7 @@ def monitoring_config(region: str, project: str) -> dict:
 
 def main():
     destination = Path("/generated")
-    configuration = monitoring_config(os.getenv("AWS_REGION", ""), os.getenv("MGMT_AWS_PROJECT", ""))
+    configuration = monitoring_config(ec2_scopes())
     config_file = destination / "prometheus.yml"
     config_file.write_text(json.dumps(configuration, indent=2), encoding="utf-8")
     copyfile("/monitoring/service-rules.yml", destination / "service-rules.yml")

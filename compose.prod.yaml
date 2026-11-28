@@ -7,6 +7,8 @@ services:
     command: [python, -m, app.audit_worker, --init-only, --sql-directory, /run/mgmt-sql]
 
   api:
+    environment:
+      MGMT_STACKS_FILE: ${MGMT_STACKS_FILE:-}
     volumes:
       - ${MGMT_AUDIT_REPO_DIR:-../mgmt-ansible}:/srv/audit-checkout
       - ${MGMT_OPS_DIR:-./ops}/inventory:/etc/albatross:ro

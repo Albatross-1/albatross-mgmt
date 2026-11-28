@@ -44,6 +44,15 @@ MGMT_ENV=prod docker compose up -d --build --wait
 
 `MGMT_OPS_DIR`을 별도 위치로 지정할 때는 `MGMT_OPS_DIR=/path/to/ops sh init.sh`로 준비하고 `.env`에도 같은 경로를 설정합니다. DB·Grafana 암호, AWS 인증, SSH 키, Vault와 인벤토리는 실행 환경에서 관리합니다.
 
+### 여러 AWS 스택 등록
+
+1. [스택 예시](stacks.example.json)를 `ops/inventory/stacks.json`으로 복사하고 `stack_id`, `project`와 `region`을 실제 환경에 맞춥니다. `project`는 Terraform의 `Project` 태그와 일치해야 합니다. 스택 ID와 프로젝트는 각각 고유해야 하며, `default_stack_id`가 가리키는 스택에 공용 VMware 인벤토리가 표시됩니다.
+2. Terraform 상태별로 생성한 `audit-aws.json`을 예시의 스택별 하위 디렉터리에 둡니다. 등록 파일에 상대 경로로 적은 CCE 인벤토리와 복구 상태는 `stacks.json`이 있는 디렉터리를 기준으로 찾습니다. CCE 워커는 공용 `ops/inventory/ssh-known-hosts`를 읽으므로 파일에 점검하는 모든 노드의 검증된 호스트 키를 등록합니다.
+3. `.env`에 `MGMT_STACKS_FILE=/etc/albatross/stacks.json`을 설정합니다. `GET /api/stacks`를 지원하는 FastAPI 버전이 필요합니다. API와 워커가 등록 파일·인벤토리를 읽고, Prometheus는 같은 등록 파일의 스택별 리전과 프로젝트 태그를 수집 대상으로 사용합니다. AWS 프로필은 모든 등록 리전에서 필요한 조회 권한을 가져야 합니다. 기존 VPC·서브넷·인스턴스·라우팅 조회에 더해 `ec2:DescribeInternetGateways`와 `ec2:DescribeNatGateways`가 필요합니다.
+4. 유효한 등록 파일로 스택을 시작한 뒤 `/api/stacks`에서 등록과 기본값을 확인하고 Prometheus의 대상에서 스택별 `telegraf-ec2-<stack_id>` 작업을 확인합니다. 등록 설정이 없는 기존 설치는 `AWS_REGION`과 `MGMT_AWS_PROJECT`를 계속 사용합니다.
+
+등록한 스택에 복구 감시를 연결하려면 해당 스택의 하위 디렉터리에 `database-recovery.json`, `deployment.json`과 검증한 `ssh-known-hosts`를 둡니다. `MGMT_RECOVERY_INVENTORY_DIR=/etc/albatross/<stack_id>`를 지정하면 선택 서비스 `db-recovery`는 그곳에 상태를 기록합니다. `recovery_status_file`은 그 디렉터리의 `database-recovery-status.json`을 가리켜야 합니다. 기존 복구 명령의 Vault·SSH 개인키·AWS 프로필은 해당 대상에 맞는 값을 사용합니다. 등록만으로 복구 감시가 시작되지는 않습니다.
+
 ## Terraform에서 배포로 연결
 
 MGMT에서 먼저 Terraform과 같은 AWS 프로필·리전·프로젝트를 설정하고 관리 화면을 실행합니다. 프로젝트 VPC 생성 전에는 운영 화면에 **Terraform 인프라 생성 대기**가 표시됩니다. **배포 관측**을 켜면 5초 간격으로 AWS를 조회하며 VPC, 서브넷, EC2와 서비스 상태가 관측된 시각을 표시합니다. Terraform 계획을 적용한 뒤 Linux MGMT의 `mgmt-docker`에서 운영 설정을 가져옵니다.

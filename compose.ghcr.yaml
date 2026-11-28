@@ -70,6 +70,7 @@ services:
     build: !reset null
     volumes:
       - ./monitoring:/monitoring:ro,z
+      - ${MGMT_OPS_DIR:-./ops}/inventory:/etc/albatross:ro,z
 
   prometheus:
     volumes:
