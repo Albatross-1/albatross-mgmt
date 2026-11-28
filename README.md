@@ -85,7 +85,22 @@ uv run --env-file .env uvicorn app.main:app --host 127.0.0.1 --port 8001
 
 관리 DB 초기화 서비스에서 `python -m app.terraform_runs init`을 실행합니다. 승인된 외부 실행기는 공개용 JSON을 만든 뒤 관리 DB 접속 설정과 스택 등록값을 사용하는 `python -m app.terraform_runs record <snapshot.json>`으로 적재할 수 있습니다. 실행 UUID와 `(stack_id, source, external_run_id)`는 고정합니다. 스냅샷은 `run_id`, `stack_id`, `source`, `external_run_id`, `revision`, `status`, `updated_at`, 선택적 `started_at`·`finished_at`, `events`를 가집니다. 이벤트는 `seq`, `source`, `step`, `status`, `observed_at`, 선택적 `resource_address`·`aws_id`·`evidence`를 포함합니다. `evidence`에는 `apply_complete` 같은 짧은 근거 코드만 사용합니다. 같은 이벤트를 재전송해도 `(run_id, seq)`로 한 번만 기록됩니다.
 
-목록 `GET /api/stacks/{stack_id}/terraform/runs`는 활성 실행을 먼저, 각 그룹의 최신 기록을 앞에 반환합니다. `GET /api/stacks/{stack_id}/terraform/runs/{run_id}`는 해당 실행과 순서대로 정렬한 `events`를 반환합니다. 운영 UI에는 조회만 연결합니다.
+목록 `GET /api/stacks/{stack_id}/terraform/runs`는 활성 실행을 먼저, 각 그룹의 최신 기록을 앞에 반환합니다. `GET /api/stacks/{stack_id}/terraform/runs/{run_id}`는 해당 실행과 순서대로 정렬한 `events`를 반환합니다.
+
+### Terraform 변수 편집과 계획 승인
+
+등록된 루트가 `ingress_desired_count` 변수(정수 2~4, 기본 2)를 지원한다면 `MGMT_TERRAFORM_TARGETS_FILE`의 해당 항목에 `"variable_editing_enabled": true`를 지정합니다. 루트 변경 시 기존 등록 절차대로 구성 지문을 갱신합니다. 새 DB 스키마는 필요 없으며, 이미 마운트된 쓰기 가능한 `MGMT_TERRAFORM_RUN_DIR`를 유지합니다.
+
+- `GET .../terraform/variables`가 편집 기준 `revision`과 마지막으로 성공한 값을 반환합니다. `POST .../terraform/plans`에는 `{"revision":"…","values":{"ingress_desired_count":3}}`을 보냅니다.
+- 계획은 `GET .../terraform/plans/{plan_id}`에서 조회합니다. `ready`에는 `expires_at`과 `changes`가 있습니다. `changes: []`은 리소스 변경이 없다는 의미이며 승인할 수 있습니다.
+- `POST .../terraform/plans/{plan_id}/confirm`에 `{}`를 보내면 실행 이력의 `run_id`가 반환됩니다. 기존처럼 POST는 관리 세션, 같은 출처, `X-Albatross-Terraform: 1`이 필요합니다. 승인한 동일 바이너리만 적용하고, 만료는 `410`, 상태·리비전 충돌 및 동시 작업은 `409`로 반환합니다.
+- 활성 스택의 기존 Apply 경로는 `409 plan_approval_required`입니다. 호스트에서 CLI로 조작할 경우 운영 state 잠금을 유지하고 최근 승인 값과 입력을 맞춥니다.
+
+### 서비스 로그
+
+`GET /api/stacks/{stack_id}/service-logs?service=web`는 운영자 세션으로 호출합니다. 서비스는 `web`, `api`, `db`, `proxy` 중 하나입니다. 수집기는 실제 로그를 정리해 `/etc/albatross/service-logs/<stack_id>/<service>.json`으로 원자적으로 교체합니다. 테스트에서는 `MGMT_SERVICE_LOGS_DIR`로 디렉터리를 지정할 수 있습니다. API는 파일을 읽기 전용으로 사용합니다.
+
+응답은 `{stack_id, service, collected_at, sources:[{node, stream, status, lines:[{timestamp,message}]}]}`입니다. 소스 상태는 `ok` 또는 `unavailable`이며 `lines: []`을 허용합니다. 스냅샷은 최대 1MiB이고, 파일이 없거나 형식·스코프가 잘못되면 `503 SERVICE_LOGS_UNAVAILABLE`입니다.
 
 ### 화면 하단의 배포 콘솔
 

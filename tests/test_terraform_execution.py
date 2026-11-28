@@ -14,8 +14,9 @@ from fastapi.testclient import TestClient
 from app.main import app
 from tests import isolate_management_endpoint
 from app.stacks import selected_stack
-from app.terraform_execution import configuration_digest, load_runner
+from app.terraform_execution import TerraformExecutor, configuration_digest, load_runner
 from app.terraform_runs import TerraformRunStore
+from app.terraform_variables import VariablePlanRequest
 
 TEST_DSN = os.getenv("ALBATROSS_TERRAFORM_TEST_DSN")
 ORIGIN = "http://127.0.0.1:18084"
@@ -98,6 +99,159 @@ class TerraformExecutionTests(TestCase):
 
     def state(self, index=0):
         return json.loads((self.root / self.stacks[index] / "terraform.tfstate").read_bytes())
+
+    def enable_variables(self):
+        for target in self.targets:
+            work = Path(target["root"])
+            (work / "main.tf").write_text(
+                'variable "ingress_desired_count" {\n  type = number\n  default = 2\n}\n'
+                'resource "terraform_data" "fixture" {\n  input = var.ingress_desired_count\n}\n'
+            )
+            target["configuration_sha256"] = configuration_digest(work)
+            target["variable_editing_enabled"] = True
+        self.write_targets()
+
+    def variables(self, index=0):
+        response = self.client.get(self.route("variables", index))
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    def plan(self, value=3, index=0):
+        response = self.post("plans", {
+            "revision": self.variables(index)["revision"], "values": {"ingress_desired_count": value},
+        }, index)
+        self.assertEqual(response.status_code, 202, response.text)
+        return response.json()["plan_id"]
+
+    def get_plan(self, plan_id, index=0):
+        return self.client.get(self.route(f"plans/{plan_id}", index))
+
+    def approve_plan(self, plan_id, index=0):
+        return self.post(f"plans/{plan_id}/confirm", index=index)
+
+    def test_variable_plan_applies_saved_bytes_once_and_persists_per_stack(self):
+        self.assertEqual(self.client.get(self.route("variables")).status_code, 404)
+        self.enable_variables()
+        self.assertTrue(self.client.get(self.route("execution")).json()["variable_editing_enabled"])
+        variables = self.variables()
+        self.assertEqual(variables["variables"][0]["value"], 2)
+        self.assertEqual(self.post("apply", {"request_id": str(uuid4())}).json()["detail"]["code"],
+                         "plan_approval_required")
+        for value in (True, "3", 2.5, 5):
+            response = self.post("plans", {"revision": variables["revision"], "values": {"ingress_desired_count": value}})
+            self.assertEqual(response.status_code, 422)
+        extra = self.post("plans", {"revision": variables["revision"], "values": {"ingress_desired_count": 3, "other": 1}})
+        self.assertEqual(extra.status_code, 422)
+        wrong_revision = self.post("plans", {"revision": self.variables(1)["revision"],
+                                             "values": {"ingress_desired_count": 3}})
+        self.assertEqual((wrong_revision.status_code, wrong_revision.json()["detail"]["code"]),
+                         (409, "revision_conflict"))
+
+        plan_id = self.plan()
+        self.assertEqual(self.plan(), plan_id)
+        preview = self.get_plan(plan_id).json()
+        self.assertEqual(preview["status"], "ready")
+        self.assertIsNotNone(preview["expires_at"])
+        self.assertEqual(preview["changes"], [{"address": "terraform_data.fixture", "actions": ["create"]}])
+        self.assertEqual(set(preview), {"plan_id", "status", "changes", "expires_at", "error"})
+        self.assertEqual(self.state()["resources"], [])
+        self.assertEqual(self.approve_plan(plan_id, 1).status_code, 404)
+        with patch.object(TerraformExecutor, "plan", side_effect=AssertionError("confirmed runs must never plan again")):
+            approved = self.approve_plan(plan_id)
+            self.assertEqual(approved.status_code, 202, approved.text)
+            self.assertEqual(approved.json()["run_id"], plan_id)
+            first = self.state()
+            replay = self.approve_plan(plan_id)
+            self.assertEqual(replay.json()["status"], "succeeded")
+            self.assertEqual(self.state(), first)
+        self.assertEqual(self.get_plan(plan_id).status_code, 404)
+        self.assertEqual(self.variables()["variables"][0]["value"], 3)
+        self.assertNotEqual(self.variables()["revision"], variables["revision"])
+        self.assertEqual(self.variables(1)["variables"][0]["value"], 2)
+        self.assertEqual(self.state(1)["resources"], [])
+        self.assertEqual(first["resources"][0]["instances"][0]["attributes"]["input"]["value"], 3)
+        no_change = self.plan()
+        self.assertEqual(self.get_plan(no_change).json()["changes"], [])
+        self.assertEqual(self.approve_plan(no_change).status_code, 202)
+        self.assertEqual(self.client.get(self.route(f"runs/{no_change}")).json()["status"], "succeeded")
+
+    def test_variable_plan_rejects_expired_superseded_and_changed_inputs(self):
+        self.enable_variables()
+        with patch("app.terraform_execution.PLAN_TTL", timedelta(seconds=-1)):
+            expired = self.plan()
+        self.assertEqual(self.get_plan(expired).status_code, 410)
+        self.assertEqual(self.approve_plan(expired).status_code, 410)
+        first = self.plan(3)
+        replacement = self.plan(4)
+        self.assertEqual(self.approve_plan(first).status_code, 404)
+        runner = load_runner(selected_stack(self.stacks[0]))
+        stored = json.loads(runner.variable_preview_path.read_bytes())
+        stored["draft"]["values"]["ingress_desired_count"] = 3
+        runner.variable_preview_path.write_text(json.dumps(stored))
+        self.assertEqual(self.approve_plan(replacement).json()["detail"]["code"], "stale_plan")
+        binary = self.plan()
+        with runner.variable_plan_path.open("ab") as plan:
+            plan.write(b"changed")
+        self.assertEqual(self.approve_plan(binary).json()["detail"]["code"], "stale_plan")
+        serial = self.plan()
+        state = self.state()
+        state["serial"] += 1
+        (runner.root / "terraform.tfstate").write_text(json.dumps(state))
+        self.assertEqual(self.approve_plan(serial).json()["detail"]["code"], "stale_plan")
+        revision = self.plan()
+        source = runner.root / "main.tf"
+        source.write_text(source.read_text() + "\n# New approved root revision\n")
+        self.targets[0]["configuration_sha256"] = configuration_digest(runner.root)
+        self.write_targets()
+        self.assertEqual(self.approve_plan(revision).json()["detail"]["code"], "stale_plan")
+        helper = runner.root / "az_priority.py"
+        helper.write_text("# Approved auxiliary source")
+        auxiliary = self.plan()
+        helper.write_text("# Changed auxiliary source")
+        self.assertEqual(self.approve_plan(auxiliary).json()["detail"]["code"], "stale_plan")
+        self.assertEqual(self.state()["resources"], [])
+        self.assertEqual(self.variables()["variables"][0]["value"], 2)
+
+    def test_variable_plan_shares_lineage_lock_and_recovers_interrupted_planning(self):
+        self.enable_variables()
+        runner = load_runner(selected_stack(self.stacks[0]))
+        draft = VariablePlanRequest(revision=self.variables()["revision"], values={"ingress_desired_count": 3})
+        with runner.reserve():
+            self.assertEqual(self.post("plans", draft.model_dump(mode="json")).status_code, 409)
+            other = self.plan(index=1)
+            self.assertEqual(self.approve_plan(other, 1).status_code, 202)
+            self.assertEqual(self.variables(1)["variables"][0]["value"], 3)
+        plan_id = uuid4()
+        runner.write_variable_plan(runner.open_variable_draft(draft, plan_id))
+        runner.variable_plan_path.write_bytes(b"unfinished")
+        interrupted = self.get_plan(str(plan_id)).json()
+        self.assertEqual((interrupted["status"], interrupted["error"]), ("failed", "execution_interrupted"))
+        self.assertFalse(runner.variable_plan_path.exists())
+        self.assertEqual(self.approve_plan(str(plan_id)).status_code, 409)
+        self.assertEqual(self.state()["resources"], [])
+
+    def test_editor_preserves_destroy_flow_and_rejects_a_destructive_apply_plan(self):
+        self.enable_variables()
+        create = self.plan()
+        self.assertEqual(self.approve_plan(create).status_code, 202)
+        work = Path(self.targets[0]["root"])
+        source = work / "main.tf"
+        original = source.read_text()
+        source.write_text(original.split('resource "terraform_data"', 1)[0])
+        self.targets[0]["configuration_sha256"] = configuration_digest(work)
+        self.write_targets()
+        destructive = self.plan(4)
+        status = self.get_plan(destructive).json()
+        self.assertEqual((status["status"], status["error"]), ("failed", "apply_destructive"))
+        self.assertEqual(self.approve_plan(destructive).status_code, 409)
+        self.assertEqual(self.variables()["variables"][0]["value"], 3)
+
+        source.write_text(original)
+        self.targets[0]["configuration_sha256"] = configuration_digest(work)
+        self.write_targets()
+        destroy = self.preview()
+        self.assertEqual(self.confirm(destroy)["status"], "succeeded")
+        self.assertEqual(self.state()["resources"], [])
 
     def test_origin_and_body_and_same_state_lock(self):
         body = {"request_id": str(uuid4())}

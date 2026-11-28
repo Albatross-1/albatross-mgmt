@@ -45,6 +45,7 @@ from .inventory import AwsInventory, MultipleProjectVpcs, find_project_vpc, quer
 from .metrics import MetricsSnapshot, ServiceSnapshot, node_metrics, read_metric_display, service_observations
 from .operations import OperationRuns, read_operation_runs
 from .recovery_status import WATCH_FILENAME, RecoveryStatus, RecoveryWatch, read_recovery_status, read_recovery_watch
+from .service_logs import router as service_logs_router
 from .stacks import (
     ExpectedTopology, StackConfig, StackConfigError, StackList, StackSelection, StackSummary, legacy_stack,
     load_stack_registry, selected_stack,
@@ -132,6 +133,7 @@ async def audit_database_error(_: Request, exc: psycopg.Error):
 app.include_router(auth_router)
 app.include_router(audit_router, dependencies=[Depends(require_prod_audits)])
 app.include_router(terraform_router)
+app.include_router(service_logs_router)
 
 
 @lru_cache(maxsize=8)

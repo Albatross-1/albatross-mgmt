@@ -20,6 +20,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from .deployment_console import DashboardConsole, dashboard_console, relay_command
 from .stacks import StackConfig, StackId, selected_stack
 from .terraform_runs import ACTIVE, TerraformEvent, TerraformRunDetail, TerraformRunStore
+from .terraform_variables import (
+    APPROVED_PLAN_EVIDENCE, DESIRED_COUNT, AppliedVariables, EditableVariable, EditableVariables,
+    PlannedResourceChange, SavedVariablePlan, StateFingerprint, VariablePlanPreview, VariablePlanRequest, VariableValues,
+)
 
 if sys.platform == "linux":
     import fcntl
@@ -45,6 +49,7 @@ class TerraformTarget(BaseModel):
     lineage: UUID
     configuration_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     aws_account_id: str | None = Field(default=None, pattern=r"^[0-9]{12}$")
+    variable_editing_enabled: bool = False
 
 
 class Preview(BaseModel):
@@ -76,6 +81,18 @@ def file_digest(path: Path) -> str:
 
 def json_digest(value: object) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def write_runtime_json(destination: Path, payload: dict):
+    with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as pending:
+        path = Path(pending.name)
+        try:
+            pending.write(json.dumps(payload).encode())
+            pending.flush()
+            os.fsync(pending.fileno())
+            path.replace(destination)
+        finally:
+            path.unlink(missing_ok=True)
 
 
 def configured_origin() -> str:
@@ -124,6 +141,9 @@ class TerraformExecutor:
         self.executable = executable
         self.preview_path = self.runtime / "preview.json"
         self.plan_path = self.runtime / "destroy.tfplan"
+        self.variable_preview_path = self.runtime / "variable-preview.json"
+        self.variable_plan_path = self.runtime / "variable.tfplan"
+        self.applied_variables_path = self.runtime / "applied-variables.json"
         self.environment = {
             "PATH": os.defpath,
             "HOME": os.environ["HOME"],
@@ -142,7 +162,7 @@ class TerraformExecutor:
             })
             self.environment.update(AWS_REGION=target.region, AWS_DEFAULT_REGION=target.region)
 
-    def verify_configuration(self) -> str:
+    def verified_state(self) -> StateFingerprint:
         if not self.root.is_absolute() or self.root.resolve(strict=True) != self.root:
             raise ExecutionError("configuration_changed")
         if configuration_digest(self.root) != self.target.configuration_sha256:
@@ -157,12 +177,17 @@ class TerraformExecutor:
             raise ExecutionError("state_changed")
         state = state_path.read_bytes()
         try:
-            lineage = json.loads(state)["lineage"]
+            version = json.loads(state)
+            serial = version["serial"]
+            lineage = version["lineage"]
         except (ValueError, KeyError, TypeError):
             raise ExecutionError("state_changed") from None
-        if lineage != str(self.target.lineage):
+        if lineage != str(self.target.lineage) or type(serial) is not int or serial < 0:
             raise ExecutionError("state_changed")
-        return hashlib.sha256(state).hexdigest()
+        return StateFingerprint(digest=hashlib.sha256(state).hexdigest(), serial=serial)
+
+    def verify_configuration(self) -> str:
+        return self.verified_state().digest
 
     def verify_account(self):
         if not self.target.aws_account_id:
@@ -203,9 +228,11 @@ class TerraformExecutor:
             raise ExecutionError(failure) from None
         return result.stdout
 
-    def plan(self, lock: IO[bytes], path: Path, operation: Operation, console: DashboardConsole | None = None) -> dict:
+    def plan(self, lock: IO[bytes], path: Path, operation: Operation, console: DashboardConsole | None = None,
+             *, values: VariableValues | None = None) -> dict:
         flags = ("-destroy",) if operation == "destroy" else ()
-        self.command(lock, "plan", "-input=false", "-lock-timeout=0s", "-no-color", *flags, f"-out={path}",
+        variables = (f"-var={DESIRED_COUNT}={values.ingress_desired_count}",) if values else ()
+        self.command(lock, "plan", "-input=false", "-lock-timeout=0s", "-no-color", *flags, *variables, f"-out={path}",
                      failure="plan_failed", console=console)
         data = json.loads(self.command(lock, "show", "-json", str(path), failure="plan_failed"))
         if (data.get("format_version", "").split(".")[0] != "1" or data.get("complete") is not True
@@ -238,14 +265,7 @@ class TerraformExecutor:
         )})
 
     def write_preview(self, preview: Preview, **private):
-        with tempfile.NamedTemporaryFile(dir=self.runtime, delete=False) as pending:
-            path = Path(pending.name)
-            try:
-                pending.write(json.dumps({**preview.model_dump(mode="json"), **private}).encode())
-                pending.flush()
-                path.replace(self.preview_path)
-            finally:
-                path.unlink(missing_ok=True)
+        write_runtime_json(self.preview_path, {**preview.model_dump(mode="json"), **private})
 
     def read_preview(self, plan_id: UUID) -> tuple[Preview, dict]:
         try:
@@ -282,6 +302,135 @@ class TerraformExecutor:
                 self.plan_path.unlink(missing_ok=True)
                 self.write_preview(Preview(plan_id=plan_id, status="failed", error=error_code(exc)))
 
+    def require_variable_editor(self):
+        if not self.target.variable_editing_enabled:
+            raise ExecutionError("variable_editing_disabled")
+
+    def applied_variables(self) -> AppliedVariables:
+        try:
+            return AppliedVariables.model_validate_json(self.applied_variables_path.read_bytes())
+        except FileNotFoundError:
+            return AppliedVariables()
+
+    def variable_revision(self, state: StateFingerprint, applied: AppliedVariables) -> str:
+        return json_digest({
+            "target": self.target.model_dump(mode="json"),
+            "state": state.model_dump(mode="json"),
+            "applied": applied.model_dump(mode="json"),
+        })
+
+    def editable_variables(self) -> EditableVariables:
+        self.require_variable_editor()
+        applied = self.applied_variables()
+        return EditableVariables(revision=self.variable_revision(self.verified_state(), applied), variables=[
+            EditableVariable(value=applied.values.ingress_desired_count),
+        ])
+
+    def stored_variable_plan(self) -> SavedVariablePlan | None:
+        try:
+            return SavedVariablePlan.model_validate_json(self.variable_preview_path.read_bytes())
+        except FileNotFoundError:
+            return None
+
+    def write_variable_plan(self, stored: SavedVariablePlan):
+        write_runtime_json(self.variable_preview_path, stored.model_dump(mode="json"))
+
+    def read_variable_plan(self, plan_id: UUID) -> SavedVariablePlan:
+        self.require_variable_editor()
+        stored = self.stored_variable_plan()
+        if stored is None or stored.preview.plan_id != plan_id:
+            raise ExecutionError("plan_not_found")
+        if stored.preview.expires_at and stored.preview.expires_at <= datetime.now(UTC):
+            raise ExecutionError("plan_expired")
+        return stored
+
+    def invalidate_variable_plan(self):
+        self.variable_preview_path.unlink(missing_ok=True)
+        self.variable_plan_path.unlink(missing_ok=True)
+
+    def open_variable_draft(self, draft: VariablePlanRequest, plan_id: UUID) -> SavedVariablePlan:
+        self.require_variable_editor()
+        state = self.verified_state()
+        if draft.revision != self.variable_revision(state, self.applied_variables()):
+            raise ExecutionError("revision_conflict")
+        return SavedVariablePlan(preview=VariablePlanPreview(plan_id=plan_id, status="planning"), draft=draft,
+                                 draft_digest=json_digest(draft.model_dump(mode="json")), state=state)
+
+    def check_variable_draft(self, stored: SavedVariablePlan, state: StateFingerprint):
+        if (stored.state != state or stored.draft.revision != self.variable_revision(state, self.applied_variables())
+                or stored.draft_digest != json_digest(stored.draft.model_dump(mode="json"))):
+            raise ExecutionError("stale_plan")
+
+    def approval_artifact_digest(self, name: str) -> str:
+        path = self.root / name
+        try:
+            resolved = path.resolve(strict=True)
+            if not resolved.is_relative_to(self.root) or not resolved.is_file():
+                raise ExecutionError("stale_plan")
+            return file_digest(resolved)
+        except OSError:
+            raise ExecutionError("stale_plan") from None
+
+    def approval_artifacts(self, plan: dict) -> dict[str, str]:
+        # The registered Albatross root uses these file inputs outside the HCL digest.
+        variables = plan.get("variables", {})
+        names = []
+        if (self.root / "az_priority.py").exists():
+            names.append("az_priority.py")
+        az_priority = variables.get("enable_az_priority", {}).get("value")
+        if az_priority is True or az_priority == "true":
+            names.append(".terraform/az-priority.zip")
+        if certificate_dir := variables.get("lab_certificate_directory", {}).get("value"):
+            names.extend(str(Path(certificate_dir) / f"{role}{suffix}") for role in ("alb", "vpn")
+                         for suffix in (".crt", ".key", "-ca.crt"))
+        return {name: self.approval_artifact_digest(name) for name in names}
+
+    def prepare_variable_plan(self, lock: IO[bytes], stored: SavedVariablePlan):
+        with lock:
+            plan_id = stored.preview.plan_id
+            try:
+                self.require_variable_editor()
+                self.verify_account()
+                self.check_variable_draft(stored, self.verified_state())
+                console = dashboard_console(self.target.stack_id, str(plan_id))
+                plan = self.plan(lock, self.variable_plan_path, "apply", console, values=stored.draft.values)
+                self.inspect_plan(plan, "apply")
+                planned = plan.get("variables", {}).get(DESIRED_COUNT, {}).get("value")
+                requested = stored.draft.values.ingress_desired_count
+                # Terraform's saved JSON may represent -var input as its original CLI string.
+                if type(planned) not in (int, str) or planned not in (requested, str(requested)):
+                    raise ExecutionError("plan_unsupported")
+                changes = [
+                    PlannedResourceChange(address=item["address"], actions=item["change"]["actions"])
+                    for item in plan.get("resource_changes", ()) if item["change"]["actions"] != ["no-op"]
+                ]
+                self.check_variable_draft(stored, self.verified_state())
+                stored.artifacts = self.approval_artifacts(plan)
+                self.variable_plan_path.chmod(0o600)
+                stored.plan_digest = file_digest(self.variable_plan_path)
+                stored.preview = VariablePlanPreview(plan_id=plan_id, status="ready", changes=changes,
+                                                     expires_at=datetime.now(UTC) + PLAN_TTL)
+            except (ExecutionError, OSError, ValueError, KeyError, TypeError) as exc:
+                self.variable_plan_path.unlink(missing_ok=True)
+                stored.plan_digest = None
+                stored.preview = VariablePlanPreview(plan_id=plan_id, status="failed", error=error_code(exc))
+            self.write_variable_plan(stored)
+
+    def verify_variable_plan(self, plan_id: UUID, state: StateFingerprint) -> SavedVariablePlan:
+        stored = self.read_variable_plan(plan_id)
+        if stored.preview.status != "ready" or not stored.preview.expires_at or not stored.plan_digest:
+            raise ExecutionError("plan_not_ready")
+        self.check_variable_draft(stored, state)
+        if (self.variable_plan_path.is_symlink() or not self.variable_plan_path.is_file()
+                or file_digest(self.variable_plan_path) != stored.plan_digest):
+            raise ExecutionError("stale_plan")
+        self.check_approval_artifacts(stored)
+        return stored
+
+    def check_approval_artifacts(self, stored: SavedVariablePlan):
+        if any(self.approval_artifact_digest(name) != digest for name, digest in stored.artifacts.items()):
+            raise ExecutionError("stale_plan")
+
     @staticmethod
     def update(store: TerraformRunStore, run: TerraformRunDetail, step: str, status: str,
                evidence: str | None = None) -> TerraformRunDetail:
@@ -304,7 +453,10 @@ class TerraformExecutor:
             if summary.source == SOURCE and summary.status in ACTIVE:
                 run = store.detail(self.target.stack_id, summary.run_id)
                 if run is not None:
-                    self.update(store, run, run.events[0].step, "failed", "execution_interrupted")
+                    recorded = (run.events[0].evidence == APPROVED_PLAN_EVIDENCE
+                                and self.applied_variables().plan_id == run.run_id)
+                    self.update(store, run, run.events[0].step, "succeeded" if recorded else "failed",
+                                "approved_values_recorded" if recorded else "execution_interrupted")
         if self.preview_path.exists():
             payload = Preview.model_validate_json(self.preview_path.read_bytes())
             if payload.status == "planning":
@@ -312,17 +464,30 @@ class TerraformExecutor:
                 self.write_preview(Preview(plan_id=payload.plan_id, status="failed", error="execution_interrupted"))
             elif payload.expires_at and payload.expires_at <= datetime.now(UTC):
                 self.plan_path.unlink(missing_ok=True)
+        if stored := self.stored_variable_plan():
+            if stored.preview.status == "planning":
+                self.variable_plan_path.unlink(missing_ok=True)
+                stored.preview = VariablePlanPreview(plan_id=stored.preview.plan_id, status="failed",
+                                                     error="execution_interrupted")
+                self.write_variable_plan(stored)
+            elif stored.preview.expires_at and stored.preview.expires_at <= datetime.now(UTC):
+                self.variable_plan_path.unlink(missing_ok=True)
 
     def has_pending_work(self, store: TerraformRunStore) -> bool:
         if any(run.source == SOURCE and run.status in ACTIVE for run in store.list(self.target.stack_id, 100)):
             return True
+        if stored := self.stored_variable_plan():
+            if stored.preview.status == "planning" or (stored.preview.expires_at
+                    and stored.preview.expires_at <= datetime.now(UTC) and self.variable_plan_path.exists()):
+                return True
         try:
             preview = Preview.model_validate_json(self.preview_path.read_bytes())
         except FileNotFoundError:
             return False
         return preview.status == "planning"
 
-    def execute(self, lock: IO[bytes], store: TerraformRunStore, run: TerraformRunDetail, operation: Operation):
+    def execute(self, lock: IO[bytes], store: TerraformRunStore, run: TerraformRunDetail, operation: Operation,
+                approved_variables: bool = False):
         with lock, tempfile.TemporaryDirectory(dir=self.runtime) as directory:
             path = Path(directory) / "current.tfplan"
             console = dashboard_console(self.target.stack_id, str(run.run_id))
@@ -332,8 +497,17 @@ class TerraformExecutor:
             try:
                 run = self.update(store, run, "preflight", "running")
                 self.verify_account()
-                state_digest = self.verify_configuration()
-                if operation == "apply":
+                state = self.verified_state()
+                approved_draft = None
+                if approved_variables:
+                    approved_draft = self.verify_variable_plan(run.run_id, state)
+                    self.variable_plan_path.rename(path)
+                    self.invalidate_variable_plan()
+                    self.invalidate_preview()
+                    run = self.update(store, run, "verify_plan", "running")
+                elif operation == "apply":
+                    if self.target.variable_editing_enabled:
+                        raise ExecutionError("plan_approval_required")
                     self.invalidate_preview()
                     run = self.update(store, run, "plan", "running")
                     plan = self.plan(lock, path, operation, console)
@@ -341,7 +515,7 @@ class TerraformExecutor:
                 else:
                     preview, approved = self.read_preview(run.run_id)
                     self.preview_path.unlink()
-                    if preview.status != "ready" or approved["state_digest"] != state_digest:
+                    if preview.status != "ready" or approved["state_digest"] != state.digest:
                         raise ExecutionError("stale_plan")
                     self.plan_path.rename(Path(directory) / "approved.tfplan")
                     run = self.update(store, run, "verify_plan", "running")
@@ -354,12 +528,22 @@ class TerraformExecutor:
                         raise ExecutionError("stale_plan")
                     if preview.expires_at <= datetime.now(UTC):
                         raise ExecutionError("plan_expired")
-                if self.verify_configuration() != state_digest:
+                    self.invalidate_variable_plan()
+                if self.verified_state() != state:
                     raise ExecutionError("state_changed")
                 run = self.update(store, run, operation, "running")
+                if approved_draft:
+                    if approved_draft.plan_digest != file_digest(path):
+                        raise ExecutionError("stale_plan")
+                    self.check_approval_artifacts(approved_draft)
+                    if approved_draft.preview.expires_at <= datetime.now(UTC):
+                        raise ExecutionError("plan_expired")
                 self.command(lock, "apply", "-input=false", "-lock-timeout=0s", "-no-color", str(path),
                              failure="apply_failed" if operation == "apply" else "destroy_failed", timeout=None,
                              console=console)
+                if approved_draft:
+                    applied = AppliedVariables(plan_id=run.run_id, values=approved_draft.draft.values)
+                    write_runtime_json(self.applied_variables_path, applied.model_dump(mode="json"))
             except (ExecutionError, OSError, ValueError, KeyError, TypeError) as exc:
                 failure = error_code(exc)
                 if console:

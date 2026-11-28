@@ -20,6 +20,8 @@
 | `GET /api/stacks/{stack_id}/expected-topology` | 공개용 Terraform 기대 구성과 논리 키·AWS ID 매핑을 반환한다. |
 | `GET /api/stacks/{stack_id}/database-backup` | 검증한 Terraform 상태로 스택 VPC와 백업 대상 버킷을 확인한다. S3 매니페스트의 원본 EC2·프로젝트·백업 ID와 실제 덤프 크기가 일치하면 최신 백업 시각과 원본 EC2를 제공한다. 등록된 타이머 관측이 같은 VPC와 운영 DB EC2에 속하면 `schedule`도 제공한다. 미구성·백업 없음·조회 불가를 구분한다. |
 | `GET /api/stacks/{stack_id}/terraform/runs`, `GET /api/stacks/{stack_id}/terraform/runs/{run_id}` | 관리 DB에 적재한 Terraform 실행과 순서가 보존된 이벤트를 조회한다. |
+| `GET /api/stacks/{stack_id}/terraform/variables`, `POST .../plans`, `GET .../plans/{plan_id}`, `POST .../plans/{plan_id}/confirm` | 허용 변수 값을 편집하고 서버가 저장한 계획을 검토·승인한다. |
+| `GET /api/stacks/{stack_id}/service-logs?service=web\|api\|db\|proxy` | 인증된 운영자가 등록 스택의 서비스별 로그 스냅샷을 조회한다. |
 | `GET /api/inventory/aws?stack_id=…`, `GET /api/inventory/vmware` | 선택 스택의 리전·`Project` 태그에서 확인한 VPC와 실제 리소스 및 등록된 VMware 노드를 전달한다. AWS `Name`이 비어 있으면 화면에서 해당 리소스 ID를 사용한다. |
 | `GET /api/metrics/nodes/{node_id}` | Prometheus에서 노드 ID와 프로젝트 라벨에 일치하는 최근 시계열을 조회한다. 이름·단위·값·라벨과 수집 시각을 제공한다. |
 | `GET /api/metrics/service-health`, `GET /api/metrics/vmware-targets` | 관측된 서비스 상태와 수집기 상태를 구분한다. 등록된 VMware 노드의 수집 주소를 Prometheus에 제공한다. |
@@ -46,7 +48,9 @@
 - 노드 개요는 선택한 EC2 한 대의 동일 시각축에서 CPU·메모리 `%`와 RX/TX `B/s`를 제공한다. 측정값이 없으면 `null`이며 관측·누락·조회 불가 상태를 구분한다. 전체 탭은 이 노드의 CPU·메모리·같은 시각의 RX+TX를 겹쳐 표시한다. 네트워크 비율 기준은 실측 링크 용량이며, 용량 정보가 없으면 표시 구간 최고값을 썼음을 화면에 명시한다.
 - Terraform 실행과 이벤트는 신뢰한 실행기의 공개용 자료를 관리 DB에 적재한다. 스택·외부 실행 식별자, 실행 UUID와 이벤트 시퀀스로 이력을 분리하고 재전송을 처리한다. FE는 진행을 5초마다 조회하고 새로고침 시 서버 이력에서 복원한다. 연결 오류 시 같은 스택·VPC의 마지막 정상 응답과 관측 시각을 표시한다.
 - 기대 구성 파일이 없는 등록 AWS 실행기는 검증된 로컬 상태에서 화면이 대조할 리소스 ID와 서브넷의 라우팅 테이블 연결을 반환한다. 각 항목은 해당 스택과 등록 구성 지문에 속한다. Terraform 상태 파일 원문, 출력값, 다른 속성은 응답에 포함하지 않는다.
-- `GET /api/stacks/{stack_id}/terraform/execution`에서 실행기 등록과 진행 상태를 조회한다. 같은 관리 출처의 `POST .../apply`는 요청 UUID로 멱등하게 실행을 등록한다. `POST .../destroy-plans`로 준비한 계획을 `GET .../destroy-plans/{plan_id}`에서 확인한 후 `POST .../destroy-plans/{plan_id}/confirm`으로 같은 스택과 계획을 승인한다.
+- `GET /api/stacks/{stack_id}/terraform/execution`에서 실행기 등록·진행 상태와 `variable_editing_enabled`를 조회한다. 변수 편집 스택은 `POST .../apply` 대신 저장 계획 승인으로 적용한다. 기존 스택은 요청 UUID를 받는 Apply 흐름을 유지한다. 삭제는 기존 `.../destroy-plans` 생성·조회·승인 흐름을 사용한다.
+- 허용 변수는 `ingress_desired_count` 정수 2~4이며 기본값은 2다. 등록된 HCL과 운영 state를 그대로 사용하고 초안 값만 고정 Terraform 인자로 넘긴다. 스택·계정·리전·구성 지문·state lineage와 serial 및 파일 지문·변수 초안·계획 파일과 관련 로컬 아티팩트 지문이 일치하고 5분 안에 승인한 저장 계획만 적용한다. 확인 요청을 재전송해도 같은 실행이 반환된다. 성공한 변수 값은 스택 lineage의 영속 실행 디렉터리에 남긴다.
+- 구성 계획은 `planning`, `ready`, `failed`를 구분한다. 준비된 계획에는 만료 시각과 공개 가능한 리소스 주소·동작 목록을 제공한다. 변경 없는 계획은 빈 목록이며 명시적으로 확인할 수 있다. 계획 생성은 인프라 수정이나 실행 성공을 의미하지 않는다. 승인 후에는 반환된 실행 UUID로 기존 실행 이력과 콘솔을 조회한다.
 - 구성 계획에 삭제, 교체, 리소스 이전이나 가져오기가 포함되면 실행을 막는다. 삭제는 계획 작성 후 5분 안에 승인할 수 있다. 적용 전에 스택 등록, 상태, AWS 계정, 계획 파일 해시와 최신 삭제 계획을 대조한다. 실행 경로와 계획 원문은 API에서 제공하지 않는다.
 
 ## Ansible 배포와 복원 진행
@@ -61,6 +65,7 @@
 ## 배포 콘솔
 
 - 기존 대시보드 Terraform 실행기는 `plan`과 `apply`의 공개 가능한 진행 출력을 실행 중 전송한다. MGMT 호스트에서 운영자가 실행하는 Terraform·Ansible은 로컬 기록기로 같은 스트림에 기록할 수 있다. Ansible 고정 작업명과 호스트별 상태, Terraform 리소스 진행 줄과 종료 결과를 보여준다.
+- 서비스 로그 조회는 수집기가 정리한 읽기 전용 JSON 스냅샷을 같은 스택·서비스에 한해 제공한다. 수집된 줄이 없는 소스는 빈 목록으로, 읽을 수 없는 스냅샷은 `503 SERVICE_LOGS_UNAVAILABLE`로 구분한다.
 - 입력값·출력값과 모듈 결과 본문은 웹 기록에서 제외한다. 기존 콘솔에서 실행한 명령의 원문은 기존 터미널에서 확인할 수 있다.
 - 첫 연결은 스택별 최근 200개 이벤트를 보여준다. `Last-Event-ID` 또는 `after`로 이어 받으며 보존 범위를 넘어가면 `reset` 뒤 최근 기록으로 갱신한다. 연결 유지를 위한 heartbeat를 보내고 스택당 최근 이벤트 10,000개를 보존한다.
 
