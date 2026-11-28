@@ -1,4 +1,5 @@
 import json
+import logging
 import math
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,6 +15,10 @@ MAX_SERIES = 200
 MAX_HEALTH_AGE_SECONDS = 45
 MetricPanel = Literal["trend", "usage", "samples"]
 CheckKind = Literal["service", "collector"]
+OverviewKey = Literal["cpu", "memory", "rx", "tx"]
+OVERVIEW_UNITS: dict[OverviewKey, str] = {"cpu": "%", "memory": "%", "rx": "B/s", "tx": "B/s"}
+OVERVIEW_NAMES = {"cpu": "CPU 사용률", "memory": "메모리 사용률", "rx": "네트워크 수신 속도", "tx": "네트워크 송신 속도"}
+logger = logging.getLogger(__name__)
 
 
 class MetricDisplay(BaseModel):
@@ -45,11 +50,26 @@ class MetricSeries(BaseModel):
     panel: MetricPanel | None = None
 
 
+class OverviewSeries(BaseModel):
+    unit: str
+    status: Literal["observed", "missing", "unavailable"]
+    latest: float | None
+    points: list[Point]
+
+
 class MetricsSnapshot(BaseModel):
     source: str = "prometheus"
     collected_at: datetime
     series: list[MetricSeries]
     limited: bool = False
+    stack_id: str | None = None
+    overview: dict[OverviewKey, OverviewSeries] = Field(default_factory=dict)
+
+    def for_stack(self, stack_id: str) -> "MetricsSnapshot":
+        normalized = [MetricSeries(id=f"overview.{key}", name=OVERVIEW_NAMES[key], labels={}, unit=series.unit,
+                                   latest=series.latest, points=series.points)
+                      for key, series in self.overview.items()]
+        return self.model_copy(update={"stack_id": stack_id, "series": [*self.series, *normalized]})
 
 
 class ServiceObservation(BaseModel):
@@ -63,6 +83,7 @@ class ServiceSnapshot(BaseModel):
     source: Literal["prometheus"] = "prometheus"
     collected_at: datetime
     services: list[ServiceObservation]
+    stack_id: str | None = None
 
 
 def query_prometheus(
@@ -79,9 +100,59 @@ def query_prometheus(
     return data["result"]
 
 
+def node_overview(url: str, node_label: str, node_id: str, project_label: str, project: str,
+                  selector: str, interface_pattern: str, end: int) -> dict[OverviewKey, OverviewSeries]:
+    cpu = f'cpu_usage_active{selector[:-1]},cpu="cpu-total"}}'
+    memory = f"mem_used_percent{selector}"
+    network = f'{selector[:-1]},interface=~{json.dumps(interface_pattern)},interface!="lo",interface!=""}}'
+
+    def fresh(metric: str) -> str:
+        return f"(time() - timestamp({metric}) <= {MAX_HEALTH_AGE_SECONDS})"
+
+    def network_rate(metric: str) -> str:
+        counter = f"{metric}{network}"
+        by_interface = f"max by ({node_label},{project_label},interface) (rate({counter}[1m]) and {fresh(counter)})"
+        return f"sum by ({node_label},{project_label}) ({by_interface})"
+
+    expressions = {"cpu": f"{cpu} and {fresh(cpu)}", "memory": f"{memory} and {fresh(memory)}",
+                   "rx": network_rate("net_bytes_recv"), "tx": network_rate("net_bytes_sent")}
+    query = " or ".join(f'label_replace(({expr}), "albatross_overview", "{key}", "__name__", ".*")'
+                        for key, expr in expressions.items())
+    start = end - HISTORY_SECONDS
+    by_key: dict[str, list[dict]] = {key: [] for key in expressions}
+    unavailable = False
+    try:
+        results = query_prometheus(url, "query_range", "matrix", {
+            "query": query, "start": start, "end": end, "step": STEP_SECONDS, "limit": MAX_SERIES + 1,
+        })
+        for entry in results:
+            labels = entry["metric"]
+            key = labels.get("albatross_overview")
+            if key in by_key and labels.get(node_label) == node_id and labels.get(project_label) == project:
+                by_key[key].append(entry)
+    except (OSError, ValueError, TypeError, LookupError) as exc:
+        logger.warning("Prometheus overview query failed with %s", type(exc).__name__)
+        unavailable = True
+
+    overview = {}
+    for key, unit in OVERVIEW_UNITS.items():
+        candidates = by_key[key]
+        values = {}
+        if not unavailable and len(candidates) == 1:
+            for at, raw in candidates[0].get("values", []):
+                value = float(raw)
+                if math.isfinite(value) and value >= 0 and (unit != "%" or value <= 100):
+                    values[round(float(at) * 1000)] = value
+        points = [Point(at=at * 1000, value=values.get(at * 1000)) for at in range(start, end + 1, STEP_SECONDS)]
+        latest = points[-1].value
+        state = "unavailable" if unavailable or len(candidates) > 1 else "missing" if latest is None else "observed"
+        overview[key] = OverviewSeries(unit=unit, status=state, latest=latest, points=points)
+    return overview
+
+
 def node_metrics(
     url: str, node_label: str, node_id: str, project_label: str, project: str,
-    display: tuple[MetricDisplay, ...] = (),
+    display: tuple[MetricDisplay, ...] = (), *, interface_pattern: str = "eth.*|en.*",
 ) -> MetricsSnapshot:
     # Quote values as PromQL string literals. Label keys come from validated server configuration.
     node_value = json.dumps(node_id, ensure_ascii=False)
@@ -124,6 +195,7 @@ def node_metrics(
         collected_at=datetime.fromtimestamp(end, UTC),
         series=sorted(snapshots, key=lambda item: (item.name, item.id)),
         limited=len(results) > MAX_SERIES,
+        overview=node_overview(url, node_label, node_id, project_label, project, selector, interface_pattern, end),
     )
 
 

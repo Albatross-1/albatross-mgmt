@@ -1,8 +1,13 @@
+from __future__ import annotations
+
 from datetime import UTC, datetime
 from typing import Any, Literal
 
 from botocore.client import BaseClient
-from pydantic import BaseModel
+from botocore.exceptions import ClientError, ConnectionClosedError, ConnectTimeoutError, EndpointConnectionError, ReadTimeoutError
+from pydantic import BaseModel, Field
+
+from .stacks import DatabaseEndpoint
 
 Exposure = Literal["public", "private", "unknown"]
 
@@ -21,6 +26,39 @@ class Subnet(BaseModel):
     state: str
     cidrs: list[str]
     exposure: Exposure
+    route_table_id: str | None = None
+    default_routes: list[DefaultRoute] = Field(default_factory=list)
+    map_public_ip_on_launch: bool | None = None
+
+
+class DefaultRoute(BaseModel):
+    destination: str
+    target_type: str | None
+    target_id: str | None
+    state: str | None
+
+
+class RouteTable(BaseModel):
+    id: str
+    main: bool
+    default_routes: list[DefaultRoute]
+    exposure: Exposure
+
+
+class InternetGateway(BaseModel):
+    id: str
+    name: str | None
+    vpc_id: str
+    state: str | None
+
+
+class NatGateway(BaseModel):
+    id: str
+    name: str | None
+    vpc_id: str
+    subnet_id: str | None
+    state: str
+    connectivity_type: str | None
 
 
 class Instance(BaseModel):
@@ -42,6 +80,12 @@ class AwsInventory(BaseModel):
     vpc: Vpc | None
     subnets: list[Subnet]
     instances: list[Instance]
+    stack_id: str | None = None
+    route_tables: list[RouteTable] = Field(default_factory=list)
+    internet_gateways: list[InternetGateway] = Field(default_factory=list)
+    nat_gateways: list[NatGateway] = Field(default_factory=list)
+    gateway_status: dict[str, Literal["observed", "unavailable", "not_collected"]] = Field(default_factory=dict)
+    database_endpoint: DatabaseEndpoint | None = None
 
 
 class MultipleProjectVpcs(Exception):
@@ -67,27 +111,67 @@ def cidrs(resource: dict[str, Any]) -> list[str]:
     return list(dict.fromkeys(blocks))
 
 
-def route_exposures(route_tables: list[dict[str, Any]]) -> tuple[dict[str, Exposure], Exposure]:
-    by_subnet: dict[str, Exposure] = {}
-    main_exposure: Exposure = "unknown"
-    for table in route_tables:
-        has_igw_route = any(
-            route.get("State") == "active" and (route.get("GatewayId") or "").startswith("igw-")
-            for route in table.get("Routes", [])
-        )
-        exposure: Exposure = "public" if has_igw_route else "private"
-        for association in table.get("Associations", []):
+def default_route(route: dict, destination: str) -> DefaultRoute:
+    targets = {
+        "NatGatewayId": "nat_gateway", "EgressOnlyInternetGatewayId": "egress_only_internet_gateway",
+        "TransitGatewayId": "transit_gateway", "NetworkInterfaceId": "network_interface",
+        "InstanceId": "instance", "VpcPeeringConnectionId": "vpc_peering", "GatewayId": "gateway",
+        "VpcEndpointId": "vpc_endpoint", "LocalGatewayId": "local_gateway", "CoreNetworkArn": "core_network",
+    }
+    target_type, target_id = next(((kind, route[key]) for key, kind in targets.items() if route.get(key)), (None, None))
+    if target_type == "gateway" and target_id.startswith("igw-"):
+        target_type = "internet_gateway"
+    return DefaultRoute(destination=destination, target_type=target_type, target_id=target_id, state=route.get("State"))
+
+
+def route_topology(raw_tables: list[dict]) -> tuple[list[RouteTable], dict[str, RouteTable | None], RouteTable | None]:
+    tables, by_subnet, main = [], {}, None
+    for raw in raw_tables:
+        raw_associations = raw.get("Associations", [])
+        associations = [association for association in raw_associations
+                        if association.get("AssociationState", {}).get("State") in (None, "associated")]
+        routes = []
+        raw_routes = raw.get("Routes", [])
+        for route in raw_routes:
+            destination = route.get("DestinationCidrBlock") or route.get("DestinationIpv6CidrBlock")
+            if destination in {"0.0.0.0/0", "::/0"}:
+                routes.append(default_route(route, destination))
+        public = any(route.get("State") == "active" and (route.get("GatewayId") or "").startswith("igw-")
+                     for route in raw_routes)
+        table = RouteTable(id=raw["RouteTableId"], main=any(item.get("Main") for item in associations),
+                           default_routes=routes, exposure="public" if public else "private")
+        tables.append(table)
+        if table.main:
+            main = table
+        for association in raw_associations:
             state = association.get("AssociationState", {}).get("State")
-            if state not in (None, "associated"):
-                continue
-            if association.get("Main"):
-                main_exposure = exposure
+            if state in {"associating", "disassociating"} and (subnet_id := association.get("SubnetId")):
+                by_subnet.setdefault(subnet_id, None)
+        for association in associations:
             if subnet_id := association.get("SubnetId"):
-                by_subnet[subnet_id] = exposure
-    return by_subnet, main_exposure
+                by_subnet[subnet_id] = table
+    return sorted(tables, key=lambda table: table.id), by_subnet, main
 
 
-def query_inventory(ec2: BaseClient, project: str) -> AwsInventory:
+def optional_gateways(ec2: BaseClient, operation: str, key: str, filter_name: str, vpc_id: str) -> tuple[list[dict], str]:
+    filter_argument = "Filter" if operation == "describe_nat_gateways" else "Filters"
+    try:
+        return [item for page in ec2.get_paginator(operation).paginate(
+            **{filter_argument: [{"Name": filter_name, "Values": [vpc_id]}]},
+        ) for item in page[key]], "observed"
+    except (ConnectionClosedError, ConnectTimeoutError, EndpointConnectionError, ReadTimeoutError):
+        return [], "unavailable"
+    except ClientError as exc:
+        code = exc.response["Error"]["Code"]
+        status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 0)
+        if status != 429 and status < 500 and code not in {
+            "UnauthorizedOperation", "AccessDenied", "AccessDeniedException", "RequestLimitExceeded", "Throttling",
+        }:
+            raise
+        return [], "unavailable"
+
+
+def find_project_vpc(ec2: BaseClient, project: str) -> Vpc | None:
     project_filter = project.translate(str.maketrans({"*": r"\*", "?": r"\?", "\\": r"\\"}))
     project_vpcs = [
         vpc
@@ -97,27 +181,38 @@ def query_inventory(ec2: BaseClient, project: str) -> AwsInventory:
         for vpc in page["Vpcs"]
         if tag(vpc, "Project") == project
     ]
-    region = ec2.meta.region_name
     if not project_vpcs:
-        return AwsInventory(region=region, project=project, collected_at=datetime.now(UTC), vpc=None, subnets=[], instances=[])
+        return None
     if len(project_vpcs) > 1:
         raise MultipleProjectVpcs
 
     raw_vpc = project_vpcs[0]
-    vpc = Vpc(id=raw_vpc["VpcId"], name=tag(raw_vpc, "Name"), state=raw_vpc["State"], cidrs=cidrs(raw_vpc))
+    return Vpc(id=raw_vpc["VpcId"], name=tag(raw_vpc, "Name"), state=raw_vpc["State"], cidrs=cidrs(raw_vpc))
+
+
+def query_inventory(ec2: BaseClient, project: str, *, include_gateways: bool = False) -> AwsInventory:
+    region = ec2.meta.region_name
+    vpc = find_project_vpc(ec2, project)
+    gateway_status = dict.fromkeys(("internet_gateways", "nat_gateways"), "not_collected")
+    if not vpc:
+        return AwsInventory(region=region, project=project, collected_at=datetime.now(UTC), vpc=None, subnets=[],
+                            instances=[], gateway_status=gateway_status)
     vpc_filter = {"Name": "vpc-id", "Values": [vpc.id]}
     route_tables = [
         table for page in ec2.get_paginator("describe_route_tables").paginate(Filters=[vpc_filter])
         for table in page["RouteTables"]
     ]
-    subnet_exposure, main_exposure = route_exposures(route_tables)
+    tables, subnet_tables, main_table = route_topology(route_tables)
     subnets = [
         Subnet(
             id=item["SubnetId"], name=tag(item, "Name"), availability_zone=item["AvailabilityZone"],
-            state=item["State"], cidrs=cidrs(item), exposure=subnet_exposure.get(item["SubnetId"], main_exposure),
+            state=item["State"], cidrs=cidrs(item), exposure=table.exposure if table else "unknown",
+            route_table_id=table.id if table else None,
+            default_routes=table.default_routes if table else [], map_public_ip_on_launch=item.get("MapPublicIpOnLaunch"),
         )
         for page in ec2.get_paginator("describe_subnets").paginate(Filters=[vpc_filter])
         for item in page["Subnets"]
+        for table in [subnet_tables.get(item["SubnetId"], main_table)]
     ]
     instance_filters = [
         vpc_filter,
@@ -135,8 +230,27 @@ def query_inventory(ec2: BaseClient, project: str) -> AwsInventory:
         for item in reservation["Instances"]
     ]
 
+    internet_gateways, nat_gateways = [], []
+    if include_gateways:
+        gateways, gateway_status["internet_gateways"] = optional_gateways(
+            ec2, "describe_internet_gateways", "InternetGateways", "attachment.vpc-id", vpc.id,
+        )
+        internet_gateways = [InternetGateway(id=item["InternetGatewayId"], name=tag(item, "Name"),
+                                            vpc_id=vpc.id, state=attachment.get("State"))
+                             for item in gateways for attachment in item.get("Attachments", [])
+                             if attachment.get("VpcId") == vpc.id]
+        gateways, gateway_status["nat_gateways"] = optional_gateways(
+            ec2, "describe_nat_gateways", "NatGateways", "vpc-id", vpc.id,
+        )
+        nat_gateways = [NatGateway(id=item["NatGatewayId"], name=tag(item, "Name"), vpc_id=vpc.id,
+                                   subnet_id=item.get("SubnetId"), state=item["State"],
+                                   connectivity_type=item.get("ConnectivityType"))
+                        for item in gateways if item.get("VpcId") == vpc.id and item["State"] != "deleted"]
     return AwsInventory(
         region=region, project=project, collected_at=datetime.now(UTC), vpc=vpc,
         subnets=sorted(subnets, key=lambda subnet: (subnet.availability_zone, subnet.name or subnet.id, subnet.id)),
         instances=sorted(instances, key=lambda instance: (instance.name or instance.id, instance.id)),
+        route_tables=tables, gateway_status=gateway_status,
+        internet_gateways=sorted(internet_gateways, key=lambda item: item.id),
+        nat_gateways=sorted(nat_gateways, key=lambda item: item.id),
     )

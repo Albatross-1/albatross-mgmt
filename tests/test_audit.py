@@ -14,8 +14,8 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
 
-from app.audit_models import NodeSettings, Observation
-from app.audit_runner import AuditUnavailable
+from app.audit_models import AuditProgress, NodeSettings, Observation, Web16Change
+from app.audit_runner import CCE_FILES, KISA_FILES, WEB16_PLAYBOOK, WEB16_SCRIPT, AuditUnavailable
 from app.audit_store import AuditStore
 from app.audit_worker import process_one
 from app.main import app
@@ -41,6 +41,8 @@ def observation(scope="auto", *, repaired=False, nginx_passes=False) -> Observat
         "code": "WEB-16", "scope": "Nginx", "title": "Nginx 응답 확인",
         "status": "pass" if nginx_passes else "fail",
         "evidence": "버전 비표시 확인" if nginx_passes else "초기 버전 표시 확인",
+        "guide": {"category": "서비스 관리", "check": "응답 헤더 확인", "remediation": "server_tokens off",
+                  "method": "automatic", "script": True},
     }
     directory_listing = {**nginx, "code": "WEB-04", "title": "디렉터리 리스팅 제한"}
     return Observation.model_validate({
@@ -66,10 +68,22 @@ class AuditIntegrationTests(TestCase):
         cls.addClassCleanup(folder.cleanup)
         cls.source = Path(folder.name)
         cls.git(cls.source, "init", "-q")
-        for name in ("audit.yml", "recheck.yml", "files/audit_node.py"):
+        for name in ("audit.yml", "recheck.yml", "files/audit_node.py", *KISA_FILES, *CCE_FILES, WEB16_PLAYBOOK, WEB16_SCRIPT):
             file = cls.source / name
             file.parent.mkdir(exist_ok=True)
-            file.write_text("# immutable catalog fixture\n", encoding="utf-8")
+            marker = {WEB16_PLAYBOOK: "albatross_change_path", WEB16_SCRIPT: "--expected-plan"}.get(name, "catalog")
+            file.write_text(f"# immutable {marker} fixture\n", encoding="utf-8")
+        controls = [
+            {"id": "U-16", "scope": "linux", "title": "Unix 설정", "method": "automatic", "built_in": True},
+            {"id": "WEB-16", "scope": "nginx", "title": "Web 설정", "method": "automatic"},
+            {"id": "WEB-20", "scope": "nginx", "title": "정책 검토", "method": "manual"},
+            {"id": "D-08", "scope": "postgresql", "title": "DB 설정", "method": "automatic", "built_in": True},
+        ]
+        (cls.source / "files/kisa_controls.json").write_text(json.dumps(controls), encoding="utf-8")
+        for code in ("WEB-16", "WEB-20"):
+            script = cls.source / "files/checks/web" / f"{code}.sh"
+            script.parent.mkdir(parents=True, exist_ok=True)
+            script.write_text("# Catalog fixture\n", encoding="utf-8")
         cls.git(cls.source, "add", ".")
         cls.git(cls.source, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "Audit controls")
         cls.revision = cls.git(cls.source, "rev-parse", "HEAD")
@@ -131,6 +145,29 @@ class AuditIntegrationTests(TestCase):
         self.assertEqual(result.status_code, 200, result.text)
         return result.json()
 
+    def test_catalog_and_progress_are_bound_to_automatic_scopes(self):
+        self.ready_catalog()
+        catalog = self.client.get(f"{API}/catalog").json()
+        self.assertEqual({row["id"] for row in catalog["scopes"]}, {"auto", "linux", "nginx", "postgresql"})
+        self.assertEqual({row["code"]: row["script"] for row in catalog["checks"]}, {
+            "U-16": None, "WEB-16": "files/checks/web/WEB-16.sh", "D-08": None,
+        })
+        self.assertEqual(self.client.post(f"{API}/runs", json={"node_ids": [NODE], "audit_scope": "fastapi"}).status_code, 422)
+        run_id = self.queue_scan(scope="nginx")
+
+        def execute(*_, on_progress):
+            progress = AuditProgress(stage="checking", platform="Ubuntu 24.04", scopes=["nginx"], codes=["WEB-16"])
+            on_progress(progress)
+            self.assertEqual(self.report(run_id)["state"], "running")
+            self.assertEqual(self.report(run_id)["progress"], progress.model_dump())
+            return observation("nginx")
+
+        with patch("app.audit_worker.collect_report", side_effect=execute):
+            self.assertTrue(process_one(self.store))
+        result = self.report(run_id)
+        self.assertEqual(result["state"], "succeeded")
+        self.assertEqual(result["progress"]["codes"], ["WEB-16"])
+
     def test_rechecks_replace_the_current_result_and_keep_other_scopes(self):
         self.assertFalse(self.client.get(f"{API}/catalog").json()["ready"])
         self.assertEqual(self.client.post(f"{API}/runs", json={"node_ids": [NODE]}).status_code, 409)
@@ -182,13 +219,70 @@ class AuditIntegrationTests(TestCase):
             rows = connection.execute("SELECT id, state FROM albatross_audit_run").fetchall()
         self.assertEqual([(str(row["id"]), row["state"]) for row in rows], [(repair_id, "succeeded")])
 
+    def test_web16_change_is_single_use_and_replaces_only_current_scope(self):
+        self.ready_catalog()
+        self.assertTrue(self.client.get(f"{API}/catalog").json()["web16_ready"])
+        source = self.queue_scan()
+        self.finish_scan(observation())
+        path = f"{API}/runs/{source}/web16-plan"
+        self.assertIsNone(self.client.get(path).json())
+        preview = Web16Change.model_validate({
+            "control": "WEB-16", "file": "/etc/nginx/nginx.conf", "directive": "server_tokens off;", "edits": 1,
+            "plan_hash": "a" * 64, "changed": False, "before": {"status": "fail", "evidence": "버전 표시"},
+            "after": None, "message": "설정 1건 변경 예정",
+        })
+
+        def plan():
+            queued = self.client.post(path, json={})
+            self.assertEqual(queued.status_code, 202, queued.text)
+            plan_id = queued.json()["id"]
+            self.assertEqual(self.client.post(path, json={}).json()["id"], plan_id)
+            apply_path = f"{path}/{plan_id}/apply"
+            self.assertEqual(self.client.post(apply_path, json={}).status_code, 409)
+            with patch("app.audit_worker.collect_web16_change", return_value=preview) as read:
+                self.assertTrue(process_one(self.store))
+                self.assertEqual(read.call_args.kwargs, {})
+            self.assertEqual(self.client.get(path).json()["state"], "ready")
+            return apply_path
+
+        apply_path = plan()
+        first = self.client.post(apply_path, json={})
+        self.assertEqual(first.status_code, 202, first.text)
+        self.assertEqual(self.client.post(apply_path, json={}).status_code, 409)
+        with (
+            patch("app.audit_worker.collect_web16_change", side_effect=AuditUnavailable("승인한 설정이 변경되었습니다.")) as apply,
+            patch("app.audit_worker.collect_report") as scan,
+        ):
+            self.assertTrue(process_one(self.store))
+            self.assertEqual(apply.call_args.kwargs, {"expected_plan": preview.plan_hash})
+            scan.assert_not_called()
+        self.assertEqual(self.report(first.json()["id"])["state"], "failed")
+        original = self.report(source)["report"]["findings"]
+
+        renewed = plan()
+        self.assertNotEqual(renewed, apply_path)
+        accepted = self.client.post(renewed, json={})
+        self.assertEqual(accepted.status_code, 202, accepted.text)
+        job = accepted.json()
+        self.assertEqual(job["audit_scope"], "nginx")
+        with patch("app.audit_worker.collect_web16_change", return_value=preview) as apply:
+            self.finish_scan(observation("nginx", nginx_passes=True))
+            self.assertEqual(apply.call_args.kwargs, {"expected_plan": preview.plan_hash})
+        self.assertEqual(self.client.get(path).status_code, 404)
+        latest = {item["code"]: item for item in self.report(job["id"])["report"]["findings"]}
+        self.assertEqual(latest["WEB-16"]["status"], "pass")
+        self.assertEqual(latest["linux.auditd.service"], original[0])
+        self.assertEqual([item["id"] for item in self.client.get(f"{API}/runs").json()], [job["id"]])
+        with self.store.connect() as connection:
+            self.assertEqual(connection.execute("SELECT count(*) AS total FROM albatross_web16_plan").fetchone()["total"], 0)
+
     def test_ec2_replacement_with_same_name_and_ip_cannot_reuse_a_result(self):
         self.ready_catalog()
         old = self.queue_scan()
         self.finish_scan(observation())
         stale = self.queue_scan()
 
-        def replacing_during_scan(*_):
+        def replacing_during_scan(*_, on_progress):
             self.enroll({REPLACEMENT: NODE_SETTINGS})
             return observation(repaired=True)
 
@@ -196,6 +290,8 @@ class AuditIntegrationTests(TestCase):
             self.assertTrue(process_one(self.store))
         self.assertEqual(self.client.get(f"{API}/runs").json(), [])
         self.assertEqual(self.client.get(f"{API}/runs/{old}").status_code, 404)
+        node = NodeSettings.model_validate(NODE_SETTINGS)
+        self.assertIsNone(self.store.current_detail(REPLACEMENT, node))
         self.assertEqual(self.client.get(f"{API}/runs/{stale}").status_code, 404)
         self.assertEqual(self.client.post(f"{API}/runs/{old}/recheck", json={}).status_code, 404)
         self.assertEqual(self.client.post(f"{API}/runs/{old}/repair", json={}).status_code, 404)
@@ -204,11 +300,13 @@ class AuditIntegrationTests(TestCase):
         self.finish_scan(observation("nginx", nginx_passes=True))
         active = self.report(new)
         self.assertEqual(active["node_id"], REPLACEMENT)
+        self.assertEqual(str(self.store.current_detail(REPLACEMENT, node).id), new)
         self.assertEqual([item["code"] for item in active["report"]["findings"]], ["WEB-16"])
 
         self.enroll({REPLACEMENT: {**NODE_SETTINGS, "address": "192.0.2.12"}})
         self.assertEqual(self.client.get(f"{API}/runs").json(), [])
         self.assertEqual(self.client.get(f"{API}/runs/{new}").status_code, 404)
+        self.assertIsNone(self.store.current_detail(REPLACEMENT, NodeSettings.model_validate({**NODE_SETTINGS, "address": "192.0.2.12"})))
 
     def test_old_history_migrates_to_one_current_snapshot(self):
         first_id, second_id = uuid4(), uuid4()

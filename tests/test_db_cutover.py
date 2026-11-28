@@ -1,11 +1,14 @@
 import io
 import json
+import math
+import os
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest import TestCase
+from unittest import TestCase, skipUnless
 from unittest.mock import Mock, patch
+from uuid import uuid4
 
 import boto3
 from botocore.exceptions import ClientError, EndpointConnectionError, WaiterError
@@ -14,12 +17,15 @@ from fastapi.testclient import TestClient
 
 from app.db_cutover import CutoverError, RecoveryConfig, cutover
 from app.db_recovery import latest_backup, main, recover, run_restore, select_latest_backup, wait_for_primary_stop
-from app.main import app
+from app.incidents import IncidentStore
+from app.main import app, verify_pending_incidents
 from app.recovery_status import WATCH_FILENAME, RecoveryStatus, read_recovery_status, read_recovery_watch, write_recovery_status
+from app.traffic import Probe, TrafficSnapshot
 
 SOURCE = "i-00000000000000071"
 TARGET = "i-00000000000000072"
 BACKUP = "a" * 32
+INCIDENT_DSN = os.getenv("ALBATROSS_INCIDENT_TEST_DSN")
 
 
 class DatabaseCutoverTests(TestCase):
@@ -419,6 +425,7 @@ class DatabaseCutoverTests(TestCase):
             states = iter(("stopping", "stopped"))
             lock = Mock(LOCK_EX=2, LOCK_NB=4)
             restore = Mock()
+            incident_id = uuid4()
 
             def poll_again(_seconds):
                 self.s3.get_paginator.assert_not_called()
@@ -435,18 +442,24 @@ class DatabaseCutoverTests(TestCase):
             with (
                 patch("sys.argv", argv),
                 patch.dict("sys.modules", {"fcntl": lock}),
+                patch.dict(os.environ, {"MGMT_ENV": "prod"}),
                 patch("app.db_recovery.boto3.Session") as session,
+                patch("app.db_recovery.database_dsn"),
+                patch("app.db_recovery.IncidentStore") as incidents,
                 patch("app.db_recovery.sleep", side_effect=poll_again) as pause,
                 patch("app.db_recovery.run_restore", restore),
                 redirect_stdout(io.StringIO()) as out,
                 redirect_stderr(io.StringIO()),
             ):
                 session.return_value.client.side_effect = clients.__getitem__
+                incidents.return_value.begin.return_value = incident_id
                 main()
             self.assertEqual(pause.call_count, 2)
             lock.flock.assert_called_once()
             restore.assert_called_once()
             self.assertEqual(restore.call_args.args[3:6], (TARGET, BACKUP, "10.48.2.20"))
+            self.assertEqual(restore.call_args.kwargs["vpc_id"], "vpc-1")
+            self.assertEqual(restore.call_args.kwargs["incident_id"], incident_id)
             self.assertEqual(json.loads(out.getvalue())["state"], "active")
             self.assertEqual(read_recovery_status(journal).phase, "dns_active")
             self.assertEqual(read_recovery_watch(watch).phase, "completed")
@@ -467,6 +480,82 @@ class DatabaseCutoverTests(TestCase):
             with self.assertRaisesRegex(CutoverError, "운영 DB IP"):
                 wait_for_primary_stop(self.ec2, self.config, TARGET)
         pause.assert_not_called()
+
+    @skipUnless(INCIDENT_DSN, "Set ALBATROSS_INCIDENT_TEST_DSN to an isolated PostgreSQL database")
+    def test_prod_incident_records_recovery_and_requires_fresh_app_proof(self):
+        store = IncidentStore(INCIDENT_DSN)
+        store.initialize(Path(__file__).resolve().parents[2] / "mgmt-db" / "sql")
+        project = f"incident-test-{uuid4().hex}"
+        self.config.backup_project = project
+        self.source["Tags"][0]["Value"] = project
+        self.target["Tags"][0]["Value"] = project
+        self.manifest.update(project=project, created_at=(datetime.now(UTC) - timedelta(minutes=15)).isoformat())
+        self.receipt.update(project=project)
+        env = {"MGMT_ENV": "prod", "MGMT_DB_DSN": INCIDENT_DSN, "AWS_REGION": self.config.backup_region,
+               "MGMT_AWS_PROJECT": project, "MGMT_DR_RTO_SECONDS": "600", "MGMT_DR_RPO_SECONDS": "1800"}
+
+        def cleanup():
+            with store.connect() as connection:
+                connection.execute("DELETE FROM albatross_incident WHERE project = %s", (project,))
+
+        self.addCleanup(cleanup)
+        with TemporaryDirectory() as temporary:
+            config = Path(temporary) / "database-recovery.json"
+            config.write_text(self.config.model_dump_json(), encoding="utf-8")
+            argv = ["db_recovery", "--config", str(config), "--inventory", "deployment.json",
+                    "--variables", "vault.yml", "--watch", "--apply", "--backup-id", BACKUP]
+            with (
+                patch.dict(os.environ, env, clear=True),
+                patch("sys.argv", argv),
+                patch.dict("sys.modules", {"fcntl": Mock(LOCK_EX=2, LOCK_NB=4)}),
+                patch("app.db_recovery.boto3.Session") as session,
+                patch("app.db_recovery.run_restore") as restore,
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()),
+            ):
+                session.return_value.client.side_effect = {"ec2": self.ec2, "s3": self.s3, "route53": self.route53}.__getitem__
+                main()
+                self.record["ResourceRecords"] = [{"Value": "10.48.2.20"}]
+                main()
+                restore.assert_called_once()
+
+                client = TestClient(app)
+                items = client.get("/api/incidents").json()
+                self.assertEqual(len(items), 1)
+                incident, = store.list_incidents(("prod", env["AWS_REGION"], project))
+                written = read_recovery_status(config.with_name("database-recovery-status.json"))
+                self.assertEqual(incident.id, written.incident_id)
+                self.assertEqual(incident.phase, "dns_confirmed")
+                self.assertIsNone(incident.recovery_seconds)
+                self.assertEqual(incident.target_rto_seconds, 600)
+                self.assertGreaterEqual(incident.estimated_loss_seconds, 900)
+
+                started = incident.dns_ready_at + timedelta(seconds=1)
+                proof = Probe(path="/db-readiness", outcome="observed", started_at=started,
+                              finished_at=started + timedelta(seconds=2), status_code=200, node_id="i-app",
+                              edge_arn="alb", database_state="connected", database_node_id=TARGET)
+                stale = proof.model_copy(update={"started_at": incident.dns_ready_at - timedelta(seconds=1)})
+                wrong_db = proof.model_copy(update={"database_node_id": SOURCE})
+                traffic = TrafficSnapshot(vpc_id="vpc-1", collected_at=proof.finished_at, edges=[], health=[], probes=[stale, wrong_db])
+                with patch("app.main.traffic_state", return_value=traffic):
+                    verify_pending_incidents()
+                    self.assertEqual(len(store.awaiting_verification(env["AWS_REGION"], project)), 1)
+                    traffic.probes.append(proof)
+                    verify_pending_incidents()
+                    verify_pending_incidents()
+
+                detail = client.get(f"/api/incidents/{incident.id}").json()
+                self.assertEqual(detail["incident"]["phase"], "app_verified")
+                self.assertEqual(datetime.fromisoformat(detail["incident"]["recovered_at"]), proof.finished_at)
+                self.assertEqual(detail["incident"]["recovery_seconds"], math.ceil((proof.finished_at - incident.detected_at).total_seconds()))
+                self.assertEqual([event["kind"] for event in detail["events"]], [
+                    "detected", "restore_started", "restore_verified", "dns_started", "dns_confirmed", "app_verified",
+                ])
+                self.assertEqual(detail["events"][-1]["subject"], "i-app")
+                main()
+                restore.assert_called_once()
+                self.assertEqual(len(client.get("/api/incidents").json()), 1)
+                with patch.dict(os.environ, {"MGMT_ENV": "dev"}):
+                    self.assertEqual(client.get(f"/api/incidents/{incident.id}").status_code, 404)
 
     def test_watch_retries_a_transient_endpoint_error_but_not_an_authorization_error(self):
         unavailable = EndpointConnectionError(endpoint_url="https://fixture.invalid/")
@@ -541,3 +630,50 @@ class DatabaseCutoverTests(TestCase):
                             ask_vault_pass=False, vault_password_file=path / "vault-password", playbook_dir=path,
                             ssh_files=(path / "node_key", path / "known_hosts"))
             runner.assert_called_once()
+            self.assertIsNone(runner.call_args.kwargs["env"])
+
+    def test_restore_adds_progress_callback_to_ansible_environment_only_for_restore(self):
+        incident_id = uuid4()
+        with TemporaryDirectory() as temporary:
+            path = Path(temporary)
+            plugins = path / "callback_plugins"
+            plugins.mkdir()
+            (plugins / "albatross_progress.py").touch()
+            inventory = path / "deployment.json"
+            host = {"ansible_host": "10.48.2.20", "albatross_node_id": TARGET}
+            inventory.write_text(json.dumps({"all": {
+                "vars": {"db_app_networks": ["10.48.2.0/24"]},
+                "children": {"db_restore": {"hosts": {TARGET: host}}},
+            }}), encoding="utf-8")
+            earlier_plugins = str(path / "existing_plugins")
+            environment = {
+                "ANSIBLE_CALLBACKS_ENABLED": "profile_tasks, timer",
+                "ANSIBLE_CALLBACK_PLUGINS": earlier_plugins,
+                "ANSIBLE_CONFIG": str(path / "ansible.cfg"),
+                "MGMT_ANSIBLE_PROGRESS_DIR": str(path / "configured"),
+                "ALBATROSS_PROGRESS_DIR": str(path / "inherited"),
+            }
+            with (
+                patch.dict(os.environ, environment, clear=True),
+                patch("app.db_recovery.subprocess.run") as runner,
+            ):
+                for verify_only in (False, True):
+                    run_restore(inventory, path / "vault.yml", self.config, TARGET, BACKUP, "10.48.2.20",
+                                ask_vault_pass=False, playbook_dir=path, verify_only=verify_only,
+                                vpc_id="vpc-1", incident_id=incident_id)
+
+            restore, verify = runner.call_args_list
+            self.assertEqual(Path(restore.args[0][3]).name, "recover-db.yml")
+            self.assertEqual(restore.kwargs["env"], {
+                **environment,
+                "ANSIBLE_CALLBACKS_ENABLED": "profile_tasks, timer,albatross_progress",
+                "ANSIBLE_CALLBACK_PLUGINS": os.pathsep.join((earlier_plugins, str(plugins))),
+                "ALBATROSS_PROGRESS_DIR": str(path / "configured"),
+                "ALBATROSS_PROGRESS_VPC_ID": "vpc-1",
+                "ALBATROSS_PROGRESS_INVENTORY_SET": self.config.backup_project,
+                "ALBATROSS_PROGRESS_TARGET_ID": TARGET,
+                "ALBATROSS_PROGRESS_INCIDENT_ID": str(incident_id),
+            })
+            self.assertEqual(Path(verify.args[0][3]).name, "restore-db.yml")
+            self.assertTrue(json.loads(verify.args[0][-1])["db_verify_only"])
+            self.assertEqual(verify.kwargs["env"], {**environment, "ALBATROSS_PROGRESS_DIR": ""})

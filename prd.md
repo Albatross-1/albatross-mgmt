@@ -1,0 +1,69 @@
+# Albatross 관리 API PRD
+
+## 목적
+
+관리 화면에 AWS·VMware 인벤토리, 지표, CCE 현재 결과와 복구 사고를 제공한다. 점검 요청은 PostgreSQL의 작업으로 등록하고 워커가 Ansible을 실행한다. 복구 작업과 관측 API가 남긴 실제 증거로 장애 타임라인을 구성한다.
+
+## 구현 순서와 범위
+
+- 첫 연결 대상은 두 독립 AWS 스택의 선택과 AWS·ALB 구성도 조회다. 운영 화면은 실행 이력과 실제 관측값을 읽고, 배포와 장애 시연 조작은 데모 환경에서 모의한다.
+- 화면에서 실행하는 실제 Terraform `apply`, 장애 주입, 수동 DB 복구 연결은 보류한다. 실행 주체, 승인 절차, 권한과 실행기 재사용 범위를 확정한 뒤 다룬다. 패킷 재생과 트래픽 캡처는 범위 밖이다.
+
+## 조회 계약
+
+| API | 응답과 기준 |
+| --- | --- |
+| `GET /api/health` | 실행 환경을 확인한다. |
+| `GET /api/stacks` | `{stacks, default_stack_id}`를 반환한다. 각 스택은 `stack_id`, `display_name`, `os`, `project`, `region`, `vpc_id`, `vpc_status`를 제공한다. |
+| `GET /api/stacks/{stack_id}/expected-topology` | 공개용 Terraform 기대 구성과 논리 키·AWS ID 매핑을 반환한다. |
+| `GET /api/stacks/{stack_id}/terraform/runs`, `GET /api/stacks/{stack_id}/terraform/runs/{run_id}` | 관리 DB에 적재한 Terraform 실행과 순서가 보존된 이벤트를 조회한다. |
+| `GET /api/inventory/aws?stack_id=…`, `GET /api/inventory/vmware` | 선택 스택의 리전·`Project` 태그에서 확인한 VPC와 실제 리소스 및 등록된 VMware 노드를 전달한다. AWS `Name`이 비어 있으면 화면에서 해당 리소스 ID를 사용한다. |
+| `GET /api/metrics/nodes/{node_id}` | Prometheus에서 노드 ID와 프로젝트 라벨에 일치하는 최근 시계열을 조회한다. 이름·단위·값·라벨과 수집 시각을 제공한다. |
+| `GET /api/metrics/service-health`, `GET /api/metrics/vmware-targets` | 관측된 서비스 상태와 수집기 상태를 구분한다. 등록된 VMware 노드의 수집 주소를 Prometheus에 제공한다. |
+| `GET /api/traffic/alb?stack_id=…` | 선택 스택의 VPC에서 ALB 서브넷·리스너 규칙·대상 그룹·등록 대상 상태·프로브 결과를 제공한다. 응답의 노드 식별값을 실제 대상과 대조해 처리한 노드를 확인한다. |
+| `GET /api/operations/runs?vpc_id=<VPC ID>` | 지정 VPC에서 관측한 Ansible 배포·복원 실행을 `{ "runs": [...] }`로 제공한다. 프런트는 5초마다 조회한다. |
+| `GET /api/database/recovery`, `GET /api/database/recovery-watch` | 백업 복원·DNS 전환 결과와 복구 감시 상태를 제공한다. |
+| `GET /api/incidents`, `GET /api/incidents/{incident_id}` | 환경과 프로젝트의 사고 요약 및 시각순 이벤트를 제공한다. 사고 상세에는 복구 EC2 ID와 일치하는 최신 CCE 결과를 연결한다. |
+
+## 스택 범위와 실측 구성
+
+- `MGMT_STACKS_FILE`에 등록한 스택은 VPC 생성 전부터 고정된 `stack_id`로 선택한다. 등록 파일을 사용하는 운영 조회의 기본 범위는 `default_stack_id`다. 미등록 ID는 `404`다. 기존 단일 프로젝트 환경변수와 Ansible의 `vpc_id` 전용 조회를 지원한다. 사고 및 복구 상태는 선택적으로 `vpc_id`까지 제한할 수 있다.
+- 리전과 `Project` 태그에 일치하는 VPC를 AWS에서 확인하면 `vpc_id`와 `vpc_status: observed`를 반환한다. VPC가 아직 없으면 `not_created`, 권한·연결·범위 오류면 `unavailable`, AWS 조회를 수행하지 않는 환경이면 `not_checked`다. 최초 배포 전에는 안내 상태를 표시한다.
+- AWS 인벤토리는 서브넷의 AZ와 유효 `route_table_id`, IPv4·IPv6 기본 경로의 대상 ID·타입·상태, IGW의 VPC 연결, NAT의 상태·소속 서브넷, EC2의 서브넷과 역할을 제공한다. 라우트 연결 전환 중 유효 경로가 불명확하면 해당 서브넷은 `unknown`으로 표시한다. 게이트웨이 수집 성공 후 빈 목록과 조회 불가를 `gateway_status`로 구분한다.
+- ALB의 스킴·상태·서브넷·리스너 ARN과 대상 그룹·등록 대상은 선택 VPC의 AWS 응답으로 제공한다. 구성도는 배포 중 확인된 리소스와 연결선부터 채운다. Terraform 기대 구성은 논리 키와 AWS ID의 매핑에 사용한다. Terraform 실행 상태, AWS 리소스 관측, 서비스 준비는 각 출처의 근거를 따른다.
+- 노드 개요는 선택한 EC2 한 대의 동일 시각축에서 CPU·메모리 `%`와 RX/TX `B/s`를 제공한다. 측정값이 없으면 `null`이며 관측·누락·조회 불가 상태를 구분한다. 전체 탭은 이 노드의 CPU·메모리·같은 시각의 RX+TX를 겹쳐 표시한다. 네트워크 비율 기준은 실측 링크 용량이며, 용량 정보가 없으면 표시 구간 최고값을 썼음을 화면에 명시한다.
+- Terraform 실행과 이벤트는 신뢰한 실행기의 공개용 자료를 관리 DB에 적재한다. 스택·외부 실행 식별자, 실행 UUID와 이벤트 시퀀스로 이력을 분리하고 재전송을 처리한다. FE는 진행을 5초마다 조회하고 새로고침 시 서버 이력에서 복원한다. 연결 오류 시 같은 스택·VPC의 마지막 정상 응답과 관측 시각을 표시한다.
+
+## Ansible 배포와 복원 진행
+
+- `MGMT_ANSIBLE_PROGRESS_DIR`에서 Ansible이 원자적으로 갱신한 `<run_id>.json`을 읽는다. Compose의 경로는 `/etc/albatross/ansible-progress`이며 호스트의 `ops/inventory/ansible-progress`에 대응한다. 경로 설정, 디렉터리 또는 일치하는 실행이 없으면 `runs`는 빈 배열이다.
+- 실행에는 `run_id`(UUID), `kind`(`deploy`, `recovery`), `vpc_id`, `inventory_set`(실제 프로젝트 식별자), `status`(`running`, `succeeded`, `failed`), `updated_at`, `incident_id`(ID 또는 `null`), `events`를 제공한다. VPC ID는 정확히 일치해야 하며 실행별 기록을 최신 갱신순으로 반환한다.
+- 이벤트는 `seq`, `step`, `status`(`running`, `succeeded`, `failed`, `skipped`), `observed_at`, `node_id`, `evidence`를 제공한다. `node_id`와 `evidence`는 `null`일 수 있다. 시각은 RFC3339 UTC로 제공하고, 응답에는 정해진 필드와 콜백이 만든 증거만 포함한다. Ansible 원문 출력과 비밀값은 공개하지 않는다.
+- 배포 단계는 `preflight`, `prepare_hosts`, `telegraf`, `scap`, `postgresql`, `fastapi`, `nginx`, `initial_backup`이다. 복원 단계는 `prepare_hosts`, `postgresql`, `restore`다.
+- 실제 복원 플레이북 실행 시 체크아웃에 진행 콜백이 있으면 기존 Ansible 환경에 추가한다. 확인한 VPC ID, 복구 EC2 ID, 프로젝트 식별자 기본값(`backup_project`), 해당 사고 ID를 전달한다. 별도 진행 경로 지정 없이 실행할 때는 인벤토리 옆 `ansible-progress`를 사용한다. 검증 전용 호출은 진행 이벤트를 기록하지 않는다.
+- 진행 상태는 Ansible이 보고한 실행과 단계의 결과다. 실제 설정 변경 여부, DNS 전환과 앱 정상화는 기존 복구·사고 API에서 각 증거를 확인한다.
+
+## CCE 실행과 결과
+
+1. `GET /api/audit/catalog`에서 등록 노드와 현재 준비된 실행 범위를 조회한다. `POST /api/audit/catalog/sync`는 승인된 저장소에서 `MGMT_AUDIT_REVISION`의 커밋을 동기화한다.
+2. `POST /api/audit/runs`는 노드 ID와 선택 범위를 검증하고 노드별 작업을 등록한다. 워커가 OS·서비스 확인, 스크립트 전송, 점검 및 결과 수집의 실제 진행을 저장한다.
+3. `GET /api/audit/runs`와 `GET /api/audit/runs/{run_id}`로 작업 상태, 항목별 증적, 판정 방식과 점검 시각을 읽는다. `POST /api/audit/runs/{run_id}/recheck`는 최근 실행 범위를 다시 확인한다.
+4. `WEB-16`은 `web16-plan`에서 읽은 파일과 변경 계획을 확인하고 승인한 계획 ID로 적용한다. 현재 점검 결과, 등록 정보, 고정 커밋과 설정 지문을 대조한 후 같은 Nginx 범위를 재점검한다. auditd 조치는 별도 승인된 노드에 적용한다.
+5. 현재 결과는 등록 노드의 실제 ID·등록 정보로 매칭한다. 새 EC2가 이전 EC2와 같은 이름을 써도 새 ID의 결과를 수집한 뒤 표시한다.
+
+## 사고와 복구 판정
+
+- 종료·중지 감지, 복원 시작과 검증, DNS 전환, 앱 정상화를 같은 사고에 기록한다. 최종 앱 정상화는 전환 이후 FastAPI 요청이 실제 복구 DB를 읽은 증거에 근거한다.
+- 실제 복구 시간은 장애 시각에서 앱 정상화까지 계산한다. 장애 시각이 확인되지 않은 경우 감지 시각을 시작점으로 쓴다.
+- 백업 기준 손실 추정치는 복구에 사용한 백업 시각에서 장애 또는 감지 시각까지의 차이다. 목표 RTO와 RPO는 사고 생성 시 저장된 설정값을 응답에 포함한다.
+- 자료가 없거나 수집에 실패한 경우 원인과 관측 시각을 반환해 화면에서 정상이나 0과 구별할 수 있게 한다.
+
+## 환경과 완료 기준
+
+- `dev`는 `/api/demo/environment`와 `/api/demo/metrics/{node_id}`에서 시드된 관리 DB를 읽는다. 사고 역시 dev 시드에서 읽는다.
+- `prod`는 AWS, Prometheus, 실제 등록 인벤토리와 운영 관리 DB 기록을 읽는다. 연결·권한·등록 오류가 생겼을 때 프런트가 대기 또는 오류를 구체적으로 표시할 수 있어야 한다.
+- 같은 이름의 새 EC2, 수집기 단절, 재점검 전후, 잘못된 복구 대상 ID, 전환 이전 DB 응답으로 각각 확인한다. 등록 ID가 바뀐 경우 이전 판정이 묶이지 않고 전환 이후 증거를 확인했을 때 사고가 정상화로 끝나야 한다.
+- 배포와 복원 중 같은 실행 ID에서 관측 이벤트가 늘어나는지 확인한다. 두 OS 프로젝트의 VPC, 동일 VPC의 여러 실행, 진행 파일이 없는 VPC를 조회해 범위를 검증한다. 복원 진행 성공 뒤에도 DNS와 앱 검증이 기존 API의 증거에 따라 갱신되어야 한다.
+- AWS 비용 실데이터 연동의 완료 기준은 지정한 계정·기간의 서비스별 집계를 조회 권한으로 받아 출처, 집계일과 함께 반환하는 것이다. 개발 비용 표는 시드 데이터를 사용한다.
+
+실행과 요청 예시는 [README](README.md), CCE 작업 인터페이스는 [audit_api.py](app/audit_api.py), 사고 시각 계산과 저장은 [incidents.py](app/incidents.py)에 있다.

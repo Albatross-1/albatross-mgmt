@@ -2,6 +2,8 @@
 
 import argparse
 import json
+import logging
+import os
 import re
 import shlex
 import subprocess
@@ -11,20 +13,35 @@ from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import sleep
+from uuid import UUID
 
 import boto3
+import psycopg
 from botocore.exceptions import (
     BotoCoreError, ClientError, ConnectionClosedError, ConnectTimeoutError, EndpointConnectionError, ReadTimeoutError,
 )
 
 from .db_cutover import (
     BackupManifest, CutoverError, PrimaryNotFenced, RecoveryConfig, cutover, destination, enrolled_databases,
-    source_backup, verified_receipt, wait_for_change,
+    route_record, source_backup, verified_receipt, wait_for_change,
 )
+from .database_settings import database_dsn
+from .incidents import IncidentStore, Phase
 from .recovery_status import (
     WATCH_FILENAME, RecoveryPhase, RecoveryStatus, RecoveryWatch, WatchPhase, read_recovery_status,
     write_recovery_status, write_recovery_watch,
 )
+
+logger = logging.getLogger(__name__)
+
+RECOVERY_EVENTS: dict[RecoveryPhase, tuple[Phase, str]] = {
+    "restoring": ("restore_started", "Ansible"),
+    "switching_dns": ("dns_started", "Route 53"),
+    "dns_active": ("dns_confirmed", "Route 53"),
+    "dns_observed": ("dns_confirmed", "Route 53"),
+    "restore_failed": ("failed", "Ansible · S3"),
+    "dns_failed": ("failed", "Route 53"),
+}
 
 
 def latest_backup(s3, config: RecoveryConfig) -> BackupManifest:
@@ -88,12 +105,12 @@ def select_latest_backup(ec2, s3, route53, config: RecoveryConfig, target: str, 
 
 def wait_for_primary_stop(
     ec2, config: RecoveryConfig, target: str, *, heartbeat: Callable[[], None] | None = None,
-) -> None:
+) -> tuple[str, str]:
     print("운영 DB EC2의 중지 또는 종료를 기다립니다.", file=sys.stderr, flush=True)
     errors = 0
     while True:
         try:
-            enrolled_databases(ec2, config, target)
+            enrolled = enrolled_databases(ec2, config, target)
         except PrimaryNotFenced:
             errors = 0
             if heartbeat is not None:
@@ -110,12 +127,13 @@ def wait_for_primary_stop(
                 raise
             sleep(min(5 * 2 ** (errors - 1), 30))
         else:
-            return
+            return enrolled
 
 
 def recover(
     ec2, s3, route53, config: RecoveryConfig, target: str, backup: str,
     *, restore, publish, apply: bool, previous: RecoveryStatus | None = None, verify: Callable[[str], None] | None = None,
+    on_restore_verified: Callable[[], None] | None = None,
 ):
     vpc_id, address, record = destination(ec2, route53, config, target)
     previous = matching_recovery(previous, config, vpc_id, record["Name"])
@@ -177,6 +195,8 @@ def recover(
         except (OSError, LookupError, ValueError, BotoCoreError, ClientError, subprocess.SubprocessError, KeyboardInterrupt):
             record_phase("restore_failed")
             raise
+        if on_restore_verified:
+            on_restore_verified()
 
     record_phase("switching_dns")
     try:
@@ -196,6 +216,7 @@ def run_restore(
     inventory: Path, variables: Path, config: RecoveryConfig, target: str, backup: str, address: str,
     *, ask_vault_pass: bool, vault_password_file: Path | None = None, playbook_dir: Path | None = None,
     ssh_files: tuple[Path, Path] | None = None, verify_only: bool = False,
+    vpc_id: str | None = None, incident_id: UUID | None = None,
 ):
     data = json.loads(inventory.read_bytes())
     enrolled = data["all"]
@@ -226,6 +247,32 @@ def run_restore(
     if verify_only:
         extra["db_verify_only"] = True
     playbook = "recover-db.yml" if extra.get("db_app_networks") and not verify_only else "restore-db.yml"
+    plugins = checkout / "callback_plugins"
+    vpc_id = vpc_id or config.vpc_id
+    env = None
+    if verify_only:
+        if os.getenv("ALBATROSS_PROGRESS_DIR"):
+            env = {**os.environ, "ALBATROSS_PROGRESS_DIR": ""}
+    elif vpc_id and (plugins / "albatross_progress.py").is_file():
+        env = os.environ.copy()
+        callbacks = env.get("ANSIBLE_CALLBACKS_ENABLED", "")
+        if "albatross_progress" not in [name.strip() for name in callbacks.split(",")]:
+            env["ANSIBLE_CALLBACKS_ENABLED"] = ",".join(filter(None, (callbacks, "albatross_progress")))
+        plugin_path = str(plugins.resolve())
+        plugin_paths = env.get("ANSIBLE_CALLBACK_PLUGINS", "")
+        if plugin_path not in plugin_paths.split(os.pathsep):
+            env["ANSIBLE_CALLBACK_PLUGINS"] = os.pathsep.join(filter(None, (plugin_paths, plugin_path)))
+        progress_dir = env.get("MGMT_ANSIBLE_PROGRESS_DIR") or env.get("ALBATROSS_PROGRESS_DIR")
+        progress_path = Path(progress_dir).resolve() if progress_dir else inventory.resolve().parent / "ansible-progress"
+        env["ALBATROSS_PROGRESS_DIR"] = str(progress_path)
+        env["ALBATROSS_PROGRESS_VPC_ID"] = vpc_id
+        env["ALBATROSS_PROGRESS_INVENTORY_SET"] = env.get("ALBATROSS_PROGRESS_INVENTORY_SET") or config.backup_project
+        env["ALBATROSS_PROGRESS_TARGET_ID"] = target
+        if incident_id is None:
+            env.pop("ALBATROSS_PROGRESS_INCIDENT_ID", None)
+        else:
+            env["ALBATROSS_PROGRESS_INCIDENT_ID"] = str(incident_id)
+
     with TemporaryDirectory(prefix="albatross-db-restore-") as temporary:
         frozen = Path(temporary) / "inventory.json"
         frozen.write_text(json.dumps({"db_restore": {"hosts": {target: host}}}), encoding="utf-8")
@@ -235,7 +282,7 @@ def run_restore(
             args.append("--ask-vault-pass")
         elif vault_password_file:
             args.extend(("--vault-password-file", str(vault_password_file)))
-        subprocess.run(args, cwd=checkout, check=True)
+        subprocess.run(args, cwd=checkout, check=True, env=env)
 
 
 def main():
@@ -265,9 +312,52 @@ def main():
             ))
 
     def execute():
+        incident_id = None
+        incidents = None
+        restore_vpc_id = None
+
+        def record_event(kind: Phase, at: datetime, source: str, subject: str, evidence: str | None = None,
+                         *, backup_used: tuple[str, datetime | None] | None = None):
+            if incidents is None or incident_id is None:
+                return
+            try:
+                incidents.record(incident_id, kind, at, source, subject, evidence, backup=backup_used)
+            except psycopg.Error as exc:
+                logger.warning("Could not save incident %s stage %s (%s)", incident_id, kind, type(exc).__name__)
+
+        def publish(status: RecoveryStatus):
+            nonlocal restore_vpc_id
+            if status.phase == "restoring":
+                restore_vpc_id = status.vpc_id
+            stage, source = RECOVERY_EVENTS[status.phase]
+            subject = status.endpoint if status.phase.startswith(("switching_dns", "dns_")) else status.target_id
+            evidence = {
+                "restoring": status.backup_id,
+                "dns_observed": "복구 DB 레코드 확인",
+                "restore_failed": "백업 복원 또는 확인서 검증 실패",
+                "dns_failed": "사설 DNS 전환 확인 실패",
+            }.get(status.phase, status.change_id)
+            record_event(stage, status.updated_at, source, subject, evidence,
+                         backup_used=(status.backup_id, status.backup_created_at))
+            write_recovery_status(path, status.model_copy(update={"incident_id": incident_id}))
+
         try:
+            enrolled = None
             if args.watch:
-                wait_for_primary_stop(ec2, config, target, heartbeat=lambda: publish_watch("waiting"))
+                enrolled = wait_for_primary_stop(ec2, config, target, heartbeat=lambda: publish_watch("waiting"))
+            if args.apply and os.getenv("MGMT_ENV") == "prod":
+                vpc_id, address = enrolled or enrolled_databases(ec2, config, target)
+                detected_at = datetime.now(UTC)
+                dns = route_record(route53, config, vpc_id)
+                try:
+                    incidents = IncidentStore(database_dsn())
+                    incident_id = incidents.begin(
+                        config.backup_region, config.backup_project, vpc_id, config.primary_id, target, detected_at,
+                        new_incident=dns["ResourceRecords"][0]["Value"] != address,
+                    )
+                except (psycopg.Error, ValueError) as exc:
+                    logger.warning("Could not start an incident record (%s)", type(exc).__name__)
+            if args.watch:
                 publish_watch("fenced")
             backup = args.backup_id if args.backup_id is not None else select_latest_backup(
                 ec2, s3, route53, config, target, path,
@@ -278,15 +368,20 @@ def main():
                     args.inventory.resolve(), args.variables.resolve(), config, target, backup, address,
                     ask_vault_pass=args.ask_vault_pass, vault_password_file=vault_password_file,
                     playbook_dir=playbook_dir, ssh_files=ssh_files, verify_only=verify_only,
+                    vpc_id=restore_vpc_id, incident_id=incident_id,
                 )
 
             result = recover(
                 ec2, s3, route53, config, target, backup,
                 restore=run, verify=lambda address: run(address, verify_only=True),
-                publish=lambda status: write_recovery_status(path, status), apply=args.apply,
+                publish=publish, apply=args.apply,
                 previous=read_recovery_status(path) if args.apply else None,
+                on_restore_verified=lambda: record_event(
+                    "restore_verified", datetime.now(UTC), "S3", target, "복구 확인서 검증",
+                ),
             )
-        except (OSError, LookupError, ValueError, BotoCoreError, ClientError, subprocess.SubprocessError):
+        except (OSError, LookupError, ValueError, BotoCoreError, ClientError, subprocess.SubprocessError, KeyboardInterrupt):
+            record_event("failed", datetime.now(UTC), "MGMT", target, "복구 작업 종료 로그 확인 필요")
             publish_watch("failed")
             raise
         publish_watch("completed")

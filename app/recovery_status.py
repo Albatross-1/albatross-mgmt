@@ -2,6 +2,7 @@ from datetime import datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel
 
@@ -22,6 +23,7 @@ class RecoveryTarget(BaseModel):
 
 class RecoveryStatus(RecoveryTarget):
     backup_id: str
+    incident_id: UUID | None = None
     backup_created_at: datetime | None = None
     endpoint: str
     phase: RecoveryPhase

@@ -1,12 +1,15 @@
+import asyncio
 import logging
 import os
 import re
-from contextlib import contextmanager
+from collections import Counter
+from contextlib import asynccontextmanager, contextmanager, suppress
 from functools import lru_cache
 from pathlib import Path
 from time import monotonic
 from typing import Any, Literal
 from urllib.parse import urlsplit
+from uuid import UUID
 
 import boto3
 import psycopg
@@ -19,20 +22,45 @@ from botocore.exceptions import (
     ProfileNotFound,
     UnauthorizedSSOTokenError,
 )
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 
 from .audit_api import router as audit_router
-from .audit_runner import AuditUnavailable, vmware_nodes
+from .audit_runner import AuditUnavailable, load_settings, vmware_nodes
+from .audit_store import AuditStore
+from .database_settings import database_dsn
 from .demo_data import DemoDataUnavailable, read_demo_data
-from .inventory import AwsInventory, MultipleProjectVpcs, query_inventory
+from .incidents import Incident, IncidentCce, IncidentDetail, IncidentStore, Scope
+from .inventory import AwsInventory, MultipleProjectVpcs, find_project_vpc, query_inventory
 from .metrics import MetricsSnapshot, ServiceSnapshot, node_metrics, read_metric_display, service_observations
+from .operations import OperationRuns, read_operation_runs
 from .recovery_status import WATCH_FILENAME, RecoveryStatus, RecoveryWatch, read_recovery_status, read_recovery_watch
+from .stacks import (
+    ExpectedTopology, StackConfig, StackConfigError, StackList, StackSelection, StackSummary, legacy_stack,
+    load_stack_registry, selected_stack,
+)
+from .terraform_runs import TerraformRunDetail, TerraformRunStore, TerraformRuns
 from .traffic import Edge, TrafficSnapshot, discover_edges, snapshot
 from .vmware import ScrapeTarget, VmwareInventory, inventory_from, scrape_targets
 
-app = FastAPI(title="Albatross Management API")
 logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    if os.getenv("MGMT_ENV") != "prod" or not (os.getenv("MGMT_STACKS_FILE") or all(traffic_probe_settings())):
+        yield
+        return
+    observer = asyncio.create_task(observe_recovery())
+    try:
+        yield
+    finally:
+        observer.cancel()
+        with suppress(asyncio.CancelledError):
+            await observer
+
+
+app = FastAPI(title="Albatross Management API", lifespan=lifespan)
 
 
 def error(status: int, code: str, message: str) -> HTTPException:
@@ -73,23 +101,28 @@ async def audit_unavailable(_: Request, exc: AuditUnavailable):
     return JSONResponse(status_code=503, content={"detail": str(exc)})
 
 
+@app.exception_handler(StackConfigError)
+async def stack_configuration_error(_: Request, exc: StackConfigError):
+    return JSONResponse(status_code=503, content={"detail": {"code": "STACK_CONFIG_INVALID", "message": str(exc)}})
+
+
 @app.exception_handler(psycopg.Error)
 async def audit_database_error(_: Request, exc: psycopg.Error):
-    logger.warning("Audit database request failed with %s", type(exc).__name__)
-    return JSONResponse(status_code=503, content={"detail": "점검 데이터베이스 연결과 초기화를 확인하세요."})
+    logger.warning("Management database request failed with %s", type(exc).__name__)
+    return JSONResponse(status_code=503, content={"detail": "관리 데이터베이스 연결과 초기화를 확인하세요."})
 
 
 app.include_router(audit_router, dependencies=[Depends(require_prod_audits)])
 
 
-@lru_cache(maxsize=1)
+@lru_cache(maxsize=8)
 def ec2_client(region: str):
     return boto3.client("ec2", region_name=region, config=Config(
         connect_timeout=3, read_timeout=8, retries={"mode": "standard", "total_max_attempts": 2},
     ))
 
 
-@lru_cache(maxsize=1)
+@lru_cache(maxsize=8)
 def elb_client(region: str):
     return boto3.client("elbv2", region_name=region, config=Config(
         connect_timeout=3, read_timeout=8, retries={"mode": "standard", "total_max_attempts": 2},
@@ -103,14 +136,62 @@ def traffic_catalog(region: str, project: str, refresh_slot: int) -> tuple[AwsIn
 
 
 @lru_cache(maxsize=8)
-def traffic_state(region: str, project: str, slot: int, origin: str, paths: str, name: str) -> TrafficSnapshot:
-    inventory, edges = traffic_catalog(region, project, slot // 12)
+def traffic_state(region: str, project: str, slot: int, origin: str, paths: str, name: str,
+                  *, refresh_topology: bool = False) -> TrafficSnapshot:
+    catalog_slot = slot if refresh_topology else slot - slot % 12
+    inventory, edges = traffic_catalog(region, project, catalog_slot)
     return snapshot(elb_client(region), inventory, edges, origin, paths, name)
 
 
 @app.get("/api/health")
 def health():
     return {"status": "ok", "environment": mode()}
+
+
+@lru_cache(maxsize=16)
+def stack_vpc(region: str, project: str, refresh_slot: int) -> str | None:
+    vpc = find_project_vpc(ec2_client(region), project)
+    return vpc.id if vpc else None
+
+
+@app.get("/api/stacks", response_model=StackList)
+def stacks(response: Response) -> StackList:
+    environment = mode()
+    registry = load_stack_registry()
+    legacy = legacy_stack() if registry is None else None
+    configured = registry.stacks if registry else [legacy] if legacy else []
+    default_id = registry.default_stack_id if registry else legacy.stack_id if legacy else None
+    summaries = []
+    for stack in sorted(configured, key=lambda item: item.stack_id != default_id):
+        summary = StackSummary(stack_id=stack.stack_id, display_name=stack.display_name, os=stack.os,
+                               project=stack.project, region=stack.region)
+        if environment == "prod":
+            try:
+                with aws_read_errors("관리 백엔드의 IAM 역할에 VPC 조회 권한이 필요합니다.", "스택 VPC"):
+                    summary.vpc_id = stack_vpc(stack.region, stack.project, int(monotonic() // 15))
+                    summary.vpc_status = "observed" if summary.vpc_id else "not_created"
+            except HTTPException:
+                summary.vpc_status = "unavailable"
+        summaries.append(summary)
+    response.headers["Cache-Control"] = "no-store"
+    return StackList(stacks=summaries, default_stack_id=default_id)
+
+
+@app.get("/api/stacks/{stack_id}/expected-topology", response_model=ExpectedTopology | None)
+def expected_topology(stack_id: str, response: Response) -> ExpectedTopology | None:
+    stack = selected_stack(stack_id)
+    response.headers["Cache-Control"] = "no-store"
+    if stack is None or stack.expected_topology_file is None:
+        return None
+    try:
+        topology = ExpectedTopology.model_validate_json(stack.expected_topology_file.read_bytes())
+        if topology.stack_id != stack_id:
+            raise ValueError("Expected topology belongs to another stack")
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        raise error(503, "EXPECTED_TOPOLOGY_UNAVAILABLE", "스택의 Terraform 기대 구성 파일을 확인하세요.") from None
+    return topology
 
 
 @app.get("/api/demo/environment", dependencies=[Depends(require_dev_demo)])
@@ -132,17 +213,20 @@ def demo_metrics(node_id: str, response: Response) -> dict[str, Any]:
 
 
 @app.get("/api/inventory/vmware", response_model=VmwareInventory)
-def vmware_inventory(response: Response) -> VmwareInventory:
+def vmware_inventory(response: Response, stack: StackSelection) -> VmwareInventory:
     if mode() != "prod":
         raise error(409, "VMWARE_INVENTORY_DISABLED", "VMware 운영 인벤토리는 prod 환경에서 연결됩니다.")
     response.headers["Cache-Control"] = "no-store"
-    return inventory_from(vmware_nodes())
+    return inventory_from(vmware_nodes() if stack is None or stack.includes_vmware else {})
 
 
 @app.get("/api/metrics/vmware-targets", response_model=list[ScrapeTarget])
 def vmware_targets() -> list[ScrapeTarget]:
-    project = os.getenv("MGMT_AWS_PROJECT", "").strip()
-    if mode() != "prod" or not project:
+    if mode() != "prod":
+        return []
+    registry = load_stack_registry()
+    project = registry.default.project if registry else os.getenv("MGMT_AWS_PROJECT", "").strip()
+    if not project:
         return []
     return scrape_targets(vmware_nodes(), project)
 
@@ -150,11 +234,11 @@ def valid_label(value: str) -> bool:
     return not value.startswith("__") and bool(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value))
 
 
-def prometheus_scope() -> tuple[str, str, str, str]:
+def prometheus_scope(stack: StackConfig | None = None) -> tuple[str, str, str, str]:
     url = os.getenv("MGMT_PROMETHEUS_URL", "").strip()
     node_label = os.getenv("MGMT_PROMETHEUS_NODE_LABEL", "").strip()
     project_label = os.getenv("MGMT_PROMETHEUS_PROJECT_LABEL", "").strip()
-    project = os.getenv("MGMT_AWS_PROJECT", "")
+    project = stack.project if stack else os.getenv("MGMT_AWS_PROJECT", "")
     try:
         endpoint = urlsplit(url)
     except ValueError:
@@ -166,10 +250,10 @@ def prometheus_scope() -> tuple[str, str, str, str]:
 
 
 @app.get("/api/metrics/nodes/{node_id}", response_model=MetricsSnapshot)
-def metrics(node_id: str, response: Response) -> MetricsSnapshot:
+def metrics(node_id: str, response: Response, stack: StackSelection) -> MetricsSnapshot:
     if mode() != "prod":
         raise error(409, "METRICS_DISABLED", "운영 지표 API는 prod 환경에서 연결됩니다.")
-    url, node_label, project_label, project = prometheus_scope()
+    url, node_label, project_label, project = prometheus_scope(stack)
 
     try:
         display = read_metric_display(os.getenv("MGMT_METRICS_DISPLAY_FILE", ""))
@@ -178,20 +262,21 @@ def metrics(node_id: str, response: Response) -> MetricsSnapshot:
         display = ()
 
     try:
-        snapshot = node_metrics(url, node_label, node_id, project_label, project, display)
+        snapshot = node_metrics(url, node_label, node_id, project_label, project, display,
+                                interface_pattern=stack.network_interface_pattern if stack else "eth.*|en.*")
     except (OSError, ValueError, TypeError, LookupError) as exc:
         logger.warning("Prometheus query failed with %s", type(exc).__name__)
         raise error(502, "METRICS_QUERY_FAILED", "Prometheus에서 서버 지표를 불러오지 못했습니다.") from None
 
     response.headers["Cache-Control"] = "no-store"
-    return snapshot
+    return snapshot.for_stack(stack.stack_id) if stack else snapshot
 
 
 @app.get("/api/metrics/service-health", response_model=ServiceSnapshot)
-def service_health(response: Response) -> ServiceSnapshot:
+def service_health(response: Response, stack: StackSelection) -> ServiceSnapshot:
     if mode() != "prod":
         raise error(409, "METRICS_DISABLED", "서비스 헬스체크는 prod 환경에서 연결됩니다.")
-    url, node_label, project_label, project = prometheus_scope()
+    url, node_label, project_label, project = prometheus_scope(stack)
     metric = os.getenv("MGMT_PROMETHEUS_HEALTH_METRIC", "").strip()
     service_label = os.getenv("MGMT_PROMETHEUS_SERVICE_LABEL", "").strip()
     if not re.fullmatch(r"[A-Za-z_:][A-Za-z0-9_:]*", metric) or not valid_label(service_label) or service_label in {node_label, project_label}:
@@ -203,10 +288,12 @@ def service_health(response: Response) -> ServiceSnapshot:
         raise error(502, "HEALTH_QUERY_FAILED", "Prometheus에서 서비스 상태를 불러오지 못했습니다.") from None
 
     response.headers["Cache-Control"] = "no-store"
-    return snapshot
+    return snapshot.model_copy(update={"stack_id": stack.stack_id}) if stack else snapshot
 
 
-def aws_scope() -> tuple[str, str]:
+def aws_scope(stack: StackConfig | None = None) -> tuple[str, str]:
+    if stack:
+        return stack.region, stack.project
     region = os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION")
     project = os.getenv("MGMT_AWS_PROJECT")
     if not region or not project or not project.strip():
@@ -214,36 +301,125 @@ def aws_scope() -> tuple[str, str]:
     return region, project
 
 
+def incident_scope(stack: StackConfig | None = None) -> Scope:
+    if mode() == "dev":
+        return ("dev", stack.region, stack.project) if stack else ("dev", "", "")
+    return ("prod", *aws_scope(stack))
+
+
+def incident_store() -> IncidentStore:
+    try:
+        return IncidentStore(database_dsn())
+    except ValueError as exc:
+        raise error(503, "INCIDENT_DB_UNAVAILABLE", str(exc)) from None
+
+
+@app.get("/api/incidents", response_model=list[Incident])
+def incidents(response: Response, stack: StackSelection, vpc_id: str | None = None) -> list[Incident]:
+    scope = incident_scope(stack)
+    response.headers["Cache-Control"] = "no-store"
+    return incident_store().list_incidents(scope, vpc_id=vpc_id)
+
+
+@app.get("/api/incidents/{incident_id}", response_model=IncidentDetail)
+def incident_detail(incident_id: UUID, response: Response, stack: StackSelection, vpc_id: str | None = None) -> IncidentDetail:
+    scope = incident_scope(stack)
+    store = incident_store()
+    result = store.detail(scope, incident_id, vpc_id=vpc_id)
+    if result is None:
+        raise error(404, "INCIDENT_NOT_FOUND", "이 환경에서 사고 기록을 찾지 못했습니다.")
+    response.headers["Cache-Control"] = "no-store"
+    node_id = result.incident.target_id
+    if scope[0] == "dev":
+        result.cce = store.demo_cce(node_id)
+        return result
+    try:
+        node = (load_settings(stack) if stack else load_settings()).nodes.get(node_id)
+        audit = AuditStore(store.dsn).current_detail(node_id, node) if node else None
+    except (AuditUnavailable, psycopg.Error) as exc:
+        logger.warning("Incident CCE query failed with %s", type(exc).__name__)
+        result.cce_unavailable = True
+        return result
+    if audit and audit.report and audit.finished_at:
+        counts = Counter(finding.status for finding in audit.report.findings if finding.assessment != 'not_applicable')
+        result.cce = IncidentCce(node_id=node_id, checked_at=audit.finished_at, passed=counts['pass'],
+                                 failed=counts['fail'], unknown=counts['unknown'])
+    return result
+
+
+@app.get("/api/operations/runs", response_model=OperationRuns)
+def operation_runs(response: Response, vpc_id: str = Query(min_length=1)) -> OperationRuns:
+    response.headers["Cache-Control"] = "no-store"
+    location = os.getenv("MGMT_ANSIBLE_PROGRESS_DIR", "").strip()
+    try:
+        runs = read_operation_runs(Path(location), vpc_id) if location else []
+    except OSError:
+        raise error(503, "OPERATION_RUNS_UNAVAILABLE", "Ansible 실행 진행 기록을 읽지 못했습니다.") from None
+    return OperationRuns(runs=runs)
+
+
+def terraform_history(stack_id: str) -> TerraformRunStore:
+    if mode() != "prod":
+        raise error(409, "TERRAFORM_HISTORY_DISABLED", "운영 Terraform 이력은 prod 환경에서 연결됩니다.")
+    selected_stack(stack_id)
+    try:
+        return TerraformRunStore(database_dsn())
+    except ValueError as exc:
+        raise error(503, "TERRAFORM_HISTORY_UNAVAILABLE", str(exc)) from None
+
+
+@app.get("/api/stacks/{stack_id}/terraform/runs", response_model=TerraformRuns)
+def terraform_runs(stack_id: str, response: Response, limit: int = Query(default=25, ge=1, le=100)) -> TerraformRuns:
+    response.headers["Cache-Control"] = "no-store"
+    return TerraformRuns(runs=terraform_history(stack_id).list(stack_id, limit))
+
+
+@app.get("/api/stacks/{stack_id}/terraform/runs/{run_id}", response_model=TerraformRunDetail)
+def terraform_run(stack_id: str, run_id: UUID, response: Response) -> TerraformRunDetail:
+    run = terraform_history(stack_id).detail(stack_id, run_id)
+    if run is None:
+        raise error(404, "TERRAFORM_RUN_NOT_FOUND", "이 스택에서 Terraform 실행을 찾지 못했습니다.")
+    response.headers["Cache-Control"] = "no-store"
+    return run
+
+
 @app.get("/api/database/recovery", response_model=RecoveryStatus | None)
-def database_recovery(response: Response) -> RecoveryStatus | None:
+def database_recovery(response: Response, stack: StackSelection, vpc_id: str | None = None) -> RecoveryStatus | None:
     if mode() != "prod":
         raise error(409, "RECOVERY_DISABLED", "운영 DB 복구 상태는 prod 환경에서 연결됩니다.")
-    region, project = aws_scope()
+    region, project = aws_scope(stack)
     response.headers["Cache-Control"] = "no-store"
-    location = os.getenv("MGMT_DB_RECOVERY_STATUS_FILE")
+    location = recovery_status_location(stack)
     if not location:
         return None
     try:
-        status = read_recovery_status(Path(location))
+        status = read_recovery_status(location)
     except (OSError, ValueError):
         raise error(503, "RECOVERY_STATUS_UNAVAILABLE", "DB 복구 실행 기록을 읽지 못했습니다.") from None
-    return status if status and (status.region, status.project) == (region, project) else None
+    return status if status and (status.region, status.project) == (region, project) and (vpc_id is None or status.vpc_id == vpc_id) else None
 
 
 @app.get("/api/database/recovery-watch", response_model=RecoveryWatch | None)
-def database_recovery_watch(response: Response) -> RecoveryWatch | None:
+def database_recovery_watch(response: Response, stack: StackSelection, vpc_id: str | None = None) -> RecoveryWatch | None:
     if mode() != "prod":
         raise error(409, "RECOVERY_DISABLED", "운영 DB 복구 감시 상태는 prod 환경에서 연결됩니다.")
-    region, project = aws_scope()
+    region, project = aws_scope(stack)
     response.headers["Cache-Control"] = "no-store"
-    location = os.getenv("MGMT_DB_RECOVERY_STATUS_FILE")
+    location = recovery_status_location(stack)
     if not location:
         return None
     try:
-        watch = read_recovery_watch(Path(location).with_name(WATCH_FILENAME))
+        watch = read_recovery_watch(location.with_name(WATCH_FILENAME))
     except (OSError, ValueError):
         raise error(503, "RECOVERY_WATCH_UNAVAILABLE", "DB 복구 감시 기록을 읽지 못했습니다.") from None
-    return watch if watch and (watch.region, watch.project) == (region, project) else None
+    return watch if watch and (watch.region, watch.project) == (region, project) and (vpc_id is None or watch.vpc_id == vpc_id) else None
+
+
+def recovery_status_location(stack: StackConfig | None) -> Path | None:
+    if stack and not stack.legacy:
+        return stack.recovery_status_file
+    location = os.getenv("MGMT_DB_RECOVERY_STATUS_FILE")
+    return Path(location) if location else None
 
 
 @contextmanager
@@ -269,25 +445,69 @@ def aws_read_errors(describe_access: str, operation: str):
 
 
 @app.get("/api/inventory/aws", response_model=AwsInventory)
-def aws_inventory(response: Response) -> AwsInventory:
+def aws_inventory(response: Response, stack: StackSelection) -> AwsInventory:
     if mode() != "prod":
         raise error(409, "AWS_INVENTORY_DISABLED", "실제 인벤토리를 조회하려면 백엔드의 MGMT_ENV를 prod로 설정하세요.")
-    region, project = aws_scope()
+    region, project = aws_scope(stack)
     with aws_read_errors("관리 백엔드의 IAM 역할에 EC2 인벤토리 조회 권한이 필요합니다.", "인벤토리"):
-        inventory = query_inventory(ec2_client(region), project)
+        inventory = query_inventory(ec2_client(region), project, include_gateways=stack is not None)
     response.headers["Cache-Control"] = "no-store"
+    if stack:
+        inventory.stack_id = stack.stack_id
+        inventory.database_endpoint = stack.database_endpoint
     return inventory
 
 
 @app.get("/api/traffic/alb", response_model=TrafficSnapshot)
-def traffic(response: Response) -> TrafficSnapshot:
+def traffic(response: Response, stack: StackSelection) -> TrafficSnapshot:
     if mode() != "prod":
         raise error(409, "AWS_TRAFFIC_DISABLED", "운영 ALB 조회는 prod 환경에서 연결됩니다.")
-    region, project = aws_scope()
-    origin = os.getenv("MGMT_ALB_PROBE_ORIGIN", "")
-    paths = os.getenv("MGMT_ALB_PROBE_PATHS", "")
-    name = os.getenv("MGMT_ALB_PROBE_NAME", "")
+    region, project = aws_scope(stack)
     with aws_read_errors("관리 백엔드의 IAM 역할에 ALB 리스너와 대상 상태 조회 권한이 필요합니다.", "ALB 대상"):
-        traffic = traffic_state(region, project, int(monotonic() // 5), origin, paths, name)
+        traffic = traffic_state(region, project, int(monotonic() // 5), *traffic_probe_settings(stack),
+                                refresh_topology=stack is not None)
     response.headers["Cache-Control"] = "no-store"
-    return traffic
+    return traffic.model_copy(update={"stack_id": stack.stack_id}) if stack else traffic
+
+
+def traffic_probe_settings(stack: StackConfig | None = None) -> tuple[str, str, str]:
+    if stack and not stack.legacy:
+        return stack.alb_probe.arguments() if stack.alb_probe else ("", "", "")
+    return (os.getenv("MGMT_ALB_PROBE_ORIGIN", ""), os.getenv("MGMT_ALB_PROBE_PATHS", ""),
+            os.getenv("MGMT_ALB_PROBE_NAME", ""))
+
+
+def verify_pending_incidents(stack: StackConfig | None = None):
+    region, project = aws_scope(stack)
+    store = incident_store()
+    pending = store.awaiting_verification(region, project)
+    if not pending:
+        return
+    observed = traffic_state(region, project, int(monotonic() // 5), *traffic_probe_settings(stack),
+                             refresh_topology=stack is not None)
+    for incident in pending:
+        if incident.vpc_id != observed.vpc_id or incident.dns_ready_at is None:
+            continue
+        proof = min((probe for probe in observed.probes if (
+            probe.outcome == "observed" and probe.status_code == 200 and probe.node_id
+            and probe.database_state == "connected" and probe.database_node_id == incident.target_id
+            and probe.started_at and probe.finished_at and incident.dns_ready_at <= probe.started_at <= probe.finished_at
+        )), key=lambda probe: probe.finished_at, default=None)
+        if proof:
+            store.record(incident.id, 'app_verified', proof.finished_at, 'ALB · FastAPI', proof.node_id,
+                         f'HTTP 200 · {proof.path} · {incident.target_id}', probe_started_at=proof.started_at)
+
+
+async def observe_recovery():
+    while True:
+        try:
+            registry = load_stack_registry()
+            configured = [stack for stack in registry.stacks if stack.alb_probe] if registry else [None]
+            results = await asyncio.gather(*(asyncio.to_thread(verify_pending_incidents, stack) for stack in configured),
+                                           return_exceptions=True)
+            for result in results:
+                if isinstance(result, Exception):
+                    logger.warning("Incident recovery verification failed with %s", type(result).__name__)
+        except StackConfigError as exc:
+            logger.warning("Incident recovery stacks unavailable (%s)", type(exc).__name__)
+        await asyncio.sleep(5)

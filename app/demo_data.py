@@ -46,9 +46,9 @@ def read_demo_data(
 def seed_demo_data(directory: Path) -> None:
     scripts = [
         (directory / filename).read_text(encoding="utf-8")
-        for filename in ("10_demo_schema.sql", "11_demo_seed.sql")
+        for filename in ("01_incident_schema.sql", "10_demo_schema.sql", "11_demo_seed.sql", "13_demo_incidents.sql", "14_demo_web16.sql")
     ]
-    # The scripts own their transactions. Hold the lock across both scripts.
+    # The scripts own their transactions. Hold the lock across the entire seed.
     with psycopg.connect(database_dsn(), connect_timeout=4, autocommit=True) as connection:
         connection.execute("SELECT pg_advisory_lock(42, 2)")
         for script in scripts:

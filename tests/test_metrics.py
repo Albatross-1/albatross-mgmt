@@ -29,10 +29,10 @@ class MetricsTests(TestCase):
         payload = {"status": "success", "data": {"resultType": "matrix", "result": result}}
         with (
             patch.dict(os.environ, self.env, clear=True),
-            patch("app.metrics.urlopen", return_value=nullcontext(StringIO(json.dumps(payload)))) as upstream,
+            patch("app.metrics.urlopen", side_effect=lambda *args, **kwargs: nullcontext(StringIO(json.dumps(payload)))) as upstream,
         ):
             response = self.client.get(f"/api/metrics/nodes/{quote(node_id, safe='')}")
-            return response, urlsplit(upstream.call_args.args[0])
+            return response, urlsplit(upstream.call_args_list[0].args[0])
 
     def test_reads_dynamic_series_and_filters_identity(self):
         now = int(time())

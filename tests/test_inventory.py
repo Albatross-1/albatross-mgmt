@@ -90,8 +90,8 @@ class InventoryTests(TestCase):
         self.stubber.add_response("describe_vpcs", {"Vpcs": [vpc(project="other")], "NextToken": "vpc-page-2"}, PROJECT_PARAMS)
         self.stubber.add_response("describe_vpcs", {"Vpcs": [vpc()]}, {**PROJECT_PARAMS, "NextToken": "vpc-page-2"})
         self.stubber.add_response("describe_route_tables", {"RouteTables": [
-            {"Associations": [{"Main": True}], "Routes": [{"DestinationCidrBlock": "0.0.0.0/0", "NatGatewayId": "nat-1", "State": "active"}]},
-            {"Associations": [{"SubnetId": public}], "Routes": [{"DestinationIpv6CidrBlock": "::/0", "GatewayId": "igw-1", "State": "active"}]},
+            {"RouteTableId": "rtb-1", "Associations": [{"Main": True}], "Routes": [{"DestinationCidrBlock": "0.0.0.0/0", "NatGatewayId": "nat-1", "State": "active"}]},
+            {"RouteTableId": "rtb-2", "Associations": [{"SubnetId": public}], "Routes": [{"DestinationIpv6CidrBlock": "::/0", "GatewayId": "igw-1", "State": "active"}]},
         ]}, VPC_PARAMS)
         self.stubber.add_response("describe_subnets", {"Subnets": [
             {"SubnetId": public, "AvailabilityZone": f"{REGION}a", "CidrBlock": "10.82.1.0/24", "State": "available", "Tags": [{"Key": "Name", "Value": "external subnet A"}]},

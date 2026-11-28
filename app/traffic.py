@@ -8,7 +8,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from botocore.client import BaseClient
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .inventory import AwsInventory
 
@@ -35,6 +35,7 @@ class Listener(BaseModel):
     protocol: str
     port: int
     routes: list[Route]
+    arn: str | None = None
 
 
 class Group(BaseModel):
@@ -63,12 +64,16 @@ class Edge(BaseModel):
     name: str
     listeners: list[Listener]
     groups: list[Group]
+    subnet_ids: list[str] = Field(default_factory=list)
+    scheme: str | None = None
+    state: str | None = None
 
 
 class Probe(BaseModel):
     path: str
     outcome: Literal["observed", "unidentified", "unreachable"]
     started_at: datetime | None = None
+    finished_at: datetime | None = None
     status_code: int | None = None
     node_id: str | None = None
     edge_arn: str
@@ -84,6 +89,7 @@ class TrafficSnapshot(BaseModel):
     health: list[GroupHealth]
     probes: list[Probe]
     probe_error: str | None = None
+    stack_id: str | None = None
 
 
 def forward_groups(actions: list[dict]) -> list[Forward]:
@@ -132,6 +138,7 @@ def discover_edges(elb: BaseClient, vpc_id: str) -> list[Edge]:
                     listeners.append(Listener(
                         protocol=listener["Protocol"], port=listener["Port"],
                         routes=[read_route(rule) for result in rules for rule in result["Rules"]],
+                        arn=listener["ListenerArn"],
                     ))
             groups = [
                 Group(arn=group["TargetGroupArn"], name=group["TargetGroupName"],
@@ -140,7 +147,10 @@ def discover_edges(elb: BaseClient, vpc_id: str) -> list[Edge]:
                 for group in listing["TargetGroups"]
                 if group.get("VpcId") == vpc_id
             ]
-            edges.append(Edge(arn=arn, name=balancer["LoadBalancerName"], listeners=listeners, groups=groups))
+            edges.append(Edge(arn=arn, name=balancer["LoadBalancerName"], listeners=listeners, groups=groups,
+                              subnet_ids=sorted({zone["SubnetId"] for zone in balancer.get("AvailabilityZones", [])
+                                                 if zone.get("SubnetId")}),
+                              scheme=balancer.get("Scheme"), state=balancer.get("State", {}).get("Code")))
     return sorted(edges, key=lambda edge: edge.name)
 
 
@@ -220,7 +230,7 @@ def observe_traffic(
                     database_state = "connected" if database_node_id else "unidentified"
             return Probe(
                 path=path, outcome="observed" if node_id else "unidentified", status_code=response.status,
-                node_id=node_id, edge_arn=selected.arn, started_at=started_at,
+                node_id=node_id, edge_arn=selected.arn, started_at=started_at, finished_at=datetime.now(UTC),
                 database_state=database_state, database_node_id=database_node_id,
             )
         except (OSError, http.client.HTTPException):

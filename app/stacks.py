@@ -1,0 +1,174 @@
+import json
+import os
+from pathlib import Path
+from typing import Annotated, Literal
+
+from fastapi import Depends, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, StringConstraints, model_validator
+
+StackId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")]
+
+
+class DatabaseEndpoint(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    hostname: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}$")
+    port: int = Field(default=5432, ge=1, le=65535)
+
+
+class AlbProbeSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    origin: str
+    name: str
+    paths: list[str] = Field(min_length=1, max_length=4)
+
+    def arguments(self) -> tuple[str, str, str]:
+        return self.origin, json.dumps(self.paths), self.name
+
+
+class StackConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    stack_id: StackId
+    display_name: str = Field(min_length=1)
+    os: str | None = None
+    project: str = Field(min_length=1, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$")
+    region: str = Field(pattern=r"^[a-z][a-z0-9-]+$")
+    audit_nodes_file: Path | None = None
+    recovery_status_file: Path | None = None
+    expected_topology_file: Path | None = None
+    database_endpoint: DatabaseEndpoint | None = None
+    alb_probe: AlbProbeSettings | None = None
+    network_interface_pattern: str = Field(default="eth.*|en.*", min_length=1, max_length=256)
+    _legacy: bool = PrivateAttr(default=False)
+    _includes_vmware: bool = PrivateAttr(default=False)
+
+    @property
+    def legacy(self) -> bool:
+        return self._legacy
+
+    @property
+    def includes_vmware(self) -> bool:
+        return self._includes_vmware
+
+
+class StackRegistry(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    default_stack_id: StackId
+    stacks: list[StackConfig] = Field(min_length=1)
+
+    @property
+    def default(self) -> StackConfig:
+        return next(stack for stack in self.stacks if stack.stack_id == self.default_stack_id)
+
+    @model_validator(mode="after")
+    def validate_scopes(self):
+        ids = {stack.stack_id for stack in self.stacks}
+        projects = {stack.project for stack in self.stacks}
+        if len(ids) != len(self.stacks) or len(projects) != len(self.stacks) or self.default_stack_id not in ids:
+            raise ValueError("Stack IDs and project labels must be unique and the default must be registered")
+        return self
+
+
+class StackSummary(BaseModel):
+    stack_id: str
+    display_name: str
+    os: str | None
+    project: str
+    region: str
+    vpc_id: str | None = None
+    vpc_status: Literal["not_checked", "observed", "not_created", "unavailable"] = "not_checked"
+
+
+class StackList(BaseModel):
+    stacks: list[StackSummary]
+    default_stack_id: str | None
+
+
+class ExpectedResource(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    key: str = Field(min_length=1)
+    kind: str = Field(min_length=1)
+    enabled: bool
+    aws_id: str | None = None
+    availability_zone: str | None = None
+    cidrs: list[str] = Field(default_factory=list)
+    role: str | None = None
+
+
+class ExpectedLink(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    from_key: str
+    to_key: str
+    kind: str
+
+
+class ExpectedTopology(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source: Literal["terraform-expected"] = "terraform-expected"
+    stack_id: StackId
+    revision: str = Field(min_length=1)
+    resources: list[ExpectedResource]
+    links: list[ExpectedLink]
+
+    @model_validator(mode="after")
+    def validate_links(self):
+        keys = {resource.key for resource in self.resources}
+        if len(keys) != len(self.resources) or any(link.from_key not in keys or link.to_key not in keys for link in self.links):
+            raise ValueError("Expected topology contains duplicate keys or unregistered link endpoints")
+        return self
+
+
+class StackConfigError(ValueError):
+    pass
+
+
+def load_stack_registry() -> StackRegistry | None:
+    location = os.getenv("MGMT_STACKS_FILE", "").strip()
+    if not location:
+        return None
+    path = Path(location)
+    try:
+        registry = StackRegistry.model_validate_json(path.read_bytes())
+        for index, stack in enumerate(registry.stacks):
+            paths = {field: path.parent / value for field in ("audit_nodes_file", "recovery_status_file", "expected_topology_file")
+                     if (value := getattr(stack, field)) is not None}
+            resolved = stack.model_copy(update=paths)
+            resolved._includes_vmware = resolved.stack_id == registry.default_stack_id
+            registry.stacks[index] = resolved
+        recovery_dirs = [stack.recovery_status_file.parent.resolve() for stack in registry.stacks if stack.recovery_status_file]
+        if len(set(recovery_dirs)) != len(recovery_dirs):
+            raise ValueError("Recovery watchers need separate state directories")
+        return registry
+    except (OSError, ValueError):
+        raise StackConfigError("등록된 스택 설정 파일을 확인하세요.") from None
+
+
+def legacy_stack() -> StackConfig | None:
+    region = os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION")
+    project = os.getenv("MGMT_AWS_PROJECT")
+    if not region or not project or not project.strip():
+        return None
+    # Existing standalone deployments may use tags outside the registered stack ID format.
+    stack = StackConfig.model_construct(stack_id=project, display_name=project, os=os.getenv("MGMT_AWS_OS"),
+                                        project=project, region=region)
+    stack._legacy = True
+    stack._includes_vmware = True
+    return stack
+
+
+def selected_stack(stack_id: Annotated[str | None, Query(min_length=1, max_length=128)] = None) -> StackConfig | None:
+    registry = load_stack_registry()
+    if registry is None:
+        if stack_id is None:
+            return None
+        legacy = legacy_stack()
+        if legacy and legacy.stack_id == stack_id:
+            return legacy
+    else:
+        requested = registry.default_stack_id if stack_id is None else stack_id
+        for stack in registry.stacks:
+            if stack.stack_id == requested:
+                return stack
+    raise HTTPException(status_code=404, detail={"code": "STACK_NOT_FOUND", "message": "등록된 스택을 찾지 못했습니다."})
+
+
+StackSelection = Annotated[StackConfig | None, Depends(selected_stack)]

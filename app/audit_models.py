@@ -9,7 +9,10 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 NodeId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
 Revision = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}$")]
 Verdict = Literal["pass", "fail", "unknown"]
+Assessment = Literal["automatic", "manual", "not_applicable", "error"]
 AuditScope = Literal["auto", "linux", "nginx", "fastapi", "postgresql"]
+CceScope = Literal["linux", "nginx", "postgresql"]
+ScanScope = Literal["auto", "linux", "nginx", "postgresql"]
 
 
 class ScapPolicy(BaseModel):
@@ -38,9 +41,16 @@ class AuditTarget(BaseModel):
 
 
 class ScopeOption(BaseModel):
-    id: AuditScope
+    id: ScanScope
     label: str
     service: str | None = None
+
+
+class CceCheck(BaseModel):
+    code: str = Field(min_length=1, max_length=200)
+    scope: CceScope
+    title: str = Field(min_length=1, max_length=256)
+    script: str | None = None
 
 
 class FindingGuide(BaseModel):
@@ -59,6 +69,7 @@ class Finding(BaseModel):
     scope: str = Field(min_length=1, max_length=256)
     title: str = Field(min_length=1, max_length=256)
     status: Verdict
+    assessment: Assessment | None = None
     evidence: str = Field(max_length=1024)
     remedy: Literal["enable_auditd"] | None = None
     cce: Annotated[str, StringConstraints(pattern=r"^CCE-[0-9]+-[0-9]$")] | None = None
@@ -90,6 +101,13 @@ class CurrentObservation(Observation):
     findings: list[Finding] = Field(min_length=1, max_length=600)
 
 
+class AuditProgress(BaseModel):
+    stage: Literal["discovering", "staging", "checking", "collecting"]
+    scopes: list[CceScope] = Field(max_length=3)
+    codes: list[str] = Field(max_length=150)
+    platform: str | None = Field(default=None, max_length=256)
+
+
 class AuditRun(BaseModel):
     id: UUID
     node_id: NodeId
@@ -102,13 +120,44 @@ class AuditRun(BaseModel):
     started_at: datetime | None
     finished_at: datetime | None
     error: str | None
+    web16_plan_id: UUID | None = None
+    progress: AuditProgress | None = None
 
 
 class AuditDetail(AuditRun):
     report: CurrentObservation | None
 
 
+class ChangeEvidence(BaseModel):
+    status: Verdict
+    evidence: str = Field(max_length=1024)
+
+
+class Web16Change(BaseModel):
+    control: Literal["WEB-16"]
+    file: Literal["/etc/nginx/nginx.conf"]
+    directive: Literal["server_tokens off;"]
+    edits: int = Field(ge=0)
+    plan_hash: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+    changed: bool
+    before: ChangeEvidence
+    after: ChangeEvidence | None
+    message: str = Field(max_length=1024)
+
+    @property
+    def actionable(self) -> bool:
+        return not self.changed and self.before.status == "fail" and self.edits > 0
+
+
+class Web16Plan(BaseModel):
+    id: UUID
+    source_id: UUID
+    state: Literal["queued", "running", "ready", "failed", "used"]
+    change: Web16Change | None
+    error: str | None
+
+
 class StartScans(BaseModel):
     model_config = ConfigDict(extra="forbid")
     node_ids: list[NodeId] = Field(min_length=1, max_length=10)
-    audit_scope: AuditScope = "auto"
+    audit_scope: ScanScope = "auto"

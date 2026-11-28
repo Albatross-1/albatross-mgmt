@@ -16,6 +16,58 @@ uv run --env-file .env uvicorn app.main:app --host 127.0.0.1 --port 8001
 
 인벤토리 권한은 `ec2:DescribeVpcs`, `ec2:DescribeSubnets`, `ec2:DescribeInstances`, `ec2:DescribeRouteTables`입니다. 관리망의 Nginx에서 `/api/`를 이 서비스로 프록시합니다.
 
+## 두 AWS 스택 연결
+
+운영 API와 CCE 워커에 `MGMT_STACKS_FILE=/etc/albatross/stacks.json`을 지정하고 같은 인벤토리 디렉터리를 마운트합니다. 스택별 파일 경로는 설정 파일 옆에서 해석합니다. `stack_id`는 VPC 생성 전에 고정하고 `project`는 Terraform의 실제 `Project` 태그 및 Prometheus 라벨과 일치시킵니다. 프로젝트 라벨은 스택마다 고유해야 합니다. 아래 값은 등록 형식의 예시입니다.
+
+```json
+{
+  "default_stack_id": "rocky",
+  "stacks": [
+    {
+      "stack_id": "rocky",
+      "display_name": "Rocky Linux",
+      "os": "rocky",
+      "project": "albatross-rocky",
+      "region": "ap-northeast-2",
+      "audit_nodes_file": "rocky/audit-nodes.json",
+      "recovery_status_file": "rocky/database-recovery-status.json",
+      "expected_topology_file": "rocky/expected-topology.json",
+      "database_endpoint": {"hostname": "db.rocky.example", "port": 5432},
+      "alb_probe": {
+        "origin": "https://rocky-alb.example",
+        "name": "albatross-rocky-alb",
+        "paths": ["/healthz", "/api/v1/utils/db-readiness/"]
+      },
+      "network_interface_pattern": "eth.*|en.*"
+    },
+    {
+      "stack_id": "ubuntu",
+      "display_name": "Ubuntu",
+      "os": "ubuntu",
+      "project": "albatross-ubuntu",
+      "region": "ap-northeast-2",
+      "audit_nodes_file": "ubuntu/audit-nodes.json",
+      "recovery_status_file": "ubuntu/database-recovery-status.json"
+    }
+  ]
+}
+```
+
+- API는 같은 AWS 자격 증명 공급자를 사용하고 각 스택의 리전과 프로젝트 태그로 조회합니다. 실측 게이트웨이에는 `ec2:DescribeInternetGateways`와 `ec2:DescribeNatGateways`가 추가로 필요합니다. 권한이 빠진 수집 항목의 `gateway_status`는 `unavailable`입니다. ALB 권한은 기존 Describe 권한을 사용합니다.
+- CCE 워커는 등록 파일을 합쳐 실행 대상을 확인합니다. API와 워커에 두 스택의 승인된 SSH 호스트 키를 담은 `MGMT_AUDIT_KNOWN_HOSTS`를 마운트하고 기존 CCE 저장소·리비전·키 설정을 유지합니다. VMware 노드의 운영 화면·CCE와 Prometheus 프로젝트 라벨은 기본 스택에 연결됩니다.
+- 스택마다 별도 디렉터리에 복구 설정을 동기화합니다. 해당 복구 프로세스는 `--config` 옆에 `database-recovery-status.json`과 `database-recovery-watch.json`을 기록합니다. 각 스택의 실제 ALB 이름·origin·DB readiness 경로를 등록하면 관리 API가 스택별 미확인 사고를 관측합니다. Ansible 진행 디렉터리와 `vpc_id` 계약은 공유할 수 있습니다.
+- Prometheus는 두 프로젝트의 EC2를 발견하고 기존 `instance_id`·`project` 라벨을 붙여야 합니다. 한 노드의 개요 응답은 `overview.cpu`, `.memory`, `.rx`, `.tx`이며 각 항목에 `unit`, `status`, `latest`, `points`가 있습니다. `points[].at`는 Unix 밀리초이며 유효 샘플이 없는 값은 `null`입니다. CPU·메모리는 `%`, RX/TX는 `B/s`입니다. 속도는 설정한 NIC의 1분 카운터 변화율입니다. 스택 조회는 기존 `series`에 `overview.*` ID로 같은 시계열도 제공합니다.
+- 설정 없이 실행하면 기존 `AWS_REGION`, `MGMT_AWS_PROJECT` 및 파일 환경변수를 사용합니다. 등록 파일이 있으면 `stack_id` 없는 운영 조회에서 기본 스택을 사용합니다. `/api/stacks`는 `{stacks, default_stack_id}`를 반환하며 VPC 조회 실패는 `vpc_status: unavailable`로 표시합니다.
+
+### Terraform 기대 구성과 실행 기록
+
+`GET /api/stacks/{stack_id}/expected-topology`는 선택적인 공개용 Terraform 산출물을 읽습니다. 파일은 `stack_id`, `revision`, `resources`(`key`, `kind`, `enabled`, 선택적 `aws_id`, `availability_zone`, `cidrs`, `role`), `links`(`from_key`, `to_key`, `kind`)를 가집니다. `aws_id`는 논리 키와 연결할 Terraform ID입니다. 리소스의 표시와 연결선은 별도의 AWS 인벤토리·ALB 응답으로 확인합니다.
+
+관리 DB 초기화 서비스에서 `python -m app.terraform_runs init`을 실행합니다. 승인된 외부 실행기는 공개용 JSON을 만든 뒤 관리 DB 접속 설정과 스택 등록값을 사용하는 `python -m app.terraform_runs record <snapshot.json>`으로 적재할 수 있습니다. 실행 UUID와 `(stack_id, source, external_run_id)`는 고정합니다. 스냅샷은 `run_id`, `stack_id`, `source`, `external_run_id`, `revision`, `status`, `updated_at`, 선택적 `started_at`·`finished_at`, `events`를 가집니다. 이벤트는 `seq`, `source`, `step`, `status`, `observed_at`, 선택적 `resource_address`·`aws_id`·`evidence`를 포함합니다. `evidence`에는 `apply_complete` 같은 짧은 근거 코드만 사용합니다. 같은 이벤트를 재전송해도 `(run_id, seq)`로 한 번만 기록됩니다.
+
+목록 `GET /api/stacks/{stack_id}/terraform/runs`는 활성 실행을 먼저, 각 그룹의 최신 기록을 앞에 반환합니다. `GET /api/stacks/{stack_id}/terraform/runs/{run_id}`는 해당 실행과 순서대로 정렬한 `events`를 반환합니다. 운영 UI에는 조회만 연결합니다.
+
 ## API 사용법
 
 위 실행 명령을 사용하면 `http://127.0.0.1:8001/docs`에서 요청과 응답 스키마를 확인할 수 있습니다.
@@ -46,6 +98,8 @@ uv run --env-file .env uvicorn app.main:app --host 127.0.0.1 --port 8001
 | GET | `/api/traffic/alb` | ALB 규칙, 대상 상태와 사유 코드, 설정한 HTTP 요청에 응답한 노드 |
 | GET | `/api/database/recovery` | PostgreSQL 복원과 사설 DNS 전환 단계. 일치하는 기록이 없으면 `null` |
 | GET | `/api/database/recovery-watch` | 운영 DB 감시 단계와 최근 갱신 시각. 일치하는 기록이 없으면 `null` |
+| GET | `/api/incidents` | dev 시드 사고 또는 prod 리전·프로젝트의 복구 사고 목록 |
+| GET | `/api/incidents/{incident_id}` | 사고 요약, 시각순 이벤트, 복구 EC2 등록 기준 최신 CCE 결과 |
 
 ### CCE 점검과 보고서
 
@@ -53,15 +107,18 @@ CCE의 POST 요청은 `Content-Type: application/json`을 사용합니다. 입�
 
 | 메서드 | 경로 | 동작 |
 | --- | --- | --- |
-| GET | `/api/audit/catalog` | 등록 노드 ID, 사용할 수 있는 점검 범위, 고정 Git 커밋과 준비 상태 조회 |
+| GET | `/api/audit/catalog` | 등록 노드, Unix·Web·DB 범위, 고정 커밋의 자동 점검 목록과 항목별 스크립트 경로 조회 |
 | POST | `/api/audit/catalog/sync` | 설정한 Git 커밋의 점검 파일 동기화 |
 | POST | `/api/audit/runs` | `node_ids`와 `audit_scope`로 점검 등록. `202`와 노드별 작업 ID 반환 |
-| GET | `/api/audit/runs` | 현재 등록 노드의 최신 완료 결과와 실행 상태 목록 조회 |
+| GET | `/api/audit/runs` | 현재 등록 노드의 최신 결과와 실제 Ansible 진행 단계, 적용 범위 및 코드 조회 |
 | GET | `/api/audit/runs/{run_id}` | 작업 상태와 저장된 결과 조회. 완료 결과의 `report.findings`에 현재 판정과 `checked_at` 포함 |
 | POST | `/api/audit/runs/{run_id}/recheck` | 현재 결과의 최근 점검 범위를 다시 실행. `202`와 새 작업 반환 |
 | POST | `/api/audit/runs/{run_id}/repair` | 승인된 노드의 취약한 auditd 설정을 조치하고 재점검. `202`와 새 작업 반환 |
+| POST | `/api/audit/runs/{run_id}/web16-plan` | 최신 Nginx `WEB-16` 취약 결과의 변경 계획 조회 작업을 등록. `202`와 계획 ID 반환 |
+| GET | `/api/audit/runs/{run_id}/web16-plan` | 계획 상태, 수정 대상과 근거 또는 실행 오류 조회 |
+| POST | `/api/audit/runs/{run_id}/web16-plan/{plan_id}/apply` | 확인한 계획을 적용하고 같은 노드의 Nginx를 재점검. `202`와 새 작업 반환 |
 
-`audit_scope`는 `auto`, `linux`, `nginx`, `fastapi`, `postgresql` 중 하나이며, 생략하면 `auto`입니다. `node_ids`는 한 번에 1개에서 10개까지 받습니다. AWS 노드의 ID는 Terraform이 반환한 EC2 인스턴스 ID입니다.
+`audit_scope`는 `auto`, `linux`, `nginx`, `postgresql` 중 하나입니다. 기본값 `auto`에서는 Ansible이 각 노드에서 확인한 OS와 설치 서비스 기준으로 적용 항목을 정합니다. `node_ids`는 한 번에 1개에서 10개까지 받습니다. AWS 노드의 ID는 Terraform이 반환한 EC2 인스턴스 ID입니다.
 
 ```bash
 API=http://127.0.0.1:8001
@@ -133,6 +190,10 @@ uv run --locked --group ops python -m app.db_recovery \
 `--latest`를 처음 실행할 때는 관리 IAM에 해당 버킷의 `s3:ListBucket` 권한이 필요합니다. `s3:prefix` 조건은 `backups/`로 제한할 수 있습니다. [Amazon S3 ListObjectsV2](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html)
 
 `--apply`를 생략하면 복구 대상, 백업 ID와 백업 생성 시각을 조회할 수 있습니다. 복구 단계는 설정 파일 옆 `database-recovery-status.json`에 쓰이고, Compose 관리 API는 이 파일을 읽습니다. 운영 화면에 선택한 백업의 생성 시각과 복구 단계가 표시됩니다. FastAPI 연결 판정은 예시 앱이 실제 SQL 조회에 성공한 응답에서 가져옵니다.
+
+`MGMT_ENV=prod`로 실행하고 관리 PostgreSQL 연결을 설정하면 `app.db_recovery --apply`의 단계가 사고별로 저장됩니다. Compose의 `db-recovery`가 이 설정을 주입합니다. 호스트에서 실행할 때는 `MGMT_DB_DSN` 또는 관리 DB 접속 변수를 사용합니다. 목표값은 `MGMT_DR_RTO_SECONDS`, `MGMT_DR_RPO_SECONDS`에서 읽어 최초 감지 시점에 저장합니다.
+
+복구 시간은 EC2 중지·종료 감지부터 ALB에서 해당 복구 EC2의 SQL 조회 성공을 받은 시각까지입니다. DNS 확인 후의 요청만 종료 시각 판단에 사용합니다. 백업 기준 손실 추정치는 사용한 백업의 `pg_dump` 시작 시각과 감지 시각의 차이입니다. 시각 정보가 없는 백업은 미확인으로 표시합니다.
 
 Route 53이 변경 요청을 받으면 그 ID를 복구 기록에 남깁니다. `INSYNC` 확인 전에 작업이 끊겼다면 같은 대상과 백업으로 재실행합니다. 기존 요청의 전파를 다시 확인하고, 현재 DNS가 복구 주소를 가리키는지 조회합니다. 요청 ID 없이 복구 주소가 발견되면 복구 DB에 저장된 백업 식별자와 앱 계정의 SQL 조회를 확인한 뒤 **레코드 확인**을 표시합니다. 활성 복구 기록과 다른 백업은 이 경로로 전환할 수 없습니다. [Route 53 변경 상태](https://docs.aws.amazon.com/Route53/latest/APIReference/API_GetChange.html)
 
@@ -239,11 +300,13 @@ AWS 결과의 식별자는 Terraform에서 받은 EC2 인스턴스 ID입니다. 
 }
 ```
 
-`scap`은 선택 사항입니다. 대상 OS에 맞는 데이터스트림에서 `oscap info`로 프로파일을 확인합니다. 점검 화면에서 Linux와 발견한 서비스 전체를 점검하거나 Linux, Nginx, FastAPI, PostgreSQL을 개별 선택할 수 있습니다. 등록된 점검 스크립트를 갱신한 뒤 승인할 Git 커밋을 `MGMT_AUDIT_REVISION`에 지정합니다.
+`scap`은 선택 사항입니다. 대상 OS에 맞는 데이터스트림에서 `oscap info`로 프로파일을 확인합니다. 점검 화면에서는 서버별 자동 선택 또는 Unix, Web, DB 중 하나를 지정할 수 있습니다. 등록된 점검 스크립트를 갱신한 뒤 승인한 Git 커밋을 `MGMT_AUDIT_REVISION`에 지정합니다.
 
-새 KISA 점검 파일 세트에는 `tasks/kisa-stage.yml`, `files/kisa_controls.py`, `files/kisa_controls.json`이 함께 있어야 합니다. 워커는 이 파일들을 고정 커밋에서 가져옵니다. 새 결과에는 점검 당시의 등록 IP 및 항목별 판정 기준과 조치 안내가 저장됩니다. [KISA 적용 범위와 조치 플레이북](../mgmt-ansible/README.md#2026-kisa-점검-기준)
+워커는 고정 커밋의 플레이북과 체크 파일을 가져옵니다. Ansible이 OS·서비스 확인, 스크립트 전송, 점검, 결과 수집 단계에 진입하면 작업의 `progress`를 갱신합니다. 결과에는 등록 IP와 항목별 판정 근거 및 조치 안내가 저장됩니다. [항목별 Git 스크립트 형식](../mgmt-ansible/README.md#팀-점검-스크립트-등록)
 
 관리 DB는 서버별 최신 완료 결과 한 건을 유지합니다. 전체 점검은 전체 결과를 갱신하고, 서비스별 점검은 같은 등록과 점검 커밋에서 해당 범위의 판정만 교체합니다. 항목마다 점검 시각을 기록합니다. 최근 실행이 실패하면 화면에서 실패와 마지막 완료 결과를 함께 확인할 수 있습니다. 감사 서비스 자동 조치는 저장된 현재 결과의 취약 판정과 등록된 권한을 확인한 뒤 감사 서비스가 포함된 범위를 다시 점검합니다.
+
+Nginx `WEB-16` 변경 계획은 고정 Git 커밋에 관리 화면용 `remediate-kisa.yml`과 스크립트가 포함되면 사용할 수 있습니다. 워커는 계획 조회 시 설정을 읽고, 적용 시 노드 등록·점검 커밋·현재 점검 ID와 설정 지문을 검증합니다. Nginx 재점검이 완료되면 같은 노드의 최신 보고서를 갱신합니다. `report.findings[].assessment`의 `automatic`, `manual`, `not_applicable`, `error` 값은 판정 방식을 나타냅니다. 기존 결과의 `assessment`는 비어 있을 수 있습니다.
 
 기존 비교용 보고서가 있는 DB에서 초기화 명령을 실행하면 서버별 최신 결과로 정리됩니다. 같은 등록과 커밋에서 점검한 범위별 판정은 최신 결과에 반영됩니다.
 

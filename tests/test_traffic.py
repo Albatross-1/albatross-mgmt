@@ -30,7 +30,9 @@ class TrafficTests(TestCase):
         stub = Stubber(elb)
         stub.add_response("describe_load_balancers", {"LoadBalancers": [
             {"Type": "application", "VpcId": "vpc-00000000000000072", "LoadBalancerName": "other-edge"},
-            {"Type": "application", "VpcId": VPC, "LoadBalancerName": "checkout", "LoadBalancerArn": EDGE_ARN},
+            {"Type": "application", "VpcId": VPC, "LoadBalancerName": "checkout", "LoadBalancerArn": EDGE_ARN,
+             "AvailabilityZones": [{"ZoneName": REGION + "c", "SubnetId": "subnet-edge"}],
+             "Scheme": "internet-facing", "State": {"Code": "active"}},
         ]}, {})
         stub.add_response("describe_listeners", {"Listeners": [
             {"ListenerArn": LISTENER, "Protocol": "HTTPS", "Port": 443},
@@ -67,6 +69,8 @@ class TrafficTests(TestCase):
         data = response.json()
         edge = data["edges"][0]
         self.assertEqual(edge["name"], "checkout")
+        self.assertEqual((edge["subnet_ids"], edge["scheme"], edge["state"]), (["subnet-edge"], "internet-facing", "active"))
+        self.assertEqual(edge["listeners"][0]["arn"], LISTENER)
         self.assertEqual(edge["groups"][0]["name"], "orders-prod")
         route = edge["listeners"][0]["routes"][0]
         self.assertEqual(route["paths"], ["/orders/*"])

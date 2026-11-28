@@ -1,33 +1,76 @@
 import argparse
 import logging
 import time
+from pathlib import Path
 
 import psycopg
 
-from .audit_runner import AuditUnavailable, collect_report, load_settings
+from .audit_runner import AuditUnavailable, collect_report, collect_web16_change, load_settings
 from .audit_store import AuditStore
 from .database_settings import database_dsn
+from .incidents import IncidentStore
 
 logger = logging.getLogger(__name__)
+
+
+def registered_target(run, fingerprint):
+    settings = load_settings()
+    node = settings.nodes.get(run.node_id)
+    if node is None or node.fingerprint() != fingerprint or settings.revision != run.revision:
+        raise AuditUnavailable("대상 등록 또는 점검 커밋이 변경되었습니다. 현재 등록을 확인하세요.")
+    return settings, node
+
+
+def process_web16_plan(store: AuditStore) -> bool:
+    assignment = store.claim_web16_plan()
+    if assignment is None:
+        return False
+    plan_id, source, fingerprint = assignment
+    try:
+        settings, node = registered_target(source, fingerprint)
+        change = collect_web16_change(source, node, settings)
+        registered_target(source, fingerprint)
+    except AuditUnavailable as exc:
+        store.finish_web16_plan(plan_id, None, str(exc))
+    except Exception as exc:
+        logger.error("WEB-16 plan %s failed with %s", plan_id, type(exc).__name__)
+        store.finish_web16_plan(plan_id, None, "변경 계획을 읽는 중 워커 오류가 발생했습니다.")
+    else:
+        store.finish_web16_plan(plan_id, change)
+    return True
 
 
 def process_one(store: AuditStore) -> bool:
     assignment = store.claim()
     if assignment is None:
-        return False
+        return process_web16_plan(store)
     run, fingerprint = assignment
+
+    def publish(progress):
+        try:
+            store.record_progress(run.id, progress)
+        except psycopg.Error as exc:
+            logger.warning("Audit %s progress update failed with %s", run.id, type(exc).__name__)
+
     try:
-        settings = load_settings()
-        node = settings.nodes.get(run.node_id)
-        if node is None or node.fingerprint() != fingerprint:
-            raise AuditUnavailable("대상 등록이 변경되었습니다. 현재 등록을 확인하세요.")
-        if run.kind == "repair" and not node.allow_auditd_repair:
+        settings, node = registered_target(run, fingerprint)
+        if run.web16_plan_id:
+            change = store.web16_change_for_apply(run, fingerprint)
+            if change is None or not change.actionable:
+                raise AuditUnavailable("현재 점검 결과에 유효한 WEB-16 변경 계획이 없습니다.")
+            collect_web16_change(run, node, settings, expected_plan=change.plan_hash)
+            registered_target(run, fingerprint)
+            try:
+                report = collect_report(run, node, settings, on_progress=publish)
+                if not any(row.scope == "Nginx" and row.code == "WEB-16" for row in report.findings):
+                    raise AuditUnavailable("재점검 결과에 WEB-16 항목이 없습니다.")
+            except AuditUnavailable as exc:
+                raise AuditUnavailable(f"변경 후 재점검에 실패했습니다. Nginx를 다시 점검하세요. {exc}") from None
+        elif run.kind == "repair" and not node.allow_auditd_repair:
             raise AuditUnavailable("이 노드에는 자동 조치가 승인되어 있지 않습니다.")
-        report = collect_report(run, node, settings)
-        current = load_settings()
-        registered = current.nodes.get(run.node_id)
-        if registered is None or registered.fingerprint() != fingerprint or current.revision != run.revision:
-            raise AuditUnavailable("점검 중 대상 등록 또는 점검 커밋이 변경되었습니다.")
+        else:
+            report = collect_report(run, node, settings, on_progress=publish)
+        registered_target(run, fingerprint)
     except AuditUnavailable as exc:
         store.finish(run, None, str(exc))
     except Exception as exc:
@@ -41,6 +84,7 @@ def process_one(store: AuditStore) -> bool:
 def main():
     parser = argparse.ArgumentParser(description="Process an enrolled node's CCE audit jobs")
     parser.add_argument("--init-only", action="store_true")
+    parser.add_argument("--sql-directory", type=Path, help="mgmt-db SQL directory for management schemas")
     parser.add_argument("--once", action="store_true")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
@@ -50,6 +94,8 @@ def main():
         raise SystemExit(str(exc)) from None
     store = AuditStore(dsn)
     store.initialize()
+    if args.sql_directory:
+        IncidentStore(dsn).initialize(args.sql_directory)
     if args.init_only:
         return
     while True:
