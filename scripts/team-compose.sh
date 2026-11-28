@@ -51,11 +51,21 @@ case "${1:-}" in
     deploy)
         lock
         check_bind_sources
-        compose pull
+        compose pull --policy missing
         compose up --detach --no-build --pull never --wait --wait-timeout 180
         ;;
+    access|deploy-interactive)
+        if [ "$(id -u)" -eq 0 ] || [ ! -f .env ] || [ ! -f .env.images ]; then
+            printf 'Run init first as the operator account.\n' >&2
+            exit 1
+        fi
+        if [ "$1" = access ]; then
+            lock
+        fi
+        exec python3.12 scripts/configure-personal-access.py "$1"
+        ;;
     '')
-        printf 'Usage: %s init|deploy|<docker compose arguments>\n' "$0" >&2
+        printf 'Usage: %s init|access|deploy-interactive|deploy|<docker compose arguments>\n' "$0" >&2
         exit 1
         ;;
     *) compose "$@" ;;

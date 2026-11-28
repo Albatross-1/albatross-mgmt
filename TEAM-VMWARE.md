@@ -7,8 +7,8 @@
 팀원 계정으로 `Albatross-1/mgmt-docker`와 `Albatross-1/mgmt-db`를 같은 디렉터리에 체크아웃합니다. HTTPS에서 암호를 요구하면 두 저장소를 읽을 수 있는 본인 GitHub 토큰을 프롬프트에 입력합니다. 본인 SSH 키로 GitHub 인증을 설정한 경우에는 SSH 클론 주소를 사용할 수 있습니다. Git이 없는 VM은 Ubuntu에서 `sudo apt-get update && sudo apt-get install -y git`, Rocky에서 `sudo dnf install -y git`으로 준비합니다.
 
 ```sh
-git clone https://github.com/Albatross-1/mgmt-docker.git
-git clone https://github.com/Albatross-1/mgmt-db.git
+git clone --branch codex/team-vmware-rc1 https://github.com/Albatross-1/mgmt-docker.git
+git clone --branch v0.1.0-rc.1 https://github.com/Albatross-1/mgmt-db.git
 cd mgmt-docker
 sudo bash scripts/bootstrap-vm.sh
 ```
@@ -28,24 +28,27 @@ sh scripts/team-compose.sh init
 
 ## 운영 이미지 선택과 배포
 
-`.env.images`에 승인된 FE와 API의 전체 이미지 참조를 적습니다. 아래는 온보딩 검증용 릴리스입니다. FastAPI는 팀원 UID·GID를 지원하는 `v0.0.0-onboarding.2` 이후 호환 릴리스를 사용합니다. 태그 대신 같은 패키지의 전체 `@sha256:<digest>` 참조를 사용할 수 있습니다.
+최초 설치는 FE, FastAPI 및 관리 DB의 공통 릴리스 `v0.1.0-rc.1`을 사용합니다. `init`은 발행 다이제스트를 고정한 `.env.images`를 생성합니다. 팀원 VM에 기존 파일이 있다면 예시 파일과 아래 태그에 해당하는 버전인지 확인합니다. DB 태그의 커밋은 `57163bf1b571075ec9ce6da68495e24a3f6d32c0`입니다.
 
 ```dotenv
-MGMT_FE_IMAGE=ghcr.io/albatross-1/mgmt-fe:v0.0.0-onboarding.2
-MGMT_API_IMAGE=ghcr.io/albatross-1/mgmt-fastapi:v0.0.0-onboarding.3
+MGMT_FE_IMAGE=ghcr.io/albatross-1/mgmt-fe:v0.1.0-rc.1
+MGMT_API_IMAGE=ghcr.io/albatross-1/mgmt-fastapi:v0.1.0-rc.1
 ```
 
 본인 GitHub 계정에 두 패키지의 읽기 권한이 있어야 합니다. GHCR은 `read:packages` 권한이 있는 개인용 classic PAT를 사용하며, 조직 SSO가 필요하면 토큰을 해당 조직에 승인합니다. Git 체크아웃 인증과 GHCR 인증은 각각 설정합니다. [GitHub Container Registry 인증](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry)
 
-```bash
-read -rp 'GitHub username: ' github_user
-read -rsp 'GHCR token: ' ghcr_token
-printf '\n'
-printf '%s' "$ghcr_token" | docker login ghcr.io -u "$github_user" --password-stdin
-unset ghcr_token
-sh scripts/team-compose.sh deploy
-docker logout ghcr.io
+```sh
+sh scripts/team-compose.sh access
+sh scripts/team-compose.sh deploy-interactive
 ```
+
+`access`는 운영 연동에 필요한 다음 항목을 받습니다. 빈 VM에서 관리 화면 설치만 확인하려면 Enter를 눌러 건너뜁니다. 다시 실행할 때 비워 둔 항목은 기존 설정을 유지합니다.
+
+- AWS를 연동할 팀원은 VM에서 회사 계정으로 `aws configure sso --profile albatross`와 `aws sso login --profile albatross`를 실행합니다. 조직에서 개인 IAM 키를 발급했다면 `aws configure --profile albatross`로 프로필을 준비합니다. `access`에서 프로필 이름을 선택하면 Compose가 읽는 로컬 자격 파일을 생성합니다. SSO·역할의 임시 세션은 표시된 만료 시각 전에 다시 로그인하고 `access`를 실행한 뒤 `sh scripts/team-compose.sh up -d --force-recreate api prometheus`로 갱신합니다. [AWS CLI 프로필 자격 증명 내보내기](https://docs.aws.amazon.com/cli/latest/reference/configure/export-credentials.html)
+- `stacks.json`은 팀에서 승인한 프로젝트와 리전 설정을 지정합니다. 템플릿은 `stacks.example.json`이며 `project`가 AWS `Project` 태그와 일치해야 합니다. Terraform이 내보낸 스택별 인벤토리와 수집 포트 접근은 [운영 설정](README.md#인벤토리와-권한)을 따릅니다.
+- CCE나 운영 자동화가 필요한 팀원은 본인이 관리하는 전용 SSH 키 파일 경로와 검증한 `known_hosts` 파일 경로를 입력합니다. 워크로드 SSH와 Git 동기화 SSH는 각각 지정할 수 있습니다. 팀에서 해당 공개 키를 대상에 등록해야 합니다. 자동화용 개인 키에는 팀의 운영 권한 범위를 적용합니다.
+
+`deploy-interactive`는 GHCR 토큰을 가린 입력으로 받아 배포 중에만 임시 Docker 설정을 사용합니다. AWS 자격 파일과 SSH 키는 Git에서 제외된 VM의 `ops`에 권한 `0600`으로 저장됩니다. 정기 배포 자동화는 이미 해당 VM의 Docker 인증을 준비한 상태에서 `deploy`를 사용할 수 있습니다.
 
 `deploy`는 마운트 경로를 확인하고 필요한 이미지를 받은 뒤 기존 볼륨에 연결해 기동합니다. 관리 DB의 운영 SQL(`0x_*.sql`)은 API 기동 전에 순서대로 적용됩니다. 별도 위치의 SQL은 `MGMT_DB_SQL_DIR`로 지정합니다. 모드와 프로젝트 이름 기본값은 각각 `prod`, `albatross-mgmt`입니다. 기존 운영 Compose 볼륨을 이어 쓸 때는 기존 컨테이너의 `com.docker.compose.project` 라벨과 볼륨을 먼저 확인하고 `.env`의 `COMPOSE_PROJECT_NAME`을 기존 이름에 맞춥니다.
 

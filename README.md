@@ -8,9 +8,7 @@ VMware의 Linux MGMT에서 Nginx 관리 화면, FastAPI, CCE 워커, 관리 Post
 
 여러 AWS 스택과 사고 타임라인을 사용하려면 스택 선택·사고 화면이 들어 있는 FE, `app.stacks`·`app.incidents`·`app.terraform_runs`가 들어 있는 FastAPI, 그리고 해당 앱과 호환되는 `mgmt-db` 리비전을 함께 준비합니다. GHCR로 배포할 때는 이 조합에 해당하는 승인된 FE·FastAPI 태그 또는 다이제스트를 `.env.images`에 설정합니다. 운영 DB에는 `00_audit_schema.sql`과 `01_incident_schema.sql`이 필요합니다. 새 dev 데모에는 `01_incident_schema.sql`, `10_demo_schema.sql`, `11_demo_seed.sql`, `13_demo_incidents.sql`, `14_demo_web16.sql`이 필요합니다.
 
-2026-11-28에 확인한 온보딩 태그는 FE `v0.0.0-onboarding.2`와 FastAPI `v0.0.0-onboarding.3`입니다. 이 FastAPI 이미지에는 `app.stacks`가 없어 `MGMT_STACKS_FILE`을 설정하면 `monitoring-config`가 실패합니다. 같은 날 확인한 `mgmt-db` 원격 `main`의 `fe22bd5`에는 `01_incident_schema.sql`이 없습니다. 사고 기능이 들어 있는 FastAPI를 이 리비전과 사용하면 `schema`가 실패해 API 기동이 중단됩니다.
-
-기존 단일 환경은 위 온보딩 FE·FastAPI 조합과 `00_audit_schema.sql`이 있는 호환 DB 리비전으로 실행할 수 있습니다. `MGMT_STACKS_FILE`을 비워 두고 기존 `AWS_REGION`, `MGMT_AWS_PROJECT`와 호스트 인벤토리 설정을 사용합니다.
+FE, FastAPI, `mgmt-db`의 호환 태그는 모두 `v0.1.0-rc.1`입니다. [팀원 설치 절차](TEAM-VMWARE.md)에 나오는 DB 태그와 [고정 이미지 참조](images.env.example)를 함께 사용합니다. 기존 단일 환경은 `MGMT_STACKS_FILE`을 비워 두고 `AWS_REGION`, `MGMT_AWS_PROJECT`와 호스트 인벤토리 설정을 사용할 수 있습니다.
 
 ## 데모 실행
 
