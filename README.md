@@ -1,18 +1,21 @@
 # Albatross MGMT PostgreSQL
 
-관리 API의 CCE 점검 큐·현재 결과 스키마와 관리 화면의 데모 데이터를 관리합니다. [DB 구성도와 ERD](docs/schema.md)
+관리 API의 CCE 점검 큐·현재 판정, 복구 사고 기록과 관리 화면의 데모 데이터를 관리합니다. [DB 구성도와 ERD](docs/schema.md)
 
 | 파일 | 내용 |
 | --- | --- |
 | `sql/00_audit_schema.sql` | 신규 관리 DB의 테이블, 점검 상태 제약, 노드별 부분 고유 인덱스 |
+| `sql/01_incident_schema.sql` | 사고, 목표 RTO/RPO, 복구 구간 시각, 단계별 이벤트 |
 | `sql/10_demo_schema.sql` | 데모 데이터용 `albatross_demo.fixture_document` |
 | `sql/11_demo_seed.sql` | 인벤토리, 서비스, CCE 가이드, 비용, 8대 노드의 가상 메트릭 |
 | `sql/12_export_demo.sql` | 두 문서를 같은 PostgreSQL 스냅샷에서 조회 |
+| `sql/13_demo_incidents.sql` | dev 사고 타임라인과 복구 노드의 최신 CCE 결과 시드 |
+| `sql/14_demo_web16.sql` | dev Nginx 변경 계획과 재점검 시연 데이터 |
 | `scripts/export_demo.py` | 점검이나 데이터 이전용으로 `environment.json`과 `metrics.json`을 내보내기 |
 
 ## Compose에서 데모 실행
 
-[mgmt-docker](https://github.com/Albatross-1/mgmt-docker#데모-실행)의 `MGMT_ENV=dev` 모드가 `10_demo_schema.sql`과 `11_demo_seed.sql`을 자동 적용합니다. 관리 화면은 FastAPI를 통해 `albatross_demo.fixture_document`를 조회합니다. 시드와 DB 파일은 dev 전용 볼륨 `demo-database`를 사용합니다.
+`MGMT_ENV=dev`로 Compose를 시작하면 DB 초기화 서비스가 점검과 사고 시연에 필요한 시드를 적용합니다. 관리 화면은 FastAPI를 통해 데모 환경과 사고를 조회합니다. 시드와 DB 파일은 dev 전용 볼륨 `demo-database`를 사용합니다. [mgmt-docker 데모 실행](https://github.com/Albatross-1/mgmt-docker#데모-실행)
 
 ## 단독 데모 PostgreSQL 시작
 
@@ -46,7 +49,7 @@ Remove-Item Env:POSTGRES_PASSWORD
 docker exec albatross-db-demo pg_isready -h 127.0.0.1 -U albatross -d albatross_demo
 docker exec albatross-db-demo mkdir -p /tmp/mgmt-db-sql
 docker cp ./sql/. albatross-db-demo:/tmp/mgmt-db-sql
-docker exec albatross-db-demo psql -X -v ON_ERROR_STOP=1 -U albatross -d albatross_demo -f /tmp/mgmt-db-sql/00_audit_schema.sql -f /tmp/mgmt-db-sql/10_demo_schema.sql -f /tmp/mgmt-db-sql/11_demo_seed.sql
+docker exec albatross-db-demo psql -X -v ON_ERROR_STOP=1 -U albatross -d albatross_demo -f /tmp/mgmt-db-sql/00_audit_schema.sql -f /tmp/mgmt-db-sql/01_incident_schema.sql -f /tmp/mgmt-db-sql/10_demo_schema.sql -f /tmp/mgmt-db-sql/11_demo_seed.sql -f /tmp/mgmt-db-sql/13_demo_incidents.sql -f /tmp/mgmt-db-sql/14_demo_web16.sql
 docker exec albatross-db-demo psql -X -U albatross -d albatross_demo -c "SELECT fixture_key FROM albatross_demo.fixture_document ORDER BY fixture_key;"
 ```
 
@@ -71,13 +74,13 @@ python scripts/export_demo.py --container albatross-db-demo --output demo-fixtur
 설치된 PostgreSQL의 데모 DB를 사용하려면 호스트와 포트, 사용자, DB 이름을 맞춰 실행합니다.
 
 ```shell
-psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5432 -U albatross -d albatross_demo -c '\encoding UTF8' -f sql/00_audit_schema.sql -f sql/10_demo_schema.sql -f sql/11_demo_seed.sql
+psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5432 -U albatross -d albatross_demo -c '\encoding UTF8' -f sql/00_audit_schema.sql -f sql/01_incident_schema.sql -f sql/10_demo_schema.sql -f sql/11_demo_seed.sql -f sql/13_demo_incidents.sql -f sql/14_demo_web16.sql
 python scripts/export_demo.py --host 127.0.0.1 --port 5432 --user albatross --database albatross_demo --output demo-fixtures
 ```
 
 ## 운영 관리 DB
 
-운영 PostgreSQL은 [mgmt-docker](https://github.com/Albatross-1/mgmt-docker)의 `postgres` 서비스와 볼륨을 사용합니다. Compose의 `schema` 작업은 [mgmt-fastapi](https://github.com/Albatross-1/mgmt-fastapi)의 `AuditStore.initialize()`를 실행합니다. 기존 DB의 마이그레이션도 이 경로에서 처리합니다.
+운영 PostgreSQL은 [mgmt-docker](https://github.com/Albatross-1/mgmt-docker)의 `postgres` 서비스와 볼륨을 사용합니다. Compose의 `schema` 작업은 [mgmt-fastapi](https://github.com/Albatross-1/mgmt-fastapi)의 `AuditStore.initialize()`를 실행하고 `01_incident_schema.sql`을 적용합니다. 기존 DB의 마이그레이션도 이 경로에서 처리합니다.
 
 기존 `mgmt-docker` 디렉터리에 Compose 설정과 DB 암호 파일이 준비된 상태에서 실행합니다.
 
@@ -95,6 +98,16 @@ docker compose exec postgres psql -X -U albatross -d albatross
 SELECT node_id, node_name, state, audit_scope, finished_at
 FROM public.albatross_audit_run
 ORDER BY requested_at DESC;
+```
+
+사고와 단계별 이벤트를 조회할 수 있습니다.
+
+```sql
+SELECT i.id, i.primary_id, i.target_id, e.kind, e.occurred_at, e.source
+FROM public.albatross_incident AS i
+JOIN public.albatross_incident_event AS e ON e.incident_id = i.id
+WHERE i.environment = 'prod'
+ORDER BY i.detected_at DESC, e.occurred_at, e.id;
 ```
 
 `00_audit_schema.sql`은 신규 또는 현재 스키마에 적용할 SQL입니다. 과거 이력형 스키마를 사용하는 DB는 `schema` 작업으로 먼저 이관합니다. 스키마 변경 시 앱의 초기화 코드와 이 저장소의 SQL 및 ERD를 함께 갱신합니다.
