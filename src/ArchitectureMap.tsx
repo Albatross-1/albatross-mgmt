@@ -171,12 +171,14 @@ export function ArchitectureMap({ inventory, traffic, local = [], serviceNamesBy
                 <div className="flow-alb-target-heading"><Network size={14} aria-hidden="true" /><strong>ALB 대상 EC2</strong>
                   {multipleAlbs && <small>{edge.name}</small>}</div>
                 {targets.length > 0 ? <ul className="flow-alb-targets">
-                  {targets.map(({ node, target, group, routes }) => {
-                    const status = albStatus(target)
-                    return <li key={`${group.arn}:${target.id}:${target.port ?? ''}`}>
+                  {targets.map(({ node, checks, groupNames, routes }) => {
+                    const states = checks.map(albStatus)
+                    const status = states.find(({ tone }) => tone === 'bad') ?? states.find(({ tone }) => tone === 'blue')
+                      ?? states.find(({ tone }) => tone === 'muted') ?? states[0]
+                    return <li key={node.id}>
                       <button className="flow-alb-target" {...binding('node', node.id)} data-node-id={node.id}
-                        title={node.id + ' · ' + group.name}>
-                        <span>{routes.join(' · ') || group.name}</span><ArrowRight size={13} aria-hidden="true" />
+                        title={[node.id, ...groupNames].join(' · ')}>
+                        <span>{[...(routes.size ? routes : groupNames)].join(' · ')}</span><ArrowRight size={13} aria-hidden="true" />
                         <strong>{node.name ?? node.id}</strong><ResourceMark status={status} />
                       </button>
                     </li>

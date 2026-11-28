@@ -3,9 +3,9 @@ import type { AlbEdge, AlbTarget, TrafficSnapshot } from './trafficData'
 
 export type AlbMapTarget = {
   node: AwsInstance
-  target: AlbTarget
-  group: AlbEdge['groups'][number]
-  routes: string[]
+  checks: AlbTarget[]
+  groupNames: Set<string>
+  routes: Set<string>
 }
 
 type ZoneAlb = { edge: AlbEdge; targets: AlbMapTarget[] }
@@ -20,12 +20,12 @@ export function albMapTopology(inventory?: AwsInventory, traffic?: TrafficSnapsh
   const nodes = new Map(inventory.instances.map((node) => [node.id, node]))
   const health = new Map(traffic.health.map(({ group_arn, targets }) => [group_arn, targets]))
   for (const edge of traffic.edges) {
-    const edgeZones = new Map<string, AlbMapTarget[]>()
+    const edgeZones = new Map<string, Map<string, AlbMapTarget>>()
     for (const subnetId of new Set(edge.subnet_ids)) {
       const subnet = subnets.get(subnetId)
       if (!subnet) continue
       attachments.set(subnetId, [...(attachments.get(subnetId) ?? []), edge])
-      edgeZones.set(subnet.availability_zone, [])
+      edgeZones.set(subnet.availability_zone, new Map())
     }
 
     const routes = edge.listeners.flatMap((listener) => listener.routes)
@@ -39,14 +39,18 @@ export function albMapTopology(inventory?: AwsInventory, traffic?: TrafficSnapsh
         targetNodeIds.add(node.id)
         const zone = node.availability_zone ?? subnets.get(node.subnet_id ?? '')?.availability_zone
         if (!zone) continue
-        const targets = edgeZones.get(zone) ?? []
-        targets.push({ node, target, group, routes: routeNames })
+        const targets = edgeZones.get(zone) ?? new Map<string, AlbMapTarget>()
+        const entry = targets.get(node.id) ?? { node, checks: [], groupNames: new Set<string>(), routes: new Set<string>() }
+        entry.checks.push(target)
+        entry.groupNames.add(group.name)
+        for (const route of routeNames) entry.routes.add(route)
+        targets.set(node.id, entry)
         edgeZones.set(zone, targets)
       }
     }
 
-    for (const [zone, targets] of edgeZones) {
-      targets.sort((a, b) => Number(b.routes.includes('기본 경로')) - Number(a.routes.includes('기본 경로')))
+    for (const [zone, registrations] of edgeZones) {
+      const targets = [...registrations.values()].sort((a, b) => Number(b.routes.has('기본 경로')) - Number(a.routes.has('기본 경로')))
       zones.set(zone, [...(zones.get(zone) ?? []), { edge, targets }])
     }
   }
