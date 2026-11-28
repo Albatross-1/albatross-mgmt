@@ -1,7 +1,8 @@
-import { Activity, ArrowRight, ArrowUpRight, ChevronRight, CircleMinus, Cloud, Coins, LoaderCircle, TriangleAlert } from 'lucide-react'
+import { Activity, ArrowRight, ArrowUpRight, ChevronRight, CircleMinus, Cloud, Coins, TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { fetchPublicHealth, fetchPublicPrices, healthServices, priceOffers } from './awsPublicData'
 import type { HealthService, PriceOffer, PublicHealthEvent, PublicPrices } from './awsPublicData'
+import { HomeAwsOverview, HomeLoading } from './HomeAwsSummary'
 import silkPoster from './login-preview/blue-silk.webp'
 import type { ManagedStack } from './stackScope'
 import { formatDateTime } from './time'
@@ -44,11 +45,6 @@ function usePublicSources() {
   return { health, prices }
 }
 
-function Loading({ label }: { label: string }) {
-  return <span className="home-loading" role="status"><LoaderCircle size={16} aria-hidden="true" />
-    <span className="visually-hidden">{label}</span></span>
-}
-
 export function ManagementHome({ stacks, directoryLoading, directoryError, onSelectStack }: {
   stacks: ManagedStack[]; directoryLoading: boolean; directoryError?: string; onSelectStack: (id: string) => void
 }) {
@@ -59,12 +55,12 @@ export function ManagementHome({ stacks, directoryLoading, directoryError, onSel
       <img src={silkPoster} alt="" className="home-silk" width="940" height="600" />
       <div className="home-intro">
         <h1 id="home-title" tabIndex={-1}>Albatross 홈</h1>
-        <p>관리 환경을 열거나 AWS 서울 리전 소식을 확인하세요.</p>
+        <p>내 AWS 리소스와 이번 달 무료 한도 사용량을 확인하세요.</p>
         <a className="btn btn-solid ops-button home-primary" href="#overview">운영 현황 열기 <ArrowRight size={16} aria-hidden="true" /></a>
       </div>
       <section className="home-environments" aria-labelledby="home-environments">
         <h2 id="home-environments">관리 환경</h2>
-        {directoryLoading ? <Loading label="관리 환경 조회 중" />
+        {directoryLoading ? <HomeLoading label="관리 환경 조회 중" />
           : directoryError ? <p className="subtle">관리 환경을 불러오지 못했습니다.</p>
             : !stacks.length ? <p className="subtle">등록된 환경이 없습니다.</p>
               : <ul>{stacks.map(({ stack_id, display_name, project, region }) => <li key={stack_id}>
@@ -80,6 +76,8 @@ export function ManagementHome({ stacks, directoryLoading, directoryError, onSel
               </li>)}</ul>}
       </section>
     </section>
+
+    <HomeAwsOverview />
 
     <div className="home-public">
       <section className="card panel home-public-card" aria-labelledby="home-health">
@@ -97,7 +95,7 @@ export function ManagementHome({ stacks, directoryLoading, directoryError, onSel
             return <li key={id}>
               <div className="home-feed-row">
                 <strong>{name}</strong>
-                {!result ? <Loading label={`${name} 공개 공지 조회 중`} />
+                {!result ? <HomeLoading label={`${name} 공개 공지 조회 중`} />
                   : 'error' in result ? <span className="home-health-icon" title="공개 공지를 불러오지 못했습니다">
                     <TriangleAlert size={17} aria-hidden="true" /><span className="visually-hidden">조회 실패</span></span>
                     : event ? <time dateTime={event.at}>{formatDateTime(Date.parse(event.at))}</time>
@@ -127,7 +125,7 @@ export function ManagementHome({ stacks, directoryLoading, directoryError, onSel
             const price = data?.rates[row.id]
             return <li className="home-feed-row" key={row.id}>
               <span><strong>{row.label}</strong>{'detail' in row && <small>{row.detail}</small>}</span>
-              {!result ? <Loading label={`${row.label} 조회 중`} />
+              {!result ? <HomeLoading label={`${row.label} 조회 중`} />
                 : !data || price === undefined ? <span className="home-health-icon" title="단가를 확인하지 못했습니다">
                   <TriangleAlert size={17} aria-hidden="true" /><span className="visually-hidden">단가 미확인</span></span>
                   : <span className="home-price" title={`요금표 게시 ${publishedDate.format(Date.parse(data.publishedAt))}`}>
@@ -135,7 +133,10 @@ export function ManagementHome({ stacks, directoryLoading, directoryError, onSel
             </li>
           })}
         </ul>
-        <p className="home-public-note">공개 단가입니다. 실제 청구액은 사용량과 계정 조건에 따라 달라집니다.</p>
+        <p className="home-public-note">공개 단가입니다. 실제 청구액은 사용량과 계정 조건에 따라 달라집니다.
+          <span className="home-cost-note">청구액 조회는 기본 결제 보기 기준 $0.01/요청 · <a
+            href="https://aws.amazon.com/aws-cost-management/aws-cost-explorer/pricing/" target="_blank" rel="noreferrer">Cost Explorer API 요금</a></span>
+        </p>
       </section>
     </div>
   </div>

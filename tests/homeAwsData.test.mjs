@@ -1,0 +1,25 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { parseFreeTierSnapshot, parseHomeResources } from '../src/homeAwsData.ts'
+
+const timestamp = '2026-11-29T02:14:00Z'
+const unknownUsage = { service: 'Amazon EC2', usage_type: null, operation: null, region: null, unit: 'Hrs',
+  free_tier_type: null, actual_usage: null, forecast_usage: null, limit: 750 }
+
+test('distinguishes this month not queried, a successful empty response, and omitted usage values', () => {
+  const snapshot = { billing_month: '2026-11', collected_at: null, usages: [] }
+  assert.deepEqual(parseFreeTierSnapshot({ ...snapshot, status: 'not_collected' }), snapshot)
+  assert.deepEqual(parseFreeTierSnapshot({ ...snapshot, status: 'ready', collected_at: timestamp }).usages, [])
+  assert.deepEqual(parseFreeTierSnapshot({ ...snapshot, status: 'ready', collected_at: timestamp, usages: [unknownUsage] }).usages, [unknownUsage])
+  assert.throws(() => parseFreeTierSnapshot({ ...snapshot, status: 'ready' }))
+  assert.throws(() => parseFreeTierSnapshot({ ...snapshot, status: 'not_collected', usages: [unknownUsage] }))
+  assert.throws(() => parseFreeTierSnapshot({ ...snapshot, status: 'not_collected', billing_month: '2026-13' }))
+})
+
+test('keeps unavailable regions and counts distinct from an observed count of zero', () => {
+  const counts = { vpcs: 2, subnets: 0, ec2_running: 0, ec2_other: 0, nat_gateways: 0, load_balancers: null }
+  const ready = { region: 'ap-northeast-2', status: 'ready', collected_at: timestamp, counts }
+  const unavailable = { region: 'ap-northeast-1', status: 'unavailable', collected_at: null, counts: null }
+  assert.deepEqual(parseHomeResources({ regions: [ready, unavailable] }), [ready, unavailable])
+  assert.throws(() => parseHomeResources({ regions: [{ ...ready, counts: { ...counts, subnets: -1 } }] }))
+})
