@@ -1,9 +1,12 @@
+import json
 from datetime import UTC, datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from app.database_backup import read_database_backup
-from app.db_cutover import BackupManifest, CutoverError
+from app.database_backup import read_backup_schedule, read_database_backup
+from app.db_cutover import BackupManifest, CutoverError, RecoveryConfig
 from app.stacks import StackConfig
 
 
@@ -51,3 +54,19 @@ class DatabaseBackupTests(TestCase):
         self.assertEqual(result.status, "no_backup")
         self.assertIsNotNone(result.destination)
         self.assertIsNone(result.latest_backup)
+
+    def test_schedule_requires_the_exact_vpc_and_primary_instance(self):
+        recovery = RecoveryConfig.model_validate(self.configuration)
+        with TemporaryDirectory() as directory:
+            path = Path(directory, "timer.json")
+            stack = self.stack.model_copy(update={"database_backup_schedule_file": path})
+            self.assertIsNone(read_backup_schedule(stack, recovery))
+            body = {"vpc_id": "vpc-a", "source_instance_id": "i-a", "status": "active", "enabled": True,
+                    "on_calendar": "*-*-* 03:00:00 Asia/Seoul", "observed_at": "2026-11-29T01:00:00+09:00"}
+            path.write_text(json.dumps(body))
+            result = read_backup_schedule(stack, recovery)
+            self.assertEqual(result.on_calendar, body["on_calendar"])
+            self.assertNotIn("source_instance_id", result.model_dump())
+            for entry in ({"vpc_id": "vpc-b"}, {"source_instance_id": "i-b"}, {"observed_at": "2026-11-29T01:00:00"}):
+                path.write_text(json.dumps(body | entry))
+                self.assertIsNone(read_backup_schedule(stack, recovery))

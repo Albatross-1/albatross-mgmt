@@ -36,6 +36,7 @@ class StackConfig(BaseModel):
     audit_nodes_file: Path | None = None
     recovery_status_file: Path | None = None
     expected_topology_file: Path | None = None
+    database_backup_schedule_file: Path | None = None
     database_endpoint: DatabaseEndpoint | None = None
     alb_probe: AlbProbeSettings | None = None
     network_interface_pattern: str = Field(default="eth.*|en.*", min_length=1, max_length=256)
@@ -130,7 +131,8 @@ def load_stack_registry() -> StackRegistry | None:
     try:
         registry = StackRegistry.model_validate_json(path.read_bytes())
         for index, stack in enumerate(registry.stacks):
-            paths = {field: path.parent / value for field in ("audit_nodes_file", "recovery_status_file", "expected_topology_file")
+            paths = {field: path.parent / value for field in ("audit_nodes_file", "recovery_status_file", "expected_topology_file",
+                                                             "database_backup_schedule_file")
                      if (value := getattr(stack, field)) is not None}
             resolved = stack.model_copy(update=paths)
             resolved._includes_vmware = resolved.stack_id == registry.default_stack_id
