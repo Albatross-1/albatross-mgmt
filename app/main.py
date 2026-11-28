@@ -31,6 +31,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from .audit_api import router as audit_router
 from .audit_runner import AuditUnavailable, load_settings, vmware_nodes
 from .audit_store import AuditStore
+from .database_backup import DatabaseBackup, read_database_backup
 from .database_settings import database_dsn
 from .demo_data import DemoDataUnavailable, read_demo_data
 from .deployment_console import MAX_CURSOR, ConsoleSpool, console_directory, spool_path
@@ -243,6 +244,15 @@ def expected_topology(stack_id: str, response: Response) -> ExpectedTopology | N
     except (OSError, ValueError):
         raise error(503, "EXPECTED_TOPOLOGY_UNAVAILABLE", "스택의 Terraform 기대 구성 파일을 확인하세요.") from None
     return topology
+
+
+@app.get("/api/stacks/{stack_id}/database-backup", response_model=DatabaseBackup)
+def database_backup(stack_id: str, response: Response) -> DatabaseBackup:
+    stack = selected_stack(stack_id)
+    if mode() != "prod" or stack is None or stack.legacy:
+        raise error(404, "DATABASE_BACKUP_NOT_FOUND", "이 환경의 DB 백업 정보를 확인할 수 없습니다.")
+    response.headers["Cache-Control"] = "no-store"
+    return read_database_backup(stack)
 
 
 @app.get("/api/demo/environment", dependencies=[Depends(require_dev_demo)])

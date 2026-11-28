@@ -44,7 +44,7 @@ def topology_from_state(stack_id: str, revision: str, state: dict) -> ExpectedTo
                             resources=list(resources.values()), links=links)
 
 
-def dashboard_topology(stack: StackConfig) -> ExpectedTopology | None:
+def verified_dashboard_state(stack: StackConfig) -> tuple[str, dict] | None:
     try:
         runner = load_runner(stack)
         if not runner.target.aws_account_id:
@@ -53,6 +53,17 @@ def dashboard_topology(stack: StackConfig) -> ExpectedTopology | None:
         snapshot = (runner.root / "terraform.tfstate").read_bytes()
         if hashlib.sha256(snapshot).hexdigest() != digest:
             return None
-        return topology_from_state(stack.stack_id, runner.target.configuration_sha256, json.loads(snapshot))
+        return runner.target.configuration_sha256, json.loads(snapshot)
     except (ExecutionError, OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def dashboard_topology(stack: StackConfig) -> ExpectedTopology | None:
+    verified = verified_dashboard_state(stack)
+    if verified is None:
+        return None
+    revision, state = verified
+    try:
+        return topology_from_state(stack.stack_id, revision, state)
+    except (AttributeError, ValueError, KeyError, TypeError):
         return None
