@@ -1,5 +1,5 @@
 import { Activity, ArrowDownToLine, ChevronDown, RefreshCw, Server, ShieldCheck, Timer, TriangleAlert } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { AlbTopology, albStatus } from './AlbTopology'
 import { useAuditCatalog } from './auditApi'
@@ -9,7 +9,7 @@ import { fetchAwsInventory } from './awsInventory'
 import type { AwsInstance, AwsInventory, AwsSubnet } from './awsInventory'
 import { databaseEvidence } from './databaseEvidence'
 import type { DatabaseEvidence } from './databaseEvidence'
-import { ArchitectureMap, NetworkInspector, ResourceMark, WorkloadMark, workloadName } from './ArchitectureMap'
+import { ArchitectureMap, NetworkInspector, ResourceMark, WorkloadMark } from './ArchitectureMap'
 import type { ResourceSelection, ResourceStatus } from './ArchitectureMap'
 import { OverviewWorkbench } from './OverviewWorkbench'
 import { ServerMetrics } from './ServerMetrics'
@@ -32,6 +32,7 @@ import { useAlbTraffic } from './trafficData'
 import type { AlbTarget } from './trafficData'
 import { useVmwareInventory } from './vmwareInventory'
 import type { Tone } from './visuals'
+import { runningServiceNames } from './workloadIdentity'
 
 const pollInterval = 60_000
 const instanceStates: Record<string, { label: string; tone: Tone }> = {
@@ -46,7 +47,7 @@ const instanceStates: Record<string, { label: string; tone: Tone }> = {
 
 const serviceStates = {
   healthy: { label: '정상', tone: 'good' },
-  unhealthy: { label: '장애', tone: 'bad' },
+  unhealthy: { label: '응답 확인 실패', tone: 'bad' },
   unknown: { label: '미확인', tone: 'muted' },
 } satisfies Record<ServiceObservation['state'], { label: string; tone: Tone }>
 
@@ -80,7 +81,7 @@ const recoveryNodeStates: Record<RecoveryPhase, { label: string; tone: Tone }> =
 }
 
 function instanceStatus(instance: AwsInstance, services: ServiceObservation[], targets: AlbTarget[], databaseConnected: boolean, phase?: RecoveryPhase, databaseCheck?: DatabaseCheck): { label: string; tone: Tone } {
-  const { state, role } = instance
+  const { state } = instance
   if (state === 'stopped' || state === 'terminated') return instanceStates[state]
   if (databaseCheck?.state === 'unavailable') return databaseCheckStates.unavailable
   const applicationChecks = [
@@ -93,7 +94,7 @@ function instanceStatus(instance: AwsInstance, services: ServiceObservation[], t
     return { label: '수집기 연결 실패', tone: 'bad' }
   }
   if (state === 'running' || state === 'registered') {
-    if (role === 'db_restore' && !databaseConnected) return phase ? recoveryNodeStates[phase] : { label: '복구 대기', tone: 'muted' }
+    if (phase && !databaseConnected) return recoveryNodeStates[phase]
     if (applicationChecks.length > 0 && applicationChecks.every((check) => check.tone === 'good')) return serviceStates.healthy
     const pending = applicationChecks.find((check) => check.tone === 'blue')
     if (pending) return pending
@@ -101,10 +102,11 @@ function instanceStatus(instance: AwsInstance, services: ServiceObservation[], t
   return instanceStates[state] ?? { label: state, tone: 'muted' }
 }
 
-function InstanceDetails({ instance, subnet, local, services, targets, databaseConnected, databaseCheck, recoveryPhase, healthError, audit, onAudit }: {
+function InstanceDetails({ instance, subnet, local, workloads, services, targets, databaseConnected, databaseCheck, recoveryPhase, healthError, audit, onAudit }: {
   instance?: AwsInstance
   subnet?: AwsSubnet
   local: boolean
+  workloads: readonly string[]
   services: ServiceObservation[]
   targets: AlbTarget[]
   databaseConnected: boolean
@@ -114,23 +116,23 @@ function InstanceDetails({ instance, subnet, local, services, targets, databaseC
   audit: ReturnType<typeof useAuditCatalog>
   onAudit: (id: string, scope?: AuditScope) => void
 }) {
-  const health = instance && instanceStatus(instance, services.filter(({ kind }) => kind === 'service'), targets, databaseConnected, recoveryPhase, databaseCheck)
+  const checks = services.filter(({ kind }) => kind === 'service')
+  const health = instance && (checks.length || targets.length || databaseCheck || databaseConnected || recoveryPhase)
+    ? instanceStatus(instance, checks, targets, databaseConnected, recoveryPhase, databaseCheck) : serviceStates.unknown
   const enrolled = audit.catalog?.targets.some(({ id }) => id === instance?.id) ?? false
   let auditHint: string | undefined
   if (audit.error) auditHint = '점검 설정 확인 필요'
   else if (!audit.catalog) auditHint = '점검 대상 조회 중'
   else if (!enrolled) auditHint = '점검 대상 등록 대기'
   else if (!audit.catalog.ready) auditHint = 'Git 스크립트 동기화 필요'
-  const nginxScope = enrolled ? audit.catalog?.scopes?.find(({ id, service }) =>
-    id === 'nginx' && services.some(({ name, kind }) => name === service && kind !== 'collector'),
-  ) : undefined
+  const nginxScope = enrolled && workloads.includes('NGINX') ? audit.catalog?.scopes?.find(({ id }) => id === 'nginx') : undefined
   const facts = instance ? local ? [
     { label: '노드 ID', value: instance.id },
     { label: '관리 주소', value: instance.private_ip },
   ] : [
     { label: 'EC2 상태', value: instanceStates[instance.state]?.label ?? instance.state },
     ...(targets.length > 0 ? [{ label: 'ALB 대상 상태', value: targets.map((target) => albStatus(target).label).join(' · ') }] : []),
-    ...(instance.role === 'api' ? [{ label: 'DB 연결', value: databaseCheck ? databaseCheckStates[databaseCheck.state].label : '조회 대기' }] : []),
+    ...(databaseCheck ? [{ label: 'DB 연결', value: databaseCheckStates[databaseCheck.state].label }] : []),
     ...(databaseConnected ? [{ label: 'PostgreSQL', value: '앱 연결 확인' }] : []),
     { label: '인스턴스 ID', value: instance.id },
     { label: '가용 영역', value: instance.availability_zone },
@@ -141,16 +143,17 @@ function InstanceDetails({ instance, subnet, local, services, targets, databaseC
     { label: '프라이빗 IP', value: instance.private_ip },
   ] : []
 
+  const compute = local ? 'VMware' : 'EC2'
   return (
     <div className="console-inspector-body">
       {instance && <div className="console-selected-service">
-        <WorkloadMark node={instance} /><div><h3>{workloadName(instance)}</h3><p>{instance.name ?? instance.id}</p></div>
-        <span className="flow-compute-label">{local ? 'VMware' : 'EC2'}</span>
+        <WorkloadMark names={workloads} /><div><h3>{workloads.join(' · ') || compute}</h3><p>{instance.name ?? instance.id}</p></div>
+        {workloads.length > 0 && <span className="flow-compute-label">{compute}</span>}
       </div>}
       {instance ? (
         <div className="live-instance-details console-live-detail">
           <dl className="console-detail-checks">
-            {health && <div><dt>서비스 헬스체크</dt><dd><ResourceMark status={health} /></dd></div>}
+            <div><dt>서비스 헬스체크</dt><dd><ResourceMark status={health} /></dd></div>
             <div><dt>지표 수집기</dt><dd><ResourceMark status={collectorStatus(services)} /></dd></div>
           </dl>
           <div className="instance-audit-actions">
@@ -164,14 +167,15 @@ function InstanceDetails({ instance, subnet, local, services, targets, databaseC
             {!local && instance.name === null && <p className="subtle">Name 태그 없음</p>}
             <section className="live-services" aria-labelledby="service-checks-title">
               <header>
-                <h3 id="service-checks-title">서비스 헬스체크</h3>
+                <h3 id="service-checks-title">헬스체크 대상</h3>
                 <span className="subtle">{healthPollInterval / 1000}초마다 조회</span>
               </header>
               {services.length > 0 && (
                 <ul>{services.map((service) => {
                   const collector = service.kind === 'collector'
                   const check = (collector ? collectorStates : serviceStates)[service.state]
-                  const scope = enrolled && !collector && audit.catalog?.scopes?.find(({ service: name }) => name === service.name)
+                  const scope = enrolled && !collector && service.state === 'healthy'
+                    && audit.catalog?.scopes?.find(({ service: name }) => name === service.name)
                   return <li key={`${service.kind}:${service.name}`}>
                     <span>{collector && '수집기 · '}{service.name}</span>
                     <span className="live-service-actions">
@@ -244,7 +248,10 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit }: {
   const { inventory, loading, error } = state
   const watching = requiresWatch || (watchOverride ?? state.watching)
   const vmware = useVmwareInventory()
-  const serviceHealth = useServiceHealth(Boolean(inventory?.instances.length || vmware.nodes.length))
+  const serviceHealth = useServiceHealth(active && Boolean(inventory?.instances.length || vmware.nodes.length), stackId)
+  const serviceNamesByNode = useMemo(() => new Map([...(inventory?.instances ?? []), ...vmware.nodes].map((node) =>
+    [node.id, runningServiceNames(node, serviceHealth.servicesByNode.get(node.id))] as const)),
+  [inventory?.instances, vmware.nodes, serviceHealth.servicesByNode])
   const operationRuns = useOperationRuns(inventory?.vpc?.id)
   const recoveryQuery = useRecoveryStatus(inventory?.instances.some(({ role }) => role === 'db_restore') ? inventory.vpc?.id : undefined)
   const recoveryStatus = recoveryQuery.status
@@ -324,9 +331,12 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit }: {
       {vmware.error && <p className="panel-body subtle" role="alert">{vmware.error}</p>}
       {(inventory?.vpc || vmware.nodes.length > 0) && (
         <OverviewWorkbench selection={selection} onClose={closeDetails} map={<ArchitectureMap inventory={inventory} traffic={traffic.snapshot}
-          local={vmware.nodes} selection={selection} onSelect={setSelection} nodeStatus={(node) => statusFor(node)} />}>
+          local={vmware.nodes} serviceNamesByNode={serviceNamesByNode} databaseLinks={evidence.connections.map(({ app, database }) => ({
+            appId: app.id, databaseId: database.id,
+          }))} selection={selection} onSelect={setSelection} nodeStatus={(node) => statusFor(node)} />}>
           {selection?.kind === 'node' ? <>
             <InstanceDetails instance={instance} subnet={selectedSubnet} local={Boolean(vm)}
+              workloads={serviceNamesByNode.get(instance?.id ?? '') ?? []}
               services={serviceHealth.servicesByNode.get(instance?.id ?? '') ?? []}
               targets={targetsByNode.get(instance?.id ?? '') ?? []}
               databaseCheck={databaseChecks.get(instance?.id ?? '')}

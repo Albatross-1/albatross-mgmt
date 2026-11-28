@@ -6,16 +6,16 @@ import type { ScanScope } from './auditApi'
 import type { Alert, DemoEnvironment, DrillCollection, Report, ServerNode } from './demo'
 import { loadDemoMetrics } from './demoData'
 import { incidentHref } from './incidentData'
-import { ArchitectureMap, NetworkInspector, ResourceMark, WorkloadMark, workloadName } from './ArchitectureMap'
+import { ArchitectureMap, NetworkInspector, ResourceMark, WorkloadMark } from './ArchitectureMap'
 import type { ResourceSelection } from './ArchitectureMap'
 import { OverviewWorkbench } from './OverviewWorkbench'
 import { ServerMetrics } from './ServerMetrics'
 import { demoStageCount, TerraformProgress } from './TerraformProgress'
 import { demoArchitecture } from './demoArchitecture'
-import type { AwsInstance } from './awsInventory'
 import { StackSelector } from './StackSelector'
 import { FleetStatusBar, StatusMark } from './visuals'
 import type { Tone } from './visuals'
+import { serviceNames } from './workloadIdentity'
 
 type OverviewProps = {
   data: DemoEnvironment
@@ -36,17 +36,20 @@ function nodeState(node: ServerNode, down: ReadonlySet<string>, restored: boolea
   return { tone: 'good', label: '정상' }
 }
 
-function NodeDetails({ node, instance, data, collection, requestedDown, onPrepareAudit, restoreStep, onRestoreDb }: Omit<OverviewProps, 'latestReport' | 'onViewReport'> & { node: ServerNode; instance: AwsInstance }) {
+function NodeDetails({ node, workloads, data, collection, requestedDown, onPrepareAudit, restoreStep, onRestoreDb }: Omit<OverviewProps, 'latestReport' | 'onViewReport'> & {
+  node: ServerNode; workloads: readonly string[]
+}) {
   const { local, cloud: { databaseRoute: db } } = data
   const restored = restoreStep === RESTORE_STEPS.length
   const state = nodeState(node, collection.downNodes, restored)
   const scopes = scopesForNode(node)
   const awaitingRestore = collection.downNodes.has(db.primaryNodeId) && [db.primaryNodeId, db.restoreNodeId].includes(node.id)
+  const compute = node.location === local.id ? 'VMware' : 'EC2'
 
   return (
     <div className="console-inspector-body">
-      <div className="console-selected-service"><WorkloadMark node={instance} /><div><h3>{workloadName(instance)}</h3><p>{node.name ?? node.id}</p></div>
-        <span className="flow-compute-label">{node.location === local.id ? 'VMware' : 'EC2'}</span><ResourceMark status={state} /></div>
+      <div className="console-selected-service"><WorkloadMark names={workloads} /><div><h3>{workloads.join(' · ') || compute}</h3><p>{node.name ?? node.id}</p></div>
+        {workloads.length > 0 && <span className="flow-compute-label">{compute}</span>}<ResourceMark status={state} /></div>
       <div className="console-live-detail">
         {(node.scan || [db.primaryNodeId, db.restoreNodeId].includes(node.id)) && <div className="node-actions">
             {node.scan && <button type="button" className="btn btn-outline ops-button" onClick={() => onPrepareAudit(node.id)}><ShieldCheck size={16} aria-hidden="true" />이 노드 점검</button>}
@@ -130,6 +133,10 @@ export function Overview(props: OverviewProps) {
     return () => window.clearTimeout(timer)
   }, [deployed, revealing])
   const { inventory, traffic, local } = demoArchitecture(data, deployment, collection.downNodes)
+  const serviceNamesByNode = new Map(data.nodes.map(({ id, services }) => [id, serviceNames(services.map(({ name }) => name))] as const))
+  const databaseId = inventory.database_route?.target_id
+  const databaseLinks = databaseId ? inventory.instances.filter(({ id }) => serviceNamesByNode.get(id)?.includes('FastAPI'))
+    .map(({ id }) => ({ appId: id, databaseId })) : []
   const node = selection?.kind === 'node' ? data.nodes.find(({ id }) => id === selection.id) : undefined
   const instance = [...inventory.instances, ...local].find(({ id }) => id === node?.id)
   const failures = props.latestReport.findings.filter(({ status }) => status === 'fail').length
@@ -170,14 +177,15 @@ export function Overview(props: OverviewProps) {
       </button>
     </section>}
     {deployment !== null && <OverviewWorkbench selection={selection} onClose={close} map={
-      <ArchitectureMap inventory={inventory} traffic={traffic} local={deployed ? local : []} selection={selection} onSelect={select}
+      <ArchitectureMap inventory={inventory} traffic={traffic} local={deployed ? local : []}
+        serviceNamesByNode={serviceNamesByNode} databaseLinks={databaseLinks} selection={selection} onSelect={select}
         nodeStatus={(item) => {
           if (item.state === 'pending') return { label: 'EC2 시작 중', tone: 'blue' }
           const original = data.nodes.find(({ id }) => id === item.id)
           return original ? nodeState(original, collection.downNodes, restored) : { label: '확인 대기', tone: 'muted' }
         }} />}>
       {node && instance ? <>
-        <NodeDetails {...props} node={node} instance={instance} />
+        <NodeDetails {...props} node={node} workloads={serviceNamesByNode.get(node.id) ?? []} />
         <ServerMetrics key={node.id} nodeId={node.id} load={loadDemoMetrics} paused={serverDown} />
         {node.drill && deployed && <div className="console-demo-actions">
           {stopRequested ? <button type="button" className="btn btn-outline ops-button" disabled={pending || (node.id === data.cloud.databaseRoute.primaryNodeId && props.restoreStep !== null)}

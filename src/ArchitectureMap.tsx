@@ -11,21 +11,13 @@ import type { Tone } from './visuals'
 export type ResourceSelection = { kind: 'vpc' | 'zone' | 'subnet' | 'nat' | 'alb' | 'database' | 'node'; id: string }
 export type ResourceStatus = { label: string; tone: Tone }
 
-const roles: Record<string, { name: string; mark: string }> = {
-  web: { name: 'NGINX', mark: 'nginx' }, api: { name: 'FastAPI', mark: 'fastapi' },
-  db: { name: 'PostgreSQL', mark: 'postgresql' }, db_restore: { name: 'PostgreSQL', mark: 'postgresql' },
-}
+const serviceMarks = new Map([['NGINX', 'nginx'], ['FastAPI', 'fastapi'], ['PostgreSQL', 'postgresql']])
 const exposure = { public: '퍼블릭 서브넷', private: '프라이빗 서브넷', unknown: '서브넷' }
 const exposureIcon = { public: Globe, private: Lock, unknown: Layers }
-const roleOrder: Record<string, number> = { web: 0, api: 1, db: 2, db_restore: 3 }
 
-export function workloadName(node: AwsInstance) {
-  return roles[node.role ?? '']?.name ?? '서버'
-}
-
-export function WorkloadMark({ node }: { node: AwsInstance }) {
-  const service = roles[node.role ?? '']
-  return service ? <img className="flow-service-mark" src={'/service-marks/' + service.mark + '.svg'} alt="" width={22} height={22} />
+export function WorkloadMark({ names }: { names: readonly string[] }) {
+  const mark = names.map((name) => serviceMarks.get(name)).find(Boolean)
+  return mark ? <img className="flow-service-mark" src={'/service-marks/' + mark + '.svg'} alt="" width={22} height={22} />
     : <Server size={21} aria-hidden="true" />
 }
 
@@ -45,7 +37,9 @@ function activeRoute(subnet: AwsSubnet, target: string) {
   return (subnet.default_routes ?? []).some((route) => route.target_id === target && route.state === 'active')
 }
 
-function architectureLinks(inventory: AwsInventory | undefined, traffic: TrafficSnapshot | undefined): ArchitectureLink[] {
+type DatabaseLink = { appId: string; databaseId: string }
+
+function architectureLinks(inventory: AwsInventory | undefined, traffic: TrafficSnapshot | undefined, databaseLinks: readonly DatabaseLink[]): ArchitectureLink[] {
   if (!inventory?.vpc) return []
   const links: ArchitectureLink[] = []
   const subnets = inventory.subnets
@@ -75,12 +69,15 @@ function architectureLinks(inventory: AwsInventory | undefined, traffic: Traffic
         to: 'topology-node:' + id, kind: 'alb', rail: 'left', zone: zone ?? undefined })
     }
   }
-  const db = inventory.database_route?.target_id ? nodes.get(inventory.database_route.target_id) : undefined
-  const databaseAnchor = db ? 'topology-node:' + db.id : inventory.database_endpoint ? 'topology-database:endpoint' : undefined
-  if (databaseAnchor) {
-    for (const node of inventory.instances.filter(({ role }) => role === 'api')) {
-      links.push({ from: 'topology-node:' + node.id, to: databaseAnchor, kind: 'database', crossZone: Boolean(db && db.availability_zone !== node.availability_zone) })
-    }
+  const seen = new Set<string>()
+  for (const { appId, databaseId } of databaseLinks) {
+    const app = nodes.get(appId)
+    const db = nodes.get(databaseId)
+    const key = appId + '/' + databaseId
+    if (app?.state !== 'running' || db?.state !== 'running' || seen.has(key)) continue
+    seen.add(key)
+    links.push({ from: 'topology-node:' + app.id, to: 'topology-node:' + db.id, kind: 'database',
+      crossZone: db.availability_zone !== app.availability_zone })
   }
   return links
 }
@@ -89,17 +86,19 @@ type MapProps = {
   inventory?: AwsInventory
   traffic?: TrafficSnapshot
   local?: AwsInstance[]
+  serviceNamesByNode: ReadonlyMap<string, readonly string[]>
+  databaseLinks: readonly DatabaseLink[]
   selection?: ResourceSelection
   onSelect: (value: ResourceSelection) => void
   nodeStatus: (node: AwsInstance) => ResourceStatus
   controls?: ReactNode
 }
 
-export function ArchitectureMap({ inventory, traffic, local = [], selection, onSelect, nodeStatus, controls }: MapProps) {
+export function ArchitectureMap({ inventory, traffic, local = [], serviceNamesByNode, databaseLinks, selection, onSelect, nodeStatus, controls }: MapProps) {
   const zones = [...new Set(inventory?.subnets.map(({ availability_zone }) => availability_zone) ?? [])]
   const subnets = inventory?.subnets ?? []
   const nodes = inventory?.instances ?? []
-  const links = useMemo(() => architectureLinks(inventory, traffic), [inventory, traffic])
+  const links = useMemo(() => architectureLinks(inventory, traffic, databaseLinks), [inventory, traffic, databaseLinks])
   const shownIds = new Set(subnets.map(({ id }) => id))
   const ungrouped = nodes.filter(({ subnet_id }) => !subnet_id || !shownIds.has(subnet_id))
   const { vpc } = inventory ?? {}
@@ -114,16 +113,17 @@ export function ArchitectureMap({ inventory, traffic, local = [], selection, onS
   }
 
   function renderNodes(items: AwsInstance[], localNodes = false) {
-    const ordered = localNodes ? items : [...items].sort((a, b) =>
-      (roleOrder[a.role ?? ''] ?? 4) - (roleOrder[b.role ?? ''] ?? 4))
-    return ordered.map((node) => {
+    const compute = localNodes ? 'VMware' : 'EC2'
+    return items.map((node) => {
       const status = nodeStatus(node)
       const name = node.name ?? node.id
-      return <button key={node.id} id={'topology-node:' + node.id} className="flow-node" data-role={node.role} {...binding('node', node.id)}
-        aria-label={workloadName(node) + ' · ' + name + ' · ' + status.label}>
-        <span className="flow-node-identity"><WorkloadMark node={node} /><strong>{workloadName(node)}</strong></span>
+      const workloads = serviceNamesByNode.get(node.id) ?? []
+      const title = workloads.join(' · ') || compute
+      return <button key={node.id} id={'topology-node:' + node.id} className="flow-node" {...binding('node', node.id)}
+        aria-label={title + ' · ' + name + ' · ' + status.label}>
+        <span className="flow-node-identity"><WorkloadMark names={workloads} /><strong>{title}</strong></span>
         <ResourceMark status={status} />
-        <span className="flow-node-meta"><span className="flow-compute-label">{localNodes ? 'VMware' : 'EC2'}</span><small>{name}</small></span>
+        <span className="flow-node-meta">{workloads.length > 0 && <span className="flow-compute-label">{compute}</span>}<small>{name}</small></span>
       </button>
     })
   }
