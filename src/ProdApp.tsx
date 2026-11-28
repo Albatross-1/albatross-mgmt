@@ -8,6 +8,7 @@ import { LiveAudit } from './LiveAudit'
 import { LiveOverview } from './LiveOverview'
 import { Incidents } from './Incidents'
 import { useStackDirectory } from './stackScope'
+import type { ManagedStack } from './stackScope'
 import { StackSelector } from './StackSelector'
 
 const LiveReports = lazy(() => import('./LiveReports').then(({ LiveReports }) => ({ default: LiveReports })))
@@ -23,11 +24,11 @@ export default function ProdApp() {
       : directory.error ? <section className="card panel live-waiting" role="alert">
         <p>{directory.error}</p>
         <button type="button" className="btn btn-outline ops-button" onClick={directory.refresh}>다시 불러오기</button>
-      </section> : <ScopedViews key={directory.active?.stack_id ?? 'legacy'} stackId={directory.active?.stack_id} renderSelector={renderSelector} />}
+      </section> : <ScopedViews key={directory.active?.stack_id ?? 'legacy'} stack={directory.active} renderSelector={renderSelector} />}
   </AppShell>
 }
 
-function ScopedViews({ stackId, renderSelector }: { stackId?: string; renderSelector: (inventory?: AwsInventory) => ReactNode }) {
+function ScopedViews({ stack, renderSelector }: { stack?: ManagedStack; renderSelector: (inventory?: AwsInventory) => ReactNode }) {
   const { page, incidentReport, incidentId } = useRoute()
   const [auditSelection, setAuditSelection] = useState<{ nodeId: string; scope: AuditScope }>()
   const [reportNodeId, setReportNodeId] = useState<string>()
@@ -45,7 +46,7 @@ function ScopedViews({ stackId, renderSelector }: { stackId?: string; renderSele
   return (
     <>
       <div hidden={page !== 'overview'}>
-        <LiveOverview active={page === 'overview'} stackId={stackId} renderStackSelector={renderSelector} onAudit={openAudit} />
+        <LiveOverview active={page === 'overview'} stack={stack} renderStackSelector={renderSelector} onAudit={openAudit} />
       </div>
       {page === 'audit' && <LiveAudit nodeId={auditSelection?.nodeId} initialScope={auditSelection?.scope} onReport={openReport} />}
       {(page === 'incidents' || incidentReport) && <Incidents id={incidentId} report={incidentReport} />}

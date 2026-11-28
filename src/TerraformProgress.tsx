@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ResourceMark } from './ArchitectureMap'
 import type { AwsInventory } from './awsInventory'
+import { executionErrors } from './TerraformActions'
 import { formatTime } from './time'
 import type { TrafficSnapshot } from './trafficData'
 import type { Tone } from './visuals'
@@ -30,6 +31,7 @@ export type TerraformRun = {
   status: 'queued' | 'running' | 'succeeded' | 'failed' | 'canceled' | 'cancelled'
   updated_at: string
   revision?: string
+  source?: string
   events?: TerraformEvent[]
 }
 
@@ -53,11 +55,12 @@ export function useExpectedTopology(stackId: string | undefined, active: boolean
 
 export function useTerraformRun(stackId: string | undefined, active: boolean) {
   const [result, setResult] = useState<{ run?: TerraformRun; error?: boolean }>({})
+  const [requestedRun, setRequestedRun] = useState<string>()
   useEffect(() => {
     if (!stackId || !active) return
     const controller = new AbortController()
     const root = '/api/stacks/' + encodeURIComponent(stackId) + '/terraform/runs'
-    const preferredRun = new URLSearchParams(window.location.search).get('run_id')
+    const preferredRun = requestedRun ?? new URLSearchParams(window.location.search).get('run_id')
     let timer: number | undefined
     async function load() {
       try {
@@ -70,8 +73,8 @@ export function useTerraformRun(stackId: string | undefined, active: boolean) {
         const payload = await path.json()
         if (!Array.isArray(payload?.runs)) throw new Error('Terraform 실행 응답 오류')
         const scoped = (payload.runs as TerraformRun[]).filter((item) => item.stack_id === stackId)
-        const summary = scoped.find((item) => item.run_id === preferredRun)
-          ?? scoped.find((item) => item.status === 'running' || item.status === 'queued') ?? scoped[0]
+        const summary = scoped.find((item) => item.status === 'running' || item.status === 'queued')
+          ?? scoped.find((item) => item.run_id === preferredRun) ?? scoped[0]
         let run = summary
         if (summary && !summary.events) {
           const detail = await fetch(root + '/' + encodeURIComponent(summary.run_id), { signal: controller.signal, cache: 'no-store' })
@@ -89,8 +92,12 @@ export function useTerraformRun(stackId: string | undefined, active: boolean) {
     }
     void load()
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [active, stackId])
-  return result
+  }, [active, requestedRun, stackId])
+  return { ...result, track: (run: TerraformRun) => {
+    if (run.stack_id !== stackId) return
+    setResult({ run })
+    setRequestedRun(run.run_id)
+  } }
 }
 
 function resourceStep(event: TerraformEvent) {
@@ -141,9 +148,9 @@ function observedPhases(inventory: AwsInventory | undefined, traffic: TrafficSna
 
 export const demoStageCount = stages.length
 
-export function TerraformProgress({ inventory, traffic, run, expected, disconnected, demoStage, onDemoStart, controls }: {
+export function TerraformProgress({ inventory, traffic, run, expected, disconnected, demoStage, onDemoStart, controls, actions }: {
   inventory?: AwsInventory; traffic?: TrafficSnapshot; run?: TerraformRun; expected?: ExpectedTopology; disconnected?: boolean
-  demoStage?: number | null; onDemoStart?: () => void; controls?: ReactNode
+  demoStage?: number | null; onDemoStart?: () => void; controls?: ReactNode; actions?: ReactNode
 }) {
   const phase = demoStage == null ? observedPhases(inventory, traffic, run, expected && (!run?.revision || run.revision === expected.revision) ? expected : undefined)
     : stages.map((_, index): Tone => index < demoStage ? 'good' : index === demoStage ? 'blue' : 'muted')
@@ -151,18 +158,30 @@ export function TerraformProgress({ inventory, traffic, run, expected, disconnec
   const demo = demoStage !== undefined
   const progressing = demo ? demoStage !== null && demoStage !== undefined : Boolean(run || inventory?.vpc)
   const activeStep = demoStage != null ? stages[demoStage]?.active : undefined
+  const operation = run?.source === 'dashboard' ? run.events?.[0]?.step : undefined
+  const operationLabel = operation === 'destroy' ? '인프라 삭제' : '인프라 구성'
+  const lastEvent = run?.events?.at(-1)
+  const runStatus = run && { queued: '대기 중', running: '진행 중', succeeded: '완료', failed: '실패', canceled: '취소', cancelled: '취소' }[run.status]
+  const stepLabels: Record<string, string> = { preflight: '실행 대상 확인 중', plan: '구성 계획 확인 중',
+    verify_plan: '삭제 계획 재검증 중', apply: 'Terraform 구성 중', destroy: 'Terraform 삭제 중' }
+  const phaseLabel = stepLabels[lastEvent?.step ?? '']
 
   return <section className="card panel console-terraform" aria-labelledby="terraform-title">
     <header>
       <span className="console-setup-icon"><Cloud size={23} aria-hidden="true" /></span>
-      <div><h2 id="terraform-title">{demoStage === demoStageCount ? 'AWS 인프라 배포 완료' : progressing ? 'AWS 인프라 배포' : '아직 AWS 인프라가 없습니다.'}</h2>
+      <div><h2 id="terraform-title">{actions ? 'Terraform 인프라' : demoStage === demoStageCount ? 'AWS 인프라 배포 완료' : progressing ? 'AWS 인프라 배포' : '아직 AWS 인프라가 없습니다.'}</h2>
         {inventory && <p>{inventory.project} · {inventory.region}</p>}</div>
       {demo && <span className="app-environment is-demo">모의 배포</span>}
       {controls}
     </header>
     <div className="console-terraform-body">
-      <span className="console-command"><Command size={16} aria-hidden="true" /><code>terraform apply -auto-approve</code></span>
-      {progressing ? <>
+      {actions}
+      {demo && <span className="console-command"><Command size={16} aria-hidden="true" /><code>terraform apply -auto-approve</code></span>}
+      {run && <p role="status"><strong>{operation ? operationLabel : 'Terraform 실행'} {runStatus}</strong>
+        {run.status === 'running' && phaseLabel && <> · {phaseLabel}</>}
+        {run.status === 'failed' && lastEvent?.evidence && executionErrors[lastEvent.evidence] && <> · {executionErrors[lastEvent.evidence]}</>}
+      </p>}
+      {progressing && operation !== 'destroy' ? <>
         <div className="console-progress-line" role="status"><strong>{activeStep ?? (run?.status === 'failed' ? 'Terraform 실행 실패' : 'AWS 리소스 확인')}</strong><span>{finished} / {stages.length}단계 확인</span></div>
         <progress aria-label="인프라 배포 단계" value={finished} max={stages.length} />
         <ol className="console-terraform-steps">
@@ -171,7 +190,7 @@ export function TerraformProgress({ inventory, traffic, run, expected, disconnec
             <ResourceMark status={{ tone: phase[index], label: phase[index] === 'good' ? '구성 확인' : phase[index] === 'blue' ? '확인 중' : phase[index] === 'bad' ? '실행 실패' : '확인 대기' }} />
           </li>)}
         </ol>
-      </> : <p>Terraform에서 생성한 리소스를 AWS가 확인하면 구성도에 표시합니다.</p>}
+      </> : !inventory?.vpc && !run && <p>Terraform에서 생성한 리소스를 AWS가 확인하면 구성도에 표시합니다.</p>}
       {run && <details className="detail-disclosure console-run-events">
         <summary>실행 기록</summary>
         <p><code>{run.run_id}</code> · <time dateTime={run.updated_at}>{formatTime(Date.parse(run.updated_at))} KST</time></p>

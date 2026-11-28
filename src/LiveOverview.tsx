@@ -14,6 +14,8 @@ import type { ResourceSelection, ResourceStatus } from './ArchitectureMap'
 import { OverviewWorkbench } from './OverviewWorkbench'
 import { ServerMetrics } from './ServerMetrics'
 import { TerraformProgress, useExpectedTopology, useTerraformRun } from './TerraformProgress'
+import { TerraformActions } from './TerraformActions'
+import type { ManagedStack } from './stackScope'
 import { fetchNodeMetrics } from './metricsData'
 import { ServiceDeployPanel, useOperationRuns } from './OperationRunsPanel'
 import { ProvisioningPanel } from './ProvisioningPanel'
@@ -192,9 +194,10 @@ function InstanceDetails({ instance, subnet, local, services, targets, databaseC
 
 type InventoryState = { inventory?: AwsInventory; loading: boolean; watching: boolean; error?: string }
 
-export function LiveOverview({ active, stackId, renderStackSelector, onAudit }: {
-  active: boolean; stackId?: string; renderStackSelector: (inventory?: AwsInventory) => ReactNode; onAudit: (id: string, scope?: AuditScope) => void
+export function LiveOverview({ active, stack, renderStackSelector, onAudit }: {
+  active: boolean; stack?: ManagedStack; renderStackSelector: (inventory?: AwsInventory) => ReactNode; onAudit: (id: string, scope?: AuditScope) => void
 }) {
+  const stackId = stack?.stack_id
   const [selection, setSelection] = useState<ResourceSelection>()
   const [inventoryRequest, setInventoryRequest] = useState<{ watch?: boolean }>({})
   const [state, setState] = useState<InventoryState>({ loading: true, watching: false })
@@ -296,8 +299,9 @@ export function LiveOverview({ active, stackId, renderStackSelector, onAudit }: 
         <strong>{inventory ? '마지막으로 확인한 구성도를 표시합니다.' : 'AWS 인벤토리를 불러오지 못했습니다.'}</strong><p>{error}</p>
       </div>{!inventory && inventoryControls}</div>}
       {!inventory && !error && <p className="card panel panel-body subtle" role="status">AWS 인벤토리 조회 중</p>}
-      {inventory && (!inventory.vpc || watching) && <TerraformProgress inventory={inventory} traffic={traffic.snapshot} run={terraform.run} expected={expected}
-        disconnected={terraform.error} controls={!inventory.vpc ? inventoryControls : undefined} />}
+      {(stack || inventory && (!inventory.vpc || watching)) && <TerraformProgress inventory={inventory} traffic={traffic.snapshot} run={terraform.run} expected={expected}
+        disconnected={terraform.error} controls={inventory && !inventory.vpc ? inventoryControls : undefined}
+        actions={stack && <TerraformActions stack={stack} active={active} run={terraform.run} onRun={terraform.track} />} />}
       {inventory?.vpc && !watching && <InventorySummary
         localCount={vmware.nodes.length}
         health={inventory.instances.map((node) => statusFor(node, false))}
