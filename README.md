@@ -2,6 +2,8 @@
 
 VMware의 Linux MGMT에서 Nginx 관리 화면, FastAPI, CCE 워커, 관리 PostgreSQL, Prometheus와 Grafana를 Docker Compose로 실행합니다. 관리 HTTP 포트만 호스트에 공개합니다. PostgreSQL 보고서, Prometheus 시계열, Grafana 설정은 각각 볼륨에 보존합니다.
 
+새 팀원 VM에서 조직 이미지를 받아 운영하려면 [VMware 초기 설정과 GHCR 배포](TEAM-VMWARE.md)를 따릅니다.
+
 ## 데모 실행
 
 `mgmt-docker`, `mgmt-fastapi`, `mgmt-fe`, [mgmt-db](https://github.com/Albatross-1/mgmt-db)를 같은 상위 디렉터리에 둡니다. `mgmt-db`의 위치가 다르면 `MGMT_DB_SQL_DIR`에 해당 체크아웃의 `sql` 디렉터리를 지정합니다.

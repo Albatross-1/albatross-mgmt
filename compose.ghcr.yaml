@@ -1,0 +1,129 @@
+name: albatross-mgmt
+
+x-api-image: &api-image
+  image: "${MGMT_API_IMAGE:?Set MGMT_API_IMAGE in .env.images}"
+  pull_policy: missing
+
+x-api-user: &api-user
+  user: "0:0"
+  entrypoint: [/usr/local/bin/albatross-entrypoint]
+  environment:
+    ALBATROSS_RUNTIME_UID: "${MGMT_UID:-1000}"
+    ALBATROSS_RUNTIME_GID: "${MGMT_GID:-1000}"
+
+x-shared-bind: &shared-bind
+  create_host_path: false
+  selinux: z
+
+x-db-password: &db-password
+  type: bind
+  source: ${MGMT_OPS_DIR:-./ops}/secrets/db_password
+  target: /run/secrets/db_password
+  read_only: true
+  bind: *shared-bind
+
+services:
+  postgres:
+    secrets: !reset []
+    volumes:
+      - *db-password
+
+  schema:
+    <<: *api-image
+    build: !reset null
+    command: [python, -m, scripts.apply_prod_sql]
+    secrets: !reset []
+    volumes:
+      - *db-password
+      - type: bind
+        source: ${MGMT_DB_SQL_DIR:-../mgmt-db/sql}
+        target: /run/mgmt-sql
+        read_only: true
+        bind: *shared-bind
+      - ./scripts:/srv/mgmt/scripts:ro,z
+
+  api:
+    <<: [*api-image, *api-user]
+    build: !reset null
+    command: [python, -m, uvicorn, "app.main:app", --host, 0.0.0.0, --port, "8001"]
+    secrets: !reset []
+    volumes:
+      - *db-password
+      - type: bind
+        source: ${MGMT_AUDIT_REPO_DIR:-./ops/ansible}
+        target: /srv/audit-checkout
+        bind: *shared-bind
+      - ${MGMT_OPS_DIR:-./ops}/inventory:/etc/albatross:ro,z
+      - ${MGMT_OPS_DIR:-./ops}/aws:/run/aws:ro,z
+      - ${MGMT_OPS_DIR:-./ops}/git:/run/git-auth:ro,z
+      - ./monitoring/metrics-display.json:/run/monitoring/metrics-display.json:ro,z
+
+  worker:
+    <<: [*api-image, *api-user]
+    build: !reset null
+    secrets: !reset []
+    volumes:
+      - *db-password
+      - type: bind
+        source: ${MGMT_AUDIT_REPO_DIR:-./ops/ansible}
+        target: /srv/audit-checkout
+        read_only: true
+        bind: *shared-bind
+      - ${MGMT_OPS_DIR:-./ops}/inventory:/etc/albatross:ro,z
+      - ${MGMT_OPS_DIR:-./ops}/ssh:/run/audit-auth:ro,z
+
+  db-recovery:
+    <<: [*api-image, *api-user]
+    build: !reset null
+    secrets: !reset []
+    volumes:
+      - *db-password
+      - ${MGMT_OPS_DIR:-./ops}/inventory:/etc/albatross:rw,z
+      - ${MGMT_OPS_DIR:-./ops}/aws:/run/aws:ro,z
+      - ${MGMT_OPS_DIR:-./ops}/ssh:/run/audit-auth:ro,z
+      - ${MGMT_OPS_DIR:-./ops}/recovery:/run/recovery:ro,z
+      - type: bind
+        source: ${MGMT_ANSIBLE_DIR:-${MGMT_AUDIT_REPO_DIR:-./ops/ansible}}
+        target: /srv/mgmt-ansible
+        read_only: true
+        bind: *shared-bind
+
+  monitoring-config:
+    <<: *api-image
+    build: !reset null
+    volumes:
+      - ./monitoring:/monitoring:ro,z
+
+  prometheus:
+    volumes:
+      - ${MGMT_OPS_DIR:-./ops}/aws:/run/aws:ro,z
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  grafana:
+    secrets: !reset []
+    volumes:
+      - type: bind
+        source: ${MGMT_OPS_DIR:-./ops}/secrets/grafana_password
+        target: /run/secrets/grafana_password
+        read_only: true
+        bind: *shared-bind
+      - ./monitoring/grafana:/etc/grafana/provisioning:ro,z
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:3000/grafana/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  gateway:
+    build: !reset null
+    image: "${MGMT_FE_IMAGE:?Set MGMT_FE_IMAGE in .env.images}"
+    pull_policy: missing
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1/"]
+      interval: 5s
+      timeout: 3s
+      retries: 20

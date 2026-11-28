@@ -1,0 +1,24 @@
+from pathlib import Path
+
+import psycopg
+
+from app.audit_store import AuditStore
+from app.database_settings import database_dsn
+
+
+def main() -> None:
+    directory = Path("/run/mgmt-sql")
+    scripts = sorted(directory.glob("0[0-9]_*.sql"))
+    if directory / "00_audit_schema.sql" not in scripts:
+        raise SystemExit("The approved mgmt-db SQL checkout is missing 00_audit_schema.sql.")
+
+    dsn = database_dsn()
+    AuditStore(dsn).initialize()
+    with psycopg.connect(dsn, autocommit=True) as connection:
+        for script in scripts:
+            print(f"Applying {script.name}", flush=True)
+            connection.execute(script.read_text(encoding="utf-8"), prepare=False)
+
+
+if __name__ == "__main__":
+    main()
