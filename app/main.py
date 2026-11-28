@@ -35,6 +35,8 @@ from .auth import (
     BOOTSTRAP_FILE_VAR, initialize_console_auth, require_management_access, router as auth_router,
     session_is_active,
 )
+from .aws_free_tier import router as free_tier_router
+from .aws_resource_summary import ResourceSummary, region_summary, resource_regions
 from .database_backup import DatabaseBackup, read_database_backup
 from .database_settings import database_dsn
 from .demo_data import DemoDataUnavailable, read_demo_data
@@ -131,6 +133,7 @@ async def audit_database_error(_: Request, exc: psycopg.Error):
 
 
 app.include_router(auth_router)
+app.include_router(free_tier_router)
 app.include_router(audit_router, dependencies=[Depends(require_prod_audits)])
 app.include_router(terraform_router)
 app.include_router(service_logs_router)
@@ -167,6 +170,14 @@ def traffic_state(region: str, project: str, slot: int, origin: str, paths: str,
 @app.get("/api/health")
 def health():
     return {"status": "ok", "environment": mode()}
+
+
+@app.get("/api/aws/resources/summary", response_model=ResourceSummary)
+def aws_resources(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    if mode() != "prod":
+        return ResourceSummary()
+    return ResourceSummary(regions=[region_summary(region, ec2_client, elb_client) for region in resource_regions()])
 
 
 @lru_cache(maxsize=16)

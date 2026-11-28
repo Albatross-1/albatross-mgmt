@@ -79,6 +79,15 @@ uv run --env-file .env uvicorn app.main:app --host 127.0.0.1 --port 8001
 - Prometheus는 두 프로젝트의 EC2를 발견하고 기존 `instance_id`·`project` 라벨을 붙여야 합니다. 한 노드의 개요 응답은 `overview.cpu`, `.memory`, `.rx`, `.tx`이며 각 항목에 `unit`, `status`, `latest`, `points`가 있습니다. `points[].at`는 Unix 밀리초이며 유효 샘플이 없는 값은 `null`입니다. CPU·메모리는 `%`, RX/TX는 `B/s`입니다. 속도는 설정한 NIC의 1분 카운터 변화율입니다. 스택 조회는 기존 `series`에 `overview.*` ID로 같은 시계열도 제공합니다.
 - 설정 없이 실행하면 기존 `AWS_REGION`, `MGMT_AWS_PROJECT` 및 파일 환경변수를 사용합니다. 등록 파일이 있으면 `stack_id` 없는 운영 조회에서 기본 스택을 사용합니다. `/api/stacks`는 `{stacks, default_stack_id}`를 반환하며 VPC 조회 실패는 `vpc_status: unavailable`로 표시합니다.
 
+### 홈 AWS 요약과 무료 한도
+
+`GET /api/aws/resources/summary`는 등록 스택의 중복 없는 리전에서 API 자격 증명으로 접근하는 계정의 VPC, 서브넷, 실행 중·기타 EC2, NAT, ELBv2 수를 집계합니다. 기존 EC2·ELBv2 클라이언트를 사용하며 프로젝트 태그 필터를 적용하지 않습니다. EC2는 종료된 인스턴스를 제외하고 NAT는 `pending`, `available`, `deleting`을 셉니다. 리전별 조회 결과는 프로세스에서 60초 동안 재사용합니다. 실패는 `status: unavailable`, `counts: null`로 반환합니다.
+
+- 조회에 필요한 IAM 권한은 `ec2:DescribeVpcs`, `ec2:DescribeSubnets`, `ec2:DescribeInstances`, `ec2:DescribeNatGateways`, `elasticloadbalancing:DescribeLoadBalancers`입니다. AWS 과금표는 리소스·트래픽 사용량을 표시하며 여기에 사용되는 Describe 호출에는 별도 요청 요금을 명시하지 않습니다. [EC2](https://aws.amazon.com/ec2/pricing/on-demand/) · [VPC](https://aws.amazon.com/vpc/pricing/) · [ELB](https://aws.amazon.com/elasticloadbalancing/pricing/)
+- 배포 전 관리 DB 설정으로 `python -m app.aws_free_tier init`을 한 번 실행합니다. 이 명령은 재실행할 수 있으며 AWS를 호출하지 않습니다. `MGMT_AWS_ACCOUNT_ID`가 지정되면 그 계정을 사용합니다. 이 값이 생략되면 기존 `MGMT_TERRAFORM_TARGETS_FILE`의 모든 항목이 공유하는 `aws_account_id`를 사용할 수 있습니다.
+- `GET /api/aws/free-tier-usage`는 UTC 이번 달의 등록 계정 자료를 PostgreSQL에서 읽습니다. `POST /api/aws/free-tier-usage/refresh`만 AWS STS로 자격 증명의 계정을 확인하고 `us-east-1`의 `freetier:GetFreeTierUsage`를 호출합니다. POST는 기존 운영자 세션과 동일 출처가 필요하며 별도 본문이나 사용자 지정 헤더는 없습니다. 이 Free Tier 조회 권한은 리소스 ARN으로 제한할 수 없어 IAM의 `Resource: "*"`를 사용합니다. [Free Tier API 요금](https://aws.amazon.com/about-aws/whats-new/2023/11/aws-free-tier-usage-getfreetierusage-api/) · [Free Tier 권한](https://docs.aws.amazon.com/service-authorization/latest/reference/list_freetier.html)
+- 월과 계정이 일치하는 마지막 성공 자료만 반환합니다. 조회 성공이 0건이면 `ready`와 빈 배열이며, 미조회면 `not_collected`와 `collected_at: null`입니다. AWS가 사용량 필드를 생략하면 `null`로 표시합니다. 실패한 새로고침은 이전 성공을 유지합니다. 동시 새로고침은 `409 FREE_TIER_REFRESH_IN_PROGRESS`, 계정 불일치는 `409 FREE_TIER_ACCOUNT_MISMATCH`, IAM 거부는 `503 FREE_TIER_AWS_FORBIDDEN`, DB 저장 실패는 `503 FREE_TIER_CACHE_WRITE_FAILED`로 구분합니다.
+
 ### Terraform 기대 구성과 실행 기록
 
 `GET /api/stacks/{stack_id}/expected-topology`는 선택적인 공개용 Terraform 산출물을 읽습니다. 파일은 `stack_id`, `revision`, `resources`(`key`, `kind`, `enabled`, 선택적 `aws_id`, `availability_zone`, `cidrs`, `role`), `links`(`from_key`, `to_key`, `kind`)를 가집니다. `aws_id`는 논리 키와 연결할 Terraform ID입니다. 리소스의 표시와 연결선은 별도의 AWS 인벤토리·ALB 응답으로 확인합니다.
@@ -100,7 +109,7 @@ uv run --env-file .env uvicorn app.main:app --host 127.0.0.1 --port 8001
 
 `GET /api/stacks/{stack_id}/service-logs?service=web`는 운영자 세션으로 호출합니다. 서비스는 `web`, `api`, `db`, `proxy` 중 하나입니다. 수집기는 실제 로그를 정리해 `/etc/albatross/service-logs/<stack_id>/<service>.json`으로 원자적으로 교체합니다. 테스트에서는 `MGMT_SERVICE_LOGS_DIR`로 디렉터리를 지정할 수 있습니다. API는 파일을 읽기 전용으로 사용합니다.
 
-응답은 `{stack_id, service, collected_at, sources:[{node, stream, status, lines:[{timestamp,message}]}]}`입니다. 소스 상태는 `ok` 또는 `unavailable`이며 `lines: []`을 허용합니다. 스냅샷은 최대 1MiB이고, 파일이 없거나 형식·스코프가 잘못되면 `503 SERVICE_LOGS_UNAVAILABLE`입니다.
+응답은 `{stack_id, service, collected_at, sources:[{node, stream, status, lines:[{timestamp,message}]}]}`입니다. 소스 상태는 `ok` 또는 `unavailable`이며 `lines: []`을 허용합니다. 스냅샷은 최대 4MiB이고, 파일이 없거나 형식·스코프가 잘못되면 `503 SERVICE_LOGS_UNAVAILABLE`입니다. 동일 출처의 `POST .../service-logs/refresh?service=…`는 기존 호스트 수집 소켓으로 새 스냅샷을 요청합니다.
 
 ### 화면 하단의 배포 콘솔
 

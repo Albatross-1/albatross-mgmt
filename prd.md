@@ -16,6 +16,8 @@
 | `GET /api/health` | 실행 환경을 확인한다. |
 | `GET /api/auth/session`, `POST /api/auth/login`, `POST /api/auth/logout`, `POST /api/auth/password` | 콘솔 계정 확인, 로그인, 로그아웃, 비밀번호 변경을 처리한다. |
 | `GET /api/stacks` | `{stacks, default_stack_id}`를 반환한다. 각 스택은 `stack_id`, `display_name`, `os`, `project`, `region`, `vpc_id`, `vpc_status`를 제공한다. |
+| `GET /api/aws/resources/summary` | 등록 리전별로 관리 계정의 VPC·서브넷·EC2·NAT·ELBv2 개수를 반환한다. |
+| `GET /api/aws/free-tier-usage`, `POST /api/aws/free-tier-usage/refresh` | 현재 청구월의 무료 한도 사용량을 읽고 운영자의 명시적 요청으로만 갱신한다. |
 | `GET /api/stacks/{stack_id}/console/stream` | 운영 배포 화면 하단의 읽기 전용 콘솔에 기존 실행의 시작·종료와 공개 가능한 콘솔 출력을 SSE로 제공한다. |
 | `GET /api/stacks/{stack_id}/expected-topology` | 공개용 Terraform 기대 구성과 논리 키·AWS ID 매핑을 반환한다. |
 | `GET /api/stacks/{stack_id}/database-backup` | 검증한 Terraform 상태로 스택 VPC와 백업 대상 버킷을 확인한다. S3 매니페스트의 원본 EC2·프로젝트·백업 ID와 실제 덤프 크기가 일치하면 최신 백업 시각과 원본 EC2를 제공한다. 등록된 타이머 관측이 같은 VPC와 운영 DB EC2에 속하면 `schedule`도 제공한다. 미구성·백업 없음·조회 불가를 구분한다. |
@@ -41,6 +43,8 @@
 
 - `MGMT_STACKS_FILE`에 등록한 스택은 VPC 생성 전부터 고정된 `stack_id`로 선택한다. 등록 파일을 사용하는 운영 조회의 기본 범위는 `default_stack_id`다. 미등록 ID는 `404`다. 기존 단일 프로젝트 환경변수와 Ansible의 `vpc_id` 전용 조회를 지원한다. 사고 및 복구 상태는 선택적으로 `vpc_id`까지 제한할 수 있다.
 - 리전과 `Project` 태그에 일치하는 VPC를 AWS에서 확인하면 `vpc_id`와 `vpc_status: observed`를 반환한다. VPC가 아직 없으면 `not_created`, 권한·연결·범위 오류면 `unavailable`, AWS 조회를 수행하지 않는 환경이면 `not_checked`다. 최초 배포 전에는 안내 상태를 표시한다.
+- 홈 리소스 요약은 등록 리전에서 계정 단위로 EC2·ELBv2 Describe만 사용한다. 리전별 응답은 60초 동안 재사용하고, 조회 실패를 0건으로 표시하지 않는다.
+- 홈 무료 한도 GET은 AWS 호출 없이 관리 PostgreSQL의 등록 계정·UTC 현재 청구월 스냅샷을 읽는다. 새로고침 POST만 무료 AWS API로 계정과 모든 사용량 페이지를 확인한다. 같은 계정의 요청을 직렬화하며, 전체 페이지와 DB 저장이 성공한 경우에만 마지막 정상 자료를 갱신한다. 0건 성공과 미조회를 구분하고 이전 청구월은 현재 월로 표시하지 않는다.
 - AWS 인벤토리는 서브넷의 AZ와 유효 `route_table_id`, IPv4·IPv6 기본 경로의 대상 ID·타입·상태, IGW의 VPC 연결, NAT의 상태·소속 서브넷, EC2의 서브넷과 역할을 제공한다. 라우트 연결 전환 중 유효 경로가 불명확하면 해당 서브넷은 `unknown`으로 표시한다. 게이트웨이 수집 성공 후 빈 목록과 조회 불가를 `gateway_status`로 구분한다.
 - NAT의 `availability_mode`는 AWS가 제공한 `zonal` 또는 `regional`이다. AWS 응답에 필드가 없으면 null을 제공한다.
 - 스택의 선택 설정 `database_backup_schedule_file`은 DB EC2의 `albatross-db-backup.timer`에서 읽은 `vpc_id`, `source_instance_id`, `status`, `on_calendar`, `enabled`, `next_run_at`, `observed_at` JSON을 가리킨다. 타이머 설정과 최근 S3 백업 결과는 서로 다른 관측으로 취급한다.
