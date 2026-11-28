@@ -54,7 +54,9 @@ body {
 @media (max-width: 850px) {
   .console-audit-grid, .console-cost-grid { grid-template-columns: minmax(0, 1fr); }
 }
+html:has(.console-overview) { scrollbar-gutter: stable; }
 .console-overview { gap: 16px; }
+.console-overview > .page-heading { animation: none; }
 .console-stack-switch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .console-stack-switch > button {
   display: grid;
@@ -75,8 +77,8 @@ body {
 .console-stack-switch small { color: var(--muted); font-size: .72rem; }
 .console-stack-scope { text-align: end; }
 .console-overview-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: 4px 12px; }
-.console-overview-actions time { color: var(--muted); font-size: .73rem; }
-.console-live-summary .stat { padding-block: 13px; }
+.console-overview-actions .inventory-updated { color: var(--muted); font-size: .73rem; white-space: nowrap; }
+.console-live-summary .stat { padding-block: 13px; animation: none; }
 .console-live-summary .stat h2 { display: flex; align-items: center; gap: 6px; }
 .console-live-summary .stat h2 svg { flex: none; color: var(--blue-dark); }
 .console-summary-reading { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; }
