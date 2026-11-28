@@ -88,6 +88,22 @@ sh scripts/team-compose.sh deploy
 
 `pull`만 실행하면 실행 중인 컨테이너는 유지됩니다. `sudo docker login`으로 저장한 로그인 상태는 다음 배포에도 사용할 수 있습니다. 일회성 인증에는 `pull-interactive`를 사용합니다. 토큰을 가린 입력으로 받아 내려받기가 끝나면 임시 Docker 설정을 정리합니다.
 
+### 검증된 GHCR 릴리스로 기동
+
+Terraform 대시보드 운영 릴리스에서 `compose.vmware-entry.yaml`을 `mgmt-docker/`와 `terraform.env`가 있는 상위 디렉터리에 `compose.yaml`로 설치합니다. 그 디렉터리에서 실행하면 Compose가 GHCR의 `mgmt-compose-release:verified`를 읽고, 그 안의 FE·FastAPI 다이제스트를 함께 사용합니다. 앱 이미지는 `up`마다 확인하며, 프로젝트 이름 `albatross-mgmt`와 기존 PostgreSQL·Prometheus·Grafana 볼륨을 재사용합니다. VM의 GHCR 인증 계정에는 릴리스 패키지와 두 이미지의 읽기 권한이 있어야 합니다.
+
+```sh
+sudo /usr/local/bin/docker compose up -d --wait
+```
+
+새 FE·FastAPI 조합을 운영과 같은 구성에서 검증한 뒤, 패키지 게시 권한이 있는 운영자가 두 다이제스트를 하나의 릴리스로 등록합니다. FE만 바뀌면 그 FE와 함께 검증한 FastAPI 다이제스트를 전달합니다.
+
+```sh
+MGMT_DOCKER_SUDO=1 sh mgmt-docker/scripts/publish-verified-release.sh "$FE_DIGEST" "$FASTAPI_DIGEST"
+```
+
+직전 검증 다이제스트 두 개를 다시 게시하면 다음 `up`에서 그 조합을 사용합니다. GHCR을 조회할 수 없는 경우에는 릴리스의 `team-prod.sh`와 `mgmt-docker/.env.images`에 보관한 고정 참조를 사용하며, 필요한 이미지는 VM에 적재되어 있어야 합니다.
+
 Windows에서 VM 게이트웨이에 접근할 때는 VM의 `MGMT_HTTP_BIND=127.0.0.1`과 기존 포트(예시 `18082`)를 유지합니다. 브라우저 주소에 맞춰 `MGMT_HTTP_ORIGIN=http://127.0.0.1:8080`을 설정합니다. Windows에서 기존 OpenSSH 호스트로 연결할 수 있는 계정으로 예약 작업을 등록합니다.
 
 ```powershell

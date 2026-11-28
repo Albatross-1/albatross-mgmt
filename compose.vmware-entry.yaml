@@ -1,0 +1,14 @@
+# Install as compose.yaml beside the mgmt-docker directory and terraform.env.
+name: albatross-mgmt
+
+include:
+  - path:
+      - ./mgmt-docker/compose.yaml
+      - ./mgmt-docker/compose.ghcr.yaml
+      - ./mgmt-docker/compose.terraform.yaml
+      - oci://ghcr.io/albatross-1/mgmt-compose-release:verified
+    project_directory: ./mgmt-docker
+    env_file:
+      - ./mgmt-docker/.env
+      - ./mgmt-docker/.env.images
+      - ./terraform.env
