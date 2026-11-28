@@ -332,6 +332,7 @@ code { color: inherit; overflow-wrap: anywhere; }
     background: var(--paper);
   }
   .navigation .nav-link { flex-direction: column; gap: 4px; padding: 4px 2px; font-size: .75rem; line-height: 1.2; text-align: center; white-space: normal; word-break: keep-all; }
+  .navigation-prod { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .navigation .nav-link[aria-current='page'] { background: var(--blue-bg); border-radius: var(--radius-control); }
   .navigation .nav-link[aria-current='page']::after { content: none; }
   .page { padding-top: 24px; gap: 16px; }

@@ -1,8 +1,9 @@
-import { Activity, CircleDollarSign, FileText, Network, ShieldCheck } from 'lucide-react'
+import { Activity, CircleDollarSign, FileText, House, Network, ShieldCheck } from 'lucide-react'
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 
 const pages = [
+  { id: 'home', label: '홈', icon: House },
   { id: 'overview', label: '운영 현황', icon: Network },
   { id: 'incidents', label: '장애 타임라인', icon: Activity },
   { id: 'audit', label: 'CCE 점검', icon: ShieldCheck },
@@ -17,10 +18,10 @@ function subscribeToHash(callback: () => void) {
   return () => window.removeEventListener('hashchange', callback)
 }
 
-export function useRoute() {
+export function useRoute(defaultPage: 'overview' | 'home' = 'overview') {
   const hash = useSyncExternalStore(subscribeToHash, () => window.location.hash)
   const [heading, section, record] = hash.split('/')
-  const page = pages.find(({ id }) => `#${id}` === heading)?.id ?? 'overview'
+  const page = pages.find(({ id }) => `#${id}` === heading && (id !== 'home' || defaultPage === 'home'))?.id ?? defaultPage
   const incidentReport = page === 'reports' && section === 'incident'
   return { page, incidentReport, incidentId: page === 'incidents' ? section : incidentReport ? record : undefined }
 }
@@ -54,12 +55,12 @@ export function AppShell({ page, environment, children, account }: { page: Page;
       <a className="skip-link" href="#main-content" onClick={(event) => { event.preventDefault(); main.current?.focus() }}>본문으로 이동</a>
       <header className="sitebar">
         <div className="sitebar-inner">
-          <a className="brand" href="#overview" aria-label="Albatross 운영 현황">
+          <a className="brand" href={dev ? '#overview' : '#home'} aria-label={dev ? 'Albatross 운영 현황' : 'Albatross 홈'}>
             <img src="/albatross.svg" alt="" width="32" height="32" />
             <strong>Albatross</strong>
           </a>
-          <nav aria-label="관리 메뉴" className="nav navigation">
-            {pages.map(({ id, label, icon: Icon }) => (
+          <nav aria-label="관리 메뉴" className={`nav navigation${dev ? '' : ' navigation-prod'}`}>
+            {pages.filter(({ id }) => !dev || id !== 'home').map(({ id, label, icon: Icon }) => (
               <a className="nav-link" key={id} href={`#${id}`} aria-current={id === page ? 'page' : undefined}>
                 <Icon size={18} aria-hidden="true" />
                 <span>{label}</span>

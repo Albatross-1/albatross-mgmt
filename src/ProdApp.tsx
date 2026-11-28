@@ -6,6 +6,7 @@ import type { AuditScope } from './auditApi'
 import type { AwsInventory } from './awsInventory'
 import { LiveAudit } from './LiveAudit'
 import { LiveOverview } from './LiveOverview'
+import { ManagementHome } from './ManagementHome'
 import { Incidents } from './Incidents'
 import { useStackDirectory } from './stackScope'
 import type { ManagedStack } from './stackScope'
@@ -14,12 +15,14 @@ import { StackSelector } from './StackSelector'
 const LiveReports = lazy(() => import('./LiveReports').then(({ LiveReports }) => ({ default: LiveReports })))
 
 export default function ProdApp({ account }: { account: ReactNode }) {
-  const { page } = useRoute()
+  const { page } = useRoute('home')
   const directory = useStackDirectory()
   const renderSelector = (inventory?: AwsInventory) =>
     <StackSelector stacks={directory.stacks} active={directory.active?.stack_id} inventory={inventory} onSelect={directory.select} />
   return <AppShell page={page} environment="prod" account={account}>
-    {directory.loading ? <p className="panel-body subtle" role="status">AWS 환경 목록을 불러오는 중입니다.</p>
+    {page === 'home' ? <ManagementHome stacks={directory.stacks} directoryLoading={directory.loading} directoryError={directory.error}
+      onSelectStack={(id) => { directory.select(id); navigate('overview') }} />
+      : directory.loading ? <p className="panel-body subtle" role="status">AWS 환경 목록을 불러오는 중입니다.</p>
       : directory.error ? <section className="card panel live-waiting" role="alert">
         <p>{directory.error}</p>
         <button type="button" className="btn btn-outline ops-button" onClick={directory.refresh}>다시 불러오기</button>
@@ -28,7 +31,7 @@ export default function ProdApp({ account }: { account: ReactNode }) {
 }
 
 function ManagementViews({ stack, renderSelector }: { stack?: ManagedStack; renderSelector: (inventory?: AwsInventory) => ReactNode }) {
-  const { page, incidentReport, incidentId } = useRoute()
+  const { page, incidentReport, incidentId } = useRoute('home')
   const stackId = stack?.stack_id
   const [selection, setSelection] = useState<{ stackId?: string; audit?: { nodeId: string; scope: AuditScope }; reportNodeId?: string }>({ stackId })
   if (selection.stackId !== stackId) setSelection({ stackId })

@@ -106,6 +106,9 @@ export default function ProductionEntry() {
     } catch (error) {
       if (!(error instanceof AuthError) || error.status !== 401) throw error
     }
+    const url = new URL(window.location.href)
+    url.hash = 'home'
+    window.history.replaceState(window.history.state, '', url)
     setEntering(false)
     setSession(null)
   }
