@@ -17,6 +17,7 @@ from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from pydantic import BaseModel, ConfigDict, Field
 
+from .deployment_console import DashboardConsole, dashboard_console, relay_command
 from .stacks import StackConfig, StackId, selected_stack
 from .terraform_runs import ACTIVE, TerraformEvent, TerraformRunDetail, TerraformRunStore
 
@@ -186,21 +187,26 @@ class TerraformExecutor:
             raise ExecutionError("state_busy") from None
         return lock
 
-    def command(self, lock: IO[bytes], *args: str, failure: str, timeout: int | None = 300) -> bytes:
+    def command(self, lock: IO[bytes], *args: str, failure: str, timeout: int | None = 300,
+                console: DashboardConsole | None = None) -> bytes:
+        command = (self.executable, *args)
+        options = {"cwd": self.root, "env": self.environment, "stdin": subprocess.DEVNULL,
+                   "pass_fds": (lock.fileno(),), "timeout": timeout}
         try:
-            result = subprocess.run(
-                (self.executable, *args), cwd=self.root, env=self.environment, stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, pass_fds=(lock.fileno(),), timeout=timeout,
-                check=True,
-            )
+            if console and args[0] in {"plan", "apply"}:
+                code = relay_command(command, console.publish, **options)
+                if code:
+                    raise ExecutionError(failure)
+                return b""
+            result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, **options)
         except (OSError, subprocess.SubprocessError):
             raise ExecutionError(failure) from None
         return result.stdout
 
-    def plan(self, lock: IO[bytes], path: Path, operation: Operation) -> dict:
+    def plan(self, lock: IO[bytes], path: Path, operation: Operation, console: DashboardConsole | None = None) -> dict:
         flags = ("-destroy",) if operation == "destroy" else ()
         self.command(lock, "plan", "-input=false", "-lock-timeout=0s", "-no-color", *flags, f"-out={path}",
-                     failure="plan_failed")
+                     failure="plan_failed", console=console)
         data = json.loads(self.command(lock, "show", "-json", str(path), failure="plan_failed"))
         if (data.get("format_version", "").split(".")[0] != "1" or data.get("complete") is not True
                 or data.get("errored") or data.get("action_invocations")):
@@ -319,6 +325,10 @@ class TerraformExecutor:
     def execute(self, lock: IO[bytes], store: TerraformRunStore, run: TerraformRunDetail, operation: Operation):
         with lock, tempfile.TemporaryDirectory(dir=self.runtime) as directory:
             path = Path(directory) / "current.tfplan"
+            console = dashboard_console(self.target.stack_id, str(run.run_id))
+            if console:
+                console.append("run", status="running", exit_code=None)
+            succeeded = False
             try:
                 run = self.update(store, run, "preflight", "running")
                 self.verify_account()
@@ -326,7 +336,7 @@ class TerraformExecutor:
                 if operation == "apply":
                     self.invalidate_preview()
                     run = self.update(store, run, "plan", "running")
-                    plan = self.plan(lock, path, operation)
+                    plan = self.plan(lock, path, operation, console)
                     self.inspect_plan(plan, operation)
                 else:
                     preview, approved = self.read_preview(run.run_id)
@@ -335,7 +345,7 @@ class TerraformExecutor:
                         raise ExecutionError("stale_plan")
                     self.plan_path.rename(Path(directory) / "approved.tfplan")
                     run = self.update(store, run, "verify_plan", "running")
-                    fresh = self.plan(lock, path, operation)
+                    fresh = self.plan(lock, path, operation, console)
                     path = Path(directory) / "approved.tfplan"
                     if self.inspect_plan(fresh, operation) != preview.resources or (
                         approved["destroy_digest"] != self.destroy_digest(fresh)
@@ -348,11 +358,19 @@ class TerraformExecutor:
                     raise ExecutionError("state_changed")
                 run = self.update(store, run, operation, "running")
                 self.command(lock, "apply", "-input=false", "-lock-timeout=0s", "-no-color", str(path),
-                             failure="apply_failed" if operation == "apply" else "destroy_failed", timeout=None)
+                             failure="apply_failed" if operation == "apply" else "destroy_failed", timeout=None,
+                             console=console)
             except (ExecutionError, OSError, ValueError, KeyError, TypeError) as exc:
-                self.update(store, run, operation, "failed", error_code(exc))
+                failure = error_code(exc)
+                if console:
+                    console.append("log", stream="stderr", text=f"Terraform run failed ({failure}).")
+                self.update(store, run, operation, "failed", failure)
             else:
                 self.update(store, run, operation, "succeeded")
+                succeeded = True
+            finally:
+                if console:
+                    console.append("run", status="succeeded" if succeeded else "failed", exit_code=0 if succeeded else None)
 
 
 def error_code(exc: Exception) -> str:

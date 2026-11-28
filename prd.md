@@ -15,6 +15,7 @@
 | --- | --- |
 | `GET /api/health` | 실행 환경을 확인한다. |
 | `GET /api/stacks` | `{stacks, default_stack_id}`를 반환한다. 각 스택은 `stack_id`, `display_name`, `os`, `project`, `region`, `vpc_id`, `vpc_status`를 제공한다. |
+| `GET /api/stacks/{stack_id}/console/stream` | 운영 배포 화면 하단의 읽기 전용 콘솔에 기존 실행의 시작·종료와 공개 가능한 콘솔 출력을 SSE로 제공한다. |
 | `GET /api/stacks/{stack_id}/expected-topology` | 공개용 Terraform 기대 구성과 논리 키·AWS ID 매핑을 반환한다. |
 | `GET /api/stacks/{stack_id}/terraform/runs`, `GET /api/stacks/{stack_id}/terraform/runs/{run_id}` | 관리 DB에 적재한 Terraform 실행과 순서가 보존된 이벤트를 조회한다. |
 | `GET /api/inventory/aws?stack_id=…`, `GET /api/inventory/vmware` | 선택 스택의 리전·`Project` 태그에서 확인한 VPC와 실제 리소스 및 등록된 VMware 노드를 전달한다. AWS `Name`이 비어 있으면 화면에서 해당 리소스 ID를 사용한다. |
@@ -45,6 +46,12 @@
 - 배포 단계는 `preflight`, `prepare_hosts`, `telegraf`, `scap`, `postgresql`, `fastapi`, `nginx`, `initial_backup`이다. 복원 단계는 `prepare_hosts`, `postgresql`, `restore`다.
 - 실제 복원 플레이북 실행 시 체크아웃에 진행 콜백이 있으면 기존 Ansible 환경에 추가한다. 확인한 VPC ID, 복구 EC2 ID, 프로젝트 식별자 기본값(`backup_project`), 해당 사고 ID를 전달한다. 별도 진행 경로 지정 없이 실행할 때는 인벤토리 옆 `ansible-progress`를 사용한다. 검증 전용 호출은 진행 이벤트를 기록하지 않는다.
 - 진행 상태는 Ansible이 보고한 실행과 단계의 결과다. 실제 설정 변경 여부, DNS 전환과 앱 정상화는 기존 복구·사고 API에서 각 증거를 확인한다.
+
+## 배포 콘솔
+
+- 기존 대시보드 Terraform 실행기는 `plan`과 `apply`의 공개 가능한 진행 출력을 실행 중 전송한다. MGMT 호스트에서 운영자가 실행하는 Terraform·Ansible은 로컬 기록기로 같은 스트림에 기록할 수 있다. Ansible 고정 작업명과 호스트별 상태, Terraform 리소스 진행 줄과 종료 결과를 보여준다.
+- 입력값·출력값과 모듈 결과 본문은 웹 기록에서 제외한다. 기존 콘솔에서 실행한 명령의 원문은 기존 터미널에서 확인할 수 있다.
+- 첫 연결은 스택별 최근 200개 이벤트를 보여준다. `Last-Event-ID` 또는 `after`로 이어 받으며 보존 범위를 넘어가면 `reset` 뒤 최근 기록으로 갱신한다. 연결 유지를 위한 heartbeat를 보내고 스택당 최근 이벤트 10,000개를 보존한다.
 
 ## CCE 실행과 결과
 

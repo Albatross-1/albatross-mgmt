@@ -68,6 +68,23 @@ uv run --env-file .env uvicorn app.main:app --host 127.0.0.1 --port 8001
 
 목록 `GET /api/stacks/{stack_id}/terraform/runs`는 활성 실행을 먼저, 각 그룹의 최신 기록을 앞에 반환합니다. `GET /api/stacks/{stack_id}/terraform/runs/{run_id}`는 해당 실행과 순서대로 정렬한 `events`를 반환합니다. 운영 UI에는 조회만 연결합니다.
 
+### 화면 하단의 배포 콘솔
+
+기존 대시보드 Terraform 실행기는 `plan`과 `apply`의 진행 출력을 같은 실행 UUID로 전달합니다. API와 실행기가 지정한 `MGMT_DEPLOY_CONSOLE_DIR`를 함께 사용합니다. 기본 경로는 `MGMT_TERRAFORM_RUN_DIR/deployment-console`이고, 실행기 설정 없이 조회만 사용하는 환경에서는 `MGMT_ANSIBLE_PROGRESS_DIR` 옆의 `deployment-console`입니다. 대시보드 실행기 계정에는 기록 경로의 쓰기 권한이 필요합니다.
+
+MGMT 호스트에서 원래 Terraform·Ansible 명령을 실행할 때도 같은 경로에 기록할 수 있습니다. `--directory`에는 위 디렉터리의 호스트 쪽 경로, `--stack-id`에는 화면에 등록된 ID를 넣습니다. `--` 뒤에는 기존 명령의 인자를 전달합니다. 원문은 기존 터미널에도 그대로 출력됩니다.
+
+```sh
+# 예시. CONSOLE_DIR에는 API가 읽는 볼륨의 호스트 경로를 지정합니다.
+python3 /path/to/mgmt-fastapi/app/deployment_console.py --directory "$CONSOLE_DIR" --stack-id rocky \
+  --tool terraform -- plan -out=lab.tfplan
+python3 /path/to/mgmt-fastapi/app/deployment_console.py --directory "$CONSOLE_DIR" --stack-id rocky \
+  --tool ansible --ansible-playbooks-dir "$PWD" -- \
+  -i /path/to/inventory/deployment.json deploy.yml --ask-vault-pass -e @/path/to/workloads.vault.yml
+```
+
+`GET /api/stacks/{stack_id}/console/stream`는 `ready`, `log`, `run`, `reset` 이벤트를 반환합니다. 최초 연결은 최근 200개를 보여주며 이후 연결은 `Last-Event-ID` 또는 `after`부터 이어 받습니다. 웹에는 공개 가능한 진행 출력만 표시합니다.
+
 ## API 사용법
 
 위 실행 명령을 사용하면 `http://127.0.0.1:8001/docs`에서 요청과 응답 스키마를 확인할 수 있습니다.
