@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from app.database_backup import read_database_backup
 from app.db_cutover import BackupManifest, CutoverError
@@ -22,7 +22,8 @@ class DatabaseBackupTests(TestCase):
 
     @patch("app.database_backup.boto3.client")
     @patch("app.database_backup.latest_backup")
-    def test_publishes_only_scoped_verified_backup_evidence(self, latest, _client):
+    def test_publishes_only_scoped_verified_backup_evidence(self, latest, client):
+        client.return_value = Mock(spec=["close"])
         latest.return_value = BackupManifest.model_validate({
             "schema": 1, "project": "project-a", "source_instance_id": "i-a", "database": "app",
             "backup_id": "0" * 32, "archive_sha256": "f" * 64, "created_at": datetime(2026, 11, 28, tzinfo=UTC),
@@ -33,6 +34,7 @@ class DatabaseBackupTests(TestCase):
         self.assertEqual(response.destination.bucket_name, "project-a-db")
         self.assertEqual(response.latest_backup.source_instance_id, "i-a")
         self.assertNotIn("archive_sha256", response.model_dump_json())
+        client.return_value.close.assert_called_once_with()
 
     @patch("app.database_backup.boto3.client")
     def test_blocks_unmatched_scope_before_opening_s3(self, client):

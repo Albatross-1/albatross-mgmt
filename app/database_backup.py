@@ -1,3 +1,4 @@
+from contextlib import closing
 from datetime import UTC, datetime
 from typing import Literal
 
@@ -67,7 +68,7 @@ def read_database_backup(stack: StackConfig) -> DatabaseBackup:
         s3 = boto3.client("s3", region_name=backup.backup_region, config=Config(
             connect_timeout=3, read_timeout=5, retries={"mode": "standard", "total_max_attempts": 2},
         ))
-        with s3:
+        with closing(s3):
             observed = latest_backup(s3, backup)
     except CutoverError:
         result.status = "no_backup"
