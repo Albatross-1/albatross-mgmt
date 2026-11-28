@@ -4,4 +4,6 @@
 app/**/__pycache__/
 !pyproject.toml
 !uv.lock
+!deploy/
+!deploy/entrypoint.sh
 !Dockerfile

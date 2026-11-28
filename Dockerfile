@@ -3,7 +3,7 @@ FROM python:3.12-slim-bookworm
 
 COPY --from=uv /uv /usr/local/bin/uv
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates git openssh-client \
+    && apt-get install -y --no-install-recommends ca-certificates git gosu openssh-client \
     && rm -rf /var/lib/apt/lists/*
 
 ARG MGMT_UID=1000
@@ -17,6 +17,8 @@ ENV UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never \
 COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev --group ops --no-install-project
 COPY app/ ./app/
+COPY --chmod=0755 deploy/entrypoint.sh /usr/local/bin/albatross-entrypoint
 USER albatross
+ENTRYPOINT ["/usr/local/bin/albatross-entrypoint"]
 
 CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001"]
