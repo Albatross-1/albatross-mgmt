@@ -23,6 +23,7 @@ import type { ManagedStack } from './stackScope'
 import { fetchNodeMetrics } from './metricsData'
 import { ServiceDeployPanel, useOperationRuns } from './OperationRunsPanel'
 import { InfrastructureConsole } from './InfrastructureConsole'
+import { ServiceLogsPanel } from './ServiceLogsPanel'
 import { ProvisioningPanel } from './ProvisioningPanel'
 import { needsProvisioningWatch, provisioningPollInterval } from './provisioningTimeline'
 import { RecoveryPanel } from './RecoveryPanel'
@@ -385,6 +386,7 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit }: {
       )}
       <div className="console-observation-grid">
         {stackId && <InfrastructureConsole key={stackId} stackId={stackId} active={active} />}
+        {stackId && <ServiceLogsPanel key={`service-logs:${stackId}`} stackId={stackId} active={active} />}
         {!stackId && watching && <ProvisioningPanel key={inventory?.vpc?.id} inventory={inventory} services={serviceHealth.servicesByNode} healthAt={serviceHealth.collectedAt} />}
         {inventory?.vpc && <ServiceDeployPanel state={operationRuns} />}
         <RecoveryPanel status={recovery} watch={recoveryQuery.watch} error={recoveryQuery.error ?? recoveryQuery.watchError}

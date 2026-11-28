@@ -4,9 +4,11 @@ import { ResourceMark } from './ArchitectureMap'
 import type { ResourceStatus } from './ArchitectureMap'
 import { formatTime } from './time'
 import type { ManagedStack } from './stackScope'
+import { postTerraform as post, readTerraform as read } from './terraformActionApi'
+import { TerraformPlanControl } from './TerraformPlanControl'
 import type { TerraformRun } from './terraformProgressState'
 
-type Execution = { enabled: boolean; busy: boolean; message?: string }
+type Execution = { enabled: boolean; busy: boolean; variable_editing_enabled?: boolean; message?: string }
 type Preview = {
   plan_id: string
   status: 'planning' | 'ready' | 'failed'
@@ -31,21 +33,6 @@ export const executionErrors: Record<string, string> = {
   runner_error: 'Terraform 실행기 설정을 확인하세요.',
 }
 
-async function read<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, { cache: 'no-store', ...init })
-  const payload = await response.json()
-  if (!response.ok) throw new Error(payload?.detail?.message ?? 'Terraform 요청을 처리하지 못했습니다.')
-  return payload as T
-}
-
-function post<T>(path: string, input: object) {
-  return read<T>(path, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Albatross-Terraform': '1' },
-    body: JSON.stringify(input),
-  })
-}
-
 export function TerraformActions({ stack, active, run, onRun, onApplyPending }: {
   stack: ManagedStack; active: boolean; run?: TerraformRun; onRun: (run: TerraformRun) => void
   onApplyPending: (pending: boolean) => void
@@ -53,7 +40,6 @@ export function TerraformActions({ stack, active, run, onRun, onApplyPending }: 
   const root = '/api/stacks/' + encodeURIComponent(stack.stack_id) + '/terraform'
   const [execution, setExecution] = useState<Execution>()
   const [statusError, setStatusError] = useState(false)
-  const [actionError, setActionError] = useState('')
   const [pending, setPending] = useState(false)
   const [open, setOpen] = useState(false)
   const [preview, setPreview] = useState<Preview>()
@@ -63,7 +49,6 @@ export function TerraformActions({ stack, active, run, onRun, onApplyPending }: 
   const actions = useRef<HTMLDivElement>(null)
   const deleteButton = useRef<HTMLButtonElement>(null)
   const pendingRef = useRef(false)
-  const applyRequest = useRef<string | undefined>(undefined)
   const planId = preview?.plan_id
   const previewStatus = preview?.status
   const runActive = run?.status === 'queued' || run?.status === 'running'
@@ -136,22 +121,7 @@ export function TerraformActions({ stack, active, run, onRun, onApplyPending }: 
     }
   }
 
-  function apply() {
-    void act(async () => {
-      onApplyPending(true)
-      try {
-        applyRequest.current ??= crypto.randomUUID()
-        const result = await post<TerraformRun>(root + '/apply', { request_id: applyRequest.current })
-        applyRequest.current = undefined
-        onRun(result)
-      } finally {
-        onApplyPending(false)
-      }
-    }, setActionError)
-  }
-
   function prepare() {
-    setActionError('')
     setExpired(false)
     setPreview(undefined)
     setOpen(true)
@@ -175,16 +145,18 @@ export function TerraformActions({ stack, active, run, onRun, onApplyPending }: 
   const availability: ResourceStatus | undefined = statusError ? { label: 'Terraform 실행 가능 여부 조회 실패', tone: 'bad', icon: CircleAlert }
     : !execution ? { label: 'Terraform 실행 가능 여부 조회 중', tone: 'blue' }
     : execution.busy && !runActive && !pending ? { label: execution.message ?? '다른 Terraform 작업 실행 중', tone: 'muted', icon: Clock3 }
-    : !execution.enabled ? { label: execution.message ?? 'Terraform 실행 비활성', tone: 'muted', icon: CircleSlash } : undefined
+    : !execution.enabled ? { label: execution.message ?? 'Terraform 실행 비활성', tone: 'muted', icon: CircleSlash }
+    : !execution.variable_editing_enabled ? { label: '이 스택에 변수 편집이 설정되지 않았습니다.', tone: 'muted', icon: CircleSlash } : undefined
 
   return <div ref={actions} className="console-terraform-actions" tabIndex={-1}>
     <div className="inventory-actions">
-      <button type="button" className="btn btn-solid ops-button" onClick={apply} disabled={disabled}>인프라 구성</button>
+      <TerraformPlanControl key={stack.stack_id} root={root} stack={stack} active={active}
+        enabled={!disabled && execution?.variable_editing_enabled === true}
+        onRun={onRun} onApplyPending={onApplyPending} />
       <button ref={deleteButton} type="button" className="btn btn-danger ops-button" onClick={prepare} disabled={disabled}>인프라 삭제</button>
       {availability && <ResourceMark status={availability} />}
     </div>
     <span className="visually-hidden" role="status">{availability?.label}</span>
-    {actionError && <p role="alert">{actionError}</p>}
     <dialog ref={dialog} className="console-terraform-dialog" aria-labelledby="terraform-destroy-title"
       onCancel={(event) => { if (confirming) event.preventDefault(); else setOpen(false) }}
       onClose={() => {

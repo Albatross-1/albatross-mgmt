@@ -292,6 +292,23 @@ body {
 .console-terraform-dialog h3 { margin-bottom: 12px; font-size: 1.2rem; }
 .console-terraform-dialog ul { max-height: min(40vh, 260px); overflow: auto; overscroll-behavior: contain; padding-inline-start: 22px; overflow-wrap: anywhere; }
 .console-terraform-dialog .inventory-actions { justify-content: flex-end; margin-top: 16px; }
+.console-plan-variables { display: grid; gap: 10px; margin: 12px 0; }
+.console-plan-variables > div { display: grid; grid-template-columns: minmax(0, 1fr) 84px; align-items: center; gap: 5px 9px; }
+.console-plan-variables label { font-weight: 650; overflow-wrap: anywhere; }
+.console-plan-variables input { width: 100%; min-height: 42px; padding: 6px 9px; border: 1px solid var(--line); border-radius: 7px; }
+.console-plan-variables small { color: var(--muted); grid-column: 1 / -1; }
+.console-plan-changes li { padding-block: 5px; }
+.console-plan-changes li > span { display: block; font-size: .84rem; color: var(--muted); }
+.console-service-logs > summary { cursor: pointer; justify-content: start; gap: 8px; font-weight: 680; }
+.console-service-log-body { display: grid; gap: 10px; }
+.console-service-log-body p { margin: 0; }
+.console-service-log-source h3 { margin: 0 0 4px; font-size: .92rem; }
+.console-service-log-source small { color: var(--muted); font-weight: 400; }
+.console-service-log-source pre {
+  max-height: 230px; margin: 0; padding: 10px; overflow: auto; overscroll-behavior: contain;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft);
+  color: var(--ink); font: .8rem/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
+}
 .console-destroy-preview { display: grid; align-content: center; gap: 8px; min-block-size: 94px; margin-top: 8px; }
 .console-destroy-loader {
   display: grid;
