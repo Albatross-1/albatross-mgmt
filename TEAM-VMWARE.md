@@ -47,7 +47,7 @@ sh scripts/team-compose.sh deploy
 docker logout ghcr.io
 ```
 
-`deploy`는 먼저 이미지 전체를 받은 뒤 기존 볼륨에 연결해 기동합니다. 관리 DB의 운영 SQL(`0x_*.sql`)은 API 기동 전에 순서대로 적용됩니다. 별도 위치의 SQL은 `MGMT_DB_SQL_DIR`로 지정합니다. 모드와 프로젝트 이름 기본값은 각각 `prod`, `albatross-mgmt`입니다. 기존 운영 Compose 볼륨을 이어 쓸 때는 기존 컨테이너의 `com.docker.compose.project` 라벨과 볼륨을 먼저 확인하고 `.env`의 `COMPOSE_PROJECT_NAME`을 기존 이름에 맞춥니다.
+`deploy`는 마운트 경로를 확인하고 필요한 이미지를 받은 뒤 기존 볼륨에 연결해 기동합니다. 관리 DB의 운영 SQL(`0x_*.sql`)은 API 기동 전에 순서대로 적용됩니다. 별도 위치의 SQL은 `MGMT_DB_SQL_DIR`로 지정합니다. 모드와 프로젝트 이름 기본값은 각각 `prod`, `albatross-mgmt`입니다. 기존 운영 Compose 볼륨을 이어 쓸 때는 기존 컨테이너의 `com.docker.compose.project` 라벨과 볼륨을 먼저 확인하고 `.env`의 `COMPOSE_PROJECT_NAME`을 기존 이름에 맞춥니다.
 
 ```sh
 sh scripts/team-compose.sh ps --all

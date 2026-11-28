@@ -18,6 +18,17 @@ lock() {
     flock 9
 }
 
+check_bind_sources() {
+    config=$(compose config --format json)
+    sources=$(printf '%s\n' "$config" | jq -r '[.services[].volumes[]? | select(.type == "bind") | .source] | unique[]')
+    printf '%s\n' "$sources" | while IFS= read -r source; do
+        if [ ! -e "$source" ]; then
+            printf 'Bind source does not exist: %s\n' "$source" >&2
+            exit 1
+        fi
+    done
+}
+
 case "${1:-}" in
     init)
         if [ "$(id -u)" -eq 0 ]; then
@@ -39,6 +50,7 @@ case "${1:-}" in
         ;;
     deploy)
         lock
+        check_bind_sources
         compose pull
         compose up --detach --no-build --pull never --wait --wait-timeout 180
         ;;

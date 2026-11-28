@@ -11,16 +11,8 @@ x-api-user: &api-user
     ALBATROSS_RUNTIME_UID: "${MGMT_UID:-1000}"
     ALBATROSS_RUNTIME_GID: "${MGMT_GID:-1000}"
 
-x-shared-bind: &shared-bind
-  create_host_path: false
-  selinux: z
-
-x-db-password: &db-password
-  type: bind
-  source: ${MGMT_OPS_DIR:-./ops}/secrets/db_password
-  target: /run/secrets/db_password
-  read_only: true
-  bind: *shared-bind
+# The short bind form enables SELinux relabeling via Docker's volume API.
+x-db-password: &db-password "${MGMT_OPS_DIR:-./ops}/secrets/db_password:/run/secrets/db_password:ro,z"
 
 services:
   postgres:
@@ -35,11 +27,7 @@ services:
     secrets: !reset []
     volumes:
       - *db-password
-      - type: bind
-        source: ${MGMT_DB_SQL_DIR:-../mgmt-db/sql}
-        target: /run/mgmt-sql
-        read_only: true
-        bind: *shared-bind
+      - ${MGMT_DB_SQL_DIR:-../mgmt-db/sql}:/run/mgmt-sql:ro,z
       - ./scripts:/srv/mgmt/scripts:ro,z
 
   api:
@@ -49,10 +37,7 @@ services:
     secrets: !reset []
     volumes:
       - *db-password
-      - type: bind
-        source: ${MGMT_AUDIT_REPO_DIR:-./ops/ansible}
-        target: /srv/audit-checkout
-        bind: *shared-bind
+      - ${MGMT_AUDIT_REPO_DIR:-./ops/ansible}:/srv/audit-checkout:rw,z
       - ${MGMT_OPS_DIR:-./ops}/inventory:/etc/albatross:ro,z
       - ${MGMT_OPS_DIR:-./ops}/aws:/run/aws:ro,z
       - ${MGMT_OPS_DIR:-./ops}/git:/run/git-auth:ro,z
@@ -64,11 +49,7 @@ services:
     secrets: !reset []
     volumes:
       - *db-password
-      - type: bind
-        source: ${MGMT_AUDIT_REPO_DIR:-./ops/ansible}
-        target: /srv/audit-checkout
-        read_only: true
-        bind: *shared-bind
+      - ${MGMT_AUDIT_REPO_DIR:-./ops/ansible}:/srv/audit-checkout:ro,z
       - ${MGMT_OPS_DIR:-./ops}/inventory:/etc/albatross:ro,z
       - ${MGMT_OPS_DIR:-./ops}/ssh:/run/audit-auth:ro,z
 
@@ -82,11 +63,7 @@ services:
       - ${MGMT_OPS_DIR:-./ops}/aws:/run/aws:ro,z
       - ${MGMT_OPS_DIR:-./ops}/ssh:/run/audit-auth:ro,z
       - ${MGMT_OPS_DIR:-./ops}/recovery:/run/recovery:ro,z
-      - type: bind
-        source: ${MGMT_ANSIBLE_DIR:-${MGMT_AUDIT_REPO_DIR:-./ops/ansible}}
-        target: /srv/mgmt-ansible
-        read_only: true
-        bind: *shared-bind
+      - ${MGMT_ANSIBLE_DIR:-${MGMT_AUDIT_REPO_DIR:-./ops/ansible}}:/srv/mgmt-ansible:ro,z
 
   monitoring-config:
     <<: *api-image
@@ -106,11 +83,7 @@ services:
   grafana:
     secrets: !reset []
     volumes:
-      - type: bind
-        source: ${MGMT_OPS_DIR:-./ops}/secrets/grafana_password
-        target: /run/secrets/grafana_password
-        read_only: true
-        bind: *shared-bind
+      - ${MGMT_OPS_DIR:-./ops}/secrets/grafana_password:/run/secrets/grafana_password:ro,z
       - ./monitoring/grafana:/etc/grafana/provisioning:ro,z
     healthcheck:
       test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:3000/grafana/api/health"]
