@@ -195,9 +195,14 @@ body {
 .flow-map-key i[data-kind='nat'] { border-color: #567e76; border-block-start-style: dashed; }
 .flow-map-key i[data-kind='backup'] { border-color: #34785a; }
 .flow-map-lines { position: absolute; inset: 0; z-index: 1; overflow: hidden; pointer-events: none; }
-.flow-map-lines > g { opacity: .61; }
 .flow-map-lines path { fill: none; stroke: #788497; stroke-width: 1.25; stroke-linecap: round; stroke-linejoin: round; }
-.flow-map-lines path[data-kind='alb'] { stroke: #5178b6; }
+.flow-map-lines > g:not([data-kind='alb']) { opacity: .61; }
+.flow-map-lines g[data-kind='alb'] { color: #3264a8; }
+.flow-map-lines g[data-kind='alb'] path { stroke: currentColor; stroke-width: 1.85; }
+.flow-map-lines g[data-kind='alb'] circle { fill: currentColor; }
+.flow-map-lines[data-alb-selected='true'] > g:not([data-selected='true']) { opacity: .36; }
+.flow-map-lines g[data-kind='alb'][data-selected='true'] { color: var(--blue); }
+.flow-map-lines g[data-kind='alb'][data-selected='true'] path { stroke-width: 2.35; }
 .flow-map-lines path[data-kind='backup'] { stroke: #34785a; }
 .flow-map-lines path[data-kind='database'] { stroke: #888094; stroke-dasharray: 1 3; }
 .flow-map-lines path:is([data-kind='nat'], [data-kind='shared-nat']) { stroke: #567e76; stroke-dasharray: 5 4; }
@@ -249,6 +254,7 @@ body {
   font: .78rem/1.6 var(--mono);
 }
 .infrastructure-console-output:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.infrastructure-console-empty { display: grid; min-height: 128px; place-items: center; color: var(--muted); }
 .infrastructure-console-entries { list-style: none; margin: 0; padding: 0; }
 .infrastructure-console-entries li { display: grid; grid-template-columns: 8ch 9ch minmax(0, 1fr); gap: 8px; }
 .infrastructure-console-entries li > :last-child { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -267,6 +273,11 @@ body {
 .console-terraform p, .console-terraform header p, .console-progress-line { color: var(--muted); font-size: .83rem; }
 .console-terraform-body { display: grid; justify-items: start; gap: 8px; padding: 14px clamp(13px, 2.2vw, 26px); }
 .console-terraform-actions { display: grid; gap: 8px; }
+.console-terraform-actions .inventory-actions { align-items: center; }
+.console-terraform-summary { display: grid; place-items: center; flex: none; }
+.console-terraform-summary .status-mark { inline-size: 30px; block-size: 30px; }
+.console-terraform-summary .status-mark svg { width: 16px; height: 16px; }
+.console-inventory-loading { display: grid; place-items: center; min-height: 52px; }
 .console-terraform-dialog {
   width: min(520px, calc(100% - 32px));
   max-height: calc(100% - 32px);
@@ -302,7 +313,8 @@ body {
 @keyframes console-destroy-reveal { from { opacity: 0; } to { opacity: 1; } }
 .console-command { display: flex; align-items: center; gap: 7px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-soft); color: var(--blue-dark); }
 .console-command code { overflow-wrap: anywhere; font-size: .8rem; }
-.console-progress-line { display: flex; justify-content: space-between; gap: 6px; width: 100%; }
+.console-progress-line { display: flex; align-items: center; gap: 10px; width: 100%; }
+.console-progress-line > span { flex: none; font: .74rem var(--mono); }
 .console-terraform progress { width: 100%; height: 8px; accent-color: var(--blue); }
 .console-terraform-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 6px; width: 100%; }
 .console-terraform-steps li { display: flex; align-items: center; gap: 5px; padding: 6px; min-height: 38px; border: 1px solid var(--line); border-radius: 6px; font-size: .76rem; }

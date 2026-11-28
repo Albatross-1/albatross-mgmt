@@ -1,14 +1,14 @@
-import { Clock3, Cloud, Command, Layers, Network, Route, Server } from 'lucide-react'
+import { CircleSlash, Clock3, Cloud, Command, Layers, Network, Route, Server, Unplug } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ResourceMark } from './ArchitectureMap'
+import type { ResourceStatus } from './ArchitectureMap'
 import type { AwsInventory } from './awsInventory'
 import { executionErrors } from './TerraformActions'
 import { applyProgress, terraformOperation, topologyForRun } from './terraformProgressState'
 import type { ExpectedTopology, PhaseState, TerraformRun } from './terraformProgressState'
 import { formatTime } from './time'
 import type { TrafficSnapshot } from './trafficData'
-import type { Tone } from './visuals'
 
 const stages = [
   { id: 'vpc', title: 'VPC와 네트워크', active: 'VPC 생성 중', Icon: Cloud },
@@ -99,14 +99,22 @@ export function useTerraformRun(stackId: string | undefined, active: boolean) {
 
 export const demoStageCount = stages.length
 
-const marks: Record<PhaseState, { tone: Tone; label: string }> = {
+const marks: Record<PhaseState, ResourceStatus> = {
   ready: { tone: 'good', label: '구성 확인' },
   checking: { tone: 'blue', label: '확인 중' },
   failed: { tone: 'bad', label: '실행 실패' },
   waiting: { tone: 'muted', label: '확인 대기' },
-  skipped: { tone: 'muted', label: '구성 대상 아님' },
+  skipped: { tone: 'muted', label: '구성 대상 아님', icon: CircleSlash },
 }
 
+const runMarks: Record<TerraformRun['status'], ResourceStatus> = {
+  queued: { label: '실행 대기', tone: 'muted', icon: Clock3 },
+  running: { label: '실행 중', tone: 'blue' },
+  succeeded: { label: '완료', tone: 'good' },
+  failed: { label: '실패', tone: 'bad' },
+  canceled: { label: '취소', tone: 'muted', icon: CircleSlash },
+  cancelled: { label: '취소', tone: 'muted', icon: CircleSlash },
+}
 export function TerraformProgress({ inventory, traffic, run, expected, disconnected, inventoryError, trafficError, requesting, demoStage, onDemoStart, controls, actions }: {
   inventory?: AwsInventory; traffic?: TrafficSnapshot; run?: TerraformRun; expected?: ExpectedTopology; disconnected?: boolean
   inventoryError?: boolean; trafficError?: boolean; requesting?: boolean
@@ -131,43 +139,46 @@ export function TerraformProgress({ inventory, traffic, run, expected, disconnec
   const operation = requesting ? 'apply' : progress.operation
   const operationLabel = operation === 'destroy' ? '인프라 삭제' : operation === 'apply' ? '인프라 구성' : 'Terraform 실행'
   const lastEvent = run?.events?.at(-1)
-  const runStatus = requesting ? '요청 중'
-    : progress.awaitingInventory ? '확인 중'
-    : run && { queued: '대기 중', running: '진행 중', succeeded: '완료', failed: '실패', canceled: '취소', cancelled: '취소' }[run.status]
   const stepLabels: Record<string, string> = { preflight: '실행 대상 확인 중', plan: '구성 계획 확인 중',
     verify_plan: '삭제 계획 재검증 중', apply: 'Terraform 구성 중', destroy: 'Terraform 삭제 중' }
   const phaseLabel = stepLabels[lastEvent?.step ?? '']
+  const runError = !requesting && run?.status === 'failed' && lastEvent?.evidence ? executionErrors[lastEvent.evidence] : undefined
+  const summary: ResourceStatus | undefined = disconnected ? { label: '실행 기록 연결 끊김', tone: 'bad', icon: Unplug }
+    : requesting ? { label: '인프라 구성 요청 중', tone: 'blue' }
+    : verificationDelayed ? { label: 'AWS 리소스 확인 지연. 자동 재확인 대기', tone: 'muted', icon: Clock3 }
+    : progress.awaitingInventory ? { label: 'AWS 리소스 확인 중', tone: 'blue' }
+    : run ? { ...runMarks[run.status], label: run.status === 'running' && phaseLabel ? phaseLabel : operationLabel + ' ' + runMarks[run.status].label }
+    : demoStage === demoStageCount ? { label: '모의 배포 완료', tone: 'good' }
+    : activeStep ? { label: activeStep, tone: 'blue' } : undefined
 
   return <section className="card panel console-terraform" aria-labelledby="terraform-title">
     <header>
       <span className="console-setup-icon"><Cloud size={23} aria-hidden="true" /></span>
-      <div><h2 id="terraform-title">{actions ? 'Terraform 인프라' : demoStage === demoStageCount ? 'AWS 인프라 배포 완료' : progressing ? 'AWS 인프라 배포' : '아직 AWS 인프라가 없습니다.'}</h2>
+      <div><h2 id="terraform-title">{actions ? 'Terraform 인프라' : 'AWS 인프라 배포'}</h2>
         {inventory && <p>{inventory.project} · {inventory.region}</p>}</div>
       {demo && <span className="app-environment is-demo">모의 배포</span>}
       {controls}
+      {summary && <div className="console-terraform-summary" data-tone={summary.tone}><ResourceMark status={summary} /></div>}
     </header>
     <div className="console-terraform-body">
+      <span className="visually-hidden" role="status">{summary?.label}</span>
       {actions}
       {demo && <span className="console-command"><Command size={16} aria-hidden="true" /><code>terraform apply -auto-approve</code></span>}
-      {(run || requesting) && <p role="status"><strong>{operationLabel} {runStatus}</strong>
-        {progress.awaitingInventory && <> · {verificationDelayed
-          ? 'AWS 확인이 지연되고 있습니다. 자동으로 다시 확인합니다.'
-          : progress.hasTopology ? 'AWS에서 리소스를 확인하고 있습니다.' : 'Terraform 리소스 목록을 조회하고 있습니다.'}</>}
-        {!requesting && run?.status === 'running' && phaseLabel && <> · {phaseLabel}</>}
-        {!requesting && run?.status === 'failed' && lastEvent?.evidence && executionErrors[lastEvent.evidence] && <> · {executionErrors[lastEvent.evidence]}</>}
-      </p>}
+      {runError && <p role="alert">{runError}</p>}
       {progressing && operation !== 'destroy' ? <>
-        <div className="console-progress-line" role="status"><strong>{activeStep ?? (requesting ? 'AWS 리소스 확인 대기' : run?.status === 'failed' ? 'Terraform 실행 실패' : 'AWS 리소스 확인')}</strong><span>{finished} / {applicable}단계 확인</span></div>
-        <progress aria-label="인프라 배포 단계" value={finished} max={applicable || stages.length} />
+        <div className="console-progress-line">
+          <progress aria-label="인프라 배포 단계" aria-valuetext={`전체 ${applicable}단계 중 ${finished}단계 확인`} value={finished} max={applicable || stages.length} />
+          <span aria-hidden="true">{finished}/{applicable}</span>
+        </div>
         <ol className="console-terraform-steps">
           {stages.map(({ id, title, Icon }, index) => <li key={id} data-stage={marks[phase[index]].tone}>
             <Icon size={17} aria-hidden="true" /><strong>{title}</strong>
             {verificationDelayed && phase[index] === 'checking'
-              ? <span className="console-resource-mark" role="img" aria-label="재확인 대기" title="재확인 대기"><Clock3 size={16} aria-hidden="true" /></span>
+              ? <ResourceMark status={{ label: '재확인 대기', tone: 'muted', icon: Clock3 }} />
               : <ResourceMark status={marks[phase[index]]} />}
           </li>)}
         </ol>
-      </> : !inventory?.vpc && !run && <p>Terraform에서 생성한 리소스를 AWS가 확인하면 구성도에 표시합니다.</p>}
+      </> : null}
       {run && <details className="detail-disclosure console-run-events">
         <summary>실행 기록</summary>
         <p><code>{run.run_id}</code> · <time dateTime={run.updated_at}>{formatTime(Date.parse(run.updated_at))} KST</time></p>
@@ -178,7 +189,6 @@ export function TerraformProgress({ inventory, traffic, run, expected, disconnec
           </li>)}</ol>
       </details>}
       {demo && demoStage === null && <button type="button" className="btn btn-solid ops-button" onClick={onDemoStart}>Terraform 배포 시작</button>}
-      {disconnected && <p role="status">Terraform 실행 기록 업데이트 끊김</p>}
     </div>
   </section>
 }

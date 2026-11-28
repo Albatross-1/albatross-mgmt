@@ -158,7 +158,9 @@ export function AlbTrafficPanel({ traffic, timeline, instances, vpcId, onSelect 
         <details className="alb-flow-details"><summary>리스너·대상과 응답 상세</summary>
           <AlbTopology traffic={traffic} instances={instances} onSelect={onSelect} />
         </details>
-      </> : <p role="status" className="live-empty">{traffic.error ?? (vpcId && !snapshot ? 'ALB 조회 중' : '관측된 ALB가 없습니다.')}</p>}
+      </> : traffic.error ? <p role="status" className="live-empty">{traffic.error}</p>
+        : <div className="live-empty" role="status"><ResourceMark status={vpcId && !snapshot
+          ? { label: 'ALB 조회 중', tone: 'blue' } : { label: '관측된 ALB 없음', tone: 'muted' }} /></div>}
     </div>}
   </section>
 }

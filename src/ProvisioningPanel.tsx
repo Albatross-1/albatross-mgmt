@@ -1,5 +1,6 @@
 import { ListTree } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { ResourceMark } from './ArchitectureMap'
 import type { AwsInventory } from './awsInventory'
 import { emptyProvisioningTimeline, observeProvisioning, provisioningPollInterval } from './provisioningTimeline'
 import type { ProvisioningEvent } from './provisioningTimeline'
@@ -53,7 +54,7 @@ export function ProvisioningPanel({ inventory, services, healthAt }: {
               </li>
             })}
           </ol>
-        ) : <p className="panel-body subtle">리소스 관측 대기</p>}
+        ) : <div className="panel-body"><ResourceMark status={{ label: '리소스 관측 대기', tone: 'muted' }} /></div>}
       </div>
     </section>
   )

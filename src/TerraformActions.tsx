@@ -1,5 +1,7 @@
-import { CircleAlert, ClipboardList, Clock3, ListX, LoaderCircle } from 'lucide-react'
+import { CircleAlert, CircleSlash, ClipboardList, Clock3, ListX, LoaderCircle } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { ResourceMark } from './ArchitectureMap'
+import type { ResourceStatus } from './ArchitectureMap'
 import { formatTime } from './time'
 import type { ManagedStack } from './stackScope'
 import type { TerraformRun } from './terraformProgressState'
@@ -170,14 +172,18 @@ export function TerraformActions({ stack, active, run, onRun, onApplyPending }: 
   const planError = expired ? executionErrors.plan_expired : previewError || (previewStatus === 'failed'
     ? executionErrors[preview?.error ?? ''] ?? '삭제 계획을 조회하지 못했습니다.' : '')
   const loadingPlan = !planError && (!previewStatus || previewStatus === 'planning')
+  const availability: ResourceStatus | undefined = statusError ? { label: 'Terraform 실행 가능 여부 조회 실패', tone: 'bad', icon: CircleAlert }
+    : !execution ? { label: 'Terraform 실행 가능 여부 조회 중', tone: 'blue' }
+    : execution.busy && !runActive && !pending ? { label: execution.message ?? '다른 Terraform 작업 실행 중', tone: 'muted', icon: Clock3 }
+    : !execution.enabled ? { label: execution.message ?? 'Terraform 실행 비활성', tone: 'muted', icon: CircleSlash } : undefined
 
   return <div ref={actions} className="console-terraform-actions" tabIndex={-1}>
     <div className="inventory-actions">
       <button type="button" className="btn btn-solid ops-button" onClick={apply} disabled={disabled}>인프라 구성</button>
       <button ref={deleteButton} type="button" className="btn btn-danger ops-button" onClick={prepare} disabled={disabled}>인프라 삭제</button>
+      {availability && <ResourceMark status={availability} />}
     </div>
-    {statusError && <p role="status">Terraform 실행 가능 여부를 불러오지 못했습니다.</p>}
-    {!statusError && execution?.message && <p role="status">{execution.message}</p>}
+    <span className="visually-hidden" role="status">{availability?.label}</span>
     {actionError && <p role="alert">{actionError}</p>}
     <dialog ref={dialog} className="console-terraform-dialog" aria-labelledby="terraform-destroy-title"
       onCancel={(event) => { if (confirming) event.preventDefault(); else setOpen(false) }}

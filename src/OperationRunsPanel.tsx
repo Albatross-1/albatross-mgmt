@@ -1,5 +1,6 @@
-import { Check, Clock3, SkipForward, X } from 'lucide-react'
+import { Check, Clock3, SkipForward, Unplug, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { ResourceMark } from './ArchitectureMap'
 import { currentOperationRuns, emptyOperationRunState, latestOperationSteps, operationRunPollInterval, pollOperationRuns } from './operationRuns'
 import type { OperationEvent, OperationRun, OperationRunState } from './operationRuns'
 import { formatTime } from './time'
@@ -51,10 +52,12 @@ function OperationTime({ at, full = false }: { at: string; full?: boolean }) {
 }
 
 export function OperationRunFeed({ state }: { state: OperationRunState }) {
+  const status = state.disconnected ? { label: 'Ansible 실행 기록 업데이트 끊김', tone: 'bad' as const, icon: Unplug }
+    : state.checkedAt === undefined ? { label: 'Ansible 실행 기록 조회 중', tone: 'blue' as const } : undefined
   return <div className="operation-feed">
-    <span role="status">{state.disconnected && <strong>업데이트 끊김</strong>}</span>
+    <span className="visually-hidden" role="status">{status?.label}</span>
+    {status && <ResourceMark status={status} />}
     {state.checkedAt !== undefined && <span>최근 확인 <OperationTime at={new Date(state.checkedAt).toISOString()} full /></span>}
-    {state.checkedAt === undefined && !state.disconnected && <span>Ansible 실행 기록 조회 중</span>}
   </div>
 }
 

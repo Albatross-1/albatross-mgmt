@@ -26,9 +26,9 @@ function viaRail(from: Box, to: Box, x: number, side: 'left' | 'right') {
   return ['M', from[side], from.y, 'H', x, 'V', to.y, 'H', to[side]].join(' ')
 }
 
-export function TopologyConnections({ links }: { links: ArchitectureLink[] }) {
+export function TopologyConnections({ links, selectedAlb }: { links: ArchitectureLink[]; selectedAlb?: string }) {
   const layer = useRef<SVGSVGElement>(null)
-  const [segments, setSegments] = useState<{ link: ArchitectureLink; d: string }[]>([])
+  const [segments, setSegments] = useState<{ link: ArchitectureLink; d: string; endpoint?: { x: number; y: number } }[]>([])
 
   useLayoutEffect(() => {
     const canvas = layer.current?.parentElement
@@ -54,6 +54,7 @@ export function TopologyConnections({ links }: { links: ArchitectureLink[] }) {
         const to = boundsFor(target)
         const area = link.zone ? anchors.get('topology-az:' + link.zone)?.closest('.flow-zone') : undefined
         let d = direct(from, to)
+        let endpoint: { x: number; y: number } | undefined
 
         if (link.kind === 'alb' || link.kind === 'shared-nat') {
           const zone = target.closest('.flow-zone')
@@ -69,11 +70,13 @@ export function TopologyConnections({ links }: { links: ArchitectureLink[] }) {
             const top = from.top - 7
             d = ['M', from.x, from.top, 'V', top, 'H', track, 'V', to.y, 'H', subnetBox[side]].join(' ')
           } else if (stacked) {
-            d = viaRail(from, { ...to, left: subnetBox.left }, zoneBox.left - 7, 'left')
+            endpoint = { x: to.left, y: to.y }
+            d = viaRail(from, to, zoneBox.left - 7, 'left')
           } else {
             const track = from.bottom + 8
             const inner = side === 'left' ? 'right' : 'left'
-            d = ['M', from.x, from.bottom, 'V', track, 'H', center, 'V', to.y, 'H', subnetBox[inner]].join(' ')
+            endpoint = { x: to[inner], y: to.y }
+            d = ['M', from.x, from.bottom, 'V', track, 'H', center, 'V', endpoint.y, 'H', endpoint.x].join(' ')
           }
         } else if (link.kind === 'backup') {
           const sourceZone = source.closest('.flow-zone')
@@ -103,7 +106,7 @@ export function TopologyConnections({ links }: { links: ArchitectureLink[] }) {
             }
           }
         }
-        return [{ link, d }]
+        return [{ link, d, endpoint }]
       })
       const signature = next.map(({ link, d }) => [link.kind, link.from, link.to, d].join('|')).join(';')
       if (signature === lastGeometry) return
@@ -124,8 +127,10 @@ export function TopologyConnections({ links }: { links: ArchitectureLink[] }) {
     return () => observer.disconnect()
   }, [links])
 
-  return <svg ref={layer} className="flow-map-lines" width="100%" height="100%" aria-hidden="true">
-    <g>{segments.map(({ link, d }) => <path key={link.from + '>' + link.to} d={d}
-      data-kind={link.kind} data-from={link.from} data-to={link.to} />)}</g>
+  return <svg ref={layer} className="flow-map-lines" data-alb-selected={selectedAlb ? true : undefined} width="100%" height="100%" aria-hidden="true">
+    {segments.map(({ link, d, endpoint }) => <g key={link.from + '>' + link.to} data-kind={link.kind} data-selected={link.from === selectedAlb || undefined}>
+      <path d={d} data-kind={link.kind} data-from={link.from} data-to={link.to} />
+      {endpoint && <circle cx={endpoint.x} cy={endpoint.y} r={2.5} />}
+    </g>)}
   </svg>
 }

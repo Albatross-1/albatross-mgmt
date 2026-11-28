@@ -1,4 +1,5 @@
 import { ArrowRight, Cloud, Globe, HardDrive, Layers, LoaderCircle, Lock, Network, Route, Server } from 'lucide-react'
+import type { LucideIcon } from 'lucide-react'
 import { useMemo } from 'react'
 import type { ReactNode } from 'react'
 import { albMapTopology } from './albMapTopology'
@@ -14,7 +15,7 @@ import { StatusMark } from './visuals'
 import type { Tone } from './visuals'
 
 export type ResourceSelection = { kind: 'vpc' | 'zone' | 'subnet' | 'nat' | 'alb' | 'node' | 's3'; id: string }
-export type ResourceStatus = { label: string; tone: Tone }
+export type ResourceStatus = { label: string; tone: Tone; icon?: LucideIcon }
 
 const serviceMarks = new Map([['NGINX', 'nginx'], ['FastAPI', 'fastapi'], ['PostgreSQL', 'postgresql']])
 const exposure = { public: '퍼블릭 서브넷', private: '프라이빗 서브넷', unknown: '서브넷' }
@@ -28,8 +29,10 @@ export function WorkloadMark({ names }: { names: readonly string[] }) {
 }
 
 export function ResourceMark({ status }: { status: ResourceStatus }) {
-  return <span className="console-resource-mark" role="img" aria-label={status.label} title={status.label}>{status.tone === 'blue' ? <span className="status-mark blue console-loading-mark" aria-hidden="true"><LoaderCircle size={13} /></span>
-    : <StatusMark tone={status.tone} />}</span>
+  const Icon = status.icon ?? (status.tone === 'blue' ? LoaderCircle : undefined)
+  return <span className="console-resource-mark" role="img" aria-label={status.label} title={status.label}>
+    {Icon ? <span className={`status-mark ${status.tone}${Icon === LoaderCircle ? ' console-loading-mark' : ''}`} aria-hidden="true"><Icon size={14} /></span>
+      : <StatusMark tone={status.tone} />}</span>
 }
 
 export function inventoryStatus(state?: string | null): ResourceStatus {
@@ -208,9 +211,9 @@ export function ArchitectureMap({ inventory, traffic, backup, local = [], servic
               {zoneSubnets.map(renderSubnet)}
             </section>
           })}
-        </div> : <p className="console-map-note">서브넷이 확인되면 이곳에 표시됩니다.</p>}
+        </div> : <div className="console-map-note"><ResourceMark status={{ label: '서브넷 확인 대기', tone: 'muted' }} /></div>}
         {inventory?.gateway_status?.nat_gateways === 'unavailable' &&
-          <p className="console-map-note console-map-warning">NAT 정보를 확인하지 못했습니다.</p>}
+          <div className="console-map-note console-map-warning"><ResourceMark status={{ label: 'NAT 정보 조회 실패', tone: 'bad' }} /></div>}
         {ungrouped.length > 0 && <section className="flow-local" aria-label="서브넷 미확인"><h3>서브넷 정보 확인 대기</h3><div className="flow-nodes">{renderNodes(ungrouped)}</div></section>}
       </section>}
       {local.length > 0 && <section className="flow-local" aria-label="VMware"><h3><Server size={16} aria-hidden="true" />VMware</h3><div className="flow-local-nodes">{renderNodes(local, true)}</div></section>}
@@ -220,7 +223,7 @@ export function ArchitectureMap({ inventory, traffic, backup, local = [], servic
           <ResourceMark status={backupStatus[backup.status]} />
         </button>
       </div>}
-      {links.length > 0 && <TopologyConnections links={links} />}
+      {links.length > 0 && <TopologyConnections links={links} selectedAlb={selection?.kind === 'alb' ? 'topology-alb:' + selection.id : undefined} />}
     </div>
   </section>
 }

@@ -117,7 +117,9 @@ export function InfrastructureConsole({ stackId, active }: { stackId: string; ac
           <span>{entry.kind === 'log' ? entry.text : <strong>{runLabels[entry.status]}
             {entry.exit_code !== null && <> · 종료 코드 {entry.exit_code}</>}</strong>}</span>
         </li>)}
-      </ol> : <p>실행 출력 대기 중</p>}
+      </ol> : <div className="infrastructure-console-empty" role="img" aria-label="실행 출력 대기" title="실행 출력 대기">
+        <SquareTerminal size={22} aria-hidden="true" />
+      </div>}
     </div>
     <div className="infrastructure-console-footer">
       <span className="subtle">KST</span>

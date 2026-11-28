@@ -352,7 +352,10 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit }: {
       {error && <div className="live-notice" role="alert"><TriangleAlert size={18} aria-hidden="true" /><div>
         <strong>{inventory ? '마지막으로 확인한 구성도를 표시합니다.' : 'AWS 인벤토리를 불러오지 못했습니다.'}</strong><p>{error}</p>
       </div>{!inventory && inventoryControls}</div>}
-      {!inventory && !error && <p className="card panel panel-body subtle" role="status">AWS 인벤토리 조회 중</p>}
+      {!inventory && !error && <div className="card panel console-inventory-loading" role="status">
+        <ResourceMark status={{ label: 'AWS 인벤토리 조회 중', tone: 'blue' }} />
+        <span className="visually-hidden">AWS 인벤토리 조회 중</span>
+      </div>}
       {(stack || inventory && (!inventory.vpc || watching)) && <TerraformProgress inventory={inventory} traffic={traffic.snapshot} run={terraform.run} expected={expected}
         disconnected={terraform.error} requesting={applyPending} inventoryError={Boolean(error)} trafficError={Boolean(traffic.error)}
         controls={inventory && !inventory.vpc ? inventoryControls : undefined}
