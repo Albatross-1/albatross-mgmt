@@ -14,6 +14,7 @@ import type { ResourceSelection, ResourceStatus } from './ArchitectureMap'
 import { OverviewWorkbench } from './OverviewWorkbench'
 import { ServerMetrics } from './ServerMetrics'
 import { TerraformProgress, useExpectedTopology, useTerraformRun } from './TerraformProgress'
+import { applyProgress } from './terraformProgressState'
 import { TerraformActions } from './TerraformActions'
 import type { ManagedStack } from './stackScope'
 import { fetchNodeMetrics } from './metricsData'
@@ -201,10 +202,15 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit }: {
   const [selection, setSelection] = useState<ResourceSelection>()
   const [inventoryRequest, setInventoryRequest] = useState<{ watch?: boolean }>({})
   const [state, setState] = useState<InventoryState>({ loading: true, watching: false })
+  const [applyPending, setApplyPending] = useState(false)
 
   const terraform = useTerraformRun(stackId, active)
-  const expected = useExpectedTopology(stackId, active)
+  const expected = useExpectedTopology(stackId, active, terraform.run)
   const terraformActive = terraform.run?.status === 'running' || terraform.run?.status === 'queued'
+  const traffic = useAlbTraffic(state.inventory?.vpc?.id)
+  const { awaitingInventory } = applyProgress({ inventory: state.inventory, traffic: traffic.snapshot,
+    run: terraform.run, expected, inventoryError: Boolean(state.error), trafficError: Boolean(traffic.error),
+    disconnected: terraform.error, requesting: applyPending })
 
   useEffect(() => {
     if (!active) return
@@ -224,19 +230,18 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit }: {
         const message = error instanceof Error ? error.message : 'AWS 인벤토리 조회에 실패했습니다.'
         if (!controller.signal.aborted) setState((previous) => ({ ...previous, loading: false, error: message }))
       }
-      if (!controller.signal.aborted) timer = window.setTimeout(load, watching || terraformActive ? provisioningPollInterval : pollInterval)
+      if (!controller.signal.aborted) timer = window.setTimeout(load, watching || terraformActive || awaitingInventory ? provisioningPollInterval : pollInterval)
     }
 
     setState((previous) => ({ ...previous, loading: true }))
     void load()
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [active, inventoryRequest, stackId, terraformActive])
+  }, [active, inventoryRequest, stackId, terraformActive, awaitingInventory])
 
   const { inventory, loading, error } = state
-  const watching = terraformActive || (inventoryRequest.watch ?? state.watching)
+  const watching = terraformActive || awaitingInventory || (inventoryRequest.watch ?? state.watching)
   const vmware = useVmwareInventory()
   const serviceHealth = useServiceHealth(Boolean(inventory?.instances.length || vmware.nodes.length))
-  const traffic = useAlbTraffic(inventory?.vpc?.id)
   const operationRuns = useOperationRuns(inventory?.vpc?.id)
   const recoveryQuery = useRecoveryStatus(inventory?.instances.some(({ role }) => role === 'db_restore') ? inventory.vpc?.id : undefined)
   const recoveryStatus = recoveryQuery.status
@@ -300,8 +305,9 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit }: {
       </div>{!inventory && inventoryControls}</div>}
       {!inventory && !error && <p className="card panel panel-body subtle" role="status">AWS 인벤토리 조회 중</p>}
       {(stack || inventory && (!inventory.vpc || watching)) && <TerraformProgress inventory={inventory} traffic={traffic.snapshot} run={terraform.run} expected={expected}
-        disconnected={terraform.error} controls={inventory && !inventory.vpc ? inventoryControls : undefined}
-        actions={stack && <TerraformActions stack={stack} active={active} run={terraform.run} onRun={terraform.track} />} />}
+        disconnected={terraform.error} requesting={applyPending} inventoryError={Boolean(error)} trafficError={Boolean(traffic.error)}
+        controls={inventory && !inventory.vpc ? inventoryControls : undefined}
+        actions={stack && <TerraformActions stack={stack} active={active} run={terraform.run} onRun={terraform.track} onApplyPending={setApplyPending} />} />}
       {inventory?.vpc && !watching && <InventorySummary
         localCount={vmware.nodes.length}
         health={inventory.instances.map((node) => statusFor(node, false))}

@@ -31,6 +31,7 @@ export type AwsInstance = {
 
 export type AwsNatGateway = { id: string; name?: string | null; subnet_id: string | null; state: string; connectivity_type?: string | null }
 export type AwsInternetGateway = { id: string; name?: string | null; state?: string | null }
+export type AwsRouteTable = { id: string; default_routes: AwsRoute[] }
 
 export type AwsInventory = {
   source: 'aws'
@@ -43,6 +44,7 @@ export type AwsInventory = {
   stack_id?: string | null
   internet_gateways?: AwsInternetGateway[]
   nat_gateways?: AwsNatGateway[]
+  route_tables?: AwsRouteTable[]
   gateway_status?: Record<string, 'observed' | 'unavailable' | 'not_collected'>
   database_endpoint?: { hostname: string; port: number } | null
   database_route?: { endpoint: string; port: number; target_id: string | null } | null

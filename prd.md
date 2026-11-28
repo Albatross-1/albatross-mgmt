@@ -27,6 +27,7 @@
 - `MGMT_ENV=prod`에서는 등록 인벤토리와 실제 API를 사용한다. 서비스 관측은 5초 단위로 갱신되고 AWS 인벤토리는 평소 60초, 배포 관측 중 5초 주기로 갱신된다. 조회 오류 시 마지막 관측값과 오류를 표시한다.
 - AWS 환경은 서버의 등록 스택 ID로 선택한다. VPC ID가 없는 경우 안내 화면을 표시하고, AWS 조회가 확인한 리소스만 배포 진행 화면과 구성도에 추가한다. 구성도는 ALB 등록 대상, 서브넷에서 NAT로 가는 기본 경로, 등록된 DB DNS 연결을 표시한다. 외부 인터넷과 IGW는 구성도에서 생략한다.
 - Terraform 실행 이력과 실측 AWS 인벤토리는 별도 조회한다. 운영의 인프라 구성·삭제는 등록 실행기에 연결한다. dev 배포·장애 버튼은 모의 동작으로 제공한다.
+- ‘인프라 구성 완료’는 해당 스택의 Terraform 구성이 성공한 뒤에 수집한 AWS 응답에서 필요한 단계가 모두 확인됐을 때 표시한다. 서브넷은 유효 라우팅 테이블과 설정된 기본 경로의 활성 상태를 확인한다. 비활성으로 등록됐거나 적용 성공 후 AWS 조회에서 없는 것이 확인된 선택 단계는 구성 대상에서 제외한다. 최종 확인 전에는 5초마다 갱신한다.
 - 선택한 서버 지표는 전체, CPU 사용률, 메모리 사용률, 네트워크 송수신 네 보기를 제공한다. 전체 보기에서 같은 시각의 RX와 TX를 합쳐 표시하며, 누락값은 0으로 변환하지 않는다.
 - 운영 화면은 VPC ID가 확인되면 5초마다 `GET /api/operations/runs?vpc_id=<VPC ID>`를 조회한다. 응답 runs에는 `run_id`(UUID), kind, vpc_id, `inventory_set`, status, updated_at, incident_id와 events가 들어간다. 이벤트는 seq, step, status, observed_at, node_id, evidence를 제공한다. kind는 deploy 또는 recovery다. 실행 상태는 running·succeeded·failed이고, 단계 상태에는 skipped가 추가된다. 단계는 같은 실행에서 seq가 가장 큰 이벤트로 표시한다.
 - 배포의 step 키는 preflight, `prepare_hosts`, telegraf, scap, postgresql, fastapi, nginx, `initial_backup`이다. 복구의 step 키는 `prepare_hosts`, postgresql, restore다. 조건부 단계는 서버가 `skipped`를 기록했을 때만 건너뜀으로 표시한다. Ansible 단계 완료만으로 실제 변경 여부나 복구 완료를 판단하지 않는다.

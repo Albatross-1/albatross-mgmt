@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { formatTime } from './time'
 import type { ManagedStack } from './stackScope'
-import type { TerraformRun } from './TerraformProgress'
+import type { TerraformRun } from './terraformProgressState'
 
 type Execution = { enabled: boolean; busy: boolean; message?: string }
 type Preview = {
@@ -43,8 +43,9 @@ function post<T>(path: string, input: object) {
   })
 }
 
-export function TerraformActions({ stack, active, run, onRun }: {
+export function TerraformActions({ stack, active, run, onRun, onApplyPending }: {
   stack: ManagedStack; active: boolean; run?: TerraformRun; onRun: (run: TerraformRun) => void
+  onApplyPending: (pending: boolean) => void
 }) {
   const root = '/api/stacks/' + encodeURIComponent(stack.stack_id) + '/terraform'
   const [execution, setExecution] = useState<Execution>()
@@ -132,10 +133,15 @@ export function TerraformActions({ stack, active, run, onRun }: {
 
   function apply() {
     void act(async () => {
-      applyRequest.current ??= crypto.randomUUID()
-      const result = await post<TerraformRun>(root + '/apply', { request_id: applyRequest.current })
-      applyRequest.current = undefined
-      onRun(result)
+      onApplyPending(true)
+      try {
+        applyRequest.current ??= crypto.randomUUID()
+        const result = await post<TerraformRun>(root + '/apply', { request_id: applyRequest.current })
+        applyRequest.current = undefined
+        onRun(result)
+      } finally {
+        onApplyPending(false)
+      }
     }, setActionError)
   }
 
