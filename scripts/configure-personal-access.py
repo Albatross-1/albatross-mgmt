@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from getpass import getpass
@@ -110,7 +111,7 @@ def configure_access() -> None:
     print('Access configuration saved on this VM.')
 
 
-def deploy_interactive() -> int:
+def registry_interactive(command: str) -> int:
     user = input('Your GitHub username: ').strip()
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9-]{0,38}', user):
         raise ValueError('Enter your GitHub username.')
@@ -119,14 +120,21 @@ def deploy_interactive() -> int:
         raise ValueError('Enter a GHCR read token.')
     with TemporaryDirectory(prefix='albatross-ghcr-') as docker_config:
         command_env = {**os.environ, 'DOCKER_CONFIG': docker_config}
+        docker = ['docker']
+        if command_env.get('MGMT_DOCKER_SUDO') == '1':
+            docker_path = shutil.which('docker')
+            if docker_path is None:
+                raise ValueError('Docker CLI was not found on this VM.')
+            docker = ['sudo', '-n', docker_path, '--config', docker_config]
         login = subprocess.run(
-            ['docker', 'login', 'ghcr.io', '--username', user, '--password-stdin'],
+            [*docker, 'login', 'ghcr.io', '--username', user, '--password-stdin'],
             env=command_env, input=token + '\n', text=True, check=False,
         )
         del token
         if login.returncode:
             return login.returncode
-        return subprocess.run(['sh', 'scripts/team-compose.sh', 'deploy'],
+        action = ['pull', '--policy', 'always', 'gateway', 'api'] if command == 'pull-interactive' else ['deploy']
+        return subprocess.run(['sh', 'scripts/team-compose.sh', *action],
                               env=command_env, check=False).returncode
 
 
@@ -137,8 +145,8 @@ if __name__ == '__main__':
     try:
         if sys.argv[1] == 'access':
             configure_access()
-        elif sys.argv[1] == 'deploy-interactive':
-            sys.exit(deploy_interactive())
+        elif sys.argv[1] in {'pull-interactive', 'deploy-interactive'}:
+            sys.exit(registry_interactive(sys.argv[1]))
     except (EOFError, KeyboardInterrupt):
         sys.exit('Cancelled by operator.')
     except json.JSONDecodeError:

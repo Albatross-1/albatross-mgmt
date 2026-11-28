@@ -72,6 +72,30 @@ CCE 점검과 운영 플레이북을 사용하려면 팀에서 승인한 `mgmt-a
 
 같은 Compose 프로젝트로 실행하면 PostgreSQL, Prometheus, Grafana 볼륨을 재사용합니다. 데이터가 필요한 환경에서 `down --volumes`는 볼륨을 삭제합니다.
 
+## 운영 VM에서 이미지 교체와 Windows 접속
+
+현재 Compose 프로젝트 이름과 DB·Prometheus·Grafana 볼륨을 확인합니다. 새 릴리스 경로에서는 기존 `.env`를 사용하고, `MGMT_TERRAFORM_ENV`로 전달할 환경 파일을 이용해 `MGMT_OPS_DIR`, `MGMT_AUDIT_REPO_DIR`, `MGMT_DB_SQL_DIR`의 실제 경로를 지정합니다. `MGMT_STACKS_FILE=/etc/albatross/stacks.json`은 기존 인벤토리에 연결합니다. 기존 DB를 백업하고, 관리 API에 포함된 Terraform 이력 스키마는 Compose의 `schema` 서비스에서 초기화합니다.
+
+릴리스의 정확한 GHCR 다이제스트를 `.env.images`에 고정합니다. Docker에 sudo가 필요한 운영 VM에서는 운영자가 `sudo /usr/local/bin/docker login ghcr.io`의 암호 프롬프트에 조직 패키지를 읽을 수 있는 토큰을 입력하고, 아래 명령을 운영자 계정으로 실행합니다.
+
+```sh
+export MGMT_DOCKER_SUDO=1
+export MGMT_TERRAFORM_ENV=/path/to/production.binds.env
+sh scripts/team-compose.sh config -q
+sh scripts/team-compose.sh pull --policy always gateway api
+sh scripts/team-compose.sh deploy
+```
+
+`pull`만 실행하면 실행 중인 컨테이너는 유지됩니다. `sudo docker login`으로 저장한 로그인 상태는 다음 배포에도 사용할 수 있습니다. 일회성 인증에는 `pull-interactive`를 사용합니다. 토큰을 가린 입력으로 받아 내려받기가 끝나면 임시 Docker 설정을 정리합니다.
+
+Windows에서 VM 게이트웨이에 접근할 때는 VM의 `MGMT_HTTP_BIND=127.0.0.1`과 기존 포트(예시 `18082`)를 유지합니다. 브라우저 주소에 맞춰 `MGMT_HTTP_ORIGIN=http://127.0.0.1:8080`을 설정합니다. Windows에서 기존 OpenSSH 호스트로 연결할 수 있는 계정으로 예약 작업을 등록합니다.
+
+```powershell
+.\scripts\windows-mgmt-tunnel.ps1 -SshHost albatross-mgmt -LocalPort 8080 -GuestPort 18082
+```
+
+`Albatross MGMT SSH Tunnel` 작업은 Windows 로그인 후 포워딩을 시작하고, SSH가 끊기면 다시 연결합니다. 터널이 연결되면 `http://127.0.0.1:8080/`, `/api/health`, `/api/stacks`를 확인합니다.
+
 ## 조직 릴리스 발행
 
 배포할 커밋을 검토한 다음 `mgmt-fe`와 `mgmt-fastapi`에서 각각 `v1.2.3` 같은 새 태그를 푸시합니다. 각 워크플로는 해당 커밋의 Dockerfile과 잠금 파일로 `linux/amd64` 이미지를 빌드하고 해당 저장소의 `GITHUB_TOKEN`으로 조직 패키지에 발행합니다. FE는 빌드 시 `MGMT_ENV=prod`를 사용합니다. 발행된 다이제스트는 Actions 실행 요약에서 확인합니다. 버전 태그는 이동시키지 말고 패키지의 가시성을 Private으로 유지합니다. 패키지가 저장소 권한을 상속하지 않는 경우 관리자가 팀 읽기 권한과 해당 저장소의 Actions 발행 권한을 지정합니다.

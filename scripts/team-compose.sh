@@ -2,12 +2,23 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+docker_cli() {
+    if [ "${MGMT_DOCKER_SUDO:-0}" = 1 ]; then
+        if [ -n "${DOCKER_CONFIG:-}" ]; then
+            set -- --config "$DOCKER_CONFIG" "$@"
+        fi
+        sudo -n "$(command -v docker)" "$@"
+    else
+        docker "$@"
+    fi
+}
+
 compose() {
     export MGMT_ENV=prod
     if [ -n "${MGMT_TERRAFORM_ENV:-}" ]; then
         set -- --env-file "$MGMT_TERRAFORM_ENV" "$@"
     fi
-    docker compose --env-file .env --env-file .env.images \
+    docker_cli compose --env-file .env --env-file .env.images \
         -f compose.yaml -f compose.ghcr.yaml "$@"
 }
 
@@ -54,7 +65,7 @@ case "${1:-}" in
         compose pull --policy missing
         compose up --detach --no-build --pull never --wait --wait-timeout 180
         ;;
-    access|deploy-interactive)
+    access|pull-interactive|deploy-interactive)
         if [ "$(id -u)" -eq 0 ] || [ ! -f .env ] || [ ! -f .env.images ]; then
             printf 'Run init first as the operator account.\n' >&2
             exit 1
@@ -65,7 +76,7 @@ case "${1:-}" in
         exec python3.12 scripts/configure-personal-access.py "$1"
         ;;
     '')
-        printf 'Usage: %s init|access|deploy-interactive|deploy|<docker compose arguments>\n' "$0" >&2
+        printf 'Usage: %s init|access|pull-interactive|deploy-interactive|deploy|<docker compose arguments>\n' "$0" >&2
         exit 1
         ;;
     *) compose "$@" ;;
