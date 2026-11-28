@@ -1,4 +1,4 @@
-import { ChevronDown, Eye, RefreshCw, ShieldCheck, TriangleAlert } from 'lucide-react'
+import { Activity, ArrowDownToLine, ChevronDown, Eye, RefreshCw, Server, ShieldCheck, TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { AlbTopology, albStatus } from './AlbTopology'
@@ -10,7 +10,7 @@ import type { AwsInstance, AwsInventory, AwsSubnet } from './awsInventory'
 import { databaseEvidence } from './databaseEvidence'
 import type { DatabaseEvidence } from './databaseEvidence'
 import { ArchitectureMap, NetworkInspector, ResourceMark, WorkloadMark, workloadName } from './ArchitectureMap'
-import type { ResourceSelection } from './ArchitectureMap'
+import type { ResourceSelection, ResourceStatus } from './ArchitectureMap'
 import { OverviewWorkbench } from './OverviewWorkbench'
 import { ServerMetrics } from './ServerMetrics'
 import { TerraformProgress, useExpectedTopology, useTerraformRun } from './TerraformProgress'
@@ -27,7 +27,6 @@ import { formatTime } from './time'
 import { useAlbTraffic } from './trafficData'
 import type { AlbTarget } from './trafficData'
 import { useVmwareInventory } from './vmwareInventory'
-import { FleetStatusBar } from './visuals'
 import type { Tone } from './visuals'
 
 const pollInterval = 60_000
@@ -52,6 +51,12 @@ const collectorStates = {
   unhealthy: { label: '연결 실패', tone: 'bad' },
   unknown: serviceStates.unknown,
 } satisfies Record<ServiceObservation['state'], { label: string; tone: Tone }>
+
+function collectorStatus(services: ServiceObservation[]): ResourceStatus {
+  const checks = services.filter(({ kind }) => kind === 'collector')
+  if (checks.some(({ state }) => state === 'unhealthy')) return collectorStates.unhealthy
+  return checks.length > 0 && checks.every(({ state }) => state === 'healthy') ? collectorStates.healthy : collectorStates.unknown
+}
 
 type DatabaseCheck = DatabaseEvidence['checks'][number]
 
@@ -105,7 +110,7 @@ function InstanceDetails({ instance, subnet, local, services, targets, databaseC
   audit: ReturnType<typeof useAuditCatalog>
   onAudit: (id: string, scope?: AuditScope) => void
 }) {
-  const status = instance && instanceStatus(instance, services, targets, databaseConnected, recoveryPhase, databaseCheck)
+  const health = instance && instanceStatus(instance, services.filter(({ kind }) => kind === 'service'), targets, databaseConnected, recoveryPhase, databaseCheck)
   const enrolled = audit.catalog?.targets.some(({ id }) => id === instance?.id) ?? false
   let auditHint: string | undefined
   if (audit.error) auditHint = '점검 설정 확인 필요'
@@ -137,10 +142,13 @@ function InstanceDetails({ instance, subnet, local, services, targets, databaseC
       {instance && <div className="console-selected-service">
         <WorkloadMark node={instance} /><div><h3>{workloadName(instance)}</h3><p>{instance.name ?? instance.id}</p></div>
         <span className="flow-compute-label">{local ? 'VMware' : 'EC2'}</span>
-        {status && <ResourceMark status={status} />}
       </div>}
       {instance ? (
         <div className="live-instance-details console-live-detail">
+          <dl className="console-detail-checks">
+            {health && <div><dt>서비스 헬스체크</dt><dd><ResourceMark status={health} /></dd></div>}
+            <div><dt>지표 수집기</dt><dd><ResourceMark status={collectorStatus(services)} /></dd></div>
+          </dl>
           <div className="instance-audit-actions">
             <button className="btn btn-outline ops-button" type="button" disabled={!enrolled}
               aria-describedby={auditHint ? 'instance-audit-hint' : undefined} onClick={() => onAudit(instance.id)}><ShieldCheck size={16} aria-hidden="true" />이 서버 점검</button>
@@ -184,7 +192,9 @@ function InstanceDetails({ instance, subnet, local, services, targets, databaseC
 
 type InventoryState = { inventory?: AwsInventory; loading: boolean; watching: boolean; error?: string }
 
-export function LiveOverview({ active, stackId, stackSelector, onAudit }: { active: boolean; stackId?: string; stackSelector?: ReactNode; onAudit: (id: string, scope?: AuditScope) => void }) {
+export function LiveOverview({ active, stackId, renderStackSelector, onAudit }: {
+  active: boolean; stackId?: string; renderStackSelector: (inventory?: AwsInventory) => ReactNode; onAudit: (id: string, scope?: AuditScope) => void
+}) {
   const [selection, setSelection] = useState<ResourceSelection>()
   const [inventoryRequest, setInventoryRequest] = useState<{ watch?: boolean }>({})
   const [state, setState] = useState<InventoryState>({ loading: true, watching: false })
@@ -247,8 +257,9 @@ export function LiveOverview({ active, stackId, stackSelector, onAudit }: { acti
   const audit = useAuditCatalog(active && Boolean(instance))
   const selectedSubnet = inventory?.subnets.find(({ id }) => id === instance?.subnet_id)
 
-  function statusFor(node: AwsInstance) {
-    return instanceStatus(node, serviceHealth.servicesByNode.get(node.id) ?? [], targetsByNode.get(node.id) ?? [],
+  function statusFor(node: AwsInstance, includeCollector = true) {
+    const checks = serviceHealth.servicesByNode.get(node.id) ?? []
+    return instanceStatus(node, includeCollector ? checks : checks.filter(({ kind }) => kind === 'service'), targetsByNode.get(node.id) ?? [],
       connectedDatabases.has(node.id), recovery?.target_id === node.id ? recovery.phase : undefined, databaseChecks.get(node.id))
   }
 
@@ -264,7 +275,7 @@ export function LiveOverview({ active, stackId, stackSelector, onAudit }: { acti
   const inventoryControls = (
     <div className="inventory-actions">
       <button className="btn btn-text ops-button inventory-watch" type="button" aria-pressed={watching} onClick={() => setInventoryRequest({ watch: !watching })}><Eye size={16} aria-hidden="true" />배포 관측</button>
-      <button className="btn btn-outline ops-button" type="button" disabled={loading} onClick={() => setInventoryRequest({ watch: watching })}><RefreshCw size={16} aria-hidden="true" />{loading ? 'AWS 조회 중' : 'AWS 다시 조회'}</button>
+      <button className="btn btn-solid ops-button" type="button" disabled={loading} onClick={() => setInventoryRequest({ watch: watching })}><RefreshCw size={16} aria-hidden="true" />{loading ? '불러오는 중' : '새로 불러오기'}</button>
     </div>
   )
 
@@ -273,23 +284,29 @@ export function LiveOverview({ active, stackId, stackSelector, onAudit }: { acti
       <header className="page-heading">
         <div>
           <h1 tabIndex={-1}>운영 현황</h1>
-          {inventory && <p>{inventory.region} · {inventory.project} <time className="mono inventory-updated" dateTime={inventory.collected_at}
-            title="최근 AWS 조회 시각">· {formatTime(Date.parse(inventory.collected_at))} KST</time></p>}
+          {inventory && <p>{inventory.region === 'ap-northeast-2' && '서울 리전 · '}<span className="mono">{inventory.region}</span></p>}
         </div>
-        {inventory?.vpc && inventoryControls}
+        {inventory?.vpc && <div className="console-overview-actions">
+          <time className="mono inventory-updated" dateTime={inventory.collected_at}>최근 조회 {formatTime(Date.parse(inventory.collected_at))} KST</time>
+          {inventoryControls}
+        </div>}
       </header>
-      {stackSelector}
+      {renderStackSelector(inventory)}
       {error && <div className="live-notice" role="alert"><TriangleAlert size={18} aria-hidden="true" /><div>
         <strong>{inventory ? '마지막으로 확인한 구성도를 표시합니다.' : 'AWS 인벤토리를 불러오지 못했습니다.'}</strong><p>{error}</p>
       </div>{!inventory && inventoryControls}</div>}
       {!inventory && !error && <p className="card panel panel-body subtle" role="status">AWS 인벤토리 조회 중</p>}
       {inventory && (!inventory.vpc || watching) && <TerraformProgress inventory={inventory} traffic={traffic.snapshot} run={terraform.run} expected={expected}
         disconnected={terraform.error} controls={!inventory.vpc ? inventoryControls : undefined} />}
-      {inventory?.vpc && !watching && <InventorySummary inventory={inventory} />}
+      {inventory?.vpc && !watching && <InventorySummary
+        localCount={vmware.nodes.length}
+        health={inventory.instances.map((node) => statusFor(node, false))}
+        collectors={inventory.instances.map(({ id }) => collectorStatus(serviceHealth.servicesByNode.get(id) ?? []))}
+      />}
       {vmware.error && <p className="panel-body subtle" role="alert">{vmware.error}</p>}
       {(inventory?.vpc || vmware.nodes.length > 0) && (
         <OverviewWorkbench selection={selection} onClose={closeDetails} map={<ArchitectureMap inventory={inventory} traffic={traffic.snapshot}
-          local={vmware.nodes} selection={selection} onSelect={setSelection} nodeStatus={statusFor} />}>
+          local={vmware.nodes} selection={selection} onSelect={setSelection} nodeStatus={(node) => statusFor(node)} />}>
           {selection?.kind === 'node' ? <>
             <InstanceDetails instance={instance} subnet={selectedSubnet} local={Boolean(vm)}
               services={serviceHealth.servicesByNode.get(instance?.id ?? '') ?? []}
@@ -309,27 +326,34 @@ export function LiveOverview({ active, stackId, stackSelector, onAudit }: { acti
         {inventory?.vpc && <AvailabilityPanel servicesByNode={serviceHealth.servicesByNode} serviceCollectedAt={serviceHealth.collectedAt}
           traffic={traffic.snapshot} vpcId={inventory.vpc.id} nodes={[...inventory.instances, ...vmware.nodes]} />}
       </div>
-      {inventory?.vpc && <details className="card panel console-related"><summary>ALB 조회 결과</summary>
+      {inventory?.vpc && (Boolean(traffic.snapshot?.edges.length) || traffic.error) && <details className="card panel console-related"><summary>ALB 조회 결과</summary>
         <AlbTopology traffic={traffic} instances={inventory.instances} onSelect={selectNode} />
       </details>}
     </div>
   )
 }
 
-function InventorySummary({ inventory }: { inventory: AwsInventory }) {
-  const total = inventory.instances.length
-  const running = inventory.instances.filter(({ state }) => state === 'running').length
-  const zones = new Set(inventory.subnets.map(({ availability_zone }) => availability_zone)).size
+function InventorySummary({ localCount, health, collectors }: { localCount: number; health: ResourceStatus[]; collectors: ResourceStatus[] }) {
+  const total = health.length
 
   return (
-    <section className="summary-strip overview-summary" aria-label="AWS 인벤토리 요약">
-      <section className="stat"><h2>EC2 인스턴스</h2><div className="stat-value">{total}<span>대</span></div></section>
-      <section className="stat fleet-stat">
-        <h2>실행 중인 EC2</h2><div className="stat-value">{running}<span>대</span></div>
-        <FleetStatusBar segments={[{ tone: 'good', count: running }, { tone: 'muted', count: total - running }]} />
-        <p>기타 상태 {total - running}대</p>
+    <section className="summary-strip overview-summary console-live-summary" aria-label="운영 요약">
+      <section className="stat">
+        <h2><Server size={16} aria-hidden="true" />등록된 서버</h2>
+        <div className="console-summary-reading"><strong>{total + localCount}대</strong><small>AWS {total} · VMware {localCount}</small></div>
       </section>
-      <section className="stat"><h2>서브넷</h2><div className="stat-value">{inventory.subnets.length}<span>개</span></div><p>가용 영역 {zones}개</p></section>
+      <SummaryCheck title="AWS 헬스체크" icon={<Activity size={16} aria-hidden="true" />} checks={health} />
+      <SummaryCheck title="AWS 지표 수집기" icon={<ArrowDownToLine size={16} aria-hidden="true" />} checks={collectors} />
     </section>
   )
+}
+
+function SummaryCheck({ title, icon, checks }: { title: string; icon: ReactNode; checks: ResourceStatus[] }) {
+  const good = checks.filter(({ tone }) => tone === 'good').length
+  const status: ResourceStatus = checks.find(({ tone }) => tone === 'bad')
+    ?? (good && good === checks.length ? { label: '전체 확인', tone: 'good' } : { label: '일부 또는 전체 확인 대기', tone: 'muted' })
+  return <section className="stat">
+    <h2>{icon}{title}</h2>
+    <div className="console-summary-reading"><strong>{good} / {checks.length}</strong><ResourceMark status={status} /></div>
+  </section>
 }

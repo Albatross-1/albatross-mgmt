@@ -35,7 +35,6 @@ export function TopologyConnections({ links }: { links: ArchitectureLink[] }) {
     const canvas = layer.current?.parentElement
     if (!canvas) return
     const anchors = new Map(Array.from(canvas.querySelectorAll<HTMLElement>('[id]'), (element) => [element.id, element]))
-    const areas = [...canvas.querySelectorAll<HTMLElement>('.flow-zone')]
     let lastGeometry: string | undefined
 
     const measure = () => {
@@ -57,29 +56,7 @@ export function TopologyConnections({ links }: { links: ArchitectureLink[] }) {
         const area = link.zone ? anchors.get('topology-az:' + link.zone)?.closest('.flow-zone') : undefined
         let d = direct(from, to)
 
-        if (link.to.startsWith('topology-igw:') && link.kind === 'nat') {
-          const alb = canvas.querySelector('.flow-alb')
-          const sourceArea = source.closest('.flow-zone')
-          if (alb && sourceArea) {
-            const albBox = boundsFor(alb)
-            const areaBox = boundsFor(sourceArea)
-            const side = sourceArea === areas[0] ? 'left' : 'right'
-            const outward = side === 'left' ? -1 : 1
-            const port = to.x + outward * 26
-            const aboveAlb = (albBox.top + to.bottom) / 2
-            const stacked = areas.length > 1 && boundsFor(areas[0]).left === boundsFor(areas[1]).left
-            if (stacked) {
-              const rail = areaBox[side] + outward * 5
-              d = ['M', from[side], from.y, 'H', rail, 'V', aboveAlb, 'H', port, 'V', to.bottom].join(' ')
-            } else {
-              const rail = albBox[side] + outward * 16
-              const belowAlb = albBox.bottom + 6
-              const bend = (from.top + belowAlb) / 2
-              d = ['M', from.x, from.top, 'C', from.x, bend, rail, bend, rail, belowAlb,
-                'V', aboveAlb, 'H', port, 'V', to.bottom].join(' ')
-            }
-          }
-        } else if (link.rail && area) {
+        if (link.rail && area) {
           const bounds = boundsFor(area)
           const stackedTargets = from.bottom < to.top && [...area.querySelectorAll('.flow-node')].some((node) => {
             if (node === target) return false
@@ -117,7 +94,7 @@ export function TopologyConnections({ links }: { links: ArchitectureLink[] }) {
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(canvas)
-    areas.forEach((area) => observer.observe(area))
+    canvas.querySelectorAll('.flow-zone').forEach((area) => observer.observe(area))
     for (const { from, to } of links) {
       const source = anchors.get(from)
       const target = anchors.get(to)
