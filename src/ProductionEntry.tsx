@@ -85,10 +85,16 @@ export default function ProductionEntry() {
     if (!(await ready)) throw new Error('The dashboard couldn’t load. Reload the page to continue.')
 
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const duration = reduced ? 80 : 170
     const exit = login.current?.animate?.([{ opacity: 1 }, { opacity: 0 }], {
-      duration: reduced ? 80 : 170, easing: 'ease-out', fill: 'forwards',
+      duration, easing: 'ease-out', fill: 'forwards',
     })
-    if (exit) await exit.finished.catch(() => undefined)
+    if (exit) {
+      let deadline: number | undefined
+      const fallback = new Promise<void>((resolve) => { deadline = window.setTimeout(resolve, duration + 100) })
+      await Promise.race([exit.finished.catch(() => undefined), fallback])
+      window.clearTimeout(deadline)
+    }
     setEntering(true)
     setSession(confirmed)
   }
@@ -112,9 +118,9 @@ export default function ProductionEntry() {
       </> : <p role="status">Checking your session…</p>}
     </main>
   }
-  if (!session) return <div ref={login}><LoginScreen authenticate={authenticate} /></div>
+  if (!session) return <div key="sign-in" ref={login}><LoginScreen authenticate={authenticate} /></div>
 
-  return <div className={entering ? 'auth-dashboard-enter' : undefined} ref={dashboard} tabIndex={-1}>
+  return <div key="dashboard" className={entering ? 'auth-dashboard-enter' : undefined} ref={dashboard} tabIndex={-1}>
     <Suspense fallback={<p className="panel-body subtle" role="status" lang="en">Opening the dashboard…</p>}>
       <Dashboard account={<AccountControl username={session.username} logout={logout}
         onPasswordChanged={() => { sessionVersion.current++ }} />} />
