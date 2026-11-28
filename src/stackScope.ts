@@ -38,7 +38,7 @@ function selectStack(stackId?: string) {
 
 export function scopedApi(path: string, stackId = selectedStack()) {
   if (!stackId || __MGMT_ENV__ !== 'prod') return path
-  const url = new URL(path, 'http://localhost')
+  const url = new URL(path, window.location.origin)
   url.searchParams.set('stack_id', stackId)
   return url.pathname + url.search
 }
