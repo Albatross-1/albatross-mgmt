@@ -1,5 +1,6 @@
 import { ChevronDown, Clock, FileText, Play, RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import type { ReactNode } from 'react'
 import { AuditCheckList, AuditScopeTags } from './AuditCheckPlan'
 import { auditScopeLabel, pendingRun, selectedCceScopes, startScans, syncCatalog, useAuditCatalog, useAuditRuns } from './auditApi'
 import type { AuditRun, AuditScope, ScanScope } from './auditApi'
@@ -22,7 +23,9 @@ const stages = {
   collecting: '결과 수집',
 } satisfies Record<NonNullable<AuditRun['progress']>['stage'], string>
 
-export function LiveAudit({ nodeId, initialScope = 'auto', onReport }: { nodeId?: string; initialScope?: AuditScope; onReport: (nodeId: string) => void }) {
+export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onReport }: {
+  stackSelector?: ReactNode; nodeId?: string; initialScope?: AuditScope; onReport: (nodeId: string) => void
+}) {
   const { catalog, error: catalogError, reload: reloadCatalog } = useAuditCatalog(true)
   const [operation, setOperation] = useState<'sync' | 'scan'>()
   const [error, setError] = useState<string>()
@@ -82,6 +85,7 @@ export function LiveAudit({ nodeId, initialScope = 'auto', onReport }: { nodeId?
   return (
     <div className="page console-audit-page">
       <header className="page-heading"><h1 tabIndex={-1}>CCE 점검</h1></header>
+      {stackSelector}
       {(error || catalogError) && <p className="card panel panel-body" role="alert">{error ?? catalogError}</p>}
       <div className="console-audit-grid">
         <div className="panel-stack">

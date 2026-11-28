@@ -1,5 +1,6 @@
 import { ArrowLeft, ArrowRight, ChevronDown, Database, FileText, ShieldCheck } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import type { ReactNode } from 'react'
 import { ReportSections } from './AppShell'
 import { cceUnavailable, duration, eventDurations, getIncident, incidentDate, incidentHref, incidentStages, incidentState, listIncidents, objectiveStatus } from './incidentData'
 import type { Incident, IncidentDetail, IncidentEvent } from './incidentData'
@@ -190,7 +191,7 @@ function CurrentCce({ detail }: { detail: IncidentDetail }) {
   )
 }
 
-export function Incidents({ id, report }: { id?: string; report: boolean }) {
+export function Incidents({ id, report, stackSelector }: { id?: string; report: boolean; stackSelector?: ReactNode }) {
   const { list, detail, error } = useIncidents(id)
   const incident = detail?.incident
   const state = incident && incidentState(incident)
@@ -205,6 +206,7 @@ export function Incidents({ id, report }: { id?: string; report: boolean }) {
           </> : <a className="btn btn-solid ops-button" href={incidentHref(true, detail.incident.id)}><FileText size={16} aria-hidden="true" />사고 보고서 보기</a>}
         </div>}
       </header>
+      {stackSelector}
       {report && <ReportSections incident />}
       {(incident || Boolean(list?.length)) && <div className="incident-toolbar">
         {list && <IncidentSelect items={list} id={id || incident?.id} report={report} />}

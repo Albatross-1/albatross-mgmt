@@ -1,3 +1,4 @@
+import { CircleAlert, ClipboardList, Clock3, ListX, LoaderCircle } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { formatTime } from './time'
 import type { ManagedStack } from './stackScope'
@@ -57,6 +58,8 @@ export function TerraformActions({ stack, active, run, onRun, onApplyPending }: 
   const [previewError, setPreviewError] = useState('')
   const [expired, setExpired] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
+  const actions = useRef<HTMLDivElement>(null)
+  const deleteButton = useRef<HTMLButtonElement>(null)
   const pendingRef = useRef(false)
   const applyRequest = useRef<string | undefined>(undefined)
   const planId = preview?.plan_id
@@ -163,30 +166,45 @@ export function TerraformActions({ stack, active, run, onRun, onApplyPending }: 
 
   const disabled = !execution?.enabled || execution.busy || runActive || pending || statusError
   const canConfirm = preview?.status === 'ready' && Boolean(preview.resources.length) && !expired
-  return <div className="console-terraform-actions">
+  const confirming = pending && previewStatus === 'ready'
+  const planError = expired ? executionErrors.plan_expired : previewError || (previewStatus === 'failed'
+    ? executionErrors[preview?.error ?? ''] ?? '삭제 계획을 조회하지 못했습니다.' : '')
+  const loadingPlan = !planError && (!previewStatus || previewStatus === 'planning')
+
+  return <div ref={actions} className="console-terraform-actions" tabIndex={-1}>
     <div className="inventory-actions">
       <button type="button" className="btn btn-solid ops-button" onClick={apply} disabled={disabled}>인프라 구성</button>
-      <button type="button" className="btn btn-danger ops-button" onClick={prepare} disabled={disabled}>인프라 삭제</button>
+      <button ref={deleteButton} type="button" className="btn btn-danger ops-button" onClick={prepare} disabled={disabled}>인프라 삭제</button>
     </div>
     {statusError && <p role="status">Terraform 실행 가능 여부를 불러오지 못했습니다.</p>}
     {!statusError && execution?.message && <p role="status">{execution.message}</p>}
     {actionError && <p role="alert">{actionError}</p>}
     <dialog ref={dialog} className="console-terraform-dialog" aria-labelledby="terraform-destroy-title"
-      onCancel={(event) => { if (pending) event.preventDefault(); else setOpen(false) }}
-      onClose={() => setOpen(false)}>
+      onCancel={(event) => { if (confirming) event.preventDefault(); else setOpen(false) }}
+      onClose={() => {
+        setOpen(false)
+        if (active) (deleteButton.current?.disabled ? actions.current : deleteButton.current)?.focus()
+      }}>
       <h3 id="terraform-destroy-title">인프라 삭제 확인</h3>
       <p><strong>{stack.display_name}</strong> · {stack.project} · {stack.region}</p>
-      {preview?.status === 'ready' && (preview.resources.length ? <>
-        <p>삭제할 리소스 {preview.resources.length}개</p>
-        <ul>{preview.resources.map((address) => <li key={address}><code>{address}</code></li>)}</ul>
-        {preview.expires_at && <p>계획 만료 <time dateTime={preview.expires_at}>{formatTime(Date.parse(preview.expires_at))} KST</time></p>}
-      </> : <p>삭제할 리소스가 없습니다.</p>)}
-      {!previewError && (!preview || preview.status === 'planning') && <p role="status">삭제 예정 리소스를 조회하는 중입니다.</p>}
-      {preview?.error && <p role="alert">{executionErrors[preview.error] ?? '삭제 계획을 조회하지 못했습니다.'}</p>}
-      {previewError && <p role="alert">{previewError}</p>}
-      {expired && <p role="alert">{executionErrors.plan_expired}</p>}
+      <span className="visually-hidden" role="status">{open && (loadingPlan ? '삭제 예정 리소스 조회 중'
+        : previewStatus === 'ready' && (preview?.resources.length ? `삭제할 리소스 ${preview.resources.length}개` : '삭제 대상 없음'))}</span>
+      <div className="console-destroy-preview" aria-busy={loadingPlan}>
+        {loadingPlan && <div className="console-destroy-loader" aria-hidden="true">
+          <LoaderCircle size={32} strokeWidth={2.5} absoluteStrokeWidth />
+        </div>}
+        {preview?.status === 'ready' && <div className="console-destroy-result">
+          {preview.resources.length ? <>
+            <p className="console-destroy-state"><ClipboardList size={16} aria-hidden="true" />삭제할 리소스 {preview.resources.length}개</p>
+            <ul>{preview.resources.map((address) => <li key={address}><code>{address}</code></li>)}</ul>
+            {preview.expires_at && <p className="console-destroy-state"><Clock3 size={16} aria-hidden="true" />
+              <span>계획 만료 <time dateTime={preview.expires_at}>{formatTime(Date.parse(preview.expires_at))} KST</time></span></p>}
+          </> : <p className="console-destroy-state"><ListX size={16} aria-hidden="true" />삭제 대상 없음</p>}
+        </div>}
+        {planError && <p className="console-destroy-state is-error" role="alert"><CircleAlert size={16} aria-hidden="true" />{planError}</p>}
+      </div>
       <div className="inventory-actions">
-        <button type="button" className="btn btn-outline ops-button" autoFocus disabled={pending} onClick={() => setOpen(false)}>닫기</button>
+        <button type="button" className="btn btn-outline ops-button" autoFocus disabled={confirming} onClick={() => setOpen(false)}>닫기</button>
         {canConfirm && <button type="button" className="btn btn-danger ops-button" disabled={pending} onClick={confirm}>삭제 실행</button>}
       </div>
     </dialog>

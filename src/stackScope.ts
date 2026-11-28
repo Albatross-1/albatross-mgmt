@@ -30,7 +30,9 @@ function selectStack(stackId?: string) {
   else url.searchParams.delete('stack_id')
   if (url.href !== window.location.href) {
     const current = url.hash.split('/')
-    if (current[0] === '#incidents' || current[0] === '#reports') url.hash = current[0]!
+    if (current[0] === '#incidents' || current[0] === '#reports') {
+      url.hash = current[0] === '#reports' && current[1] === 'incident' ? '#reports/incident' : current[0]
+    }
     window.history.replaceState(null, '', url)
     window.dispatchEvent(new Event(selectionEvent))
   }

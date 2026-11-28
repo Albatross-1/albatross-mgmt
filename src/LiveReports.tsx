@@ -64,8 +64,7 @@ export function LiveReports({ preferredNodeId, onSelect, onAuditRequested }: {
   }
 
   return (
-    <div className="page report-page">
-      <header className="page-heading"><h1 tabIndex={-1}>점검 보고서</h1></header>
+    <>
       <ReportSections />
       {(jobs.error || loadError || actionError) && <p className="subtle" role="alert">{actionError ?? loadError ?? jobs.error}</p>}
       {selection && <div className="report-toolbar">
@@ -100,6 +99,6 @@ export function LiveReports({ preferredNodeId, onSelect, onAuditRequested }: {
             <button className="btn btn-solid ops-button" type="button" onClick={() => void submit('repair')}>조치 실행</button>
           </form>
         </dialog>
-    </div>
+    </>
   )
 }

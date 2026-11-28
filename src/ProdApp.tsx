@@ -19,7 +19,6 @@ export default function ProdApp() {
   const renderSelector = (inventory?: AwsInventory) =>
     <StackSelector stacks={directory.stacks} active={directory.active?.stack_id} inventory={inventory} onSelect={directory.select} />
   return <AppShell page={page} environment="prod">
-    {page !== 'overview' && renderSelector()}
     {directory.loading ? <p className="panel-body subtle" role="status">AWS 환경 목록을 불러오는 중입니다.</p>
       : directory.error ? <section className="card panel live-waiting" role="alert">
         <p>{directory.error}</p>
@@ -32,6 +31,7 @@ function ScopedViews({ stack, renderSelector }: { stack?: ManagedStack; renderSe
   const { page, incidentReport, incidentId } = useRoute()
   const [auditSelection, setAuditSelection] = useState<{ nodeId: string; scope: AuditScope }>()
   const [reportNodeId, setReportNodeId] = useState<string>()
+  const stackSelector = page === 'overview' ? null : renderSelector()
 
   function openAudit(nodeId: string, scope: AuditScope = 'auto') {
     setAuditSelection({ nodeId, scope })
@@ -48,16 +48,21 @@ function ScopedViews({ stack, renderSelector }: { stack?: ManagedStack; renderSe
       <div hidden={page !== 'overview'}>
         <LiveOverview active={page === 'overview'} stack={stack} renderStackSelector={renderSelector} onAudit={openAudit} />
       </div>
-      {page === 'audit' && <LiveAudit nodeId={auditSelection?.nodeId} initialScope={auditSelection?.scope} onReport={openReport} />}
-      {(page === 'incidents' || incidentReport) && <Incidents id={incidentId} report={incidentReport} />}
+      {page === 'audit' && <LiveAudit stackSelector={stackSelector} nodeId={auditSelection?.nodeId} initialScope={auditSelection?.scope} onReport={openReport} />}
+      {(page === 'incidents' || incidentReport) && <Incidents stackSelector={stackSelector} id={incidentId} report={incidentReport} />}
       {page === 'reports' && !incidentReport && (
-        <Suspense fallback={<p className="panel-body subtle" role="status">보고서 화면 준비 중</p>}>
-          <LiveReports preferredNodeId={reportNodeId} onSelect={setReportNodeId} onAuditRequested={openAudit} />
-        </Suspense>
+        <div className="page report-page">
+          <header className="page-heading"><h1 tabIndex={-1}>점검 보고서</h1></header>
+          {stackSelector}
+          <Suspense fallback={<p className="panel-body subtle" role="status">보고서 화면 준비 중</p>}>
+            <LiveReports preferredNodeId={reportNodeId} onSelect={setReportNodeId} onAuditRequested={openAudit} />
+          </Suspense>
+        </div>
       )}
       {page === 'costs' && (
         <div className="page">
           <header className="page-heading"><h1 tabIndex={-1}>AWS 비용</h1></header>
+          {stackSelector}
           <section className="card panel live-waiting"><div className="waiting-icon"><Plug size={28} aria-hidden="true" /></div><p className="subtle">운영 비용 데이터 소스 연결 대기 중입니다.</p></section>
         </div>
       )}

@@ -1,4 +1,4 @@
-import { SquareTerminal } from 'lucide-react'
+import { LoaderCircle, Plug, RefreshCw, SquareTerminal, Unplug } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { formatTime } from './time'
 
@@ -93,10 +93,17 @@ export function InfrastructureConsole({ stackId, active }: { stackId: string; ac
     if (following && log.current) log.current.scrollTop = log.current.scrollHeight
   }, [entries, following])
 
+  const ConnectionIcon = connection === 'ready' ? Plug : connection === 'closed' ? Unplug : LoaderCircle
+
   return <section className="card panel infrastructure-console" aria-labelledby="infrastructure-console-title">
     <header className="panel-heading">
       <h2 id="infrastructure-console-title"><SquareTerminal size={16} aria-hidden="true" />인프라 실행 콘솔</h2>
-      <span className="subtle infrastructure-console-status">읽기 전용 <span role="status">{connectionLabels[connection]}</span></span>
+      <span className="subtle infrastructure-console-status">읽기 전용
+        <span className="infrastructure-console-connection" data-state={connection} title={connectionLabels[connection]}>
+          <ConnectionIcon size={18} aria-hidden="true" />
+          <span className="visually-hidden" role="status">{connectionLabels[connection]}</span>
+        </span>
+      </span>
     </header>
     <div ref={log} className="infrastructure-console-output" role="log" aria-label="인프라 실행 출력" aria-live="off" tabIndex={0}
       onScroll={(event) => {
@@ -114,8 +121,9 @@ export function InfrastructureConsole({ stackId, active }: { stackId: string; ac
     </div>
     <div className="infrastructure-console-footer">
       <span className="subtle">KST</span>
-      <button className="btn btn-text ops-button" type="button" aria-disabled={following} onClick={() => { if (!following) setFollowing(true) }}>
-        최신 로그로
+      <button className="btn btn-text ops-button infrastructure-console-follow" type="button"
+        aria-label="최신 로그로 이동" title="최신 로그로 이동" aria-disabled={following} onClick={() => { if (!following) setFollowing(true) }}>
+        <RefreshCw size={17} aria-hidden="true" />
       </button>
     </div>
   </section>
