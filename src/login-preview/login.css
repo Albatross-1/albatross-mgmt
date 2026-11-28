@@ -180,6 +180,11 @@ body:has(#login-preview) { background: #faf9f8; margin: 0; }
   .login-submit:hover svg { translate: 3px 0; }
 }
 
+@media (min-width: 791px) {
+  .login-frame--silk { grid-template-columns: minmax(0, 2.15fr) minmax(360px, 1fr); }
+  .login-frame--silk .login-access { padding-inline: clamp(24px, 3.8vw, 72px); }
+}
+
 @media (max-width: 790px) {
   .login-frame { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
   .login-scene { --scene-gutter: clamp(21px, 6vw, 52px); gap: 40px; margin: 12px 12px 0; padding-block: 24px; border-radius: 16px; }
