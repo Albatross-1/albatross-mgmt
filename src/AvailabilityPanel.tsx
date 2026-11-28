@@ -1,13 +1,10 @@
 import { Activity, ArrowRight, ArrowRightLeft, Check, TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import {
-  emptyAlbTimeline, emptyServiceTimeline, observeAlb, observeServices,
-} from './availabilityTimeline'
-import type { AvailabilityEvent } from './availabilityTimeline'
+import { emptyServiceTimeline, observeServices } from './availabilityTimeline'
+import type { AlbTimeline, AvailabilityEvent } from './availabilityTimeline'
 import type { AwsInstance } from './awsInventory'
 import type { ServiceObservation } from './serviceHealth'
 import { formatDateTime, formatTime } from './time'
-import type { TrafficSnapshot } from './trafficData'
 
 const eventStyles = {
   outage: { title: '장애 관측', tone: 'bad', Icon: TriangleAlert },
@@ -43,27 +40,19 @@ function Observation({ event, names }: { event: AvailabilityEvent; names: Readon
   )
 }
 
-export function AvailabilityPanel({ servicesByNode, serviceCollectedAt, traffic, vpcId, nodes }: {
+export function AvailabilityPanel({ servicesByNode, serviceCollectedAt, alb, nodes }: {
   servicesByNode: ReadonlyMap<string, ServiceObservation[]>
   serviceCollectedAt?: number
-  traffic?: TrafficSnapshot
-  vpcId?: string
+  alb: AlbTimeline
   nodes: ReadonlyArray<AwsInstance>
 }) {
   const [serviceTimeline, setServiceTimeline] = useState(emptyServiceTimeline)
-  const [albTimeline, setAlbTimeline] = useState(emptyAlbTimeline)
 
   useEffect(() => {
     if (serviceCollectedAt === undefined) return
     setServiceTimeline((previous) => observeServices(previous, serviceCollectedAt, servicesByNode))
   }, [servicesByNode, serviceCollectedAt])
 
-  useEffect(() => {
-    if (!traffic || traffic.vpc_id !== vpcId) return
-    setAlbTimeline((previous) => observeAlb(previous, traffic))
-  }, [traffic, vpcId])
-
-  const alb = vpcId && albTimeline.vpcId === vpcId ? albTimeline : emptyAlbTimeline
   const events = [...serviceTimeline.events, ...alb.events].sort((a, b) => a.at - b.at).slice(-12)
   const names = new Map(nodes.map((node) => [node.id, node.name ?? node.id]))
 

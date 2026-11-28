@@ -1,7 +1,9 @@
 import { Activity, ArrowDownToLine, ChevronDown, RefreshCw, Server, ShieldCheck, Timer, TriangleAlert } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import { AlbTopology, albStatus } from './AlbTopology'
+import { albStatus } from './AlbTopology'
+import { AlbTrafficPanel } from './AlbTrafficPanel'
+import { emptyAlbTimeline, observeAlb } from './availabilityTimeline'
 import { useAuditCatalog } from './auditApi'
 import type { AuditScope } from './auditApi'
 import { AvailabilityPanel } from './AvailabilityPanel'
@@ -214,6 +216,12 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit }: {
   const expected = useExpectedTopology(stackId, active, terraform.run)
   const terraformActive = terraform.run?.status === 'running' || terraform.run?.status === 'queued'
   const traffic = useAlbTraffic(state.inventory?.vpc?.id)
+  const [albTimeline, setAlbTimeline] = useState(emptyAlbTimeline)
+  const trafficSnapshot = traffic.snapshot
+  useEffect(() => {
+    if (trafficSnapshot) setAlbTimeline((previous) => observeAlb(previous, trafficSnapshot))
+  }, [trafficSnapshot])
+  const alb = state.inventory?.vpc?.id && albTimeline.vpcId === state.inventory.vpc.id ? albTimeline : emptyAlbTimeline
   const { awaitingInventory } = applyProgress({ inventory: state.inventory, traffic: traffic.snapshot,
     run: terraform.run, expected, inventoryError: Boolean(state.error), trafficError: Boolean(traffic.error),
     disconnected: terraform.error, requesting: applyPending })
@@ -330,7 +338,7 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit }: {
       />}
       {vmware.error && <p className="panel-body subtle" role="alert">{vmware.error}</p>}
       {(inventory?.vpc || vmware.nodes.length > 0) && (
-        <OverviewWorkbench selection={selection} onClose={closeDetails} map={<ArchitectureMap inventory={inventory} traffic={traffic.snapshot}
+        <OverviewWorkbench selection={selection} onClose={closeDetails} map={<ArchitectureMap inventory={inventory} traffic={traffic.snapshot} stackId={stackId}
           local={vmware.nodes} serviceNamesByNode={serviceNamesByNode} databaseLinks={evidence.connections.map(({ app, database }) => ({
             appId: app.id, databaseId: database.id,
           }))} selection={selection} onSelect={setSelection} nodeStatus={(node) => statusFor(node)} />}>
@@ -353,11 +361,9 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit }: {
         <RecoveryPanel status={recovery} watch={recoveryQuery.watch} error={recoveryQuery.error ?? recoveryQuery.watchError}
           operations={operationRuns} instances={inventory?.instances ?? []} evidence={evidence} onSelect={selectNode} />
         {inventory?.vpc && <AvailabilityPanel servicesByNode={serviceHealth.servicesByNode} serviceCollectedAt={serviceHealth.collectedAt}
-          traffic={traffic.snapshot} vpcId={inventory.vpc.id} nodes={[...inventory.instances, ...vmware.nodes]} />}
+          alb={alb} nodes={[...inventory.instances, ...vmware.nodes]} />}
       </div>
-      {inventory?.vpc && (Boolean(traffic.snapshot?.edges.length) || traffic.error) && <details className="card panel console-related"><summary>ALB 조회 결과</summary>
-        <AlbTopology traffic={traffic} instances={inventory.instances} onSelect={selectNode} />
-      </details>}
+      {inventory?.vpc && <AlbTrafficPanel traffic={traffic} timeline={alb} instances={inventory.instances} vpcId={inventory.vpc.id} onSelect={selectNode} />}
     </div>
   )
 }

@@ -22,11 +22,13 @@ type MetricChartProps = {
 export const recentSampleCount = 8
 const number = new Intl.NumberFormat('ko-KR', { maximumSignificantDigits: 8 })
 const axisNumber = new Intl.NumberFormat('ko-KR', { notation: 'compact', maximumFractionDigits: 1 })
+const percentNumber = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 2 })
 const axisTime = new Intl.DateTimeFormat('ko-KR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Seoul' }).format
 
 export function formatMetric(value: number | null, unit: string | null, compact = false) {
   if (value === null) return '—'
-  return (compact ? axisNumber : number).format(value) + (unit === '%' ? '%' : unit ? ` ${unit}` : '')
+  if (unit === '%') return percentNumber.format(value) + '%'
+  return (compact ? axisNumber : number).format(value) + (unit ? ` ${unit}` : '')
 }
 
 function options(props: MetricChartProps, style: CSSStyleDeclaration): Option {

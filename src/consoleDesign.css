@@ -121,6 +121,11 @@ body {
 .flow-alb { position: relative; z-index: 2; display: inline-flex; align-items: center; gap: 8px; min-width: 148px; min-height: 48px; padding: 6px 13px; border: 1px solid #292630; border-radius: 8px; background: #292630; color: #fff; text-align: start; box-shadow: 0 3px 8px #29263035; }
 .flow-alb > span:nth-child(2) { display: grid; min-width: 0; }
 .flow-alb small { color: #dfdce4; overflow-wrap: anywhere; font-size: .7rem; }
+.flow-shared-nat, .flow-example { background: var(--paper); color: var(--ink); border-color: var(--blue-border); box-shadow: none; }
+.flow-shared-nat > svg, .flow-nat-route { color: var(--blue-dark); }
+.flow-shared-nat small, .flow-example small, .flow-node-address { color: var(--muted); }
+.flow-example a { display: inline-flex; align-items: center; gap: 5px; color: var(--blue-dark); font-size: .83rem; font-weight: 650; }
+.flow-node-address { grid-column: 1 / -1; overflow-wrap: anywhere; }
 .flow-map :where(button)[aria-pressed='true'], .flow-map-vpc-button[aria-pressed='true'] { border-color: var(--blue); outline: 1px solid var(--blue); }
 .flow-zones { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: clamp(13px, 1.7vw, 22px); }
 .flow-zone { position: relative; min-width: 0; padding: clamp(8px, 1.3vw, 15px); border: 1px solid #dfdce7; border-radius: 14px; background: var(--paper); box-shadow: 0 2px 5px #2d214517, 0 15px 27px -13px #2d214561; }
@@ -321,7 +326,7 @@ body {
 
 @media (prefers-reduced-motion: no-preference) {
   .console-map-workbench { transition: grid-template-columns 360ms var(--ease), gap 320ms var(--ease); }
-  .console-loading-mark > svg { animation: console-spin 800ms linear 8; }
+  .console-loading-mark > svg { animation: console-spin 800ms linear infinite; }
   .console-inspector { animation: console-detail-in 270ms ease-out both; }
 }
 @keyframes console-spin { to { rotate: 360deg; } }

@@ -29,7 +29,7 @@ export type AwsInstance = {
   role?: string | null
 }
 
-export type AwsNatGateway = { id: string; name?: string | null; subnet_id: string | null; state: string; connectivity_type?: string | null }
+export type AwsNatGateway = { id: string; name?: string | null; subnet_id: string | null; state: string; connectivity_type?: string | null; availability_mode?: string | null }
 export type AwsInternetGateway = { id: string; name?: string | null; state?: string | null }
 export type AwsRouteTable = { id: string; default_routes: AwsRoute[] }
 

@@ -4,7 +4,10 @@ import { emptyAlbTimeline, emptyServiceTimeline, observeAlb, observeServices } f
 
 const east = { id: 'node-east', node_id: 'node-east', port: 8000, zone: 'ap-northeast-2a', state: 'healthy' }
 const west = { id: 'node-west', node_id: 'node-west', port: 8000, zone: 'ap-northeast-2c', state: 'healthy' }
-const edge = { arn: 'edge', groups: [{ arn: 'api', name: 'orders' }] }
+const edge = {
+  arn: 'edge', groups: [{ arn: 'api', name: 'orders' }],
+  listeners: [{ routes: [{ default: true, paths: [], hosts: [], other_conditions: [], forward: [{ group_arn: 'api', weight: 100 }] }] }],
+}
 
 function frame(at, targets, node = west, code = 200) {
   return {
@@ -12,7 +15,8 @@ function frame(at, targets, node = west, code = 200) {
     collected_at: new Date(at).toISOString(),
     edges: [edge],
     health: [{ group_arn: 'api', targets }],
-    probes: node ? [{ edge_arn: edge.arn, outcome: 'observed', status_code: code, node_id: node.node_id, path: '/ready' }] : [],
+    probes: node ? [{ edge_arn: edge.arn, outcome: 'observed', status_code: code, node_id: node.node_id, path: '/ready',
+      started_at: new Date(at - 1).toISOString() }] : [],
   }
 }
 
@@ -26,6 +30,8 @@ test('records an outage, verified other-AZ response and recovery independently o
   const down = { ...east, state: 'unhealthy' }
   const outage = frame(3, [down, west])
   state = observeAlb(state, outage)
+  assert.deepEqual(kinds(state), ['outage'])
+  state = observeAlb(state, frame(5, [down, west]))
   assert.deepEqual(kinds(state), ['outage', 'different-az'])
   const [, witness] = state.events
   assert.deepEqual(
@@ -35,12 +41,13 @@ test('records an outage, verified other-AZ response and recovery independently o
 
   assert.equal(observeAlb(state, outage), state)
   assert.equal(observeAlb(state, frame(2, [east, west])), state)
-  state = observeAlb(state, frame(4, [down, west]))
-  state = observeAlb(state, frame(5, [{ ...east, state: 'initial' }, west]))
+  state = observeAlb(state, frame(6, [down, west]))
+  state = observeAlb(state, frame(7, [{ ...east, state: 'initial' }, west]))
   assert.deepEqual(kinds(state), ['outage', 'different-az'])
 
-  state = observeAlb(state, frame(6, [east, west]))
-  state = observeAlb(state, frame(7, [down, west]))
+  state = observeAlb(state, frame(8, [east, west]))
+  state = observeAlb(state, frame(9, [down, west]))
+  state = observeAlb(state, frame(11, [down, west]))
   assert.deepEqual(kinds(state), ['outage', 'different-az', 'recovery', 'outage', 'different-az'])
 })
 
@@ -67,12 +74,12 @@ test('records a stopped ALB target and requires a proven other-AZ response and h
   assert.deepEqual(kinds(state), ['outage'])
   assert.equal(state.events[0].reason, 'Target.InvalidState')
 
-  state = observeAlb(state, frame(3, [stopped, west]))
+  state = observeAlb(state, frame(4, [stopped, west]))
   assert.deepEqual(kinds(state), ['outage', 'different-az'])
   assert.deepEqual([state.events[1].responseNodeId, state.events[1].responseZone], [west.node_id, west.zone])
-  state = observeAlb(state, frame(4, [{ ...east, state: 'initial', reason: 'Elb.InitialHealthChecking' }, west]))
+  state = observeAlb(state, frame(5, [{ ...east, state: 'initial', reason: 'Elb.InitialHealthChecking' }, west]))
   assert.deepEqual(kinds(state), ['outage', 'different-az'])
-  state = observeAlb(state, frame(5, [east, west], east))
+  state = observeAlb(state, frame(6, [east, west], east))
   assert.deepEqual(kinds(state), ['outage', 'different-az', 'recovery'])
 })
 
@@ -86,12 +93,14 @@ test('unused targets without a stopped instance reason do not establish an outag
 
 test('labels same-zone evidence separately and clears ALB records after a VPC change', () => {
   const down = { ...east, state: 'unhealthy' }
-  let state = observeAlb(emptyAlbTimeline, frame(1, [down, { ...west, zone: east.zone }]))
+  let state = observeAlb(emptyAlbTimeline, frame(1, [east, west]))
+  state = observeAlb(state, frame(2, [down, { ...west, zone: east.zone }]))
+  state = observeAlb(state, frame(4, [down, { ...west, zone: east.zone }]))
   assert.deepEqual(kinds(state), ['outage', 'alternative'])
-  state = observeAlb(state, frame(2, [down, west]))
+  state = observeAlb(state, frame(5, [down, west]))
   assert.deepEqual(kinds(state), ['outage', 'alternative', 'different-az'])
 
-  state = observeAlb(state, { ...frame(3, [east, west]), vpc_id: 'vpc-2' })
+  state = observeAlb(state, { ...frame(6, [east, west]), vpc_id: 'vpc-2' })
   assert.deepEqual(kinds(state), [])
 })
 

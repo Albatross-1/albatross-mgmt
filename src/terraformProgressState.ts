@@ -41,8 +41,22 @@ export type ExpectedTopology = {
 
 export type PhaseState = 'ready' | 'checking' | 'failed' | 'waiting' | 'skipped'
 
+function appliedVpc(run?: TerraformRun) {
+  return run?.source === 'vmware-cli' && run.status === 'succeeded'
+    ? run.events?.find(({ step, status, aws_id }) => step === 'apply_complete' && status === 'succeeded' && aws_id?.startsWith('vpc-'))?.aws_id
+    : undefined
+}
+
 export function terraformOperation(run?: TerraformRun) {
-  return run?.source === 'dashboard' ? run.events?.find(({ seq }) => seq === 1)?.step : undefined
+  return run?.source === 'dashboard' ? run.events?.find(({ seq }) => seq === 1)?.step : appliedVpc(run) ? 'apply' : undefined
+}
+
+export function topologyForRun(expected?: ExpectedTopology, run?: TerraformRun) {
+  if (!expected || !run || expected.stack_id !== run.stack_id) return undefined
+  const externalVpc = appliedVpc(run)
+  if (!externalVpc) return expected.revision === run.revision ? expected : undefined
+  return expected.source === 'terraform-state' && expected.resources.some(({ kind, enabled, aws_id }) =>
+    enabled && stageKinds.vpc.includes(kind) && aws_id === externalVpc) ? expected : undefined
 }
 
 function resourceStep(event: TerraformEvent): string | undefined {
@@ -79,7 +93,7 @@ export function applyProgress({ inventory, traffic, run, expected, inventoryErro
     && (!inventory.stack_id || inventory.stack_id === run?.stack_id))
   const scopedTraffic = traffic && inventory?.vpc && traffic.vpc_id === inventory.vpc.id ? traffic : undefined
   const freshTraffic = Boolean(scopedTraffic && !trafficError && Date.parse(scopedTraffic.collected_at) >= finishedAt)
-  const plan = expected?.stack_id === run?.stack_id && expected?.revision === run?.revision ? expected : undefined
+  const plan = topologyForRun(expected, run)
   const latest = new Map<string, TerraformEvent>()
   for (const event of requesting ? [] : run?.events ?? []) {
     const key = event.resource_address ?? event.step
@@ -87,6 +101,8 @@ export function applyProgress({ inventory, traffic, run, expected, inventoryErro
   }
 
   const vpc = inventory?.vpc
+  const externalVpc = appliedVpc(run)
+  const sameVpc = !externalVpc || vpc?.id === externalVpc
   const subnets = inventory?.subnets ?? []
   const routeTables = inventory?.route_tables ?? []
   const nats = inventory?.nat_gateways ?? []
@@ -132,11 +148,11 @@ export function applyProgress({ inventory, traffic, run, expected, inventoryErro
     if (events.some(({ status }) => status === 'failed')) state = 'failed'
     else if (!enabled.length && (optionalInState || desired.length > 0 || events.length > 0 && events.every(({ status }) => status === 'skipped'))) state = 'skipped'
     else if (!requesting && confirmed
-      && (awaitingInventory ? fresh : namedResources
-        || !run && id === 'vpc'
+      && (awaitingInventory ? fresh && sameVpc : namedResources
+        || !run && (id === 'vpc' || observed.complete)
         || run?.source !== 'dashboard' && events.some(({ status }) => status === 'succeeded')
           && events.every(({ status }) => status === 'succeeded' || status === 'skipped'))) state = 'ready'
-    else if (awaitingInventory && fresh && observed.absent && !enabled.length && !events.length) state = 'skipped'
+    else if ((awaitingInventory && fresh && sameVpc || !run && !requesting) && observed.absent && !enabled.length && !events.length) state = 'skipped'
     else if (observed.total || awaitingInventory || events.some(({ status }) => status === 'running' || status === 'succeeded')) state = 'checking'
     phases.set(id, state)
   }

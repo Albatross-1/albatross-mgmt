@@ -1,4 +1,4 @@
-import { ArrowRight, Cloud, Database, Globe, Layers, LoaderCircle, Lock, Network, Route, Server } from 'lucide-react'
+import { ArrowRight, Cloud, Database, ExternalLink, Globe, Layers, LoaderCircle, Lock, Network, Route, Server } from 'lucide-react'
 import { useMemo } from 'react'
 import type { ReactNode } from 'react'
 import { albMapTopology } from './albMapTopology'
@@ -37,7 +37,7 @@ export function inventoryStatus(state?: string | null): ResourceStatus {
 }
 
 function activeRoute(subnet: AwsSubnet, target: string) {
-  return (subnet.default_routes ?? []).some((route) => route.target_id === target && route.state === 'active')
+  return (subnet.default_routes ?? []).some((route) => route.target_type === 'nat_gateway' && route.target_id === target && route.state === 'active')
 }
 
 type DatabaseLink = { appId: string; databaseId: string }
@@ -46,7 +46,7 @@ function architectureLinks(inventory: AwsInventory | undefined, databaseLinks: r
   if (!inventory?.vpc) return []
   const links: ArchitectureLink[] = []
   const subnets = inventory.subnets
-  const gates = (inventory.nat_gateways ?? []).filter(({ state }) => state === 'available')
+  const gates = (inventory.nat_gateways ?? []).filter(({ state, subnet_id }) => state === 'available' && subnet_id)
   const nodes = new Map(inventory.instances.map((node) => [node.id, node]))
 
   for (const gateway of gates) {
@@ -70,6 +70,7 @@ function architectureLinks(inventory: AwsInventory | undefined, databaseLinks: r
 type MapProps = {
   inventory?: AwsInventory
   traffic?: TrafficSnapshot
+  stackId?: string
   local?: AwsInstance[]
   serviceNamesByNode: ReadonlyMap<string, readonly string[]>
   databaseLinks: readonly DatabaseLink[]
@@ -79,16 +80,27 @@ type MapProps = {
   controls?: ReactNode
 }
 
-export function ArchitectureMap({ inventory, traffic, local = [], serviceNamesByNode, databaseLinks, selection, onSelect, nodeStatus, controls }: MapProps) {
+function examplePreviewUrl(stackId: string | undefined) {
+  if (!stackId || !/^[a-z0-9-]+$/.test(stackId) || !['127.0.0.1', 'localhost'].includes(window.location.hostname)) return undefined
+  const url = new URL('/', window.location.origin)
+  url.hostname = stackId + '.albatross.localhost'
+  return url.href
+}
+
+export function ArchitectureMap({ inventory, traffic, stackId, local = [], serviceNamesByNode, databaseLinks, selection, onSelect, nodeStatus, controls }: MapProps) {
   const zones = [...new Set(inventory?.subnets.map(({ availability_zone }) => availability_zone) ?? [])]
   const subnets = inventory?.subnets ?? []
   const nodes = inventory?.instances ?? []
+  const natGateways = inventory?.nat_gateways ?? []
+  const sharedNats = natGateways.filter(({ subnet_id }) => !subnet_id)
   const links = useMemo(() => architectureLinks(inventory, databaseLinks), [inventory, databaseLinks])
   const alb = useMemo(() => albMapTopology(inventory, traffic), [inventory, traffic])
   const multipleAlbs = (traffic?.edges.length ?? 0) > 1
   const shownIds = new Set(subnets.map(({ id }) => id))
   const ungrouped = nodes.filter(({ subnet_id }) => !subnet_id || !shownIds.has(subnet_id))
   const { vpc } = inventory ?? {}
+  const exampleOrigin = vpc && traffic?.vpc_id === vpc.id ? traffic.example_origin : undefined
+  const exampleUrl = exampleOrigin ? examplePreviewUrl(stackId) : undefined
   const selectedZone = selection?.kind === 'zone' ? selection.id
     : selection?.kind === 'node' ? nodes.find(({ id }) => id === selection.id)?.availability_zone
     : selection?.kind === 'subnet' ? subnets.find(({ id }) => id === selection.id)?.availability_zone
@@ -107,20 +119,23 @@ export function ArchitectureMap({ inventory, traffic, local = [], serviceNamesBy
       const workloads = serviceNamesByNode.get(node.id) ?? []
       const title = workloads.join(' · ') || compute
       const albTarget = !localNodes && alb.targetNodeIds.has(node.id)
+      const nginxIp = !localNodes && workloads.includes('NGINX') ? node.private_ip : undefined
       return <button key={node.id} id={'topology-node:' + node.id} className="flow-node" {...binding('node', node.id)}
-        aria-label={[title, name, albTarget ? 'ALB 등록 대상' : undefined, status.label].filter(Boolean).join(' · ')}>
+        aria-label={[title, name, nginxIp ? '사설 IP ' + nginxIp : undefined, albTarget ? 'ALB 등록 대상' : undefined, status.label].filter(Boolean).join(' · ')}>
         <span className="flow-node-identity"><WorkloadMark names={workloads} /><strong>{title}</strong></span>
         <ResourceMark status={status} />
         <span className="flow-node-meta">{workloads.length > 0 && <span className="flow-compute-label">{compute}</span>}<small>{name}</small>
           {albTarget && <span className="flow-node-alb" title="ALB 등록 대상"><Network size={12} aria-hidden="true" />ALB</span>}
         </span>
+        {nginxIp && <small className="flow-node-address">사설 IP <code>{nginxIp}</code></small>}
       </button>
     })
   }
 
   function renderSubnet(subnet: AwsSubnet) {
     const ExposureIcon = exposureIcon[subnet.exposure] ?? Layers
-    const nats = inventory?.nat_gateways?.filter(({ subnet_id }) => subnet_id === subnet.id) ?? []
+    const nats = natGateways.filter(({ subnet_id }) => subnet_id === subnet.id)
+    const natRoutes = sharedNats.filter(({ id }) => activeRoute(subnet, id))
     const edges = alb.attachments.get(subnet.id) ?? []
     return <div key={subnet.id} className="flow-subnet" data-exposure={subnet.exposure}>
       <button className="flow-resource-button flow-subnet-button" id={'topology-subnet:' + subnet.id} {...binding('subnet', subnet.id)}
@@ -134,6 +149,10 @@ export function ArchitectureMap({ inventory, traffic, local = [], serviceNamesBy
         </span>)}
         {nats.map((gateway) => <button key={gateway.id} className="flow-resource-button flow-nat-button" id={'topology-nat:' + gateway.id}
           {...binding('nat', gateway.id)}><Route size={15} aria-hidden="true" /><strong>NAT 게이트웨이</strong><ResourceMark status={inventoryStatus(gateway.state)} /></button>)}
+      </div>}
+      {natRoutes.length > 0 && <div className="flow-public-resources">
+        {natRoutes.map((gateway) => <button key={gateway.id} className="flow-resource-button flow-nat-route"
+          {...binding('nat', gateway.id)}><Route size={14} aria-hidden="true" />{gateway.availability_mode === 'regional' ? '리전 NAT 경로' : '공용 NAT 경로'}</button>)}
       </div>}
       <div className="flow-nodes">{renderNodes(nodes.filter(({ subnet_id }) => subnet_id === subnet.id))}</div>
     </div>
@@ -152,10 +171,19 @@ export function ArchitectureMap({ inventory, traffic, local = [], serviceNamesBy
       {links.some(({ kind }) => kind === 'nat') && <li><i data-kind="nat" />NAT 송신 경로</li>}
     </ul>}
     <div className="flow-map">
-      {(traffic?.edges.length ?? 0) > 0 && <div className="console-edge-row">
+      {((traffic?.edges.length ?? 0) > 0 || sharedNats.length > 0 || exampleOrigin) && <div className="console-edge-row">
         {traffic?.edges.map((item) => <button key={item.arn} id={'topology-alb:' + item.arn} className="flow-alb" {...binding('alb', item.arn)}
           aria-label={'ALB · ' + item.name}><Network size={21} aria-hidden="true" /><span><strong>ALB</strong><small>{item.name}</small></span>
           {item.state && <ResourceMark status={inventoryStatus(item.state)} />}</button>)}
+        {sharedNats.map((gateway) => <button key={gateway.id} id={'topology-nat:' + gateway.id} className="flow-alb flow-shared-nat" {...binding('nat', gateway.id)}>
+          <Route size={20} aria-hidden="true" /><span><strong>{gateway.availability_mode === 'regional' ? '리전 NAT' : 'VPC 공용 NAT'}</strong>
+            <small>{gateway.name ?? gateway.id}</small></span><ResourceMark status={inventoryStatus(gateway.state)} /></button>)}
+        {exampleOrigin && <div className="flow-alb flow-example">
+          <WorkloadMark names={['NGINX']} /><span>
+            {exampleUrl ? <a href={exampleUrl} target="_blank" rel="noreferrer noopener">예시 NGINX 열기 <ExternalLink size={13} aria-hidden="true" /></a> : <strong>예시 NGINX</strong>}
+            <small><code>{exampleOrigin}</code></small>
+          </span>
+        </div>}
       </div>}
       {zones.length > 0 ? <div className="flow-zones">
         {zones.map((zone) => {
@@ -217,7 +245,9 @@ export function NetworkInspector({ selection, inventory, traffic }: { selection:
     : selection.kind === 'subnet' ? { title: subnet?.name ?? subnet?.id ?? '서브넷', type: subnet && exposure[subnet.exposure],
     facts: [['ID', subnet?.id], ['가용 영역', subnet?.availability_zone], ['CIDR', subnet?.cidrs.join(' · ')], ['라우팅 테이블', subnet?.route_table_id],
       ['기본 경로', subnet?.default_routes?.map(showRoute).join('\n')], ['공인 IPv4 자동 할당', subnet?.map_public_ip_on_launch == null ? undefined : subnet.map_public_ip_on_launch ? '사용' : '사용 안 함'], ...common] }
-    : selection.kind === 'nat' ? { title: 'NAT 게이트웨이', type: nat?.name, facts: [['ID', nat?.id], ['서브넷 ID', nat?.subnet_id], ['연결 유형', nat?.connectivity_type], ...common] }
+    : selection.kind === 'nat' ? { title: 'NAT 게이트웨이', type: nat?.name, facts: [['ID', nat?.id],
+      ...(nat?.subnet_id ? [['서브넷 ID', nat.subnet_id]] : [['범위', nat?.availability_mode === 'regional' ? '리전' : 'VPC 공용']]),
+      ['연결 유형', nat?.connectivity_type], ...common] }
     : selection.kind === 'alb' ? { title: 'ALB', type: alb?.name, facts: [['ARN', alb?.arn], ['공개 범위', alb?.scheme],
       ['리스너', alb?.listeners.map(({ protocol, port }) => protocol + ' ' + port).join(' · ')],
       ['대상 그룹', alb?.groups.map(({ name }) => name).join('\n')], ...common] }

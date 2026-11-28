@@ -90,7 +90,7 @@ function MetricsChart({ snapshot, onReloadIssue }: { snapshot: MetricsSnapshot; 
         axisLabel: { ...label, hideOverlap: true, formatter: (at: number) => formatTime(at).slice(0, 5) },
         splitNumber: 4, axisTick: { show: false }, splitLine: { show: false } },
       yAxis: { type: 'value', min: 0, max: percent ? Math.max(100, ...ids.flatMap((id) => values[id].map(([, value]) => value ?? 0))) : undefined,
-        splitNumber: 4, axisLabel: { ...label, formatter: (value: number) => percent ? value + '%' : decimal.format(value / 1000) },
+        splitNumber: 4, axisLabel: { ...label, formatter: (value: number) => percent ? formatMetric(value, '%') : decimal.format(value / 1000) },
         splitLine: { lineStyle: { color: line } } },
       series: ids.map((id): LineSeriesOption | BarSeriesOption => {
         const opacity = hover && hover.id !== id ? .27 : 1

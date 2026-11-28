@@ -1,10 +1,10 @@
-import { Cloud, Command, Layers, Network, Route, Server } from 'lucide-react'
+import { Clock3, Cloud, Command, Layers, Network, Route, Server } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ResourceMark } from './ArchitectureMap'
 import type { AwsInventory } from './awsInventory'
 import { executionErrors } from './TerraformActions'
-import { applyProgress } from './terraformProgressState'
+import { applyProgress, terraformOperation, topologyForRun } from './terraformProgressState'
 import type { ExpectedTopology, PhaseState, TerraformRun } from './terraformProgressState'
 import { formatTime } from './time'
 import type { TrafficSnapshot } from './trafficData'
@@ -19,7 +19,8 @@ const stages = [
 ] as const
 
 export function useExpectedTopology(stackId: string | undefined, active: boolean, run?: TerraformRun) {
-  const observation = run?.status === 'succeeded' ? run.run_id : undefined
+  const pendingApply = run?.status === 'succeeded' && terraformOperation(run) === 'apply' ? run : undefined
+  const observation = pendingApply?.run_id
   const [record, setRecord] = useState<{ topology: ExpectedTopology; observation?: string }>()
   useEffect(() => {
     if (!active || !stackId) return
@@ -28,10 +29,10 @@ export function useExpectedTopology(stackId: string | undefined, active: boolean
     async function load() {
       try {
         const response = await fetch('/api/stacks/' + encodeURIComponent(stackId!) + '/expected-topology', {
-          signal: controller.signal, cache: 'no-store',
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]), cache: 'no-store',
         })
         const value = response.ok ? await response.json() : null
-        if (value?.stack_id === stackId && Array.isArray(value.resources)) {
+        if (value?.stack_id === stackId && Array.isArray(value.resources) && (!pendingApply || topologyForRun(value, pendingApply))) {
           if (!controller.signal.aborted) setRecord({ topology: value, observation })
           return
         }
@@ -42,7 +43,8 @@ export function useExpectedTopology(stackId: string | undefined, active: boolean
     }
     void load()
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [active, stackId, observation])
+    // A refresh of the same run does not restart an in-flight request.
+  }, [active, stackId, observation]) // eslint-disable-line react-hooks/exhaustive-deps
   return record?.topology.stack_id === stackId && record?.observation === observation ? record?.topology : undefined
 }
 
@@ -111,6 +113,14 @@ export function TerraformProgress({ inventory, traffic, run, expected, disconnec
   demoStage?: number | null; onDemoStart?: () => void; controls?: ReactNode; actions?: ReactNode
 }) {
   const progress = applyProgress({ inventory, traffic, run, expected, disconnected, inventoryError, trafficError, requesting })
+  const [delayedRun, setDelayedRun] = useState<string>()
+  const verifyingRun = progress.awaitingInventory ? run?.run_id : undefined
+  useEffect(() => {
+    if (!verifyingRun) return
+    const timer = window.setTimeout(() => setDelayedRun(verifyingRun), 45_000)
+    return () => window.clearTimeout(timer)
+  }, [verifyingRun])
+  const verificationDelayed = Boolean(verifyingRun && (delayedRun === verifyingRun || inventoryError || trafficError || disconnected))
   const phase = demoStage == null ? stages.map(({ id }) => progress.phases.get(id) ?? 'waiting')
     : stages.map((_, index): PhaseState => index < demoStage ? 'ready' : index === demoStage ? 'checking' : 'waiting')
   const finished = phase.filter((state) => state === 'ready').length
@@ -140,9 +150,9 @@ export function TerraformProgress({ inventory, traffic, run, expected, disconnec
       {actions}
       {demo && <span className="console-command"><Command size={16} aria-hidden="true" /><code>terraform apply -auto-approve</code></span>}
       {(run || requesting) && <p role="status"><strong>{operationLabel} {runStatus}</strong>
-        {progress.awaitingInventory && <> · {progress.hasTopology
-          ? 'Terraform 실행이 끝났으며 AWS에서 리소스를 확인하고 있습니다.'
-          : 'Terraform 실행이 끝났으며 생성된 리소스 목록을 조회하고 있습니다.'}</>}
+        {progress.awaitingInventory && <> · {verificationDelayed
+          ? 'AWS 확인이 지연되고 있습니다. 자동으로 다시 확인합니다.'
+          : progress.hasTopology ? 'AWS에서 리소스를 확인하고 있습니다.' : 'Terraform 리소스 목록을 조회하고 있습니다.'}</>}
         {!requesting && run?.status === 'running' && phaseLabel && <> · {phaseLabel}</>}
         {!requesting && run?.status === 'failed' && lastEvent?.evidence && executionErrors[lastEvent.evidence] && <> · {executionErrors[lastEvent.evidence]}</>}
       </p>}
@@ -152,7 +162,9 @@ export function TerraformProgress({ inventory, traffic, run, expected, disconnec
         <ol className="console-terraform-steps">
           {stages.map(({ id, title, Icon }, index) => <li key={id} data-stage={marks[phase[index]].tone}>
             <Icon size={17} aria-hidden="true" /><strong>{title}</strong>
-            <ResourceMark status={marks[phase[index]]} />
+            {verificationDelayed && phase[index] === 'checking'
+              ? <span className="console-resource-mark" role="img" aria-label="재확인 대기" title="재확인 대기"><Clock3 size={16} aria-hidden="true" /></span>
+              : <ResourceMark status={marks[phase[index]]} />}
           </li>)}
         </ol>
       </> : !inventory?.vpc && !run && <p>Terraform에서 생성한 리소스를 AWS가 확인하면 구성도에 표시합니다.</p>}

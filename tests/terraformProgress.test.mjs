@@ -106,3 +106,21 @@ test('highlights a latest resource-specific route failure inside a module', () =
   assert.equal(result.phases.get('subnet'), 'failed')
   assert.equal(result.completed, false)
 })
+
+test('verifies a successful VMware apply by VPC and concrete Terraform state IDs', () => {
+  const external = { ...run, source: 'vmware-cli', revision: 'external-sha', events: [
+    { seq: 1, step: 'plan_verified', status: 'succeeded' },
+    { seq: 2, step: 'apply_complete', status: 'succeeded', resource_address: 'aws_vpc.project', aws_id: 'vpc-a' },
+  ] }
+  const topology = { ...expected, source: 'terraform-state' }
+  assert.equal(applyProgress({ ...snapshot, run: external, expected: topology }).completed, true)
+  for (const overrides of [
+    { expected },
+    { expected: { ...topology, stack_id: 'ubuntu' } },
+    { run: { ...external, events: [external.events[0], { ...external.events[1], aws_id: 'vpc-other' }] } },
+    { inventory: { ...inventory, vpc: { ...inventory.vpc, id: 'vpc-other' } } },
+    { inventory: { ...inventory, instances: [] } },
+  ]) {
+    assert.equal(applyProgress({ ...snapshot, run: external, expected: topology, ...overrides }).completed, false)
+  }
+})

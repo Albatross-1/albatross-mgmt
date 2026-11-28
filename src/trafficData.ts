@@ -11,7 +11,7 @@ export type AlbEdge = {
     arn?: string
     protocol: string
     port: number
-    routes: { id: string; paths: string[]; hosts: string[]; other_conditions: string[]; default: boolean; forward: { group_arn: string; weight: number | null }[] }[]
+    routes: { id: string; priority?: number | null; paths: string[]; hosts: string[]; other_conditions: string[]; default: boolean; forward: { group_arn: string; weight: number | null }[] }[]
   }[]
   groups: { arn: string; name: string; port: number; target_type: string }[]
 }
@@ -42,6 +42,7 @@ export type TrafficSnapshot = {
     database_node_id: string | null
   }[]
   probe_error: string | null
+  example_origin?: string | null
 }
 
 export type TrafficState = { snapshot?: TrafficSnapshot; error?: string }
