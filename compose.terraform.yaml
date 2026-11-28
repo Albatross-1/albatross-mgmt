@@ -1,0 +1,15 @@
+services:
+  gateway:
+    ports: !override
+      - "127.0.0.1:${MGMT_HTTP_PORT:-8080}:80"
+  api:
+    ports: !reset []
+    environment:
+      MGMT_TERRAFORM_ORIGIN: ${MGMT_HTTP_ORIGIN:?Set the browser loopback origin}
+      MGMT_TERRAFORM_TARGETS_FILE: /run/terraform-targets.json
+      MGMT_TERRAFORM_RUN_DIR: /var/lib/albatross-terraform
+    volumes:
+      - "${MGMT_TERRAFORM_TARGETS_HOST:?Set the reviewed execution registry}:/run/terraform-targets.json:ro,z"
+      - "${MGMT_TERRAFORM_RUN_HOST:?Set the private runner directory}:/var/lib/albatross-terraform:rw,z"
+      - "${MGMT_TERRAFORM_AMAZON_HOST:?Set the Amazon Terraform root}:/srv/terraform/amazon:rw,z"
+      - "${MGMT_TERRAFORM_UBUNTU_HOST:?Set the Ubuntu Terraform root}:/srv/terraform/ubuntu:rw,z"

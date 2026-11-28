@@ -96,6 +96,24 @@ Windows에서 VM 게이트웨이에 접근할 때는 VM의 `MGMT_HTTP_BIND=127.0
 
 `Albatross MGMT SSH Tunnel` 작업은 Windows 로그인 후 포워딩을 시작하고, SSH가 끊기면 다시 연결합니다. 터널이 연결되면 `http://127.0.0.1:8080/`, `/api/health`, `/api/stacks`를 확인합니다.
 
+## Terraform 실행 연결
+
+실제 환경에서 쓰는 Amazon Linux 2023과 Ubuntu 24.04의 Terraform 루트를 각각 준비합니다. 두 루트에는 설치한 Linux 공급자, 입력 파일과 서로 다른 lineage의 기본 로컬 `terraform.tfstate`가 있어야 합니다. 실행기는 같은 Compose의 읽기 전용 AWS 프로필을 사용합니다. 검토한 AWS 구성에 리전, 프로젝트 태그와 `allowed_account_ids`를 고정합니다.
+
+API 이미지에서 `python -m app.terraform_execution digest <루트>`로 루트 구성의 다이제스트를 구하고, `terraform.tfstate`에서 lineage를 읽습니다. 실행 대상 JSON 배열의 각 항목에 등록된 `stack_id`, `project`, `region`, 컨테이너의 `root`(`/srv/terraform/amazon` 또는 `/srv/terraform/ubuntu`), `lineage`, `configuration_sha256`, `aws_account_id`를 지정합니다. 파일을 검토한 운영자만 변경할 수 있도록 관리합니다. 구성이나 입력을 변경할 때는 다시 검토한 뒤 다이제스트를 갱신합니다.
+
+별도의 운영 환경 파일에 `MGMT_TERRAFORM_TARGETS_HOST`, `MGMT_TERRAFORM_AMAZON_HOST`, `MGMT_TERRAFORM_UBUNTU_HOST`와 `MGMT_TERRAFORM_RUN_HOST`를 절대 경로로 설정합니다. 실행 디렉터리는 API UID가 읽고 쓸 수 있는 모드 0700 디렉터리로 준비합니다. `MGMT_HTTP_ORIGIN`에는 브라우저 루프백 주소와 포트를 지정합니다.
+
+```sh
+export MGMT_TERRAFORM_ENABLED=1
+export MGMT_TERRAFORM_ENV=/absolute/path/to/terraform-deployment.env
+sh scripts/team-compose.sh run --no-deps --rm api python -m app.terraform_execution check amazon
+sh scripts/team-compose.sh run --no-deps --rm api python -m app.terraform_execution check ubuntu
+sh scripts/team-compose.sh deploy
+```
+
+확인 명령은 상태 식별자, AWS 계정, Terraform 구성을 읽고 검증합니다. 운영 전환에서는 기존 PostgreSQL과 Compose 설정, 이미지 태그를 보관합니다. 동일 Terraform 상태를 수정하는 작업과 앱 재배포는 실행이 완료된 뒤 진행합니다.
+
 ## 조직 릴리스 발행
 
 배포할 커밋을 검토한 다음 `mgmt-fe`와 `mgmt-fastapi`에서 각각 `v1.2.3` 같은 새 태그를 푸시합니다. 각 워크플로는 해당 커밋의 Dockerfile과 잠금 파일로 `linux/amd64` 이미지를 빌드하고 해당 저장소의 `GITHUB_TOKEN`으로 조직 패키지에 발행합니다. FE는 빌드 시 `MGMT_ENV=prod`를 사용합니다. 발행된 다이제스트는 Actions 실행 요약에서 확인합니다. 버전 태그는 이동시키지 말고 패키지의 가시성을 Private으로 유지합니다. 패키지가 저장소 권한을 상속하지 않는 경우 관리자가 팀 읽기 권한과 해당 저장소의 Actions 발행 권한을 지정합니다.

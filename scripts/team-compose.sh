@@ -15,11 +15,28 @@ docker_cli() {
 
 compose() {
     export MGMT_ENV=prod
+    if [ "${MGMT_TERRAFORM_ENABLED:-0}" = 1 ]; then
+        set -- -f compose.terraform.yaml "$@"
+    fi
     if [ -n "${MGMT_TERRAFORM_ENV:-}" ]; then
         set -- --env-file "$MGMT_TERRAFORM_ENV" "$@"
     fi
     docker_cli compose --env-file .env --env-file .env.images \
         -f compose.yaml -f compose.ghcr.yaml "$@"
+}
+
+check_terraform_exposure() {
+    if [ "${MGMT_TERRAFORM_ENABLED:-0}" != 1 ]; then
+        return
+    fi
+    compose config --format json | jq -e '
+        (.services.gateway.ports | length > 0 and
+          all(.[]; .host_ip == "127.0.0.1" or .host_ip == "::1")) and
+        (.services.api.ports | length == 0)
+    ' >/dev/null || {
+        printf 'Terraform execution requires a loopback gateway and no published API port.\n' >&2
+        exit 1
+    }
 }
 
 lock() {
@@ -62,6 +79,7 @@ case "${1:-}" in
     deploy)
         lock
         check_bind_sources
+        check_terraform_exposure
         compose pull --policy missing
         compose up --detach --no-build --pull never --wait --wait-timeout 180
         ;;
