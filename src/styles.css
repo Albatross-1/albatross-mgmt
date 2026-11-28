@@ -135,6 +135,7 @@ code { color: inherit; overflow-wrap: anywhere; }
   white-space: nowrap;
 }
 .app-environment.is-demo { background: var(--raised); color: var(--muted); }
+.sitebar-actions { display: flex; align-items: center; gap: 8px; justify-self: end; }
 .navigation { align-items: stretch; align-self: stretch; gap: 4px; }
 
 .navigation .nav-link {

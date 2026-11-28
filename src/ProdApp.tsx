@@ -13,12 +13,12 @@ import { StackSelector } from './StackSelector'
 
 const LiveReports = lazy(() => import('./LiveReports').then(({ LiveReports }) => ({ default: LiveReports })))
 
-export default function ProdApp() {
+export default function ProdApp({ account }: { account: ReactNode }) {
   const { page } = useRoute()
   const directory = useStackDirectory()
   const renderSelector = (inventory?: AwsInventory) =>
     <StackSelector stacks={directory.stacks} active={directory.active?.stack_id} inventory={inventory} onSelect={directory.select} />
-  return <AppShell page={page} environment="prod">
+  return <AppShell page={page} environment="prod" account={account}>
     {directory.loading ? <p className="panel-body subtle" role="status">AWS 환경 목록을 불러오는 중입니다.</p>
       : directory.error ? <section className="card panel live-waiting" role="alert">
         <p>{directory.error}</p>

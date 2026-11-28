@@ -38,7 +38,7 @@ export function ReportSections({ incident = false }: { incident?: boolean }) {
   )
 }
 
-export function AppShell({ page, environment, children }: { page: Page; environment: 'dev' | 'prod'; children: ReactNode }) {
+export function AppShell({ page, environment, children, account }: { page: Page; environment: 'dev' | 'prod'; children: ReactNode; account?: ReactNode }) {
   const main = useRef<HTMLElement>(null)
   const previousPage = useRef(page)
   const dev = environment === 'dev'
@@ -66,7 +66,10 @@ export function AppShell({ page, environment, children }: { page: Page; environm
               </a>
             ))}
           </nav>
-          <span className={`app-environment${dev ? ' is-demo' : ''}`}><span className="status-dot" />{dev ? '데모' : '운영'}</span>
+          <div className="sitebar-actions">
+            <span className={`app-environment${dev ? ' is-demo' : ''}`}><span className="status-dot" />{dev ? '데모' : '운영'}</span>
+            {account}
+          </div>
         </div>
       </header>
       <main id="main-content" className="workspace" ref={main} tabIndex={-1}>{children}</main>

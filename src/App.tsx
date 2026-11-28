@@ -1,6 +1,6 @@
 import { lazy, Suspense } from 'react'
 
-const EnvironmentApp = lazy(__MGMT_ENV__ === 'dev' ? () => import('./DevApp') : () => import('./ProdApp'))
+const EnvironmentApp = lazy(__MGMT_ENV__ === 'dev' ? () => import('./DevApp') : () => import('./ProductionEntry'))
 
 export function App() {
   return (
