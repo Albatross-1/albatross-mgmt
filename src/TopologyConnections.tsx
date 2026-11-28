@@ -1,11 +1,10 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 
-type LinkKind = 'alb' | 'database' | 'nat'
+type LinkKind = 'database' | 'nat'
 export type ArchitectureLink = {
   from: string
   to: string
   kind: LinkKind
-  rail?: 'left' | 'right'
   zone?: string
   crossZone?: boolean
 }
@@ -56,17 +55,8 @@ export function TopologyConnections({ links }: { links: ArchitectureLink[] }) {
         const area = link.zone ? anchors.get('topology-az:' + link.zone)?.closest('.flow-zone') : undefined
         let d = direct(from, to)
 
-        if (link.rail && area) {
-          const bounds = boundsFor(area)
-          const stackedTargets = from.bottom < to.top && [...area.querySelectorAll('.flow-node')].some((node) => {
-            if (node === target) return false
-            const other = boundsFor(node)
-            return other.bottom <= to.top && other.top > from.bottom && to.x > other.left && to.x < other.right
-          })
-          if (link.kind === 'nat' || stackedTargets) {
-            const rail = link.rail === 'left' ? bounds.left - 5 : bounds.right + 5
-            d = viaRail(from, to, rail, link.rail)
-          }
+        if (link.kind === 'nat' && area) {
+          d = viaRail(from, to, boundsFor(area).right + 5, 'right')
         } else if (link.crossZone) {
           const sourceArea = source.closest('.flow-zone')
           const targetArea = target.closest('.flow-zone')
