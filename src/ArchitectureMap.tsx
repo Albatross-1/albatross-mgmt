@@ -1,16 +1,18 @@
-import { ArrowRight, Cloud, Database, ExternalLink, Globe, Layers, LoaderCircle, Lock, Network, Route, Server } from 'lucide-react'
+import { ArrowRight, Cloud, Globe, HardDrive, Layers, LoaderCircle, Lock, Network, Route, Server } from 'lucide-react'
 import { useMemo } from 'react'
 import type { ReactNode } from 'react'
 import { albMapTopology } from './albMapTopology'
 import { albStatus } from './AlbTopology'
 import type { AwsInstance, AwsInventory, AwsRoute, AwsSubnet } from './awsInventory'
+import type { DatabaseBackup } from './databaseBackup'
+import { formatDateTime } from './time'
 import type { TrafficSnapshot } from './trafficData'
 import { TopologyConnections } from './TopologyConnections'
 import type { ArchitectureLink } from './TopologyConnections'
 import { StatusMark } from './visuals'
 import type { Tone } from './visuals'
 
-export type ResourceSelection = { kind: 'vpc' | 'zone' | 'subnet' | 'nat' | 'alb' | 'database' | 'node'; id: string }
+export type ResourceSelection = { kind: 'vpc' | 'zone' | 'subnet' | 'nat' | 'alb' | 'node' | 's3'; id: string }
 export type ResourceStatus = { label: string; tone: Tone }
 
 const serviceMarks = new Map([['NGINX', 'nginx'], ['FastAPI', 'fastapi'], ['PostgreSQL', 'postgresql']])
@@ -36,22 +38,40 @@ export function inventoryStatus(state?: string | null): ResourceStatus {
   return { label: state === 'running' ? 'EC2 실행 중' : '상태 확인 대기', tone: 'muted' }
 }
 
+const backupStatus: Record<DatabaseBackup['status'], ResourceStatus> = {
+  verified: { label: 'S3 백업 확인', tone: 'good' },
+  no_backup: { label: '확인된 백업 없음', tone: 'muted' },
+  not_configured: { label: '백업 미설정', tone: 'muted' },
+  unavailable: { label: '백업 조회 실패', tone: 'bad' },
+}
+
 function activeRoute(subnet: AwsSubnet, target: string) {
   return (subnet.default_routes ?? []).some((route) => route.target_type === 'nat_gateway' && route.target_id === target && route.state === 'active')
 }
 
 type DatabaseLink = { appId: string; databaseId: string }
 
-function architectureLinks(inventory: AwsInventory | undefined, databaseLinks: readonly DatabaseLink[]): ArchitectureLink[] {
+function architectureLinks(inventory: AwsInventory | undefined, attachments: ReadonlyMap<string, { arn: string }[]>, databaseLinks: readonly DatabaseLink[], backup?: DatabaseBackup): ArchitectureLink[] {
   if (!inventory?.vpc) return []
   const links: ArchitectureLink[] = []
   const subnets = inventory.subnets
-  const gates = (inventory.nat_gateways ?? []).filter(({ state, subnet_id }) => state === 'available' && subnet_id)
+  const gates = (inventory.nat_gateways ?? []).filter(({ state }) => state === 'available')
   const nodes = new Map(inventory.instances.map((node) => [node.id, node]))
+  const source = backup?.latest_backup && nodes.get(backup.latest_backup.source_instance_id)
+  if (backup?.status === 'verified' && backup.destination && source?.state === 'running' && source.role === 'db') {
+    links.push({ from: 'topology-node:' + source.id, to: 'topology-s3:' + backup.destination.bucket_name, kind: 'backup' })
+  }
 
+  for (const [subnetId, edges] of attachments) {
+    for (const { arn } of edges) {
+      links.push({ from: 'topology-alb:' + arn, to: albAttachmentId(arn, subnetId), kind: 'alb' })
+    }
+  }
   for (const gateway of gates) {
     for (const subnet of subnets.filter((item) => activeRoute(item, gateway.id))) {
-      links.push({ from: 'topology-subnet:' + subnet.id, to: 'topology-nat:' + gateway.id, kind: 'nat', zone: subnet.availability_zone })
+      links.push(gateway.subnet_id
+        ? { from: 'topology-subnet:' + subnet.id, to: 'topology-nat:' + gateway.id, kind: 'nat', zone: subnet.availability_zone }
+        : { from: 'topology-nat:' + gateway.id, to: natRouteId(gateway.id, subnet.id), kind: 'shared-nat' })
     }
   }
   const seen = new Set<string>()
@@ -67,10 +87,13 @@ function architectureLinks(inventory: AwsInventory | undefined, databaseLinks: r
   return links
 }
 
+const albAttachmentId = (arn: string, subnetId: string) => `topology-alb-attachment:${arn}:${subnetId}`
+const natRouteId = (id: string, subnetId: string) => `topology-nat-route:${id}:${subnetId}`
+
 type MapProps = {
   inventory?: AwsInventory
   traffic?: TrafficSnapshot
-  stackId?: string
+  backup?: DatabaseBackup
   local?: AwsInstance[]
   serviceNamesByNode: ReadonlyMap<string, readonly string[]>
   databaseLinks: readonly DatabaseLink[]
@@ -80,27 +103,18 @@ type MapProps = {
   controls?: ReactNode
 }
 
-function examplePreviewUrl(stackId: string | undefined) {
-  if (!stackId || !/^[a-z0-9-]+$/.test(stackId) || !['127.0.0.1', 'localhost'].includes(window.location.hostname)) return undefined
-  const url = new URL('/', window.location.origin)
-  url.hostname = stackId + '.albatross.localhost'
-  return url.href
-}
-
-export function ArchitectureMap({ inventory, traffic, stackId, local = [], serviceNamesByNode, databaseLinks, selection, onSelect, nodeStatus, controls }: MapProps) {
+export function ArchitectureMap({ inventory, traffic, backup, local = [], serviceNamesByNode, databaseLinks, selection, onSelect, nodeStatus, controls }: MapProps) {
   const zones = [...new Set(inventory?.subnets.map(({ availability_zone }) => availability_zone) ?? [])]
   const subnets = inventory?.subnets ?? []
   const nodes = inventory?.instances ?? []
   const natGateways = inventory?.nat_gateways ?? []
   const sharedNats = natGateways.filter(({ subnet_id }) => !subnet_id)
-  const links = useMemo(() => architectureLinks(inventory, databaseLinks), [inventory, databaseLinks])
   const alb = useMemo(() => albMapTopology(inventory, traffic), [inventory, traffic])
+  const links = useMemo(() => architectureLinks(inventory, alb.attachments, databaseLinks, backup), [inventory, alb.attachments, databaseLinks, backup])
   const multipleAlbs = (traffic?.edges.length ?? 0) > 1
   const shownIds = new Set(subnets.map(({ id }) => id))
   const ungrouped = nodes.filter(({ subnet_id }) => !subnet_id || !shownIds.has(subnet_id))
   const { vpc } = inventory ?? {}
-  const exampleOrigin = vpc && traffic?.vpc_id === vpc.id ? traffic.example_origin : undefined
-  const exampleUrl = exampleOrigin ? examplePreviewUrl(stackId) : undefined
   const selectedZone = selection?.kind === 'zone' ? selection.id
     : selection?.kind === 'node' ? nodes.find(({ id }) => id === selection.id)?.availability_zone
     : selection?.kind === 'subnet' ? subnets.find(({ id }) => id === selection.id)?.availability_zone
@@ -144,14 +158,14 @@ export function ArchitectureMap({ inventory, traffic, stackId, local = [], servi
         <ResourceMark status={inventoryStatus(subnet.state)} />
       </button>
       {(nats.length > 0 || edges.length > 0) && <div className="flow-public-resources">
-        {edges.map((edge) => <span key={edge.arn} className="flow-alb-attachment" title={edge.name}>
+        {edges.map((edge) => <button key={edge.arn} id={albAttachmentId(edge.arn, subnet.id)} className="flow-alb-attachment" {...binding('alb', edge.arn)} title={edge.name}>
           <Network size={14} aria-hidden="true" />{multipleAlbs ? edge.name : 'ALB 연결'}
-        </span>)}
+        </button>)}
         {nats.map((gateway) => <button key={gateway.id} className="flow-resource-button flow-nat-button" id={'topology-nat:' + gateway.id}
           {...binding('nat', gateway.id)}><Route size={15} aria-hidden="true" /><strong>NAT 게이트웨이</strong><ResourceMark status={inventoryStatus(gateway.state)} /></button>)}
       </div>}
       {natRoutes.length > 0 && <div className="flow-public-resources">
-        {natRoutes.map((gateway) => <button key={gateway.id} className="flow-resource-button flow-nat-route"
+        {natRoutes.map((gateway) => <button key={gateway.id} id={natRouteId(gateway.id, subnet.id)} className="flow-resource-button flow-nat-route"
           {...binding('nat', gateway.id)}><Route size={14} aria-hidden="true" />{gateway.availability_mode === 'regional' ? '리전 NAT 경로' : '공용 NAT 경로'}</button>)}
       </div>}
       <div className="flow-nodes">{renderNodes(nodes.filter(({ subnet_id }) => subnet_id === subnet.id))}</div>
@@ -167,23 +181,19 @@ export function ArchitectureMap({ inventory, traffic, stackId, local = [], servi
       </div>
     </header>
     {links.length > 0 && <ul className="flow-map-key" aria-label="구성도 연결선">
+      {links.some(({ kind }) => kind === 'alb') && <li><i data-kind="alb" />ALB 서브넷 연결</li>}
+      {links.some(({ kind }) => kind === 'nat' || kind === 'shared-nat') && <li><i data-kind="nat" />NAT 송신 경로</li>}
       {links.some(({ kind }) => kind === 'database') && <li><i data-kind="database" />FastAPI ↔ PostgreSQL</li>}
-      {links.some(({ kind }) => kind === 'nat') && <li><i data-kind="nat" />NAT 송신 경로</li>}
+      {links.some(({ kind }) => kind === 'backup') && <li><i data-kind="backup" />DB 백업 기록</li>}
     </ul>}
     <div className="flow-map">
-      {((traffic?.edges.length ?? 0) > 0 || sharedNats.length > 0 || exampleOrigin) && <div className="console-edge-row">
+      {((traffic?.edges.length ?? 0) > 0 || sharedNats.length > 0) && <div className="console-edge-row">
         {traffic?.edges.map((item) => <button key={item.arn} id={'topology-alb:' + item.arn} className="flow-alb" {...binding('alb', item.arn)}
           aria-label={'ALB · ' + item.name}><Network size={21} aria-hidden="true" /><span><strong>ALB</strong><small>{item.name}</small></span>
           {item.state && <ResourceMark status={inventoryStatus(item.state)} />}</button>)}
         {sharedNats.map((gateway) => <button key={gateway.id} id={'topology-nat:' + gateway.id} className="flow-alb flow-shared-nat" {...binding('nat', gateway.id)}>
           <Route size={20} aria-hidden="true" /><span><strong>{gateway.availability_mode === 'regional' ? '리전 NAT' : 'VPC 공용 NAT'}</strong>
             <small>{gateway.name ?? gateway.id}</small></span><ResourceMark status={inventoryStatus(gateway.state)} /></button>)}
-        {exampleOrigin && <div className="flow-alb flow-example">
-          <WorkloadMark names={['NGINX']} /><span>
-            {exampleUrl ? <a href={exampleUrl} target="_blank" rel="noreferrer noopener">예시 NGINX 열기 <ExternalLink size={13} aria-hidden="true" /></a> : <strong>예시 NGINX</strong>}
-            <small><code>{exampleOrigin}</code></small>
-          </span>
-        </div>}
       </div>}
       {zones.length > 0 ? <div className="flow-zones">
         {zones.map((zone) => {
@@ -193,56 +203,71 @@ export function ArchitectureMap({ inventory, traffic, stackId, local = [], servi
             <h3><button className="flow-resource-button" id={'topology-az:' + zone} {...binding('zone', zone)}>
               <Layers size={16} aria-hidden="true" /><strong>{'AZ ' + zone.slice(-1).toUpperCase()}</strong><code>{zone}</code>
             </button></h3>
-            {zoneSubnets.filter(({ exposure }) => exposure === 'public').map(renderSubnet)}
-            {(alb.zones.get(zone) ?? []).map(({ edge, targets }) => (
-              <div key={edge.arn} className="flow-alb-target-panel" role="group" aria-label={`ALB 대상 EC2 · ${edge.name}`}>
-                <div className="flow-alb-target-heading"><Network size={14} aria-hidden="true" /><strong>ALB 대상 EC2</strong>
-                  {multipleAlbs && <small>{edge.name}</small>}</div>
-                {targets.length > 0 ? <ul className="flow-alb-targets">
-                  {targets.map(({ node, checks, groupNames, routes }) => {
-                    const states = checks.map(albStatus)
-                    const status = states.find(({ tone }) => tone === 'bad') ?? states.find(({ tone }) => tone === 'blue')
-                      ?? states.find(({ tone }) => tone === 'muted') ?? states[0]
-                    return <li key={node.id}>
-                      <button className="flow-alb-target" {...binding('node', node.id)} data-node-id={node.id}
-                        title={[node.id, ...groupNames].join(' · ')}>
-                        <span>{[...(routes.size ? routes : groupNames)].join(' · ')}</span><ArrowRight size={13} aria-hidden="true" />
-                        <strong>{node.name ?? node.id}</strong><ResourceMark status={status} />
-                      </button>
-                    </li>
-                  })}
-                </ul> : <small>확인된 대상 EC2 없음</small>}
-              </div>
-            ))}
-            {zoneSubnets.filter(({ exposure }) => exposure !== 'public').map(renderSubnet)}
+            {zoneSubnets.map(renderSubnet)}
           </section>
         })}
       </div> : vpc && <p className="console-map-note">서브넷이 확인되면 이곳에 표시됩니다.</p>}
-      {inventory?.database_endpoint && !inventory.database_route?.target_id && <div className="console-db-endpoint">
-        <button id="topology-database:endpoint" className="flow-resource-button" {...binding('database', 'endpoint')}>
-          <Database size={15} aria-hidden="true" /><strong>DB DNS</strong>
-        </button>
-      </div>}
       {inventory?.gateway_status?.nat_gateways === 'unavailable' &&
         <p className="console-map-note console-map-warning">NAT 정보를 확인하지 못했습니다.</p>}
       {ungrouped.length > 0 && <section className="flow-local" aria-label="서브넷 미확인"><h3>서브넷 정보 확인 대기</h3><div className="flow-nodes">{renderNodes(ungrouped)}</div></section>}
       {local.length > 0 && <section className="flow-local" aria-label="VMware"><h3><Server size={16} aria-hidden="true" />VMware</h3><div className="flow-local-nodes">{renderNodes(local, true)}</div></section>}
+      {backup?.destination && <div className="console-backup-row">
+        <button className="flow-alb flow-s3" id={'topology-s3:' + backup.destination.bucket_name} {...binding('s3', backup.destination.bucket_name)}>
+          <HardDrive size={19} aria-hidden="true" /><span><strong>S3 DB 백업</strong><small>{backup.destination.bucket_name}</small></span>
+          <ResourceMark status={backupStatus[backup.status]} />
+        </button>
+      </div>}
       {links.length > 0 && <TopologyConnections links={links} />}
     </div>
   </section>
 }
 
-export function NetworkInspector({ selection, inventory, traffic }: { selection: ResourceSelection; inventory?: AwsInventory; traffic?: TrafficSnapshot }) {
+function AlbRouteMappings({ arn, inventory, traffic, onSelect }: {
+  arn: string; inventory?: AwsInventory; traffic?: TrafficSnapshot; onSelect: (value: ResourceSelection) => void
+}) {
+  const { zones } = albMapTopology(inventory, traffic)
+  const registrations = [...zones].flatMap(([zone, edges]) =>
+    edges.filter(({ edge }) => edge.arn === arn).map(({ targets }) => ({ zone, targets })))
+    .sort((a, b) => a.zone.localeCompare(b.zone))
+  return <section className="console-alb-route-mappings" aria-labelledby="alb-route-mappings-title">
+    <h4 id="alb-route-mappings-title">경로별 대상 EC2</h4>
+    {registrations.length === 0 && <p className="subtle">확인된 대상 EC2 없음</p>}
+    {registrations.map(({ zone, targets }) =>
+      <div className="console-alb-route-zone" role="group" key={zone} aria-label={'가용 영역 ' + zone}>
+        <h5><strong>{'AZ ' + zone.slice(-1).toUpperCase()}</strong><code>{zone}</code></h5>
+        {targets.length > 0 ? <ul className="console-alb-targets">
+          {targets.map(({ node, checks, groupNames, routes }) => {
+            const states = checks.map(albStatus)
+            const status = states.find(({ tone }) => tone === 'bad') ?? states.find(({ tone }) => tone === 'blue')
+              ?? states.find(({ tone }) => tone === 'muted') ?? states[0]
+            return <li key={node.id}>
+              <button type="button" className="console-alb-target" data-node-id={node.id}
+                title={[node.id, ...groupNames].join(' · ')} onClick={(event) => {
+                  event.currentTarget.closest<HTMLElement>('.console-inspector')?.focus({ preventScroll: true })
+                  onSelect({ kind: 'node', id: node.id })
+                }}>
+                <span>{[...(routes.size ? routes : groupNames)].join(' · ')}</span><ArrowRight size={13} aria-hidden="true" />
+                <strong>{node.name ?? node.id}</strong><ResourceMark status={status} />
+              </button>
+            </li>
+          })}
+        </ul> : <small>확인된 대상 EC2 없음</small>}
+      </div>)}
+  </section>
+}
+
+export function NetworkInspector({ selection, inventory, traffic, backup, onSelect }: {
+  selection: ResourceSelection; inventory?: AwsInventory; traffic?: TrafficSnapshot; backup?: DatabaseBackup; onSelect: (value: ResourceSelection) => void
+}) {
   const subnet = inventory?.subnets.find(({ id }) => id === selection.id)
   const nat = inventory?.nat_gateways?.find(({ id }) => id === selection.id)
   const alb = traffic?.edges.find(({ arn }) => arn === selection.id)
   const vpc = inventory?.vpc
   const showRoute = (route: AwsRoute) => route.destination + ' → ' + (route.target_id ?? route.target_type ?? '확인 대기')
   const common = [['VPC', vpc?.name ?? vpc?.id], ['리전', inventory?.region]]
-  const endpoint = inventory?.database_endpoint
-  const data = selection.kind === 'database' ? { title: 'PostgreSQL 연결 설정', type: undefined,
-    facts: [['사설 DNS', endpoint?.hostname], ['포트', endpoint ? String(endpoint.port) : undefined], ...common] }
-    : selection.kind === 'subnet' ? { title: subnet?.name ?? subnet?.id ?? '서브넷', type: subnet && exposure[subnet.exposure],
+  const observed = backup?.latest_backup
+  const backupSource = inventory?.instances.find(({ id }) => id === observed?.source_instance_id)
+  const data = selection.kind === 'subnet' ? { title: subnet?.name ?? subnet?.id ?? '서브넷', type: subnet && exposure[subnet.exposure],
     facts: [['ID', subnet?.id], ['가용 영역', subnet?.availability_zone], ['CIDR', subnet?.cidrs.join(' · ')], ['라우팅 테이블', subnet?.route_table_id],
       ['기본 경로', subnet?.default_routes?.map(showRoute).join('\n')], ['공인 IPv4 자동 할당', subnet?.map_public_ip_on_launch == null ? undefined : subnet.map_public_ip_on_launch ? '사용' : '사용 안 함'], ...common] }
     : selection.kind === 'nat' ? { title: 'NAT 게이트웨이', type: nat?.name, facts: [['ID', nat?.id],
@@ -253,9 +278,15 @@ export function NetworkInspector({ selection, inventory, traffic }: { selection:
       ['대상 그룹', alb?.groups.map(({ name }) => name).join('\n')], ...common] }
     : selection.kind === 'zone' ? { title: 'AZ ' + selection.id.slice(-1).toUpperCase(), type: selection.id,
       facts: [['서브넷', String(inventory?.subnets.filter(({ availability_zone }) => availability_zone === selection.id).length ?? 0) + '개'], ...common] }
+    : selection.kind === 's3' ? { title: 'S3 DB 백업', type: backup?.destination?.bucket_name, facts: [
+      ['백업을 만든 EC2', backupSource?.name ?? observed?.source_instance_id], ['가용 영역', backupSource?.availability_zone],
+      ['최근 백업', observed?.created_at && formatDateTime(Date.parse(observed.created_at)) + ' KST'],
+      ['최근 확인', observed && formatDateTime(Date.parse(observed.observed_at)) + ' KST'], ...common,
+    ] }
     : { title: 'VPC', type: vpc?.name, facts: [['ID', vpc?.id], ['CIDR', vpc?.cidrs.join(' · ')], ['리전', inventory?.region]] }
   return <div className="console-inspector-body">
     <h3>{data.title}</h3>{data.type && <p className="subtle">{data.type}</p>}
+    {selection.kind === 'alb' && <AlbRouteMappings arn={selection.id} inventory={inventory} traffic={traffic} onSelect={onSelect} />}
     <dl className="console-resource-facts">{data.facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value ?? '확인 대기'}</dd></div>)}</dl>
   </div>
 }

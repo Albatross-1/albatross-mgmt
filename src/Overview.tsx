@@ -195,7 +195,7 @@ export function Overview(props: OverviewProps) {
           </>}
           <span className="subtle">모의 동작</span>{pending && <p className="subtle" role="status">다음 수집 대기</p>}
         </div>}
-      </> : selection && <NetworkInspector selection={selection} inventory={inventory} traffic={traffic} />}
+      </> : selection && <NetworkInspector selection={selection} inventory={inventory} traffic={traffic} onSelect={select} />}
     </OverviewWorkbench>}
     {deployed && <Alerts alerts={collection.alerts} nodes={data.nodes} />}
   </div>

@@ -1,4 +1,4 @@
-import { Activity, ArrowDownToLine, ChevronDown, RefreshCw, Server, ShieldCheck, Timer, TriangleAlert } from 'lucide-react'
+import { Activity, ArrowDownToLine, ChevronDown, ExternalLink, RefreshCw, Server, ShieldCheck, Timer, TriangleAlert } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { albStatus } from './AlbTopology'
@@ -10,6 +10,7 @@ import { AvailabilityPanel } from './AvailabilityPanel'
 import { fetchAwsInventory } from './awsInventory'
 import type { AwsInstance, AwsInventory, AwsSubnet } from './awsInventory'
 import { databaseEvidence } from './databaseEvidence'
+import { useDatabaseBackup } from './databaseBackup'
 import type { DatabaseEvidence } from './databaseEvidence'
 import { ArchitectureMap, NetworkInspector, ResourceMark, WorkloadMark } from './ArchitectureMap'
 import type { ResourceSelection, ResourceStatus } from './ArchitectureMap'
@@ -31,7 +32,7 @@ import { healthPollInterval, useServiceHealth } from './serviceHealth'
 import type { ServiceObservation } from './serviceHealth'
 import { formatTime } from './time'
 import { useAlbTraffic } from './trafficData'
-import type { AlbTarget } from './trafficData'
+import type { AlbTarget, TrafficSnapshot } from './trafficData'
 import { useVmwareInventory } from './vmwareInventory'
 import type { Tone } from './visuals'
 import { runningServiceNames } from './workloadIdentity'
@@ -104,13 +105,28 @@ function instanceStatus(instance: AwsInstance, services: ServiceObservation[], t
   return instanceStates[state] ?? { label: state, tone: 'muted' }
 }
 
-function InstanceDetails({ instance, subnet, local, workloads, services, targets, databaseConnected, databaseCheck, recoveryPhase, healthError, audit, onAudit }: {
+function nginxAccess(traffic: TrafficSnapshot | undefined, stackId: string | undefined, nodeId: string) {
+  if (!traffic?.example_origin || !/^https?:\/\//.test(traffic.example_origin)) return undefined
+  const probe = traffic.probes.find(({ path, outcome, status_code }) => path === '/healthz' && outcome === 'observed' && status_code === 200)
+  const groups = new Set(traffic.edges.find(({ arn }) => arn === probe?.edge_arn)?.groups.map(({ arn }) => arn))
+  if (!traffic.health.some(({ group_arn, targets }) => groups.has(group_arn) && targets.some(({ node_id }) => node_id === nodeId))) return undefined
+  if (stackId && /^[a-z0-9-]+$/.test(stackId) && ['127.0.0.1', 'localhost'].includes(window.location.hostname)) {
+    const url = new URL('/', window.location.origin)
+    url.hostname = stackId + '.albatross.localhost'
+    return { origin: traffic.example_origin, href: url.href }
+  }
+  return { origin: traffic.example_origin, href: traffic.example_origin }
+}
+
+function InstanceDetails({ instance, subnet, local, workloads, services, targets, example, databaseEndpoint, databaseConnected, databaseCheck, recoveryPhase, healthError, audit, onAudit }: {
   instance?: AwsInstance
   subnet?: AwsSubnet
   local: boolean
   workloads: readonly string[]
   services: ServiceObservation[]
   targets: AlbTarget[]
+  example?: ReturnType<typeof nginxAccess>
+  databaseEndpoint?: AwsInventory['database_endpoint']
   databaseConnected: boolean
   databaseCheck?: DatabaseCheck
   recoveryPhase?: RecoveryPhase
@@ -136,6 +152,7 @@ function InstanceDetails({ instance, subnet, local, workloads, services, targets
     ...(targets.length > 0 ? [{ label: 'ALB 대상 상태', value: targets.map((target) => albStatus(target).label).join(' · ') }] : []),
     ...(databaseCheck ? [{ label: 'DB 연결', value: databaseCheckStates[databaseCheck.state].label }] : []),
     ...(databaseConnected ? [{ label: 'PostgreSQL', value: '앱 연결 확인' }] : []),
+    ...(databaseEndpoint && workloads.includes('PostgreSQL') ? [{ label: '사설 DB 접속 주소', value: `${databaseEndpoint.hostname}:${databaseEndpoint.port}` }] : []),
     { label: '인스턴스 ID', value: instance.id },
     { label: '가용 영역', value: instance.availability_zone },
     { label: '서브넷', value: subnet?.name ?? instance.subnet_id },
@@ -154,6 +171,10 @@ function InstanceDetails({ instance, subnet, local, workloads, services, targets
       </div>}
       {instance ? (
         <div className="live-instance-details console-live-detail">
+          {example && <div className="console-service-access">
+            <div><span>ALB 접속 주소</span><code>{example.origin}</code></div>
+            <a className="btn btn-solid ops-button" href={example.href} target="_blank" rel="noreferrer noopener">접속하기<ExternalLink size={14} aria-hidden="true" /></a>
+          </div>}
           <dl className="console-detail-checks">
             <div><dt>서비스 헬스체크</dt><dd><ResourceMark status={health} /></dd></div>
             <div><dt>지표 수집기</dt><dd><ResourceMark status={collectorStatus(services)} /></dd></div>
@@ -254,6 +275,7 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit }: {
   }, [active, refreshRequest, stackId, watchOverride, requiresWatch])
 
   const { inventory, loading, error } = state
+  const backup = useDatabaseBackup(active ? stackId : undefined, inventory?.vpc?.id)
   const watching = requiresWatch || (watchOverride ?? state.watching)
   const vmware = useVmwareInventory()
   const serviceHealth = useServiceHealth(active && Boolean(inventory?.instances.length || vmware.nodes.length), stackId)
@@ -282,6 +304,9 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit }: {
   const instance = vm ?? inventory?.instances.find(({ id }) => id === selectedId)
   const audit = useAuditCatalog(active && Boolean(instance))
   const selectedSubnet = inventory?.subnets.find(({ id }) => id === instance?.subnet_id)
+  const workloads = serviceNamesByNode.get(instance?.id ?? '') ?? []
+  const example = instance && !vm && inventory?.vpc && trafficSnapshot?.vpc_id === inventory.vpc.id && workloads.includes('NGINX')
+    ? nginxAccess(trafficSnapshot, stackId, instance.id) : undefined
 
   function statusFor(node: AwsInstance, includeCollector = true) {
     const checks = serviceHealth.servicesByNode.get(node.id) ?? []
@@ -338,20 +363,20 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit }: {
       />}
       {vmware.error && <p className="panel-body subtle" role="alert">{vmware.error}</p>}
       {(inventory?.vpc || vmware.nodes.length > 0) && (
-        <OverviewWorkbench selection={selection} onClose={closeDetails} map={<ArchitectureMap inventory={inventory} traffic={traffic.snapshot} stackId={stackId}
+        <OverviewWorkbench selection={selection} onClose={closeDetails} map={<ArchitectureMap inventory={inventory} traffic={traffic.snapshot} backup={backup}
           local={vmware.nodes} serviceNamesByNode={serviceNamesByNode} databaseLinks={evidence.connections.map(({ app, database }) => ({
             appId: app.id, databaseId: database.id,
           }))} selection={selection} onSelect={setSelection} nodeStatus={(node) => statusFor(node)} />}>
           {selection?.kind === 'node' ? <>
             <InstanceDetails instance={instance} subnet={selectedSubnet} local={Boolean(vm)}
-              workloads={serviceNamesByNode.get(instance?.id ?? '') ?? []}
+              workloads={workloads} example={example} databaseEndpoint={inventory?.database_endpoint}
               services={serviceHealth.servicesByNode.get(instance?.id ?? '') ?? []}
               targets={targetsByNode.get(instance?.id ?? '') ?? []}
               databaseCheck={databaseChecks.get(instance?.id ?? '')}
               databaseConnected={connectedDatabases.has(instance?.id ?? '')} healthError={serviceHealth.error} audit={audit} onAudit={onAudit}
               recoveryPhase={recovery && recovery.target_id === instance?.id ? recovery.phase : undefined} />
             {active && instance && <ServerMetrics key={instance.id} nodeId={instance.id} load={fetchNodeMetrics} refreshMs={healthPollInterval} />}
-          </> : selection && <NetworkInspector selection={selection} inventory={inventory} traffic={traffic.snapshot} />}
+          </> : selection && <NetworkInspector selection={selection} inventory={inventory} traffic={traffic.snapshot} backup={backup} onSelect={setSelection} />}
         </OverviewWorkbench>
       )}
       <div className="console-observation-grid">

@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 
-type LinkKind = 'database' | 'nat'
+type LinkKind = 'alb' | 'backup' | 'database' | 'nat' | 'shared-nat'
 export type ArchitectureLink = {
   from: string
   to: string
@@ -55,7 +55,37 @@ export function TopologyConnections({ links }: { links: ArchitectureLink[] }) {
         const area = link.zone ? anchors.get('topology-az:' + link.zone)?.closest('.flow-zone') : undefined
         let d = direct(from, to)
 
-        if (link.kind === 'nat' && area) {
+        if (link.kind === 'alb' || link.kind === 'shared-nat') {
+          const zone = target.closest('.flow-zone')
+          const subnet = target.closest('.flow-subnet')
+          if (!zone || !subnet) return []
+          const zoneBox = boundsFor(zone)
+          const subnetBox = boundsFor(subnet)
+          const center = canvasBounds.width / 2
+          const stacked = Math.abs(zoneBox.x - center) < 4
+          const side = zoneBox.x < center - 4 ? 'left' : 'right'
+          if (link.kind === 'shared-nat') {
+            const track = zoneBox[side] + (side === 'left' ? -7 : 7)
+            const top = from.top - 7
+            d = ['M', from.x, from.top, 'V', top, 'H', track, 'V', to.y, 'H', subnetBox[side]].join(' ')
+          } else if (stacked) {
+            d = viaRail(from, { ...to, left: subnetBox.left }, zoneBox.left - 7, 'left')
+          } else {
+            const track = from.bottom + 8
+            const inner = side === 'left' ? 'right' : 'left'
+            d = ['M', from.x, from.bottom, 'V', track, 'H', center, 'V', to.y, 'H', subnetBox[inner]].join(' ')
+          }
+        } else if (link.kind === 'backup') {
+          const sourceZone = source.closest('.flow-zone')
+          if (sourceZone) {
+            const box = boundsFor(sourceZone)
+            const track = to.top - 8
+            const stacked = Math.abs(box.x - canvasBounds.width / 2) < 4
+            d = stacked
+              ? ['M', from.left, from.y, 'H', box.left - 11, 'V', track, 'H', to.x, 'V', to.top].join(' ')
+              : ['M', from.x, from.bottom, 'V', track, 'H', to.x, 'V', to.top].join(' ')
+          }
+        } else if (link.kind === 'nat' && area) {
           d = viaRail(from, to, boundsFor(area).right + 5, 'right')
         } else if (link.crossZone) {
           const sourceArea = source.closest('.flow-zone')
@@ -75,7 +105,7 @@ export function TopologyConnections({ links }: { links: ArchitectureLink[] }) {
         }
         return [{ link, d }]
       })
-      const signature = next.map(({ link, d }) => [link.from, link.to, d].join('|')).join(';')
+      const signature = next.map(({ link, d }) => [link.kind, link.from, link.to, d].join('|')).join(';')
       if (signature === lastGeometry) return
       lastGeometry = signature
       setSegments(next)
