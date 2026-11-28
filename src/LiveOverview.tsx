@@ -24,6 +24,7 @@ import { fetchNodeMetrics } from './metricsData'
 import { ServiceDeployPanel, useOperationRuns } from './OperationRunsPanel'
 import { InfrastructureConsole } from './InfrastructureConsole'
 import { ServiceLogsPanel } from './ServiceLogsPanel'
+import { nodeLogServices } from './serviceLogs'
 import { ProvisioningPanel } from './ProvisioningPanel'
 import { needsProvisioningWatch, provisioningPollInterval } from './provisioningTimeline'
 import { RecoveryPanel } from './RecoveryPanel'
@@ -307,6 +308,11 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit }: {
   const audit = useAuditCatalog(active && Boolean(instance))
   const selectedSubnet = inventory?.subnets.find(({ id }) => id === instance?.subnet_id)
   const workloads = serviceNamesByNode.get(instance?.id ?? '') ?? []
+  const nodeServices = serviceHealth.servicesByNode.get(instance?.id ?? '') ?? []
+  const matchingNames = instance?.name
+    ? [...(inventory?.instances ?? []), ...vmware.nodes].filter(({ name }) => name === instance.name)
+    : []
+  const logNodeName = matchingNames.length === 1 ? instance?.name : undefined
   const example = instance && !vm && inventory?.vpc && trafficSnapshot?.vpc_id === inventory.vpc.id && workloads.includes('NGINX')
     ? nginxAccess(trafficSnapshot, stackId, instance.id) : undefined
 
@@ -375,18 +381,23 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit }: {
           {selection?.kind === 'node' ? <>
             <InstanceDetails instance={instance} subnet={selectedSubnet} local={Boolean(vm)}
               workloads={workloads} example={example} databaseEndpoint={inventory?.database_endpoint}
-              services={serviceHealth.servicesByNode.get(instance?.id ?? '') ?? []}
+              services={nodeServices}
               targets={targetsByNode.get(instance?.id ?? '') ?? []}
               databaseCheck={databaseChecks.get(instance?.id ?? '')}
               databaseConnected={connectedDatabases.has(instance?.id ?? '')} healthError={serviceHealth.error} audit={audit} onAudit={onAudit}
               recoveryPhase={recovery && recovery.target_id === instance?.id ? recovery.phase : undefined} />
             {active && instance && <ServerMetrics key={instance.id} nodeId={instance.id} load={fetchNodeMetrics} refreshMs={healthPollInterval} />}
-          </> : selection && <NetworkInspector selection={selection} inventory={inventory} traffic={traffic.snapshot} backup={backup} onSelect={setSelection} />}
+            {active && instance && stackId && <ServiceLogsPanel key={instance.id} stackId={stackId}
+              node={{ id: instance.id, name: logNodeName }}
+              kinds={nodeLogServices(instance.role, nodeServices.filter(({ kind }) => kind === 'service').map(({ name }) => name))} />}
+          </> : selection && <>
+            <NetworkInspector selection={selection} inventory={inventory} traffic={traffic.snapshot} backup={backup} onSelect={setSelection} />
+            {active && stackId && selection.kind === 'alb' && <ServiceLogsPanel key={selection.id} stackId={stackId} kinds={['proxy']} />}
+          </>}
         </OverviewWorkbench>
       )}
       <div className="console-observation-grid">
         {stackId && <InfrastructureConsole key={stackId} stackId={stackId} active={active} />}
-        {stackId && <ServiceLogsPanel key={`service-logs:${stackId}`} stackId={stackId} active={active} />}
         {!stackId && watching && <ProvisioningPanel key={inventory?.vpc?.id} inventory={inventory} services={serviceHealth.servicesByNode} healthAt={serviceHealth.collectedAt} />}
         {inventory?.vpc && <ServiceDeployPanel state={operationRuns} />}
         <RecoveryPanel status={recovery} watch={recoveryQuery.watch} error={recoveryQuery.error ?? recoveryQuery.watchError}

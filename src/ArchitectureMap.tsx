@@ -13,6 +13,7 @@ import { TopologyConnections } from './TopologyConnections'
 import type { ArchitectureLink } from './TopologyConnections'
 import { StatusMark } from './visuals'
 import type { Tone } from './visuals'
+import { webNodesFirst } from './workloadIdentity'
 
 export type ResourceSelection = { kind: 'vpc' | 'zone' | 'subnet' | 'nat' | 'alb' | 'node' | 's3'; id: string }
 export type ResourceStatus = { label: string; tone: Tone; icon?: LucideIcon }
@@ -131,14 +132,20 @@ export function ArchitectureMap({ inventory, traffic, backup, local = [], servic
 
   function renderNodes(items: AwsInstance[], localNodes = false) {
     const compute = localNodes ? 'VMware' : 'EC2'
-    return items.map((node) => {
+    const hasSeparateApi = items.some(({ id }) => {
+      const services = serviceNamesByNode.get(id)
+      return services?.includes('FastAPI') && !services.includes('NGINX')
+    })
+    return webNodesFirst(items, serviceNamesByNode).map((node) => {
       const status = nodeStatus(node)
       const name = node.name ?? node.id
       const workloads = serviceNamesByNode.get(node.id) ?? []
       const title = workloads.join(' · ') || compute
       const albTarget = !localNodes && alb.targetNodeIds.has(node.id)
-      const nginxIp = !localNodes && workloads.includes('NGINX') ? node.private_ip : undefined
-      return <button key={node.id} id={'topology-node:' + node.id} className="flow-node" {...binding('node', node.id)}
+      const isNginx = workloads.includes('NGINX')
+      const nginxIp = !localNodes && isNginx ? node.private_ip : undefined
+      return <button key={node.id} id={'topology-node:' + node.id}
+        className={hasSeparateApi && isNginx ? 'flow-node flow-node-web-priority' : 'flow-node'} {...binding('node', node.id)}
         aria-label={[title, name, nginxIp ? '사설 IP ' + nginxIp : undefined, albTarget ? 'ALB 등록 대상' : undefined, status.label].filter(Boolean).join(' · ')}>
         <span className="flow-node-identity"><WorkloadMark names={workloads} /><strong>{title}</strong></span>
         <ResourceMark status={status} />

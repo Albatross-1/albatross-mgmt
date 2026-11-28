@@ -18,3 +18,8 @@ export function runningServiceNames(node: Pick<AwsInstance, 'id' | 'state'>, obs
   return serviceNames(observations.filter(({ node_id, kind, state }) => node_id === node.id && kind === 'service' && state === 'healthy')
     .map(({ name }) => name))
 }
+
+export function webNodesFirst<T extends Pick<AwsInstance, 'id'>>(nodes: readonly T[], services: ReadonlyMap<string, readonly string[]>) {
+  const web = (node: T) => Number(services.get(node.id)?.includes('NGINX') ?? false)
+  return [...nodes].sort((first, second) => web(second) - web(first))
+}

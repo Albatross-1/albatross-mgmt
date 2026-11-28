@@ -1,94 +1,150 @@
-import { SquareTerminal } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { ArrowDownToLine, RefreshCw } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ResourceMark } from './ArchitectureMap'
-import { parseServiceLogs, serviceLogExpiry } from './serviceLogs'
-import type { ServiceLogKind, ServiceLogs } from './serviceLogs'
+import { mergeServiceLogHistory, parseServiceLogs, serviceLogExpiry, sourcesForNode } from './serviceLogs'
+import type { ServiceLogHistory, ServiceLogKind, ServiceLogNode, ServiceLogRow, ServiceLogs } from './serviceLogs'
 import { formatTime } from './time'
 
-const services = [
-  { id: 'web', label: 'NGINX' }, { id: 'api', label: 'FastAPI' },
-  { id: 'db', label: 'PostgreSQL' }, { id: 'proxy', label: 'HAProxy' },
-] as const
+const labels: Record<ServiceLogKind, string> = { web: 'NGINX', api: 'FastAPI', db: 'PostgreSQL', proxy: 'HAProxy' }
+const allKinds: ServiceLogKind[] = ['web', 'api', 'db', 'proxy']
 
-export function ServiceLogsPanel({ stackId, active }: { stackId: string; active: boolean }) {
-  const [open, setOpen] = useState(false)
-  const [service, setService] = useState<ServiceLogKind>('web')
+export function ServiceLogsPanel({ stackId, node, kinds }: { stackId: string; node?: ServiceLogNode; kinds: ServiceLogKind[] }) {
+  const [selected, setSelected] = useState<ServiceLogKind>()
+  const choices = kinds.length ? kinds : allKinds
+  const service = selected && choices.includes(selected) ? selected : choices[0]
+
+  return <section className="console-service-logs" aria-label="서비스 로그">
+    {choices.length > 1 && <div className="inventory-actions console-service-log-choices" role="group" aria-label="서비스 로그 선택">
+      {choices.map((kind) => <button key={kind} type="button" aria-pressed={service === kind}
+        className={`btn ${service === kind ? 'btn-solid' : 'btn-outline'} ops-button`}
+        onClick={() => setSelected(kind)}>{labels[kind]}</button>)}
+    </div>}
+    <ServiceLogViewer key={JSON.stringify([stackId, node?.id, node?.name, service])} stackId={stackId} node={node} service={service} />
+  </section>
+}
+
+function LogRows({ rows }: { rows: ServiceLogRow[] }) {
+  if (!rows.length) return null
+  return <ol className="console-service-log-rows">{rows.map(({ key, position, node, stream, timestamp, message }) =>
+    <li key={key} data-log-position={position}>
+      <small>{node} · {stream}{timestamp ? ` · ${timestamp}` : ''}</small>
+      <span>{message}</span>
+    </li>)}</ol>
+}
+
+function ServiceLogViewer({ stackId, node, service }: { stackId: string; node?: ServiceLogNode; service: ServiceLogKind }) {
   const [snapshot, setSnapshot] = useState<ServiceLogs>()
-  const [failedScope, setFailedScope] = useState<string>()
+  const [history, setHistory] = useState<ServiceLogHistory>(() => ({ rows: [], snapshotKeys: new Set() }))
+  const [failed, setFailed] = useState(false)
   const [staleTimestamp, setStaleTimestamp] = useState<string>()
-  const selectionVersion = useRef(0)
-  const scope = `${stackId}/${service}`
-  const current = snapshot?.stack_id === stackId && snapshot.service === service ? snapshot : undefined
-  const collectedAt = current?.collected_at
-  const failed = failedScope === scope || Boolean(collectedAt && collectedAt === staleTimestamp)
+  const [refreshing, setRefreshing] = useState(false)
+  const [boundary, setBoundary] = useState<{ position: number }>()
+  const output = useRef<HTMLDivElement>(null)
+  const following = useRef(true)
+  const lastCollection = useRef(-Infinity)
+  const timer = useRef<number | undefined>(undefined)
+  const request = useRef<{ controller: AbortController; refresh: boolean } | undefined>(undefined)
+  const nodeId = node?.id
+  const nodeName = node?.name
+
+  const load = useCallback(async function load(refresh = false) {
+    if (request.current?.refresh || (!refresh && request.current)) return
+    window.clearTimeout(timer.current)
+    request.current?.controller.abort()
+    const controller = new AbortController()
+    request.current = { controller, refresh }
+    if (refresh) setRefreshing(true)
+    const root = '/api/stacks/' + encodeURIComponent(stackId) + '/service-logs'
+    const path = root + (refresh ? '/refresh?' : '?') + new URLSearchParams({ service })
+    try {
+      const response = await fetch(path, { method: refresh ? 'POST' : 'GET', cache: 'no-store', signal: controller.signal })
+      if (!response.ok) throw new Error('Service log request failed')
+      const result = parseServiceLogs(await response.json(), stackId, service)
+      if (!result) throw new Error('Invalid service log response')
+      if (controller.signal.aborted) return
+      const collected = Date.parse(result.collected_at)
+      if (collected < lastCollection.current) return
+      lastCollection.current = collected
+      const sources = sourcesForNode(result.sources, nodeId ? { id: nodeId, name: nodeName } : undefined)
+      setHistory((previous) => mergeServiceLogHistory(previous, sources))
+      setSnapshot({ ...result, sources })
+      setFailed(false)
+    } catch {
+      if (!controller.signal.aborted) setFailed(true)
+    } finally {
+      if (request.current?.controller === controller) {
+        request.current = undefined
+        if (!controller.signal.aborted) {
+          if (refresh) setRefreshing(false)
+          timer.current = window.setTimeout(load, 5000)
+        }
+      }
+    }
+  }, [nodeId, nodeName, service, stackId])
 
   useEffect(() => {
-    if (!open || !active || !collectedAt) return
+    void load()
+    return () => {
+      request.current?.controller.abort()
+      request.current = undefined
+      window.clearTimeout(timer.current)
+    }
+  }, [load])
+
+  const collectedAt = snapshot?.collected_at
+  useEffect(() => {
+    if (!collectedAt) return
     const remaining = serviceLogExpiry(collectedAt) - Date.now()
     if (remaining <= 0) {
       setStaleTimestamp(collectedAt)
       return
     }
-    const timer = window.setTimeout(() => setStaleTimestamp(collectedAt), remaining)
-    return () => window.clearTimeout(timer)
-  }, [active, collectedAt, open])
+    const staleTimer = window.setTimeout(() => setStaleTimestamp(collectedAt), remaining)
+    return () => window.clearTimeout(staleTimer)
+  }, [collectedAt])
 
-  useEffect(() => {
-    if (!open || !active) return
-    const controller = new AbortController()
-    const version = selectionVersion.current
-    const path = '/api/stacks/' + encodeURIComponent(stackId) + '/service-logs?' + new URLSearchParams({ service })
-    let timer: number | undefined
-    async function poll() {
-      try {
-        const response = await fetch(path, { cache: 'no-store', signal: controller.signal })
-        if (!response.ok) throw new Error('Service log request failed')
-        const result = parseServiceLogs(await response.json(), stackId, service)
-        if (!result) throw new Error('Invalid service log response')
-        if (!controller.signal.aborted && version === selectionVersion.current) {
-          setSnapshot(result)
-          setFailedScope(undefined)
-        }
-      } catch {
-        if (!controller.signal.aborted && version === selectionVersion.current) setFailedScope(scope)
-      } finally {
-        if (!controller.signal.aborted && version === selectionVersion.current) timer = window.setTimeout(poll, 7000)
-      }
-    }
-    void poll()
-    return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [active, open, scope, service, stackId])
+  const warning = failed || Boolean(collectedAt && collectedAt === staleTimestamp)
+  const past = boundary ? history.rows.filter(({ position }) => position <= boundary.position) : []
+  const latest = boundary ? history.rows.filter(({ position }) => position > boundary.position) : history.rows
 
-  return <details className="card panel console-service-logs" onToggle={(event) => {
-    if (!event.currentTarget.open) selectionVersion.current++
-    setOpen(event.currentTarget.open)
-  }}>
-    <summary className="panel-heading"><SquareTerminal size={17} aria-hidden="true" />서비스 로그</summary>
-    {open && <div className="panel-body console-service-log-body">
-      <div className="inventory-actions" role="group" aria-label="서비스 로그 선택">
-        {services.map(({ id, label }) => <button key={id} type="button" aria-pressed={service === id}
-          className={`btn ${service === id ? 'btn-solid' : 'btn-outline'} ops-button`} onClick={() => {
-            if (id === service) return
-            selectionVersion.current++
-            setSnapshot(undefined)
-            setFailedScope(undefined)
-            setService(id)
-          }}>{label}</button>)}
+  useLayoutEffect(() => {
+    if (following.current && output.current) output.current.scrollTop = output.current.scrollHeight
+  }, [history, boundary])
+
+  function flush() {
+    const position = history.rows.at(-1)?.position
+    if (position === undefined) return
+    following.current = true
+    setBoundary({ position })
+  }
+
+  return <>
+    <div className="console-service-log-heading">
+      <h3>{labels[service]} 로그</h3>
+      <div className="inventory-actions">
+        <button type="button" className="btn btn-text ops-button" aria-label="서비스 로그 새로고침" aria-busy={refreshing}
+          disabled={refreshing} onClick={() => void load(true)}><RefreshCw size={14} aria-hidden="true" />새로고침</button>
+        <button type="button" className="btn btn-outline ops-button" disabled={!history.rows.length}
+          title="현재 마지막 줄을 기준으로 새 로그 보기" onClick={flush}><ArrowDownToLine size={14} aria-hidden="true" />Flush</button>
       </div>
-      {!current && !failed && <p role="status"><ResourceMark status={{ label: '서비스 로그 조회 중', tone: 'blue' }} />
-        <span className="visually-hidden">서비스 로그 조회 중</span></p>}
-      {failed && <p role="status">{current ? '로그 갱신이 끊겼습니다. 마지막으로 확인한 로그를 표시합니다.' : '로그를 불러오지 못했습니다. 자동으로 다시 확인합니다.'}</p>}
-      {current && <>
-        <p>최근 수집 <time dateTime={current.collected_at}>{formatTime(Date.parse(current.collected_at))} KST</time></p>
-        {current.sources.length === 0 && <p>표시할 로그가 없습니다.</p>}
-        {current.sources.map(({ node, stream, status, lines }, index) => <section key={`${node}/${stream}/${index}`} className="console-service-log-source">
-          <h3>{node} <small>{stream}</small></h3>
-          {status === 'unavailable' && <p>이 서버의 로그를 수집하지 못했습니다.</p>}
-          {lines.length ? <pre tabIndex={0} aria-label={`${node} ${stream} 로그`}>
-            {lines.map(({ timestamp, message }) => timestamp ? `${timestamp} ${message}` : message).join('\n')}
-          </pre> : status === 'ok' && <p>최근 로그가 없습니다.</p>}
-        </section>)}
-      </>}
+    </div>
+    {!snapshot && !warning && <p className="subtle" role="status"><ResourceMark status={{ label: '서비스 로그 조회 중', tone: 'blue' }} />
+      <span className="visually-hidden">서비스 로그 조회 중</span></p>}
+    {warning && <p role="status">{snapshot ? '로그 갱신이 끊겼습니다. 마지막 로그를 표시합니다.' : '로그를 불러오지 못했습니다. 자동으로 다시 확인합니다.'}</p>}
+    {collectedAt && <p className="subtle">최근 수집 <time dateTime={collectedAt}>{formatTime(Date.parse(collectedAt))} KST</time></p>}
+    {snapshot && (snapshot.sources.length === 0 ? <p className="subtle">{node ? '이 노드에서 확인된 로그가 없습니다.' : '표시할 로그가 없습니다.'}</p>
+      : snapshot.sources.filter(({ status }) => status === 'unavailable').map(({ node: sourceNode, stream }, index) =>
+        <p className="subtle" key={`${sourceNode}/${stream}/${index}`}>{sourceNode} · {stream} 로그를 수집하지 못했습니다.</p>))}
+    {(history.rows.length > 0 || Boolean(snapshot?.sources.length)) && <div className="console-service-log-output" ref={output}
+      role="log" aria-live="off" aria-label={`${labels[service]} 로그 출력`} tabIndex={0} onScroll={(event) => {
+        const { scrollHeight, scrollTop, clientHeight } = event.currentTarget
+        following.current = scrollHeight - scrollTop - clientHeight < 20
+      }}>
+      <LogRows rows={past} />
+      <div className={boundary ? 'console-service-log-since-flush' : undefined}>
+        <LogRows rows={latest} />
+        {!latest.length && <p className="console-service-log-empty subtle">{boundary ? '새 로그를 기다리는 중입니다. 위로 스크롤하면 이전 로그를 볼 수 있습니다.' : '최근 로그가 없습니다.'}</p>}
+      </div>
     </div>}
-  </details>
+  </>
 }

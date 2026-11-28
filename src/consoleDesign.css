@@ -170,6 +170,7 @@ body {
 .flow-nodes, .flow-local-nodes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 146px), 1fr)); gap: 6px; }
 .flow-subnet .flow-nodes { grid-template-columns: repeat(auto-fit, minmax(min(100%, max(146px, calc((100% - 6px) / 2))), 1fr)); }
 .flow-nodes:not(:empty) { margin-top: 4px; }
+.flow-node-web-priority { grid-column: 1 / -1; }
 .flow-node {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 5px 7px; min-width: 0;
   min-height: 62px; padding: 7px 8px; border: 1px solid #dedbe4; border-radius: 8px; background: var(--paper); color: var(--ink); text-align: start;
@@ -299,16 +300,21 @@ body {
 .console-plan-variables small { color: var(--muted); grid-column: 1 / -1; }
 .console-plan-changes li { padding-block: 5px; }
 .console-plan-changes li > span { display: block; font-size: .84rem; color: var(--muted); }
-.console-service-logs > summary { cursor: pointer; justify-content: start; gap: 8px; font-weight: 680; }
-.console-service-log-body { display: grid; gap: 10px; }
-.console-service-log-body p { margin: 0; }
-.console-service-log-source h3 { margin: 0 0 4px; font-size: .92rem; }
-.console-service-log-source small { color: var(--muted); font-weight: 400; }
-.console-service-log-source pre {
-  max-height: 230px; margin: 0; padding: 10px; overflow: auto; overscroll-behavior: contain;
+.console-service-logs { display: grid; gap: 8px; min-width: 0; padding: 14px 16px; }
+.console-service-logs p { margin: 0; font-size: .8rem; }
+.console-service-log-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.console-service-log-heading h3 { margin: 0; font-size: 1rem; font-weight: 680; }
+.console-service-log-heading .ops-button { display: inline-flex; align-items: center; gap: 4px; }
+.console-service-log-output {
+  block-size: 220px; overflow: auto; overscroll-behavior: contain;
   border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft);
-  color: var(--ink); font: .8rem/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
+  color: var(--ink); font: .8rem/1.55 var(--mono);
 }
+.console-service-log-since-flush { min-block-size: 100%; display: flow-root; }
+.console-service-log-rows { display: grid; gap: 4px; margin: 0; padding: 6px 8px; list-style: none; }
+.console-service-log-rows small { display: block; color: var(--muted); overflow-wrap: anywhere; }
+.console-service-log-rows span { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
+.console-service-log-empty { padding: 10px; }
 .console-destroy-preview { display: grid; align-content: center; gap: 8px; min-block-size: 94px; margin-top: 8px; }
 .console-destroy-loader {
   display: grid;
