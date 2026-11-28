@@ -9,10 +9,12 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from app.main import app
+from tests import isolate_management_endpoint
 
 
 class OperationRunTests(TestCase):
     def setUp(self):
+        isolate_management_endpoint(self)
         self.directory = Path(self.enterContext(TemporaryDirectory())) / "ansible-progress"
         self.enterContext(patch.dict(os.environ, {"MGMT_ANSIBLE_PROGRESS_DIR": str(self.directory)}))
         self.client = TestClient(app)

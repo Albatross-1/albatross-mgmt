@@ -19,6 +19,7 @@ from app.audit_runner import CCE_FILES, KISA_FILES, WEB16_PLAYBOOK, WEB16_SCRIPT
 from app.audit_store import AuditStore
 from app.audit_worker import process_one
 from app.main import app
+from tests import isolate_management_endpoint
 
 TEST_DSN = os.getenv("ALBATROSS_AUDIT_TEST_DSN")
 NODE = "i-00000000000000001"
@@ -89,6 +90,7 @@ class AuditIntegrationTests(TestCase):
         cls.revision = cls.git(cls.source, "rev-parse", "HEAD")
 
     def setUp(self):
+        isolate_management_endpoint(self)
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         scratch = Path(folder.name)

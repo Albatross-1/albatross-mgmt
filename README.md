@@ -16,6 +16,25 @@ uv run --env-file .env uvicorn app.main:app --host 127.0.0.1 --port 8001
 
 인벤토리 권한은 `ec2:DescribeVpcs`, `ec2:DescribeSubnets`, `ec2:DescribeInstances`, `ec2:DescribeRouteTables`입니다. 관리망의 Nginx에서 `/api/`를 이 서비스로 프록시합니다.
 
+## 콘솔 인증
+
+운영 API는 관리 콘솔 세션을 확인합니다. 기존 `dev` 데모는 인증 설정 없이 실행할 수 있습니다. 인증을 함께 검증할 때는 운영과 분리한 PostgreSQL을 사용하고 `MGMT_AUTH_ORIGIN`과 최초 비밀번호 파일을 설정합니다.
+
+- 초기 계정은 `albatross`입니다. API 컨테이너에만 읽기 전용 시크릿 `/run/secrets/console-auth/initial-password`를 마운트하고 `MGMT_AUTH_BOOTSTRAP_PASSWORD_FILE`에 지정합니다. 파일은 UTF-8 한 줄입니다. 선택 설정 `MGMT_AUTH_BOOTSTRAP_USERNAME`은 `albatross`입니다.
+- API는 최초 기동 때 관리 PostgreSQL에 인증 테이블과 초기 계정을 생성합니다. API의 관리 DB 계정에 해당 스키마의 테이블·인덱스 생성 권한이 필요합니다. 이미 계정이 있으면 파일을 다시 읽지 않습니다. 변경한 비밀번호와 세션은 관리 DB 볼륨에 남습니다.
+- `MGMT_AUTH_ORIGIN`에는 브라우저의 정확한 출처를 지정합니다. 현재 VMware SSH 터널처럼 loopback HTTP인 경우 `MGMT_AUTH_COOKIE_SECURE=false`, TLS 게이트웨이는 `true`를 사용합니다. HTTPS 출처의 세션 쿠키에는 항상 `Secure`가 붙습니다.
+- 모니터링이 필요한 환경에서는 별도의 32~256자 ASCII Bearer 토큰을 API와 Prometheus에 읽기 전용으로 마운트합니다. API의 `MGMT_AUTH_INTERNAL_TOKEN_FILE`과 Prometheus VMware HTTP SD의 `authorization.credentials_file`에 각 마운트 경로를 넣습니다. 토큰 권한은 `GET /api/metrics/vmware-targets`로 제한됩니다. CCE 워커는 관리 DB에 직접 연결합니다.
+
+| 요청 | 응답 |
+| --- | --- |
+| `GET /api/health` | 인증 없이 기존 `{"status":"ok","environment":...}` |
+| `GET /api/auth/session` | `200 {"username":"albatross"}` 또는 `401 AUTH_REQUIRED` |
+| `POST /api/auth/login` | `{"username","password"}` → `200 {"username":"albatross"}` 및 `HttpOnly` 세션 쿠키 |
+| `POST /api/auth/logout` | `204`, 세션 폐기 및 쿠키 삭제 |
+| `POST /api/auth/password` | `{"current_password","new_password"}` → `204`, 현재 세션 교체 및 다른 세션 폐기 |
+
+인증 변경 요청은 브라우저와 같은 출처에서 보냅니다. 오류는 `{"detail":{"code":"…","message":"…"}}`입니다. 자격 증명이 틀리면 `401`, 요청 형식이나 새 비밀번호 길이(12~128자)가 잘못되면 `422`입니다. 반복 실패 시 `429`와 `Retry-After`를 반환합니다. 세션은 12시간 후 만료됩니다. PostgreSQL 통합 테스트는 격리 DB에 `ALBATROSS_AUTH_TEST_DSN`을 설정해 실행합니다.
+
 ## 두 AWS 스택 연결
 
 운영 API와 CCE 워커에 `MGMT_STACKS_FILE=/etc/albatross/stacks.json`을 지정하고 같은 인벤토리 디렉터리를 마운트합니다. 스택별 파일 경로는 설정 파일 옆에서 해석합니다. `stack_id`는 VPC 생성 전에 고정하고 `project`는 Terraform의 실제 `Project` 태그 및 Prometheus 라벨과 일치시킵니다. 프로젝트 라벨은 스택마다 고유해야 합니다. 아래 값은 등록 형식의 예시입니다.

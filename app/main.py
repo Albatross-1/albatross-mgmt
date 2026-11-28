@@ -31,6 +31,10 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from .audit_api import router as audit_router
 from .audit_runner import AuditUnavailable, load_settings, vmware_nodes
 from .audit_store import AuditStore
+from .auth import (
+    BOOTSTRAP_FILE_VAR, initialize_console_auth, require_management_access, router as auth_router,
+    session_is_active,
+)
 from .database_backup import DatabaseBackup, read_database_backup
 from .database_settings import database_dsn
 from .demo_data import DemoDataUnavailable, read_demo_data
@@ -56,6 +60,11 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    if os.getenv(BOOTSTRAP_FILE_VAR):
+        try:
+            await asyncio.to_thread(initialize_console_auth)
+        except HTTPException:
+            raise RuntimeError("관리 콘솔 인증 초기화에 실패했습니다. 비밀번호 파일과 관리 DB를 확인하세요.") from None
     if os.getenv("MGMT_ENV") != "prod" or not (os.getenv("MGMT_STACKS_FILE") or all(traffic_probe_settings())):
         yield
         return
@@ -68,7 +77,7 @@ async def lifespan(_app: FastAPI):
             await observer
 
 
-app = FastAPI(title="Albatross Management API", lifespan=lifespan)
+app = FastAPI(title="Albatross Management API", lifespan=lifespan, dependencies=[Depends(require_management_access)])
 
 
 def error(status: int, code: str, message: str) -> HTTPException:
@@ -120,6 +129,7 @@ async def audit_database_error(_: Request, exc: psycopg.Error):
     return JSONResponse(status_code=503, content={"detail": "관리 데이터베이스 연결과 초기화를 확인하세요."})
 
 
+app.include_router(auth_router)
 app.include_router(audit_router, dependencies=[Depends(require_prod_audits)])
 app.include_router(terraform_router)
 
@@ -199,12 +209,21 @@ async def deployment_console(stack_id: str, request: Request,
         raise error(400, "DEPLOY_CONSOLE_CURSOR_INVALID", "배포 콘솔 이벤트 ID를 확인하세요.")
     spool = ConsoleSpool(spool_path(directory, stack_id))
     cursor = int(last_event_id) if last_event_id else after
+    session_digest = getattr(request.state, "console_session_digest", None)
 
     async def stream():
         position = cursor
         heartbeat = monotonic()
+        check_session_at = heartbeat + 5
         yield f"retry: 1000\nevent: ready\ndata: {json.dumps({'stack_id': stack_id})}\n\n"
         while not await request.is_disconnected():
+            if session_digest is not None and monotonic() >= check_session_at:
+                try:
+                    if not await asyncio.to_thread(session_is_active, session_digest):
+                        return
+                except HTTPException:
+                    return
+                check_session_at = monotonic() + 5
             try:
                 reset, rows = await asyncio.to_thread(spool.read, position)
             except sqlite3.Error as exc:
@@ -223,7 +242,7 @@ async def deployment_console(stack_id: str, request: Request,
             await asyncio.sleep(0.35)
 
     return StreamingResponse(stream(), media_type="text/event-stream", headers={
-        "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no",
+        "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no",
     })
 
 

@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from app.inventory import AwsInventory
 from app.main import app, traffic_catalog, traffic_state
+from tests import isolate_management_endpoint
 from app.traffic import Edge, Group, GroupHealth, Target, node_token, observe_traffic
 
 REGION = "ap-northeast-2"
@@ -21,6 +22,9 @@ GROUP_ARN = f"{ARN_PREFIX}:targetgroup/checkout-api/0123456789abcdef"
 
 
 class TrafficTests(TestCase):
+    def setUp(self):
+        isolate_management_endpoint(self)
+
     def tearDown(self):
         traffic_catalog.cache_clear()
         traffic_state.cache_clear()

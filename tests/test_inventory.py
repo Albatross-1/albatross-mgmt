@@ -7,6 +7,7 @@ from botocore.stub import Stubber
 from fastapi.testclient import TestClient
 
 from app.main import app
+from tests import isolate_management_endpoint
 
 REGION = "eu-west-1"
 PROJECT = "test-project"
@@ -26,6 +27,7 @@ def vpc(vpc_id=VPC_ID, project=PROJECT):
 
 class InventoryTests(TestCase):
     def setUp(self):
+        isolate_management_endpoint(self)
         self.client = TestClient(app)
         self.ec2 = boto3.client("ec2", region_name=REGION, aws_access_key_id="test", aws_secret_access_key="test")
         self.stubber = Stubber(self.ec2)

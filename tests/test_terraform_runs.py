@@ -10,12 +10,16 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from app.main import app
+from tests import isolate_management_endpoint
 from app.terraform_runs import TerraformEvent, TerraformRunDetail, TerraformRunStore
 
 TEST_DSN = os.getenv("ALBATROSS_TERRAFORM_TEST_DSN")
 
 
 class TerraformHistoryTests(TestCase):
+    def setUp(self):
+        isolate_management_endpoint(self)
+
     @skipUnless(TEST_DSN, "Set ALBATROSS_TERRAFORM_TEST_DSN to an isolated PostgreSQL database")
     def test_replay_is_idempotent_and_read_routes_are_scoped_with_ordered_events(self):
         store = TerraformRunStore(TEST_DSN)

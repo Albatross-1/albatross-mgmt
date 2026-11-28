@@ -19,6 +19,7 @@ from app.db_cutover import CutoverError, RecoveryConfig, cutover
 from app.db_recovery import latest_backup, main, recover, run_restore, select_latest_backup, wait_for_primary_stop
 from app.incidents import IncidentStore
 from app.main import app, verify_pending_incidents
+from tests import isolate_management_endpoint
 from app.recovery_status import WATCH_FILENAME, RecoveryStatus, read_recovery_status, read_recovery_watch, write_recovery_status
 from app.traffic import Probe, TrafficSnapshot
 
@@ -30,6 +31,7 @@ INCIDENT_DSN = os.getenv("ALBATROSS_INCIDENT_TEST_DSN")
 
 class DatabaseCutoverTests(TestCase):
     def setUp(self):
+        isolate_management_endpoint(self)
         self.config = RecoveryConfig(
             backup_bucket="backup-example", backup_region="ap-northeast-2", backup_project="recovery-test",
             hosted_zone_id="ZPRIVATE", primary_id=SOURCE, primary_private_ip="10.48.1.20", restore_ids=[TARGET],

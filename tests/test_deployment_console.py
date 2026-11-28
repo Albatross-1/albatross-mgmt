@@ -88,7 +88,7 @@ class DeploymentConsoleStreamTests(IsolatedAsyncioTestCase):
             spool.initialize()
             spool.append("run", run_id="one", tool="terraform", status="running", exit_code=None)
             spool.append("log", run_id="one", tool="terraform", stream="stdout", text="aws_subnet.web: Creating...")
-            request = SimpleNamespace(is_disconnected=AsyncMock(return_value=False))
+            request = SimpleNamespace(is_disconnected=AsyncMock(return_value=False), state=SimpleNamespace())
             environment = {"MGMT_ENV": "prod", "AWS_REGION": "ap-northeast-2", "MGMT_AWS_PROJECT": "fixture-stack",
                            "MGMT_ANSIBLE_PROGRESS_DIR": str(directory / "ansible-progress"),
                            "MGMT_DEPLOY_CONSOLE_DIR": str(directory)}
@@ -107,3 +107,19 @@ class DeploymentConsoleStreamTests(IsolatedAsyncioTestCase):
                     self.assertIn("id: 3\nevent: run", await asyncio.wait_for(pending, 2))
                 finally:
                     await stream.aclose()
+
+    async def test_stream_stops_when_the_session_is_revoked(self):
+        with TemporaryDirectory() as temporary:
+            environment = {"MGMT_ENV": "prod", "AWS_REGION": "ap-northeast-2",
+                           "MGMT_AWS_PROJECT": "fixture-stack", "MGMT_DEPLOY_CONSOLE_DIR": temporary}
+            session_digest = bytes(32)
+            request = SimpleNamespace(is_disconnected=AsyncMock(return_value=False),
+                                      state=SimpleNamespace(console_session_digest=session_digest))
+            with (patch.dict(os.environ, environment, clear=True),
+                  patch("app.main.monotonic", side_effect=[0, 5]),
+                  patch("app.main.session_is_active", return_value=False) as active):
+                response = await deployment_console("fixture-stack", request, last_event_id=None, after=None)
+                self.assertIn("event: ready", await anext(response.body_iterator))
+                with self.assertRaises(StopAsyncIteration):
+                    await anext(response.body_iterator)
+                active.assert_called_once_with(session_digest)

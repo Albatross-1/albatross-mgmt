@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from app.audit_runner import load_settings
 from app.inventory import AwsInventory, MultipleProjectVpcs, Vpc
 from app.main import app, stack_vpc, traffic_catalog, traffic_state
+from tests import isolate_management_endpoint
 from app.recovery_status import RecoveryStatus, write_recovery_status
 
 REGION = "eu-west-1"
@@ -23,6 +24,7 @@ UBUNTU_NODE = "i-00000000000000002"
 
 class StackTests(TestCase):
     def setUp(self):
+        isolate_management_endpoint(self)
         self.root = Path(self.enterContext(TemporaryDirectory()))
         config = self.root / "stacks.json"
         self.config = {

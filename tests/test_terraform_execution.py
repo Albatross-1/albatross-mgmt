@@ -12,6 +12,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from app.main import app
+from tests import isolate_management_endpoint
 from app.stacks import selected_stack
 from app.terraform_execution import configuration_digest, load_runner
 from app.terraform_runs import TerraformRunStore
@@ -25,6 +26,7 @@ HEADERS = {"Origin": ORIGIN, "X-Albatross-Terraform": "1", "Sec-Fetch-Site": "sa
             "Requires Linux, Terraform and an isolated PostgreSQL test database")
 class TerraformExecutionTests(TestCase):
     def setUp(self):
+        isolate_management_endpoint(self)
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)

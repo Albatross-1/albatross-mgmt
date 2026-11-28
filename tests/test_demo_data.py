@@ -6,10 +6,12 @@ import psycopg
 from fastapi.testclient import TestClient
 
 from app.main import app
+from tests import isolate_management_endpoint
 
 
 class DemoDataTests(TestCase):
     def setUp(self):
+        isolate_management_endpoint(self)
         self.client = self.enterContext(TestClient(app))
 
     def test_dev_reads_environment_and_per_node_metrics(self):

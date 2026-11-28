@@ -14,6 +14,7 @@
 | API | 응답과 기준 |
 | --- | --- |
 | `GET /api/health` | 실행 환경을 확인한다. |
+| `GET /api/auth/session`, `POST /api/auth/login`, `POST /api/auth/logout`, `POST /api/auth/password` | 콘솔 계정 확인, 로그인, 로그아웃, 비밀번호 변경을 처리한다. |
 | `GET /api/stacks` | `{stacks, default_stack_id}`를 반환한다. 각 스택은 `stack_id`, `display_name`, `os`, `project`, `region`, `vpc_id`, `vpc_status`를 제공한다. |
 | `GET /api/stacks/{stack_id}/console/stream` | 운영 배포 화면 하단의 읽기 전용 콘솔에 기존 실행의 시작·종료와 공개 가능한 콘솔 출력을 SSE로 제공한다. |
 | `GET /api/stacks/{stack_id}/expected-topology` | 공개용 Terraform 기대 구성과 논리 키·AWS ID 매핑을 반환한다. |
@@ -27,6 +28,12 @@
 | `GET /api/operations/runs?vpc_id=<VPC ID>` | 지정 VPC에서 관측한 Ansible 배포·복원 실행을 `{ "runs": [...] }`로 제공한다. 프런트는 5초마다 조회한다. |
 | `GET /api/database/recovery`, `GET /api/database/recovery-watch` | 백업 복원·DNS 전환 결과와 복구 감시 상태를 제공한다. |
 | `GET /api/incidents`, `GET /api/incidents/{incident_id}` | 환경과 프로젝트의 사고 요약 및 시각순 이벤트를 제공한다. 사고 상세에는 복구 EC2 ID와 일치하는 최신 CCE 결과를 연결한다. |
+
+## 콘솔 인증
+
+- 운영 API는 서버에서 세션을 검증한다. 헬스체크는 공개 상태를 유지한다. 예시 NGINX는 기존 별도 로컬 호스트에서 제한된 공개 정적 경로를 유지한다. Prometheus는 별도 토큰으로 VMware 대상 조회에 접근한다.
+- 최초 `albatross` 계정은 런타임 시크릿으로 한 번 초기화한다. 비밀번호 해시와 세션 토큰 해시는 관리 PostgreSQL에 저장한다. 변경 요청은 현재 비밀번호를 확인하고 새 비밀번호 12~128자를 받아 변경한 뒤, 현재 쿠키를 갱신하고 이전 세션을 폐기한다.
+- 로그인과 변경 요청은 동일 출처를 확인한다. 쿠키는 `HttpOnly`·`SameSite=Strict`이며 TLS에서 `Secure`가 적용된다. 배포 콘솔 SSE는 열린 연결의 세션도 다시 확인한다.
 
 ## 스택 범위와 실측 구성
 

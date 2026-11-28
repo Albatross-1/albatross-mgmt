@@ -12,10 +12,12 @@ from urllib.parse import parse_qs, quote, urlsplit
 from fastapi.testclient import TestClient
 
 from app.main import app
+from tests import isolate_management_endpoint
 
 
 class MetricsTests(TestCase):
     def setUp(self):
+        isolate_management_endpoint(self)
         self.client = TestClient(app)
         self.env = {
             "MGMT_ENV": "prod",
