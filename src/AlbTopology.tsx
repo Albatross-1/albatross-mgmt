@@ -85,7 +85,8 @@ export function AlbTopology({ traffic, instances, onSelect }: {
               <ul className="edge-routes">
                 {edge.listeners.flatMap((listener) => listener.routes.filter((rule) => rule.forward.length > 0).map((rule) => (
                   <li key={rule.id}>
-                    <code>{rule.default ? '기본 경로' : [...rule.hosts, ...rule.paths, ...rule.other_conditions].join(' · ')}</code>
+                    <code>{rule.priority != null && <span className="subtle">#{rule.priority} · </span>}
+                      {rule.default ? '기본 경로' : [...rule.hosts, ...rule.paths, ...rule.other_conditions].join(' · ')}</code>
                     <ArrowRight size={12} aria-hidden="true" />
                     <span>{rule.forward.map((item) => `${names.get(item.group_arn) ?? item.group_arn}${item.weight === null ? '' : ` (${item.weight})`}`).join(' · ')}</span>
                   </li>

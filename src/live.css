@@ -84,6 +84,7 @@
 .alb-flow-status[data-tone='good'] { color: var(--good); }
 .alb-flow-status[data-tone='bad'] { color: var(--bad); }
 .alb-flow-balancer { display: flex; width: fit-content; align-items: center; gap: 5px; margin-inline: auto; padding: 3px 7px; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); font-size: .75rem; }
+.alb-flow-proxy { display: grid; gap: 4px; margin: 7px auto 0; width: fit-content; max-width: 100%; padding: 5px 9px; border: 1px solid var(--line); border-radius: 6px; }
 .alb-flow-path { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding-top: 10px; }
 .alb-flow-zone { position: relative; display: grid; align-content: start; gap: 4px; padding: 7px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface-soft); }
 .alb-flow-zone::before { content: ''; position: absolute; bottom: 100%; height: 10px; width: calc(50% + 5px); border-top: 1px solid var(--line); }

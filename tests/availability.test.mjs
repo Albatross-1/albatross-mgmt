@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { emptyAlbTimeline, emptyServiceTimeline, observeAlb, observeServices } from '../src/availabilityTimeline.ts'
+import { albAppResponse, albRouteObservation, emptyAlbTimeline, emptyServiceTimeline, observeAlb, observeServices } from '../src/availabilityTimeline.ts'
 
 const east = { id: 'node-east', node_id: 'node-east', port: 8000, zone: 'ap-northeast-2a', state: 'healthy' }
 const west = { id: 'node-west', node_id: 'node-west', port: 8000, zone: 'ap-northeast-2c', state: 'healthy' }
@@ -111,6 +111,61 @@ test('does not turn a deregistration or a replacement at the same target address
   assert.deepEqual(kinds(observeAlb(removed, frame(3, [east, west]))), ['outage'])
   const replaced = observeAlb(state, frame(2, [{ ...east, node_id: 'replacement' }, west], null))
   assert.deepEqual(kinds(replaced), ['outage'])
+})
+
+const ingress = { id: 'proxy-a', node_id: 'proxy-a', port: 8180, zone: east.zone, state: 'healthy' }
+const webInstances = [east, west].map(({ id, zone }) => ({ id, role: 'web', availability_zone: zone }))
+
+function proxyFrame(at, a = east, origin = west, { conditional = false, proxy = true, code = 200 } = {}) {
+  const observation = frame(at, [a], origin, code)
+  const web = {
+    arn: edge.arn,
+    groups: [{ arn: 'proxy', name: 'stack-web-proxy' }, { arn: 'primary', name: 'stack-web' }, { arn: 'standby', name: 'stack-web-c' }],
+    listeners: [{ routes: [
+      { priority: 2, default: false, paths: ['/*'], hosts: [], other_conditions: conditional ? ['http-header'] : [],
+        forward: [{ group_arn: 'proxy', weight: 1 }] },
+      { priority: 20, default: false, paths: ['/*'], hosts: [], other_conditions: [],
+        forward: [{ group_arn: 'primary', weight: 100 }, { group_arn: 'standby', weight: 0 }] },
+    ] }],
+  }
+  return { ...observation, edges: [web], health: [
+    { group_arn: 'proxy', targets: proxy ? [ingress] : [] },
+    { group_arn: 'primary', targets: [a] }, { group_arn: 'standby', targets: [west] },
+  ] }
+}
+
+test('exposes a confirmed app response during conditional HAProxy staging without claiming a route or failover', () => {
+  const observation = proxyFrame(5, east, west, { conditional: true, proxy: false })
+  const [loadBalancer] = observation.edges
+  assert.equal(albRouteObservation(loadBalancer, observation, emptyAlbTimeline, 'web', webInstances), undefined)
+  assert.equal(albAppResponse(loadBalancer, observation, 'web', webInstances).responseNodeId, west.id)
+  assert.equal(albAppResponse(loadBalancer, observation, 'web', webInstances.map((node) => ({ ...node, role: 'api' }))), undefined)
+  assert.equal(albAppResponse(loadBalancer, { ...observation, probes: [{ ...observation.probes[0], edge_arn: 'other-alb' }] },
+    'web', webInstances), undefined)
+})
+
+test('uses the retained app health groups to prove a C response after A failed behind HAProxy', () => {
+  const first = proxyFrame(1, east, east)
+  const [loadBalancer] = first.edges
+  let timeline = observeAlb(emptyAlbTimeline, first, webInstances)
+  const baseline = albRouteObservation(loadBalancer, first, timeline, 'web', webInstances)
+  assert.deepEqual(baseline.proxies.map(({ node_id }) => node_id), [ingress.id])
+  assert.deepEqual(baseline.groups, ['proxy'])
+  assert.equal(baseline.response.responseNodeId, east.id)
+  assert.equal(baseline.activeZone, undefined)
+
+  const down = { ...east, state: 'unhealthy' }
+  timeline = observeAlb(timeline, proxyFrame(3, down), webInstances)
+  assert.deepEqual(kinds(timeline), ['outage'])
+  for (const invalid of [proxyFrame(5, down, west, { proxy: false }), proxyFrame(5, down, west, { code: 503 })]) {
+    assert.deepEqual(kinds(observeAlb(timeline, invalid, webInstances)), ['outage'])
+  }
+  const recovered = proxyFrame(5, down)
+  assert.equal(albRouteObservation(loadBalancer, recovered, observeAlb(emptyAlbTimeline, recovered, webInstances),
+    'web', webInstances).confirmation, undefined)
+  timeline = observeAlb(timeline, recovered, webInstances)
+  assert.deepEqual(kinds(timeline), ['outage', 'different-az'])
+  assert.equal(albRouteObservation(loadBalancer, recovered, timeline, 'web', webInstances).confirmation.responseNodeId, west.id)
 })
 
 test('uses service observations in time order and preserves an outage through unknown readings', () => {

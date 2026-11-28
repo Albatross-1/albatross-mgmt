@@ -239,9 +239,10 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit }: {
   const traffic = useAlbTraffic(state.inventory?.vpc?.id)
   const [albTimeline, setAlbTimeline] = useState(emptyAlbTimeline)
   const trafficSnapshot = traffic.snapshot
+  const trafficInventory = state.inventory?.instances
   useEffect(() => {
-    if (trafficSnapshot) setAlbTimeline((previous) => observeAlb(previous, trafficSnapshot))
-  }, [trafficSnapshot])
+    if (trafficSnapshot) setAlbTimeline((previous) => observeAlb(previous, trafficSnapshot, trafficInventory))
+  }, [trafficSnapshot, trafficInventory])
   const alb = state.inventory?.vpc?.id && albTimeline.vpcId === state.inventory.vpc.id ? albTimeline : emptyAlbTimeline
   const { awaitingInventory } = applyProgress({ inventory: state.inventory, traffic: traffic.snapshot,
     run: terraform.run, expected, inventoryError: Boolean(state.error), trafficError: Boolean(traffic.error),

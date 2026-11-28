@@ -5,6 +5,7 @@ import { albMapTopology } from './albMapTopology'
 import { albStatus } from './AlbTopology'
 import type { AwsInstance, AwsInventory, AwsRoute, AwsSubnet } from './awsInventory'
 import type { DatabaseBackup } from './databaseBackup'
+import { backupScheduleLabel } from './databaseBackup'
 import { formatDateTime } from './time'
 import type { TrafficSnapshot } from './trafficData'
 import { TopologyConnections } from './TopologyConnections'
@@ -174,11 +175,7 @@ export function ArchitectureMap({ inventory, traffic, backup, local = [], servic
 
   return <section className="card panel flow-topology" aria-label="AWS 구성도">
     <header className="panel-heading console-topology-heading"><h2>AWS 구성도</h2>
-      <div>
-        {vpc && <button className="flow-map-vpc-button" id={'topology-vpc:' + vpc.id} {...binding('vpc', vpc.id)}><Cloud size={16} aria-hidden="true" /><strong>VPC</strong>
-          <span>{vpc.name ?? vpc.id}</span><code>{vpc.cidrs.join(' · ')}</code><ResourceMark status={inventoryStatus(vpc.state)} /></button>}
-        {controls}
-      </div>
+      {controls && <div>{controls}</div>}
     </header>
     {links.length > 0 && <ul className="flow-map-key" aria-label="구성도 연결선">
       {links.some(({ kind }) => kind === 'alb') && <li><i data-kind="alb" />ALB 서브넷 연결</li>}
@@ -187,33 +184,39 @@ export function ArchitectureMap({ inventory, traffic, backup, local = [], servic
       {links.some(({ kind }) => kind === 'backup') && <li><i data-kind="backup" />DB 백업 기록</li>}
     </ul>}
     <div className="flow-map">
-      {((traffic?.edges.length ?? 0) > 0 || sharedNats.length > 0) && <div className="console-edge-row">
-        {traffic?.edges.map((item) => <button key={item.arn} id={'topology-alb:' + item.arn} className="flow-alb" {...binding('alb', item.arn)}
-          aria-label={'ALB · ' + item.name}><Network size={21} aria-hidden="true" /><span><strong>ALB</strong><small>{item.name}</small></span>
-          {item.state && <ResourceMark status={inventoryStatus(item.state)} />}</button>)}
-        {sharedNats.map((gateway) => <button key={gateway.id} id={'topology-nat:' + gateway.id} className="flow-alb flow-shared-nat" {...binding('nat', gateway.id)}>
-          <Route size={20} aria-hidden="true" /><span><strong>{gateway.availability_mode === 'regional' ? '리전 NAT' : 'VPC 공용 NAT'}</strong>
-            <small>{gateway.name ?? gateway.id}</small></span><ResourceMark status={inventoryStatus(gateway.state)} /></button>)}
-      </div>}
-      {zones.length > 0 ? <div className="flow-zones">
-        {zones.map((zone) => {
-          const zoneSubnets = subnets.filter(({ availability_zone }) => zone === availability_zone)
-            .sort((a, b) => exposureOrder[a.exposure] - exposureOrder[b.exposure])
-          return <section key={zone} className="flow-zone" data-selected={zone === selectedZone || undefined} aria-label={'가용 영역 ' + zone}>
-            <h3><button className="flow-resource-button" id={'topology-az:' + zone} {...binding('zone', zone)}>
-              <Layers size={16} aria-hidden="true" /><strong>{'AZ ' + zone.slice(-1).toUpperCase()}</strong><code>{zone}</code>
-            </button></h3>
-            {zoneSubnets.map(renderSubnet)}
-          </section>
-        })}
-      </div> : vpc && <p className="console-map-note">서브넷이 확인되면 이곳에 표시됩니다.</p>}
-      {inventory?.gateway_status?.nat_gateways === 'unavailable' &&
-        <p className="console-map-note console-map-warning">NAT 정보를 확인하지 못했습니다.</p>}
-      {ungrouped.length > 0 && <section className="flow-local" aria-label="서브넷 미확인"><h3>서브넷 정보 확인 대기</h3><div className="flow-nodes">{renderNodes(ungrouped)}</div></section>}
+      {vpc && <section className="flow-vpc-boundary" aria-label={'VPC ' + (vpc.name ?? vpc.id)}>
+        <div className="flow-vpc-heading"><button className="flow-map-vpc-button" id={'topology-vpc:' + vpc.id} {...binding('vpc', vpc.id)}>
+          <Cloud size={16} aria-hidden="true" /><strong>VPC</strong>
+          <span>{vpc.name ?? vpc.id}</span><code>{vpc.cidrs.join(' · ')}</code><ResourceMark status={inventoryStatus(vpc.state)} />
+        </button></div>
+        {((traffic?.edges.length ?? 0) > 0 || sharedNats.length > 0) && <div className="console-edge-row">
+          {traffic?.edges.map((item) => <button key={item.arn} id={'topology-alb:' + item.arn} className="flow-alb" {...binding('alb', item.arn)}
+            aria-label={'ALB · ' + item.name}><Network size={21} aria-hidden="true" /><span><strong>ALB</strong><small>{item.name}</small></span>
+            {item.state && <ResourceMark status={inventoryStatus(item.state)} />}</button>)}
+          {sharedNats.map((gateway) => <button key={gateway.id} id={'topology-nat:' + gateway.id} className="flow-alb flow-shared-nat" {...binding('nat', gateway.id)}>
+            <Route size={20} aria-hidden="true" /><span><strong>{gateway.availability_mode === 'regional' ? '리전 NAT' : 'VPC 공용 NAT'}</strong>
+              <small>{gateway.name ?? gateway.id}</small></span><ResourceMark status={inventoryStatus(gateway.state)} /></button>)}
+        </div>}
+        {zones.length > 0 ? <div className="flow-zones">
+          {zones.map((zone) => {
+            const zoneSubnets = subnets.filter(({ availability_zone }) => zone === availability_zone)
+              .sort((a, b) => exposureOrder[a.exposure] - exposureOrder[b.exposure])
+            return <section key={zone} className="flow-zone" data-selected={zone === selectedZone || undefined} aria-label={'가용 영역 ' + zone}>
+              <h3><button className="flow-resource-button" id={'topology-az:' + zone} {...binding('zone', zone)}>
+                <Layers size={16} aria-hidden="true" /><strong>{'AZ ' + zone.slice(-1).toUpperCase()}</strong><code>{zone}</code>
+              </button></h3>
+              {zoneSubnets.map(renderSubnet)}
+            </section>
+          })}
+        </div> : <p className="console-map-note">서브넷이 확인되면 이곳에 표시됩니다.</p>}
+        {inventory?.gateway_status?.nat_gateways === 'unavailable' &&
+          <p className="console-map-note console-map-warning">NAT 정보를 확인하지 못했습니다.</p>}
+        {ungrouped.length > 0 && <section className="flow-local" aria-label="서브넷 미확인"><h3>서브넷 정보 확인 대기</h3><div className="flow-nodes">{renderNodes(ungrouped)}</div></section>}
+      </section>}
       {local.length > 0 && <section className="flow-local" aria-label="VMware"><h3><Server size={16} aria-hidden="true" />VMware</h3><div className="flow-local-nodes">{renderNodes(local, true)}</div></section>}
       {backup?.destination && <div className="console-backup-row">
         <button className="flow-alb flow-s3" id={'topology-s3:' + backup.destination.bucket_name} {...binding('s3', backup.destination.bucket_name)}>
-          <HardDrive size={19} aria-hidden="true" /><span><strong>S3 DB 백업</strong><small>{backup.destination.bucket_name}</small></span>
+          <HardDrive size={19} aria-hidden="true" /><span><strong>S3 DB 백업 <small>VPC 외부</small></strong><small>{backup.destination.bucket_name}</small></span>
           <ResourceMark status={backupStatus[backup.status]} />
         </button>
       </div>}
@@ -266,7 +269,9 @@ export function NetworkInspector({ selection, inventory, traffic, backup, onSele
   const showRoute = (route: AwsRoute) => route.destination + ' → ' + (route.target_id ?? route.target_type ?? '확인 대기')
   const common = [['VPC', vpc?.name ?? vpc?.id], ['리전', inventory?.region]]
   const observed = backup?.latest_backup
+  const schedule = backup?.schedule
   const backupSource = inventory?.instances.find(({ id }) => id === observed?.source_instance_id)
+  const backupPrefix = backup?.destination && `s3://${backup.destination.bucket_name}/backups/`
   const data = selection.kind === 'subnet' ? { title: subnet?.name ?? subnet?.id ?? '서브넷', type: subnet && exposure[subnet.exposure],
     facts: [['ID', subnet?.id], ['가용 영역', subnet?.availability_zone], ['CIDR', subnet?.cidrs.join(' · ')], ['라우팅 테이블', subnet?.route_table_id],
       ['기본 경로', subnet?.default_routes?.map(showRoute).join('\n')], ['공인 IPv4 자동 할당', subnet?.map_public_ip_on_launch == null ? undefined : subnet.map_public_ip_on_launch ? '사용' : '사용 안 함'], ...common] }
@@ -279,6 +284,11 @@ export function NetworkInspector({ selection, inventory, traffic, backup, onSele
     : selection.kind === 'zone' ? { title: 'AZ ' + selection.id.slice(-1).toUpperCase(), type: selection.id,
       facts: [['서브넷', String(inventory?.subnets.filter(({ availability_zone }) => availability_zone === selection.id).length ?? 0) + '개'], ...common] }
     : selection.kind === 's3' ? { title: 'S3 DB 백업', type: backup?.destination?.bucket_name, facts: [
+      ['백업 경로', backupPrefix],
+      ...(backupPrefix && observed ? [['최근 덤프', `${backupPrefix}${observed.backup_id}/data.dump`]] : []),
+      ['백업 주기', backupScheduleLabel(schedule)],
+      ...(schedule?.next_run_at && schedule.enabled && schedule.status === 'active' ? [['다음 백업', formatDateTime(Date.parse(schedule.next_run_at)) + ' KST']] : []),
+      ...(schedule ? [['주기 확인 시각', formatDateTime(Date.parse(schedule.observed_at)) + ' KST']] : []),
       ['백업을 만든 EC2', backupSource?.name ?? observed?.source_instance_id], ['가용 영역', backupSource?.availability_zone],
       ['최근 백업', observed?.created_at && formatDateTime(Date.parse(observed.created_at)) + ' KST'],
       ['최근 확인', observed && formatDateTime(Date.parse(observed.observed_at)) + ' KST'], ...common,

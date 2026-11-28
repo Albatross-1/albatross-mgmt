@@ -8,6 +8,15 @@ export type DatabaseBackup = {
   latest_backup: {
     backup_id: string; source_instance_id: string; created_at: string | null; observed_at: string; evidence: 's3_manifest'
   } | null
+  schedule?: { status: 'active' | 'inactive'; on_calendar: string | null; enabled: boolean; next_run_at: string | null; observed_at: string } | null
+}
+
+export function backupScheduleLabel(schedule: DatabaseBackup['schedule']) {
+  if (!schedule) return '주기 미확인'
+  if (schedule.status === 'inactive' || !schedule.enabled) return '자동 실행 꺼짐'
+  const rule = schedule.on_calendar
+  const seoulDaily = rule?.match(/^\*-\*-\* (\d{2}:\d{2}):00 Asia\/Seoul$/)
+  return seoulDaily ? `매일 ${seoulDaily[1]} KST` : rule ?? '주기 미확인'
 }
 
 export function useDatabaseBackup(stackId?: string, vpcId?: string) {
