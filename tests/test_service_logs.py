@@ -8,6 +8,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.service_logs import MAX_SNAPSHOT_BYTES
 from tests import isolate_management_endpoint
 
 
@@ -24,6 +25,7 @@ class ServiceLogsTests(TestCase):
         ]}))
         self.enterContext(patch.dict(os.environ, {
             "MGMT_ENV": "prod", "MGMT_STACKS_FILE": str(registry), "MGMT_SERVICE_LOGS_DIR": str(self.root),
+            "MGMT_AUTH_ORIGIN": "http://testserver",
         }))
         self.client = TestClient(app)
         self.snapshot = {
@@ -41,6 +43,9 @@ class ServiceLogsTests(TestCase):
         self.write()
         response = self.client.get("/api/stacks/amazon/service-logs?service=web")
         self.assertEqual(response.status_code, 401)
+        refresh = self.client.post("/api/stacks/amazon/service-logs/refresh?service=web",
+                                   headers={"Origin": "http://testserver"})
+        self.assertEqual(refresh.status_code, 401)
 
     def test_demo_cannot_read_a_mounted_operational_snapshot(self):
         self.write()
@@ -70,5 +75,31 @@ class ServiceLogsTests(TestCase):
         url = "/api/stacks/amazon/service-logs?service=web"
         mismatch = self.client.get(url)
         self.assertEqual((mismatch.status_code, mismatch.json()["detail"]["code"]), (503, "SERVICE_LOGS_UNAVAILABLE"))
-        self.path.write_bytes(bytes(1024 * 1024 + 1))
+        self.path.write_bytes(bytes(MAX_SNAPSHOT_BYTES + 1))
         self.assertEqual(self.client.get(url).status_code, 503)
+
+    def test_manual_refresh_collects_before_returning_the_snapshot(self):
+        isolate_management_endpoint(self)
+        self.write()
+        url = "/api/stacks/amazon/service-logs/refresh?service=web"
+
+        def publish(*_):
+            self.snapshot["sources"][0]["node_id"] = "i-web-a"
+            self.snapshot["sources"][0]["lines"].append({"id": "latest", "timestamp": None, "message": "new request"})
+            self.write()
+
+        with patch("app.service_logs.refresh_snapshot", side_effect=publish) as collector:
+            self.assertEqual(self.client.post(url, headers={"Origin": "https://other.test"}).status_code, 403)
+            collector.assert_not_called()
+            response = self.client.post(url, headers={"Origin": "http://testserver"})
+            collector.assert_called_once_with(self.root, "amazon", "web")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), self.snapshot)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+
+    def test_manual_refresh_reports_collector_unavailable(self):
+        isolate_management_endpoint(self)
+        self.write()
+        response = self.client.post("/api/stacks/amazon/service-logs/refresh?service=web",
+                                    headers={"Origin": "http://testserver"})
+        self.assertEqual((response.status_code, response.json()["detail"]["code"]), (503, "SERVICE_LOGS_UNAVAILABLE"))
