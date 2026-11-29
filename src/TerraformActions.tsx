@@ -6,6 +6,7 @@ import { formatTime } from './time'
 import type { ManagedStack } from './stackScope'
 import { postTerraform as post, readTerraform as read } from './terraformActionApi'
 import { TerraformPlanControl } from './TerraformPlanControl'
+import { TerraformSourceControl } from './TerraformSourceControl'
 import type { TerraformRun } from './terraformProgressState'
 
 type Execution = { enabled: boolean; busy: boolean; variable_editing_enabled?: boolean; message?: string }
@@ -153,6 +154,7 @@ export function TerraformActions({ stack, active, run, onRun, onApplyPending }: 
       <TerraformPlanControl key={stack.stack_id} root={root} stack={stack} active={active}
         enabled={!disabled && execution?.variable_editing_enabled === true}
         onRun={onRun} onApplyPending={onApplyPending} />
+      <TerraformSourceControl key={stack.stack_id} root={root} stack={stack} active={active} />
       <button ref={deleteButton} type="button" className="btn btn-danger ops-button" onClick={prepare} disabled={disabled}>인프라 삭제</button>
       {availability && <ResourceMark status={availability} />}
     </div>
