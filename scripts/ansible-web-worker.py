@@ -357,6 +357,8 @@ class Worker:
         self.ops = Path(config["ops"])
         self.console = Path(config["console_dir"])
         self.workspace = DeploymentStore(config["workspace_state"])
+        workspace_id = hashlib.sha256(str(Path(config["workspace_state"]).resolve()).encode()).hexdigest()
+        self.container_scope = f"io.albatross.ansible-workspace={workspace_id}"
         self.source = Path(config["ansible_source"])
         self.revision = config["source_revision"]
         self.sync = load_source("terraform_sync", SCRIPTS.parent / "sync-terraform.py")
@@ -385,6 +387,7 @@ class Worker:
             "--user", self.uid, "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
             "--security-opt", "label=disable", "--pids-limit", "120", "--memory", "768m", "--cpus", "2",
             "--log-driver", "none", "--label", "io.albatross.ansible-web=1",
+            "--label", self.container_scope,
             "--tmpfs", "/tmp:rw,nosuid,nodev,mode=1777,size=384m",
             "-w", "/input", "-e", "HOME=/tmp", "-e", "PYTHONDONTWRITEBYTECODE=1",
             "-e", "ANSIBLE_CONFIG=/trusted/ansible.cfg", "-e", "ANSIBLE_NOCOLOR=1",
@@ -400,7 +403,7 @@ class Worker:
         subprocess.run([self.docker, "rm", "-f", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
 
     def remove_abandoned_containers(self):
-        containers = command([self.docker, "ps", "-aq", "--filter", "label=io.albatross.ansible-web=1"]).decode()
+        containers = command([self.docker, "ps", "-aq", "--filter", f"label={self.container_scope}"]).decode()
         for ident in containers.splitlines():
             if re.fullmatch(r"[0-9a-f]{12,64}", ident):
                 self.remove_container(ident)
