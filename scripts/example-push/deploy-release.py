@@ -147,7 +147,7 @@ class Node:
     def cleanup(self):
         if self.remote:
             try:
-                self.ssh(["rm", "-rf", "--", self.remote], 15)
+                self.ssh(["sudo", "-n", "/usr/bin/rm", "-rf", "--", self.remote], 15)
             except (OSError, subprocess.SubprocessError):
                 line(f"{self.stack} {self.id}: remote staging cleanup failed")
 
