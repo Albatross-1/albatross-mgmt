@@ -62,18 +62,18 @@
 
 ## Ansible 배포와 복원 진행
 
-### 등록 스택의 Ansible 원문과 승인 배포
+### 등록 스택의 Ansible 서비스 배포
 
 | 경로 (`/api/stacks/{stack_id}/ansible` 기준) | 계약 |
 | --- | --- |
-| `GET /source` | 현재 `revision`, `approved_revision`(초기에는 `null`), 등록 플레이북, 공개 원문 `files[{path,content,editable,kind,role}]`를 반환한다. |
-| `POST /validations`, `GET /validations/{validation_id}` | `{base_revision,files:[{path,content}]}`를 서버의 원문과 합쳐 스냅샷을 검증한다. `queued/running/succeeded/failed`, 만료 시각, 고정 진단 코드와 파일·줄·열을 제공한다. |
-| `POST /validations/{validation_id}/approve` | `{approved:true}`로 성공한 동일 검증 결과를 저장한다. 서버가 저장한 초안만 읽으며 현재 기준 버전과 원자적으로 비교한다. 이미 사용한 검증 ID는 이전 응답의 버전을 반환하고 현재 버전을 바꾸지 않는다. 다른 승인 뒤의 오래된 초안은 409, 만료된 검증은 410이다. |
-| `POST /deployments`, `GET /deployments`, `GET /deployments/{run_id}` | 등록 스택의 현재 승인 버전과 UUID `Idempotency-Key`로 전체 서비스 배포를 요청한다. 응답에 `run_id`, `approved_revision`, `status`, `retry_of`, 확인된 VPC·VPN ID와 단계 이벤트를 반환한다. 인프라가 없을 때에도 스택 범위에서 준비 실패를 기록한다. |
+| `GET /deployments` | 스택의 등록 배포 버전 `source_revision`과 각 실행이 사용한 버전 및 단계 목록을 반환한다. |
+| `POST /deployments` | 운영 세션에서 UUID `Idempotency-Key`와 선택적 `retry_of`를 보내면 서버 설정의 배포 버전을 고정해 실행을 등록한다. |
+| `GET /deployments/{run_id}` | 스택에 속한 실행의 상태, 실행에 사용된 버전, 확인된 VPC와 VPN, 순서가 있는 단계 이벤트를 반환한다. 이전 승인본의 실행도 당시 버전과 함께 조회할 수 있다. |
 
-- 운영 세션과 동일 출처를 확인하며 변경 요청에 `X-Albatross-Ansible: 1`을 요구한다. 원문·오류 응답과 콘솔에 서버 자격 증명, Vault 자료, Ansible의 원시 stdout/stderr를 싣지 않는다.
-- 요청 수락과 버전 확인은 같은 트랜잭션에서 처리한다. 같은 스택의 같은 UUID와 요청 본문은 저장한 실행을 반환하며, 같은 UUID의 다른 내용은 409다. 같은 스택에서는 한 번에 하나만 실행한다. 실패한 실행의 명시적 재시도는 현재 승인 버전과 새 UUID로 요청하고 같은 스택의 이전 실행을 `retry_of`에 기록한다. 워커가 중단된 실행은 실패로 남기고 자동 재실행하지 않는다.
-- 운영 VM의 스택별 진행과 기존 `/api/stacks/{stack_id}/console/stream`의 `tool=ansible` 이벤트는 같은 실행 UUID를 사용한다. 기존 VPC별 Ansible·복구 조회 계약은 유지한다.
+- 웹 원문 편집, 검증 및 승인 저장 API는 철회됐다. 변경 요청은 운영 세션, 동일 출처와 `X-Albatross-Ansible: 1`을 확인한다.
+- 같은 스택의 같은 키와 요청 본문은 현재 배포 버전이 바뀌어도 기존 실행 ID를 반환한다. 같은 키에 다른 재시도 대상은 409다. 이전 실행을 재시도할 때는 같은 스택의 실패 ID와 새 키를 사용하며 현재 서버 버전을 실행한다.
+- 실행기는 등록된 소스의 해시를 대조한 뒤 전체 `deploy.yml`을 실행한다. 같은 스택은 한 번에 하나만 실행하고 중단된 배포를 자동으로 다시 실행하지 않는다.
+- 기존 `/api/stacks/{stack_id}/console/stream`의 `tool=ansible` 이벤트는 같은 실행 UUID를 사용한다. 기존 VPC별 Ansible·복구 조회를 유지하고 서버 자격 증명과 원시 stdout/stderr를 응답에 싣지 않는다.
 
 - `MGMT_ANSIBLE_PROGRESS_DIR`에서 Ansible이 원자적으로 갱신한 `<run_id>.json`을 읽는다. Compose의 경로는 `/etc/albatross/ansible-progress`이며 호스트의 `ops/inventory/ansible-progress`에 대응한다. 경로 설정, 디렉터리 또는 일치하는 실행이 없으면 `runs`는 빈 배열이다.
 - 실행에는 `run_id`(UUID), `kind`(`deploy`, `recovery`), `vpc_id`, `inventory_set`(실제 프로젝트 식별자), `status`(`running`, `succeeded`, `failed`), `updated_at`, `incident_id`(ID 또는 `null`), `events`를 제공한다. VPC ID는 정확히 일치해야 하며 실행별 기록을 최신 갱신순으로 반환한다.
