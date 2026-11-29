@@ -9,8 +9,8 @@
 팀원 계정으로 `Albatross-1/mgmt-docker`와 `Albatross-1/mgmt-db`를 같은 디렉터리에 체크아웃합니다. HTTPS에서 암호를 요구하면 두 저장소를 읽을 수 있는 본인 GitHub 토큰을 프롬프트에 입력합니다. 본인 SSH 키로 GitHub 인증을 설정한 경우에는 SSH 클론 주소를 사용할 수 있습니다. Git이 없는 VM은 Ubuntu에서 `sudo apt-get update && sudo apt-get install -y git`, Rocky에서 `sudo dnf install -y git`으로 준비합니다.
 
 ```sh
-git clone --branch codex/team-vmware-rc1 https://github.com/Albatross-1/mgmt-docker.git
-git clone --branch v0.1.0-rc.1 https://github.com/Albatross-1/mgmt-db.git
+git clone --branch main https://github.com/Albatross-1/mgmt-docker.git
+git clone --branch main https://github.com/Albatross-1/mgmt-db.git
 cd mgmt-docker
 sudo bash scripts/bootstrap-vm.sh
 ```
@@ -30,7 +30,7 @@ sh scripts/team-compose.sh init
 
 ## 운영 이미지 선택과 배포
 
-최초 설치는 FE, FastAPI 및 관리 DB의 공통 릴리스 `v0.1.0-rc.1`을 사용합니다. `init`은 발행 다이제스트를 고정한 `.env.images`를 생성합니다. 팀원 VM에 기존 파일이 있다면 예시 파일과 아래 태그에 해당하는 버전인지 확인합니다. DB 태그의 커밋은 `57163bf1b571075ec9ce6da68495e24a3f6d32c0`입니다.
+`scripts/install.sh`는 GHCR의 `verified` 릴리스에서 FE와 FastAPI의 다이제스트를 읽습니다. 배포할 다이제스트를 이미 정해 두었다면 수동으로 `.env.images`에 적고 아래 절차를 사용합니다. `init`이 처음 만든 `.env.images`에는 이전 `v0.1.0-rc.1`에 해당하는 예시 다이제스트가 들어 있습니다.
 
 ```dotenv
 MGMT_FE_IMAGE=ghcr.io/albatross-1/mgmt-fe:v0.1.0-rc.1

@@ -11,6 +11,6 @@ Ubuntu 24.04 또는 Rocky Linux 8/9 VMware에서 Git, `sudo`, 팀 GitHub 저장�
    ```
 
 2. 안내에 따라 AWS에 로그인하고 관리 화면의 `albatross` 비밀번호를 정합니다. GitHub 사용자명과 GHCR 패키지를 읽을 수 있는 `read:packages` classic PAT를 터미널에 입력합니다.
-3. 설치가 끝나면 VM에서 [관리 화면](http://127.0.0.1:8080)을 엽니다. Windows에서 접속할 때는 [SSH 포워딩](TEAM-VMWARE.md#운영-vm에서-이미지-교체와-windows-접속)을 사용합니다.
+3. 설치가 끝나면 VM에서 [관리 화면](http://127.0.0.1:8080)을 엽니다. Windows에서 열려면 `ssh -N -L 8080:127.0.0.1:8080 사용자@VM_IP`를 실행해 둔 뒤 같은 주소로 접속합니다.
 
 설치 스크립트가 관리 DB·Terraform·Ansible 저장소를 받고 검증된 FE·FastAPI 이미지를 실행합니다. Terraform이나 Ansible을 실제 AWS에서 실행할 때는 [운영 설정](OPERATIONS.md)을 참고하세요.
