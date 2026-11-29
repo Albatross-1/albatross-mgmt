@@ -50,6 +50,7 @@ class TerraformTarget(BaseModel):
     configuration_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     aws_account_id: str | None = Field(default=None, pattern=r"^[0-9]{12}$")
     variable_editing_enabled: bool = False
+    source_git_ref: str | None = Field(default=None, pattern=r"^refs/(?:heads|tags)/[A-Za-z0-9][A-Za-z0-9_./-]{0,127}$")
 
 
 class Preview(BaseModel):
@@ -314,7 +315,7 @@ class TerraformExecutor:
 
     def variable_revision(self, state: StateFingerprint, applied: AppliedVariables) -> str:
         return json_digest({
-            "target": self.target.model_dump(mode="json"),
+            "target": self.target.model_dump(mode="json", exclude={"source_git_ref"}),
             "state": state.model_dump(mode="json"),
             "applied": applied.model_dump(mode="json"),
         })

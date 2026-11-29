@@ -105,6 +105,16 @@ uv run --env-file .env uvicorn app.main:app --host 127.0.0.1 --port 8001
 - `POST .../terraform/plans/{plan_id}/confirm`에 `{}`를 보내면 실행 이력의 `run_id`가 반환됩니다. 기존처럼 POST는 관리 세션, 같은 출처, `X-Albatross-Terraform: 1`이 필요합니다. 승인한 동일 바이너리만 적용하고, 만료는 `410`, 상태·리비전 충돌 및 동시 작업은 `409`로 반환합니다.
 - 활성 스택의 기존 Apply 경로는 `409 plan_approval_required`입니다. 호스트에서 CLI로 조작할 경우 운영 state 잠금을 유지하고 최근 승인 값과 입력을 맞춥니다.
 
+### Terraform 원본 편집과 격리 계획
+
+`GET /api/stacks/{stack_id}/terraform/source`는 운영자 세션으로 등록된 루트의 `.tf`, `.tf.json` 파일을 읽습니다. 응답은 `{status, revision, files:[{path,content}], preview_enabled, error}`입니다. 루트에 소스가 없으면 등록 항목의 선택적 `source_git_ref`(예: `refs/heads/main`)로 고정 `Albatross-1/mgmt-terraform` HTTPS 원격을 임시 디렉터리에서 읽습니다. 원격 인증이 필요하면 API에만 읽기 전용 저장소 토큰 파일을 마운트하고 `MGMT_TERRAFORM_SOURCE_GIT_TOKEN_FILE`에 절대 경로를 둡니다. 구성되지 않은 원격, 빈 원격이나 없는 ref, 원격 접근 실패에 각각 오류 코드를 반환합니다.
+
+- `POST .../terraform/source/plans`는 `{revision,files:[{path,content}]}`를 받습니다. 수정한 파일만 보내면 원본의 나머지 파일과 합쳐 계획합니다. 운영자 세션, 동일 출처, `X-Albatross-Terraform: 1` 헤더가 필요합니다.
+- `GET .../terraform/source/plans/{plan_id}`는 최신 초안 계획의 `planning`, `ready`, `failed`, `stdout`, `stderr`, `diagnostics`, `expires_at`, `mode: isolated_preview`를 반환합니다. 진단에는 Terraform이 제공한 파일, 줄 및 열을 표시합니다. 초안이 바뀐 원본을 기준으로 작성됐거나 다른 초안 계획이 실행 중이면 `409`입니다. 해당 스택의 최신 계획은 15분간 조회할 수 있습니다. 만료된 최신 계획은 `410`, 다른 스택 또는 이미 교체된 계획은 `404`입니다.
+- 호스트에 `requirements-terraform-source.txt`의 의존성을 설치하고 비특권 계정으로 `python -m app.terraform_source_worker --socket <host-socket> --provider-mirror <trusted-unpacked-provider-mirror> --fixtures-dir <fixtures-dir>`를 실행합니다. 기본 바이너리는 `/usr/bin/terraform`, `/usr/bin/bwrap`이며 `--terraform`, `--bwrap`으로 지정할 수 있습니다. `<fixtures-dir>/<stack_id>.json`은 `{variables:{...},files:{"상대경로":"합성 파일 원문"}}` 형식입니다. 모든 스택에서 같은 입력을 쓰려면 `--fixtures`로 파일 하나를 지정합니다. 합성 키·인증서·스크립트와 운영 상태에서 독립된 입력값을 준비합니다. worker 임시 경로는 용량이 제한된 tmpfs에 두고 서비스 메모리를 제한합니다.
+- 소켓 디렉터리를 API 컨테이너에 읽기 전용으로 마운트하고 `MGMT_TERRAFORM_SOURCE_SOCKET`에 컨테이너 내 소켓 경로를 지정합니다. 컨테이너 API 계정과 소켓 소유 UID를 맞춥니다. 기존 `MGMT_TERRAFORM_RUN_DIR`를 사용하므로 새 DB 스키마는 필요 없습니다.
+- 격리 실행의 Terraform은 네트워크, 운영 state, AWS 자격 증명 없이 `terraform plan -refresh=false`를 실행합니다. 고정 로컬 미러의 HashiCorp AWS·Archive만 사용할 수 있으며 외부 모듈, backend/cloud, provisioner는 허용되지 않습니다. 실행 결과는 현재 AWS와 비교하지 않는 계획이며 `source` 계획 ID로는 승인 Apply를 시작할 수 없습니다. AWS 조회에 의존하는 초안은 격리 환경에서 실패할 수 있습니다. 길이 제한을 넘은 콘솔 출력은 앞부분과 끝부분을 유지합니다.
+
 ### 서비스 로그
 
 `GET /api/stacks/{stack_id}/service-logs?service=web`는 운영자 세션으로 호출합니다. 서비스는 `web`, `api`, `db`, `proxy` 중 하나입니다. 수집기는 실제 로그를 정리해 `/etc/albatross/service-logs/<stack_id>/<service>.json`으로 원자적으로 교체합니다. 테스트에서는 `MGMT_SERVICE_LOGS_DIR`로 디렉터리를 지정할 수 있습니다. API는 파일을 읽기 전용으로 사용합니다.

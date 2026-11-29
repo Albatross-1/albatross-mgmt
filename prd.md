@@ -22,6 +22,7 @@
 | `GET /api/stacks/{stack_id}/expected-topology` | 공개용 Terraform 기대 구성과 논리 키·AWS ID 매핑을 반환한다. |
 | `GET /api/stacks/{stack_id}/database-backup` | 검증한 Terraform 상태로 스택 VPC와 백업 대상 버킷을 확인한다. S3 매니페스트의 원본 EC2·프로젝트·백업 ID와 실제 덤프 크기가 일치하면 최신 백업 시각과 원본 EC2를 제공한다. 등록된 타이머 관측이 같은 VPC와 운영 DB EC2에 속하면 `schedule`도 제공한다. 미구성·백업 없음·조회 불가를 구분한다. |
 | `GET /api/stacks/{stack_id}/terraform/runs`, `GET /api/stacks/{stack_id}/terraform/runs/{run_id}` | 관리 DB에 적재한 Terraform 실행과 순서가 보존된 이벤트를 조회한다. |
+| `GET /api/stacks/{stack_id}/terraform/source`, `POST .../terraform/source/plans`, `GET .../terraform/source/plans/{plan_id}` | 등록한 루트의 Terraform 원본을 조회한다. 원문 편집 초안을 격리 환경에서 계획하고 Terraform 출력과 파일·줄 진단을 반환한다. |
 | `GET /api/stacks/{stack_id}/terraform/variables`, `POST .../plans`, `GET .../plans/{plan_id}`, `POST .../plans/{plan_id}/confirm` | 허용 변수 값을 편집하고 서버가 저장한 계획을 검토·승인한다. |
 | `GET /api/stacks/{stack_id}/service-logs?service=web\|api\|db\|proxy` | 인증된 운영자가 등록 스택의 서비스별 로그 스냅샷을 조회한다. |
 | `GET /api/inventory/aws?stack_id=…`, `GET /api/inventory/vmware` | 선택 스택의 리전·`Project` 태그에서 확인한 VPC와 실제 리소스 및 등록된 VMware 노드를 전달한다. AWS `Name`이 비어 있으면 화면에서 해당 리소스 ID를 사용한다. |
@@ -56,6 +57,8 @@
 - 허용 변수는 `ingress_desired_count` 정수 2~4이며 기본값은 2다. 등록된 HCL과 운영 state를 그대로 사용하고 초안 값만 고정 Terraform 인자로 넘긴다. 스택·계정·리전·구성 지문·state lineage와 serial 및 파일 지문·변수 초안·계획 파일과 관련 로컬 아티팩트 지문이 일치하고 5분 안에 승인한 저장 계획만 적용한다. 확인 요청을 재전송해도 같은 실행이 반환된다. 성공한 변수 값은 스택 lineage의 영속 실행 디렉터리에 남긴다.
 - 구성 계획은 `planning`, `ready`, `failed`를 구분한다. 준비된 계획에는 만료 시각과 공개 가능한 리소스 주소·동작 목록을 제공한다. 변경 없는 계획은 빈 목록이며 명시적으로 확인할 수 있다. 계획 생성은 인프라 수정이나 실행 성공을 의미하지 않는다. 승인 후에는 반환된 실행 UUID로 기존 실행 이력과 콘솔을 조회한다.
 - 구성 계획에 삭제, 교체, 리소스 이전이나 가져오기가 포함되면 실행을 막는다. 삭제는 계획 작성 후 5분 안에 승인할 수 있다. 적용 전에 스택 등록, 상태, AWS 계정, 계획 파일 해시와 최신 삭제 계획을 대조한다. 실행 경로와 계획 원문은 API에서 제공하지 않는다.
+- 원본 편집은 스택에 등록한 루트의 `.tf`·`.tf.json` 원문과 편집 기준 리비전을 제공한다. 등록 루트가 비었을 때만 고정 원격과 운영자가 등록한 ref를 임시 디렉터리에서 조회한다. 운영 state, 실제 tfvars, SSH 키와 인증서 파일은 원본 목록 밖에 둔다.
+- 원문 초안은 별도 소켓 워커의 임시 루트에서 고정 제공자 미러, 합성 입력, 네트워크 격리 조건으로 실제 `terraform plan -refresh=false`를 실행한다. 화면은 현재 AWS와 비교하지 않는 계획임을 표시하고, Terraform stdout/stderr와 파일·줄 정보를 보존한다. 초안 계획은 승인 Apply에서 사용할 수 없으며 등록된 운영 루트는 기존 변수 계획 승인과 삭제 계약으로 관리한다.
 
 ## Ansible 배포와 복원 진행
 
