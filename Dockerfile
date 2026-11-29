@@ -7,7 +7,7 @@ COPY src/ ./src/
 COPY public/ ./public/
 ARG MGMT_ENV=prod
 ENV MGMT_ENV=${MGMT_ENV}
-RUN npm run build
+RUN npm run build && chmod -R a+rX dist
 
 FROM nginx:1.30-alpine
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
