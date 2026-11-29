@@ -1,5 +1,5 @@
-import { ArrowDownToLine, RefreshCw } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ArrowDownToLine, Maximize2, RefreshCw, X } from 'lucide-react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { ResourceMark } from './ArchitectureMap'
 import { mergeServiceLogHistory, parseServiceLogs, serviceLogExpiry, sourcesForNode } from './serviceLogs'
 import type { ServiceLogHistory, ServiceLogKind, ServiceLogNode, ServiceLogRow, ServiceLogs } from './serviceLogs'
@@ -32,15 +32,55 @@ function LogRows({ rows }: { rows: ServiceLogRow[] }) {
     </li>)}</ol>
 }
 
+type LogBoundary = { position: number }
+
+function LogContent({ label, snapshot, rows, boundary, warning, selectedNode }: {
+  label: string; snapshot?: ServiceLogs; rows: ServiceLogRow[]; boundary?: LogBoundary; warning: boolean; selectedNode: boolean
+}) {
+  const output = useRef<HTMLDivElement>(null)
+  const following = useRef(true)
+  const past = boundary ? rows.filter(({ position }) => position <= boundary.position) : []
+  const latest = boundary ? rows.filter(({ position }) => position > boundary.position) : rows
+  const collectedAt = snapshot?.collected_at
+
+  useLayoutEffect(() => { following.current = true }, [boundary])
+  useLayoutEffect(() => {
+    if (following.current && output.current) output.current.scrollTop = output.current.scrollHeight
+  }, [rows, boundary])
+
+  return <>
+    {!snapshot && !warning && <p className="subtle" role="status"><ResourceMark status={{ label: '서비스 로그 조회 중', tone: 'blue' }} />
+      <span className="visually-hidden">서비스 로그 조회 중</span></p>}
+    {warning && <p role="status">{snapshot ? '로그 갱신이 끊겼습니다. 마지막 로그를 표시합니다.' : '로그를 불러오지 못했습니다. 자동으로 다시 확인합니다.'}</p>}
+    {collectedAt && <p className="subtle">최근 수집 <time dateTime={collectedAt}>{formatTime(Date.parse(collectedAt))} KST</time></p>}
+    {snapshot && (snapshot.sources.length === 0 ? <p className="subtle">{selectedNode ? '이 노드에서 확인된 로그가 없습니다.' : '표시할 로그가 없습니다.'}</p>
+      : snapshot.sources.filter(({ status }) => status === 'unavailable').map(({ node: sourceNode, stream }, index) =>
+        <p className="subtle" key={`${sourceNode}/${stream}/${index}`}>{sourceNode} · {stream} 로그를 수집하지 못했습니다.</p>))}
+    {(rows.length > 0 || Boolean(snapshot?.sources.length)) && <div className="console-service-log-output" ref={output}
+      role="log" aria-live="off" aria-label={`${label} 로그 출력`} tabIndex={0} onScroll={(event) => {
+        const { scrollHeight, scrollTop, clientHeight } = event.currentTarget
+        following.current = scrollHeight - scrollTop - clientHeight < 20
+      }}>
+      <LogRows rows={past} />
+      <div className={boundary ? 'console-service-log-since-flush' : undefined}>
+        <LogRows rows={latest} />
+        {!latest.length && <p className="console-service-log-empty subtle">{boundary ? '새 로그를 기다리는 중입니다. 위로 스크롤하면 이전 로그를 볼 수 있습니다.' : '최근 로그가 없습니다.'}</p>}
+      </div>
+    </div>}
+  </>
+}
+
 function ServiceLogViewer({ stackId, node, service }: { stackId: string; node?: ServiceLogNode; service: ServiceLogKind }) {
   const [snapshot, setSnapshot] = useState<ServiceLogs>()
   const [history, setHistory] = useState<ServiceLogHistory>(() => ({ rows: [], snapshotKeys: new Set() }))
   const [failed, setFailed] = useState(false)
   const [staleTimestamp, setStaleTimestamp] = useState<string>()
   const [refreshing, setRefreshing] = useState(false)
-  const [boundary, setBoundary] = useState<{ position: number }>()
-  const output = useRef<HTMLDivElement>(null)
-  const following = useRef(true)
+  const [boundary, setBoundary] = useState<LogBoundary>()
+  const [expanded, setExpanded] = useState(false)
+  const dialogId = useId()
+  const dialog = useRef<HTMLDialogElement>(null)
+  const expandButton = useRef<HTMLButtonElement>(null)
   const lastCollection = useRef(-Infinity)
   const timer = useRef<number | undefined>(undefined)
   const request = useRef<{ controller: AbortController; refresh: boolean } | undefined>(undefined)
@@ -103,48 +143,52 @@ function ServiceLogViewer({ stackId, node, service }: { stackId: string; node?: 
     return () => window.clearTimeout(staleTimer)
   }, [collectedAt])
 
-  const warning = failed || Boolean(collectedAt && collectedAt === staleTimestamp)
-  const past = boundary ? history.rows.filter(({ position }) => position <= boundary.position) : []
-  const latest = boundary ? history.rows.filter(({ position }) => position > boundary.position) : history.rows
-
-  useLayoutEffect(() => {
-    if (following.current && output.current) output.current.scrollTop = output.current.scrollHeight
-  }, [history, boundary])
-
   function flush() {
     const position = history.rows.at(-1)?.position
-    if (position === undefined) return
-    following.current = true
-    setBoundary({ position })
+    if (position !== undefined) setBoundary({ position })
   }
+
+  function showFullLog() {
+    if (!dialog.current || dialog.current.open) return
+    dialog.current.showModal()
+    setExpanded(true)
+  }
+
+  const label = labels[service]
+  const content = { label, snapshot, rows: history.rows, boundary, selectedNode: Boolean(node),
+    warning: failed || Boolean(collectedAt && collectedAt === staleTimestamp) }
+  const actions = <>
+    <button type="button" className="btn btn-text ops-button" aria-label="서비스 로그 새로고침" aria-busy={refreshing}
+      disabled={refreshing} onClick={() => void load(true)}><RefreshCw size={14} aria-hidden="true" />새로고침</button>
+    <button type="button" className="btn btn-outline ops-button" disabled={!history.rows.length}
+      title="현재 마지막 줄을 기준으로 새 로그 보기" onClick={flush}><ArrowDownToLine size={14} aria-hidden="true" />Flush</button>
+  </>
 
   return <>
     <div className="console-service-log-heading">
-      <h3>{labels[service]} 로그</h3>
+      <h3>{label} 로그</h3>
       <div className="inventory-actions">
-        <button type="button" className="btn btn-text ops-button" aria-label="서비스 로그 새로고침" aria-busy={refreshing}
-          disabled={refreshing} onClick={() => void load(true)}><RefreshCw size={14} aria-hidden="true" />새로고침</button>
-        <button type="button" className="btn btn-outline ops-button" disabled={!history.rows.length}
-          title="현재 마지막 줄을 기준으로 새 로그 보기" onClick={flush}><ArrowDownToLine size={14} aria-hidden="true" />Flush</button>
+        {actions}
+        <button type="button" className="btn btn-outline ops-button" ref={expandButton} aria-controls={dialogId}
+          aria-haspopup="dialog" onClick={showFullLog}><Maximize2 size={14} aria-hidden="true" />전체보기</button>
       </div>
     </div>
-    {!snapshot && !warning && <p className="subtle" role="status"><ResourceMark status={{ label: '서비스 로그 조회 중', tone: 'blue' }} />
-      <span className="visually-hidden">서비스 로그 조회 중</span></p>}
-    {warning && <p role="status">{snapshot ? '로그 갱신이 끊겼습니다. 마지막 로그를 표시합니다.' : '로그를 불러오지 못했습니다. 자동으로 다시 확인합니다.'}</p>}
-    {collectedAt && <p className="subtle">최근 수집 <time dateTime={collectedAt}>{formatTime(Date.parse(collectedAt))} KST</time></p>}
-    {snapshot && (snapshot.sources.length === 0 ? <p className="subtle">{node ? '이 노드에서 확인된 로그가 없습니다.' : '표시할 로그가 없습니다.'}</p>
-      : snapshot.sources.filter(({ status }) => status === 'unavailable').map(({ node: sourceNode, stream }, index) =>
-        <p className="subtle" key={`${sourceNode}/${stream}/${index}`}>{sourceNode} · {stream} 로그를 수집하지 못했습니다.</p>))}
-    {(history.rows.length > 0 || Boolean(snapshot?.sources.length)) && <div className="console-service-log-output" ref={output}
-      role="log" aria-live="off" aria-label={`${labels[service]} 로그 출력`} tabIndex={0} onScroll={(event) => {
-        const { scrollHeight, scrollTop, clientHeight } = event.currentTarget
-        following.current = scrollHeight - scrollTop - clientHeight < 20
-      }}>
-      <LogRows rows={past} />
-      <div className={boundary ? 'console-service-log-since-flush' : undefined}>
-        <LogRows rows={latest} />
-        {!latest.length && <p className="console-service-log-empty subtle">{boundary ? '새 로그를 기다리는 중입니다. 위로 스크롤하면 이전 로그를 볼 수 있습니다.' : '최근 로그가 없습니다.'}</p>}
+    <LogContent {...content} />
+    <dialog ref={dialog} id={dialogId} className="console-service-log-dialog" aria-labelledby={dialogId + '-title'}
+      onKeyDown={(event) => { if (event.key === 'Escape') event.stopPropagation() }}
+      onClose={() => { setExpanded(false); expandButton.current?.focus({ preventScroll: true }) }}>
+      <header className="console-service-log-dialog-header">
+        <div>
+          <h2 id={dialogId + '-title'}>{label} 로그 전체보기</h2>
+          <p className="subtle"><span>{stackId}</span>{node && <> · <span className="mono">{node.name || node.id}</span></>}</p>
+        </div>
+        <button className="console-close" type="button" aria-label="로그 전체보기 닫기"
+          onClick={() => dialog.current?.close()}><X size={19} aria-hidden="true" /></button>
+      </header>
+      <div className="console-service-log-dialog-body">
+        <div className="inventory-actions">{actions}</div>
+        {expanded && <LogContent {...content} />}
       </div>
-    </div>}
+    </dialog>
   </>
 }
