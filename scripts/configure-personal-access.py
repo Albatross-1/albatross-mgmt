@@ -16,6 +16,7 @@ TEAM_REPOS = {
     'mgmt-ansible-private': 'main',
 }
 DB_RELEASE_COMMIT = '57163bf1b571075ec9ce6da68495e24a3f6d32c0'
+DEFAULT_AWS_REGION = 'ap-northeast-2'
 VERIFIED_RELEASE = 'oci://ghcr.io/albatross-1/mgmt-compose-release:verified'
 GIT_ORIGIN = re.compile(
     r'(https://github\.com/|git@github\.com:|ssh://git@(?:github\.com(?::22)?|ssh\.github\.com:443)/)'
@@ -185,6 +186,9 @@ def login_aws(ops: Path) -> None:
             if method not in choices:
                 raise ValueError('Choose 1, 2 or 3 and retry.')
             login = choices[method]
+        if login[0] == 'login' and not profile_value('region'):
+            region = input(f'AWS region [{DEFAULT_AWS_REGION} (Seoul)]: ').strip() or DEFAULT_AWS_REGION
+            subprocess.run(['aws', 'configure', 'set', 'region', region, '--profile', profile], check=True)
         subprocess.run(['aws', *login, '--profile', profile], check=True)
         subprocess.run(identity, stdout=subprocess.DEVNULL, check=True)
     configure_aws(ops, profile)
