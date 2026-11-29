@@ -427,7 +427,7 @@ function LiveOverviewContent({ active, stack, onAudit, refreshRequest, watchOver
       )}
       <div className="console-observation-grid">
         {stackId && <InfrastructureConsole key={stackId} stackId={stackId} active={active} />}
-        {stack && <AnsibleDeployment key={stack.stack_id} stackId={stack.stack_id} stackName={stack.display_name} active={active} />}
+        {stack && <AnsibleDeployment key={stack.stack_id} stackId={stack.stack_id} active={active} />}
         {!stackId && watching && <ProvisioningPanel key={inventory?.vpc?.id} inventory={inventory} services={serviceHealth.servicesByNode} healthAt={serviceHealth.collectedAt} />}
         {inventory?.vpc && <ServiceDeployPanel state={operationRuns} />}
         <RecoveryPanel status={recovery} watch={recoveryQuery.watch} error={recoveryQuery.error ?? recoveryQuery.watchError}
