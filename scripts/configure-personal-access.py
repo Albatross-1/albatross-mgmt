@@ -4,9 +4,18 @@ import re
 import shutil
 import subprocess
 import sys
-from getpass import getpass
+import warnings
+from getpass import GetPassWarning, getpass
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
+
+
+TEAM_REPOS = ('mgmt-db', 'mgmt-terraform-private', 'mgmt-ansible-private')
+VERIFIED_RELEASE = 'oci://ghcr.io/albatross-1/mgmt-compose-release:verified'
+GIT_ORIGIN = re.compile(
+    r'(https://github\.com/|git@github\.com:|ssh://git@(?:github\.com(?::22)?|ssh\.github\.com:443)/)'
+    r'Albatross-1/([A-Za-z0-9_-]+)(?:\.git)?', re.IGNORECASE,
+)
 
 
 def write_private(path: Path, data: bytes) -> None:
@@ -111,11 +120,107 @@ def configure_access() -> None:
     print('Access configuration saved on this VM.')
 
 
+def git_origin(directory: Path) -> re.Match:
+    result = subprocess.run(['git', 'config', '--local', '--get', 'remote.origin.url'],
+                            cwd=directory, capture_output=True, text=True, check=False)
+    match = GIT_ORIGIN.fullmatch(result.stdout.strip())
+    if result.returncode or match is None:
+        raise ValueError(f'{directory.name}: expected a GitHub.com origin for Albatross-1.')
+    return match
+
+
+def checkout_team_repositories() -> None:
+    root = Path.cwd()
+    origin = git_origin(root)
+    if origin[2].lower() != 'mgmt-docker':
+        raise ValueError('Run the installer from the Albatross-1/mgmt-docker checkout.')
+    for name in TEAM_REPOS:
+        destination = root.parent / name
+        if destination.exists() or destination.is_symlink():
+            if destination.is_symlink() or not (destination / '.git').exists():
+                raise ValueError(f'{destination} exists. Use a folder with space for the team checkout.')
+            if git_origin(destination)[2].lower() != name:
+                raise ValueError(f'{destination} is connected to a different repository.')
+        else:
+            url = f'{origin[1]}Albatross-1/{name}.git'
+            subprocess.run(['git', 'clone', '--branch', 'main', '--single-branch', url, str(destination)],
+                           check=True)
+        revision = subprocess.check_output(['git', '-C', str(destination), 'rev-parse', '--short', 'HEAD'],
+                                           text=True).strip()
+        print(f'{name} {revision}', flush=True)
+
+
+def login_aws(ops: Path) -> None:
+    profile = input('AWS CLI profile [albatross]: ').strip() or 'albatross'
+    if not re.fullmatch(r'[A-Za-z0-9_.@+-]+', profile):
+        raise ValueError('Enter an AWS CLI profile name.')
+
+    identity = ['aws', 'sts', 'get-caller-identity', '--profile', profile, '--no-cli-pager',
+                '--cli-connect-timeout', '8', '--cli-read-timeout', '10']
+    if subprocess.run(identity, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode:
+        aws_config = ['aws', 'configure', 'get']
+        sso = any(subprocess.run([*aws_config, key, '--profile', profile], capture_output=True,
+                                 check=False).stdout.strip() for key in ('sso_session', 'sso_start_url'))
+        if sso:
+            subprocess.run(['aws', 'sso', 'login', '--profile', profile, '--use-device-code'], check=True)
+        else:
+            method = input('AWS sign-in method [1: SSO / 2: IAM access keys]: ').strip() or '1'
+            if method == '1':
+                subprocess.run(['aws', 'configure', 'sso', '--profile', profile, '--use-device-code'], check=True)
+            elif method == '2':
+                subprocess.run(['aws', 'configure', '--profile', profile], check=True)
+            else:
+                raise ValueError('Choose 1 for SSO or 2 for IAM access keys.')
+        subprocess.run(identity, stdout=subprocess.DEVNULL, check=True)
+    configure_aws(ops, profile)
+
+
+def deploy_verified(docker: list[str], command_env: dict, docker_config: str) -> int:
+    checked = subprocess.run([*docker, 'compose', '-f', VERIFIED_RELEASE, 'config', '--format', 'json'],
+                             capture_output=True, check=False, env=command_env)
+    if checked.returncode:
+        raise ValueError('Could not read the verified release. Check GHCR access to mgmt-compose-release.')
+    try:
+        services = json.loads(checked.stdout)['services']
+        frontend = services['gateway']['image']
+        api = services['api']['image']
+        same_api = all(services[service]['image'] == api for service in
+                       ('worker', 'schema', 'monitoring-config', 'db-recovery'))
+    except (KeyError, TypeError, json.JSONDecodeError):
+        raise ValueError('The verified release is missing its FE or FastAPI image references.') from None
+    if (not isinstance(frontend, str) or not isinstance(api, str) or not same_api
+            or not re.fullmatch(r'ghcr\.io/albatross-1/mgmt-fe@sha256:[0-9a-f]{64}', frontend)
+            or not re.fullmatch(r'ghcr\.io/albatross-1/mgmt-fastapi@sha256:[0-9a-f]{64}', api)):
+        raise ValueError('The verified release must contain one pinned FE/FastAPI image pair.')
+
+    images = f'MGMT_FE_IMAGE={frontend}\nMGMT_API_IMAGE={api}\n'.encode()
+    pending = Path(docker_config) / 'verified-images.env'
+    write_private(pending, images)
+    active_env = {**command_env, 'MGMT_IMAGE_ENV_FILE': str(pending)}
+    status = subprocess.run(['sh', 'scripts/team-compose.sh', 'deploy'], env=active_env, check=False).returncode
+    if status == 0:
+        write_private(Path('.env.images'), images)
+    return status
+
+
+def install_team() -> int:
+    checkout_team_repositories()
+    subprocess.run(['sh', 'scripts/team-compose.sh', 'init'], check=True)
+    if not env_value('MGMT_ANSIBLE_DIR'):
+        set_env('MGMT_ANSIBLE_DIR', '../mgmt-ansible-private')
+    ops = Path(os.environ.get('MGMT_OPS_DIR') or env_value('MGMT_OPS_DIR') or './ops')
+    login_aws(ops)
+    subprocess.run([sys.executable, 'scripts/prepare-console-auth.py', str(ops / 'secrets')], check=True)
+    return registry_interactive('install')
+
+
 def registry_interactive(command: str) -> int:
     user = input('Your GitHub username: ').strip()
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9-]{0,38}', user):
         raise ValueError('Enter your GitHub username.')
-    token = getpass('GHCR read:packages token: ')
+    with warnings.catch_warnings():
+        warnings.simplefilter('error', GetPassWarning)
+        token = getpass('GHCR read:packages token: ')
     if not token:
         raise ValueError('Enter a GHCR read token.')
     with TemporaryDirectory(prefix='albatross-ghcr-') as docker_config:
@@ -125,6 +230,8 @@ def registry_interactive(command: str) -> int:
             docker_path = shutil.which('docker')
             if docker_path is None:
                 raise ValueError('Docker CLI was not found on this VM.')
+            if command == 'install':
+                subprocess.run(['sudo', '-v'], check=True)
             docker = ['sudo', '-n', docker_path, '--config', docker_config]
         login = subprocess.run(
             [*docker, 'login', 'ghcr.io', '--username', user, '--password-stdin'],
@@ -133,6 +240,8 @@ def registry_interactive(command: str) -> int:
         del token
         if login.returncode:
             return login.returncode
+        if command == 'install':
+            return deploy_verified(docker, command_env, docker_config)
         action = ['pull', '--policy', 'always', 'gateway', 'api'] if command == 'pull-interactive' else ['deploy']
         return subprocess.run(['sh', 'scripts/team-compose.sh', *action],
                               env=command_env, check=False).returncode
@@ -145,6 +254,8 @@ if __name__ == '__main__':
     try:
         if sys.argv[1] == 'access':
             configure_access()
+        elif sys.argv[1] == 'install':
+            sys.exit(install_team())
         elif sys.argv[1] in {'pull-interactive', 'deploy-interactive'}:
             sys.exit(registry_interactive(sys.argv[1]))
     except (EOFError, KeyboardInterrupt):
@@ -153,5 +264,9 @@ if __name__ == '__main__':
         sys.exit('Could not read the expected JSON configuration.')
     except subprocess.TimeoutExpired:
         sys.exit('Credential validation timed out.')
+    except GetPassWarning:
+        sys.exit('This terminal cannot hide token input. Run the installer in a different terminal.')
+    except subprocess.CalledProcessError as error:
+        sys.exit(f'Installation stopped after a command failed (exit {error.returncode}). Fix the error above and retry.')
     except (OSError, ValueError) as error:
         sys.exit(str(error))

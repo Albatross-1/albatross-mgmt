@@ -10,8 +10,10 @@ services:
 
   api: {}
 
-  live:
+  live: &disabled
     scale: 0
+
+  prometheus: *disabled
 
   db-recovery:
     scale: 0

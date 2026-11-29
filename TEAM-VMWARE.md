@@ -1,5 +1,7 @@
 # 팀원 VMware 초기 설정과 GHCR 배포
 
+처음 설치할 때는 [README의 설치 스크립트](README.md)를 사용합니다. 아래에는 수동 설치와 운영 절차가 있습니다.
+
 지원 환경은 인터넷과 sudo를 사용할 수 있는 x86-64 Ubuntu 24.04, Rocky Linux 8, Rocky Linux 9입니다. FE와 FastAPI는 조직 GHCR에서 받습니다. PostgreSQL 스키마는 승인된 `mgmt-db` 체크아웃에서 적용하고, Ansible Core는 FastAPI와 같은 이미지에서 실행합니다.
 
 ## 최초 설치
@@ -39,13 +41,14 @@ MGMT_API_IMAGE=ghcr.io/albatross-1/mgmt-fastapi:v0.1.0-rc.1
 
 ```sh
 sh scripts/team-compose.sh access
+python3.12 scripts/prepare-console-auth.py ops/secrets
 sh scripts/team-compose.sh deploy-interactive
 ```
 
 `access`는 운영 연동에 필요한 다음 항목을 받습니다. 빈 VM에서 관리 화면 설치만 확인하려면 Enter를 눌러 건너뜁니다. 다시 실행할 때 비워 둔 항목은 기존 설정을 유지합니다.
 
 - AWS를 연동할 팀원은 VM에서 회사 계정으로 `aws configure sso --profile albatross`와 `aws sso login --profile albatross`를 실행합니다. 조직에서 개인 IAM 키를 발급했다면 `aws configure --profile albatross`로 프로필을 준비합니다. `access`에서 프로필 이름을 선택하면 Compose가 읽는 로컬 자격 파일을 생성합니다. SSO·역할의 임시 세션은 표시된 만료 시각 전에 다시 로그인하고 `access`를 실행한 뒤 `sh scripts/team-compose.sh up -d --force-recreate api prometheus`로 갱신합니다. [AWS CLI 프로필 자격 증명 내보내기](https://docs.aws.amazon.com/cli/latest/reference/configure/export-credentials.html)
-- `stacks.json`은 팀에서 승인한 프로젝트와 리전 설정을 지정합니다. 템플릿은 `stacks.example.json`이며 `project`가 AWS `Project` 태그와 일치해야 합니다. Terraform이 내보낸 스택별 인벤토리와 수집 포트 접근은 [운영 설정](README.md#인벤토리와-권한)을 따릅니다.
+- `stacks.json`은 팀에서 승인한 프로젝트와 리전 설정을 지정합니다. 템플릿은 `stacks.example.json`이며 `project`가 AWS `Project` 태그와 일치해야 합니다. Terraform이 내보낸 스택별 인벤토리와 수집 포트 접근은 [운영 설정](OPERATIONS.md#인벤토리와-권한)을 따릅니다.
 - CCE나 운영 자동화가 필요한 팀원은 본인이 관리하는 전용 SSH 키 파일 경로와 검증한 `known_hosts` 파일 경로를 입력합니다. 워크로드 SSH와 Git 동기화 SSH는 각각 지정할 수 있습니다. 팀에서 해당 공개 키를 대상에 등록해야 합니다. 자동화용 개인 키에는 팀의 운영 권한 범위를 적용합니다.
 
 `deploy-interactive`는 GHCR 토큰을 가린 입력으로 받아 배포 중에만 임시 Docker 설정을 사용합니다. AWS 자격 파일과 SSH 키는 Git에서 제외된 VM의 `ops`에 권한 `0600`으로 저장됩니다. 정기 배포 자동화는 이미 해당 VM의 Docker 인증을 준비한 상태에서 `deploy`를 사용할 수 있습니다.
@@ -62,7 +65,7 @@ sh scripts/team-compose.sh exec -T prometheus wget -qO- http://127.0.0.1:9090/-/
 sh scripts/team-compose.sh run --rm --no-deps worker ansible localhost -i localhost, -c local -m ansible.builtin.ping
 ```
 
-CCE 점검과 운영 플레이북을 사용하려면 팀에서 승인한 `mgmt-ansible` 체크아웃을 준비해 `.env`의 `MGMT_AUDIT_REPO_DIR`과 `MGMT_AUDIT_REVISION`을 설정합니다. 복구용 체크아웃을 별도로 둘 때는 `MGMT_ANSIBLE_DIR`을 지정합니다. 기타 운영 설정은 [인벤토리와 권한](README.md#인벤토리와-권한)을 따릅니다. Terraform의 출력으로 생성된 변수도 적용하려면 `MGMT_TERRAFORM_ENV=ops/inventory/terraform.env sh scripts/team-compose.sh deploy`를 사용합니다. 초기 설치 때는 AWS 인벤토리와 등록 키 없이도 관리 스택과 Ansible 로컬 실행을 확인할 수 있습니다. 조직의 `mgmt-ansible`과 `mgmt-terraform` 원격이 비어 있는 경우 팀이 별도로 승인한 소스를 사용합니다.
+CCE 점검과 운영 플레이북을 사용하려면 팀에서 승인한 `mgmt-ansible` 체크아웃을 준비해 `.env`의 `MGMT_AUDIT_REPO_DIR`과 `MGMT_AUDIT_REVISION`을 설정합니다. 복구용 체크아웃을 별도로 둘 때는 `MGMT_ANSIBLE_DIR`을 지정합니다. 기타 운영 설정은 [인벤토리와 권한](OPERATIONS.md#인벤토리와-권한)을 따릅니다. Terraform의 출력으로 생성된 변수도 적용하려면 `MGMT_TERRAFORM_ENV=ops/inventory/terraform.env sh scripts/team-compose.sh deploy`를 사용합니다. 초기 설치 때는 AWS 인벤토리와 등록 키 없이도 관리 스택과 Ansible 로컬 실행을 확인할 수 있습니다. 조직의 `mgmt-ansible`과 `mgmt-terraform` 원격이 비어 있는 경우 팀이 별도로 승인한 소스를 사용합니다.
 
 ## 업데이트와 이전 이미지 선택
 

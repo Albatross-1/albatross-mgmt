@@ -172,6 +172,7 @@ services:
     command: [python, /monitoring/render.py]
     environment:
       PYTHONPATH: /srv/mgmt
+      MGMT_ENV: ${MGMT_ENV:-prod}
       AWS_REGION: ${AWS_REGION:-}
       MGMT_AWS_PROJECT: ${MGMT_AWS_PROJECT:-}
       MGMT_STACKS_FILE: ${MGMT_STACKS_FILE:-}
@@ -185,7 +186,9 @@ services:
     restart: "no"
 
   prometheus:
-    <<: *live-service
+    extends:
+      file: compose.${MGMT_ENV:-prod}.yaml
+      service: prometheus
     image: prom/prometheus:v3.16.0
     user: "${MGMT_UID:-1000}:${MGMT_GID:-1000}"
     command:

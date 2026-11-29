@@ -23,12 +23,18 @@ def ec2_scopes() -> list[tuple[str, str, str]]:
 
 
 def monitoring_config(scopes: list[tuple[str, str, str]]) -> dict:
+    vmware_discovery = {
+        "url": "http://api:8001/api/metrics/vmware-targets",
+        "refresh_interval": "10s",
+    }
+    if os.getenv("MGMT_ENV", "prod") == "prod":
+        vmware_discovery["authorization"] = {
+            "type": "Bearer",
+            "credentials_file": "/run/secrets/console-metrics-token",
+        }
     jobs = [{
         "job_name": "telegraf-vmware",
-        "http_sd_configs": [{
-            "url": "http://api:8001/api/metrics/vmware-targets",
-            "refresh_interval": "10s",
-        }],
+        "http_sd_configs": [vmware_discovery],
     }]
     for job_name, region, project in scopes:
         jobs.append({

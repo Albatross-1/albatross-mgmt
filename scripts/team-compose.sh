@@ -21,7 +21,7 @@ compose() {
     if [ -n "${MGMT_TERRAFORM_ENV:-}" ]; then
         set -- --env-file "$MGMT_TERRAFORM_ENV" "$@"
     fi
-    docker_cli compose --env-file .env --env-file .env.images \
+    docker_cli compose --env-file .env --env-file "${MGMT_IMAGE_ENV_FILE:-.env.images}" \
         -f compose.yaml -f compose.ghcr.yaml "$@"
 }
 
