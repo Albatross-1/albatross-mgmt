@@ -203,6 +203,7 @@ class TerraformExecutor:
             raise ExecutionError("aws_credentials") from None
         if account != self.target.aws_account_id:
             raise ExecutionError("aws_account_mismatch")
+        return session
 
     def reserve(self) -> IO[bytes]:
         lock = (self.runtime / "execution.lock").open("a+b")
@@ -500,6 +501,7 @@ class TerraformExecutor:
                 self.verify_account()
                 state = self.verified_state()
                 approved_draft = None
+                destroy_plan = None
                 if approved_variables:
                     approved_draft = self.verify_variable_plan(run.run_id, state)
                     self.variable_plan_path.rename(path)
@@ -529,6 +531,7 @@ class TerraformExecutor:
                         raise ExecutionError("stale_plan")
                     if preview.expires_at <= datetime.now(UTC):
                         raise ExecutionError("plan_expired")
+                    destroy_plan = fresh
                     self.invalidate_variable_plan()
                 if self.verified_state() != state:
                     raise ExecutionError("state_changed")
@@ -539,9 +542,17 @@ class TerraformExecutor:
                     self.check_approval_artifacts(approved_draft)
                     if approved_draft.preview.expires_at <= datetime.now(UTC):
                         raise ExecutionError("plan_expired")
+                cleanup_count = 0
+                if destroy_plan is not None:
+                    from .terraform_ecs_cleanup import queue_task_definitions
+
+                    cleanup_count = queue_task_definitions(self, run.run_id, destroy_plan)
                 self.command(lock, "apply", "-input=false", "-lock-timeout=0s", "-no-color", str(path),
                              failure="apply_failed" if operation == "apply" else "destroy_failed", timeout=None,
                              console=console)
+                if cleanup_count and console:
+                    console.append("log", stream="stdout",
+                                   text=f"ECS cleanup: {cleanup_count} task definition revision(s) queued for separate cleanup.")
                 if approved_draft:
                     applied = AppliedVariables(plan_id=run.run_id, values=approved_draft.draft.values)
                     write_runtime_json(self.applied_variables_path, applied.model_dump(mode="json"))

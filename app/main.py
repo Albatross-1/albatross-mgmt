@@ -54,6 +54,7 @@ from .stacks import (
 )
 from .terraform_runs import TerraformRunDetail, TerraformRunStore, TerraformRuns
 from .terraform_api import router as terraform_router
+from .terraform_ecs_cleanup import observe_ecs_cleanup
 from .terraform_source_api import router as terraform_source_router
 from .terraform_topology import dashboard_topology
 from .traffic import Edge, TrafficSnapshot, discover_edges, example_edge, snapshot
@@ -72,13 +73,17 @@ async def lifespan(_app: FastAPI):
     if os.getenv("MGMT_ENV") != "prod" or not (os.getenv("MGMT_STACKS_FILE") or all(traffic_probe_settings())):
         yield
         return
-    observer = asyncio.create_task(observe_recovery())
+    observers = [asyncio.create_task(observe_recovery())]
+    if os.getenv("MGMT_TERRAFORM_TARGETS_FILE"):
+        observers.append(asyncio.create_task(observe_ecs_cleanup()))
     try:
         yield
     finally:
-        observer.cancel()
-        with suppress(asyncio.CancelledError):
-            await observer
+        for observer in observers:
+            observer.cancel()
+        for observer in observers:
+            with suppress(asyncio.CancelledError):
+                await observer
 
 
 app = FastAPI(title="Albatross Management API", lifespan=lifespan, dependencies=[Depends(require_management_access)])
