@@ -121,8 +121,9 @@ def deployments(stack_id: str):
     try:
         runner = load_runner(selected_stack(stack_id))
         with runner.reserve():
-            state = terraform_state(runner)
-            observation = current_observation(store, stack_id, state.digest)
+            pass
+        state = terraform_state(runner)
+        observation = current_observation(store, stack_id, state.digest)
     except ExecutionError as exc:
         busy = exc.code == "state_busy"
     except (OSError, ValueError, sqlite3.Error):

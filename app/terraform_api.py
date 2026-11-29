@@ -171,15 +171,16 @@ def execution_status(stack_id: str):
         runner, store = runner_and_store(stack_id)
         variable_editing_enabled = runner.target.variable_editing_enabled
         try:
+            pending_work = runner.has_pending_work(store)
             with runner.reserve():
-                if runner.has_pending_work(store):
+                if pending_work:
                     runner.reconcile(store)
-                try:
-                    guard_terraform(runner, destroy=True)
-                except ExecutionError as exc:
-                    if exc.code not in {"service_stop_required", "service_state_unavailable"}:
-                        raise
-                    destroy_message = ERROR_MESSAGES[exc.code]
+            try:
+                guard_terraform(runner, destroy=True)
+            except ExecutionError as exc:
+                if exc.code not in {"service_stop_required", "service_state_unavailable"}:
+                    raise
+                destroy_message = ERROR_MESSAGES[exc.code]
         except ExecutionError as exc:
             raise error(exc.code) from None
         except (OSError, ValueError, TypeError):
