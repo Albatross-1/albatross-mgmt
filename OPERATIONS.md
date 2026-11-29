@@ -64,6 +64,8 @@ MGMT_ENV=prod docker compose up -d --build --wait
 
 등록한 스택에 복구 감시를 연결하려면 해당 스택의 하위 디렉터리에 `database-recovery.json`, `deployment.json`과 검증한 `ssh-known-hosts`를 둡니다. `MGMT_RECOVERY_INVENTORY_DIR=/etc/albatross/<stack_id>`를 지정하면 선택 서비스 `db-recovery`는 그곳에 상태를 기록합니다. `recovery_status_file`은 그 디렉터리의 `database-recovery-status.json`을 가리켜야 합니다. 기존 복구 명령의 Vault·SSH 개인키·AWS 프로필은 해당 대상에 맞는 값을 사용합니다. 등록만으로 복구 감시가 시작되지는 않습니다.
 
+운영 관리 VM은 인벤토리를 `class-amazon`, `class-ubuntu`에 자동으로 씁니다. 복구 EC2를 등록한 스택에서 `db-recovery`를 시작할 때 `MGMT_RECOVERY_INVENTORY_DIR=/etc/albatross/class-<stack_id>`와 Compose 파일 `/etc/albatross/db-recovery-<stack_id>.yaml`을 추가합니다. 이 파일은 해당 스택의 Vault를 선택합니다.
+
 ## Terraform에서 배포로 연결
 
 MGMT에서 먼저 Terraform과 같은 AWS 프로필·리전·프로젝트를 설정하고 관리 화면을 실행합니다. 프로젝트 VPC 생성 전에는 운영 화면에 **Terraform 인프라 생성 대기**가 표시됩니다. **배포 관측**을 켜면 5초 간격으로 AWS를 조회하며 VPC, 서브넷, EC2와 서비스 상태가 관측된 시각을 표시합니다. Terraform 계획을 적용한 뒤 Linux MGMT의 `mgmt-docker`에서 운영 설정을 가져옵니다.
@@ -79,7 +81,7 @@ docker compose --env-file .env --env-file ops/inventory/terraform.env up -d --wa
 
 `--enroll-ssh`는 같은 AWS CLI v2 프로파일로 EC2 ID, VPC, 프라이빗 IP와 프로젝트·역할 태그를 확인합니다. 새 인스턴스의 부팅 콘솔에서 공개 호스트 키와 SHA-256 지문을 맞춰 본 뒤, 실제 EC2 ID 별칭으로 `ops/inventory/ssh-known-hosts`에 추가합니다. 관리 프로파일에는 `ec2:DescribeInstances`와 `ec2:GetConsoleOutput` 읽기 권한이 필요합니다. [AWS의 호스트 지문 확인 절차](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/connection-prereqs-general.html)
 
-자동 등록은 공개 호스트 키와 지문을 콘솔에 출력하는 AMI에서 지원합니다. 다른 AMI는 신뢰할 수 있는 경로에서 확인한 호스트 키를 같은 파일에 EC2 ID 별칭으로 등록하고 `python3.12 sync-terraform.py`를 실행합니다. 배포와 CCE 점검은 VPN으로 프라이빗 IP에 접속하고, `ops/ssh/node_key`와 이 호스트 키 목록을 사용합니다. 배포 순서와 앱 비밀 변수는 [Ansible 배포 문서](../mgmt-ansible/README.md#첫-배포)를 참고합니다.
+SSM 배포 워커는 AWS에서 검증한 EC2의 공개 호스트 키를 읽습니다. 수동 인벤토리에서는 신뢰할 수 있는 경로로 확인한 호스트 키를 같은 파일에 EC2 ID 별칭으로 등록합니다. 관리 VM의 `albatross-ssm-paths` 서비스는 등록된 EC2의 SSH와 Telegraf 포트를 SSM으로 전달합니다. Prometheus, 로그 수집기와 DB 복구는 기존 인벤토리의 사설 IP를 사용하며 SSH 연결은 등록한 키를 검증합니다. 관리 VM에서 [SSM 경로 설치 플레이북](https://github.com/Albatross-1/mgmt-ansible-private/blob/main/management/configure-ssm-paths.yml)을 실행합니다.
 
 ### Terraform 실행 기록
 
@@ -95,7 +97,7 @@ docker compose exec -T api python -m app.terraform_runs record /etc/albatross/te
 
 ### PostgreSQL 복구 감시
 
-Terraform의 `database-recovery.json`을 동기화하고 복구 AZ의 EC2를 등록합니다. 애플리케이션 배포와 S3 백업이 끝나면 사용한 Ansible Vault를 `ops/recovery/workloads.vault.yml`, 대응하는 암호 파일을 `ops/recovery/vault-password`에 둡니다. 두 파일은 MGMT 실행 계정이 읽을 수 있게 준비합니다. 복구 대상에는 기존 SSH 호스트 키 등록과 VPN 경로를 사용합니다.
+Terraform의 `database-recovery.json`을 동기화하고 복구 AZ의 EC2를 등록합니다. 애플리케이션 배포와 S3 백업이 끝나면 사용한 Ansible Vault를 `ops/recovery/workloads.vault.yml`, 대응하는 암호 파일을 `ops/recovery/vault-password`에 둡니다. 두 파일은 MGMT 실행 계정이 읽을 수 있게 준비합니다. 복구 대상은 등록한 SSH 호스트 키를 확인한 뒤 SSM을 통해 연결합니다.
 
 ```sh
 docker compose --env-file .env --env-file ops/inventory/terraform.env \

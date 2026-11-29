@@ -96,26 +96,33 @@ class Forwarding:
             time.sleep(1)
         raise TransportError("ssm_host_key_timeout")
 
-    def start(self, targets, remote_port=22):
+    def start(self, targets, remote_port=22, *, private_address=False):
         with ExitStack() as sockets:
             for ident in sorted(targets):
                 listener = sockets.enter_context(socket.socket())
                 listener.bind(("127.0.0.1", 0))
                 self.ports[ident] = listener.getsockname()[1]
         with ThreadPoolExecutor(max_workers=min(len(targets), 6)) as executor:
-            list(executor.map(lambda ident: self._open(ident, remote_port), sorted(targets)))
+            list(executor.map(
+                lambda ident: self._open(ident, remote_port, targets[ident][0] if private_address else None),
+                sorted(targets),
+            ))
         return dict(self.ports)
 
-    def _open(self, ident, remote_port):
+    def _open(self, ident, remote_port, remote_address=None):
         port = self.ports[ident]
         log = self.directory / ("ssm-" + ident + ".log")
         parameters = {"portNumber": [str(remote_port)], "localPortNumber": [str(port)]}
+        document = "AWS-StartPortForwardingSession"
+        if remote_address is not None:
+            document = "AWS-StartPortForwardingSessionToRemoteHost"
+            parameters["host"] = [remote_address]
         with log.open("xb") as output:
             log.chmod(0o600)
             process = subprocess.Popen(
                 self.stack.as_controller(
                     "aws", "ssm", "start-session", "--target", ident, "--no-cli-pager", "--no-cli-auto-prompt",
-                    "--document-name", "AWS-StartPortForwardingSession",
+                    "--document-name", document,
                     "--parameters", json.dumps(parameters),
                 ),
                 stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, start_new_session=True,
