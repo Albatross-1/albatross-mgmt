@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, patch
 
 from app.deployment_console import ConsoleSpool, ansible_task_names, public_line, record, spool_path
 from app.main import deployment_console
-from app.terraform_execution import TerraformExecutor
+from app.terraform_execution import ExecutionError, TerraformExecutor
 
 
 class ConsoleRecorderTests(TestCase):
@@ -30,6 +30,25 @@ class ConsoleRecorderTests(TestCase):
         self.assertEqual(relay.call_args.args, (("terraform-fixture", "plan", "-no-color"), console.publish))
         self.assertEqual(relay.call_args.kwargs["pass_fds"], (7,))
         self.assertEqual(run.call_args.kwargs["stderr"], subprocess.DEVNULL)
+
+    def test_nonempty_backup_bucket_records_only_the_bucket_and_failure_reason(self):
+        runner = SimpleNamespace(executable="terraform-fixture", root=Path.cwd(), environment={})
+        lock = SimpleNamespace(fileno=lambda: 7)
+        public = []
+        console = SimpleNamespace(append=lambda kind, **event: public.append((kind, event)))
+
+        def relay(_command, publish, **_options):
+            publish("stderr", "Error: deleting S3 Bucket (albatross-test): StatusCode: 409, "
+                    "RequestID: hidden, api error BucketNotEmpty: The bucket is not empty")
+            return 1
+
+        with (patch("app.terraform_execution.relay_command", side_effect=relay),
+              self.assertRaises(ExecutionError) as failure):
+            TerraformExecutor.command(runner, lock, "apply", "destroy.tfplan", failure="destroy_failed", console=console)
+
+        self.assertEqual((failure.exception.code, failure.exception.aws_id),
+                         ("backup_bucket_not_empty", "albatross-test"))
+        self.assertEqual(public, [("log", {"stream": "stderr", "text": "S3 albatross-test: BucketNotEmpty"})])
 
     def test_subprocess_keeps_terminal_output_but_spools_only_public_fragments(self):
         with TemporaryDirectory() as temporary:
