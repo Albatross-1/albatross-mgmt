@@ -1,0 +1,133 @@
+"""Open scoped loopback SSM forwards for one management operation."""
+
+import json
+import os
+import re
+import signal
+import socket
+import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+
+
+SESSION_ID = re.compile(r"Starting session with SessionId:\s+([A-Za-z0-9_@.-]+)")
+HOST_KEY = re.compile(r"ssh-ed25519 [A-Za-z0-9+/]+={0,2}")
+
+
+class TransportError(RuntimeError):
+    pass
+
+
+class Forwarding:
+    def __init__(self, stack, directory):
+        self.stack = stack
+        self.directory = directory
+        self.processes = {}
+        self.ports = {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        for process, _ in self.processes.values():
+            if process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+        for process, log in self.processes.values():
+            try:
+                process.wait(timeout=4)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.wait()
+            session = SESSION_ID.search(log.read_text(encoding="utf-8", errors="replace"))
+            if session:
+                try:
+                    self.stack.aws("ssm", "terminate-session", "--session-id", session[1])
+                except RuntimeError:
+                    pass
+
+    def wait_online(self, targets):
+        members = set(targets)
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            response = self.stack.aws(
+                "ssm", "describe-instance-information", "--filters",
+                "Key=InstanceIds,Values=" + ",".join(sorted(members)),
+            )
+            online = {item["InstanceId"] for item in response.get("InstanceInformationList", [])
+                      if item.get("PingStatus") == "Online"}
+            if online == members:
+                return
+            time.sleep(3)
+        raise TransportError("ssm_nodes_offline")
+
+    def read_host_keys(self, nodes):
+        answer = self.stack.aws(
+            "ssm", "send-command", "--instance-ids", *sorted(nodes),
+            "--document-name", "AWS-RunShellScript", "--timeout-seconds", "45",
+            "--parameters", json.dumps({"commands": ["/usr/bin/cat /etc/ssh/ssh_host_ed25519_key.pub"],
+                                        "executionTimeout": ["20"]}),
+        )
+        command = answer["Command"]["CommandId"]
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
+            response = self.stack.aws("ssm", "list-command-invocations", "--command-id", command, "--details")
+            keys = {}
+            for item in response.get("CommandInvocations", []):
+                if item["InstanceId"] not in nodes:
+                    raise TransportError("ssm_host_key_scope")
+                if item["Status"] in {"Pending", "InProgress", "Delayed"}:
+                    continue
+                if item["Status"] != "Success" or len(item["CommandPlugins"]) != 1:
+                    raise TransportError("ssm_host_key_unavailable")
+                fields = item["CommandPlugins"][0]["Output"].split()
+                key = " ".join(fields[:2])
+                if not HOST_KEY.fullmatch(key):
+                    raise TransportError("ssm_host_key_unavailable")
+                keys[item["InstanceId"]] = key
+            if set(keys) == set(nodes):
+                return keys
+            time.sleep(1)
+        raise TransportError("ssm_host_key_timeout")
+
+    def start(self, targets, remote_port=22):
+        with ExitStack() as sockets:
+            for ident in sorted(targets):
+                listener = sockets.enter_context(socket.socket())
+                listener.bind(("127.0.0.1", 0))
+                self.ports[ident] = listener.getsockname()[1]
+        with ThreadPoolExecutor(max_workers=min(len(targets), 6)) as executor:
+            list(executor.map(lambda ident: self._open(ident, remote_port), sorted(targets)))
+        return dict(self.ports)
+
+    def _open(self, ident, remote_port):
+        port = self.ports[ident]
+        log = self.directory / ("ssm-" + ident + ".log")
+        parameters = {"portNumber": [str(remote_port)], "localPortNumber": [str(port)]}
+        with log.open("xb") as output:
+            log.chmod(0o600)
+            process = subprocess.Popen(
+                self.stack.as_controller(
+                    "aws", "ssm", "start-session", "--target", ident, "--no-cli-pager", "--no-cli-auto-prompt",
+                    "--document-name", "AWS-StartPortForwardingSession",
+                    "--parameters", json.dumps(parameters),
+                ),
+                stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, start_new_session=True,
+            )
+        self.processes[ident] = process, log
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            if process.poll() is not None:
+                raise TransportError("ssm_forward_exited")
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                    return
+            except OSError:
+                time.sleep(0.25)
+        raise TransportError("ssm_forward_timeout")
