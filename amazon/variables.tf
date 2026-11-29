@@ -175,6 +175,12 @@ variable "lab_certificate_directory" {
   default     = null
 }
 
+variable "enable_ssm_management" {
+  description = "Attach the AWS Systems Manager managed-instance policy to the private workload instances."
+  type        = bool
+  default     = true
+}
+
 variable "client_vpn" {
   description = "관리 VM의 AWS Client VPN 설정입니다. TCP 443과 ACM 인증서를 사용하며, 클라이언트 주소 범위를 지정합니다."
   type = object({

@@ -138,7 +138,7 @@ resource "aws_instance" "node" {
   key_name                    = aws_key_pair.management.key_name
   associate_public_ip_address = false
   private_ip                  = each.value.role == "db" ? var.db_primary_private_ip : null
-  iam_instance_profile        = try(aws_iam_instance_profile.database[each.value.role].name, null)
+  iam_instance_profile        = try(aws_iam_instance_profile.database[each.value.role].name, aws_iam_instance_profile.ssm_workload[0].name, null)
 
   subnet_id              = aws_subnet.tier["${each.value.zone}-${contains(keys(local.app_services), each.value.role) ? "app" : "db"}"].id
   vpc_security_group_ids = [aws_security_group.service[each.value.role == "db_restore" ? "db" : each.value.role].id]
@@ -146,6 +146,8 @@ resource "aws_instance" "node" {
   metadata_options {
     http_tokens = "required"
   }
+
+  depends_on = [aws_iam_role_policy_attachment.ssm_database]
 
   root_block_device {
     encrypted   = true

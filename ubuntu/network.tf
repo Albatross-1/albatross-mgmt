@@ -145,7 +145,7 @@ resource "aws_ec2_client_vpn_authorization_rule" "project" {
 
 # 실습 CA 인증서는 ACM에 올린다. 개인키는 상태 파일에 저장하지 않는다.
 resource "aws_acm_certificate" "lab" {
-  for_each = var.lab_certificate_directory == null ? toset([]) : toset(["alb", "vpn"])
+  for_each = var.lab_certificate_directory == null ? toset([]) : toset(var.client_vpn == null ? ["alb"] : ["alb", "vpn"])
 
   certificate_body       = file("${path.root}/${var.lab_certificate_directory}/${each.key}.crt")
   certificate_chain      = file("${path.root}/${var.lab_certificate_directory}/${each.key}-ca.crt")
