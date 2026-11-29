@@ -40,3 +40,16 @@ test('uses the first S3 Standard storage tier and never substitutes a missing pr
   delete catalog.terms.OnDemand.storage.offer.priceDimensions.first
   assert.deepEqual(parsePublicPrices(catalog, 'AmazonS3'), { publishedAt: publicationDate, rates: {} })
 })
+
+test('reads the Seoul hourly in-use public IPv4 address price', () => {
+  const ipv4 = { ...seoul, operation: '', usagetype: 'APN2-PublicIPv4:InUseAddress' }
+  const catalog = {
+    offerCode: 'AmazonVPC', publicationDate,
+    products: {
+      inUse: { sku: 'inUse', attributes: ipv4 },
+      idle: { sku: 'idle', attributes: { ...ipv4, usagetype: 'APN2-PublicIPv4:IdleAddress' } },
+    },
+    terms: { OnDemand: { inUse: { offer: { priceDimensions: { one: price('Hrs', '0.005') } } } } },
+  }
+  assert.deepEqual(parsePublicPrices(catalog, 'AmazonVPC'), { publishedAt: publicationDate, rates: { ipv4: .005 } })
+})

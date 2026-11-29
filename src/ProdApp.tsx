@@ -1,7 +1,7 @@
-import { Plug } from 'lucide-react'
 import { Fragment, lazy, Suspense, useState } from 'react'
 import type { ReactNode } from 'react'
 import { AppShell, navigate, useRoute } from './AppShell'
+import { AwsPricingPanel } from './AwsPricingPanel'
 import type { AuditScope } from './auditApi'
 import type { AwsInventory } from './awsInventory'
 import { LiveAudit } from './LiveAudit'
@@ -22,6 +22,10 @@ export default function ProdApp({ account }: { account: ReactNode }) {
   return <AppShell page={page} environment="prod" account={account}>
     {page === 'home' ? <ManagementHome stacks={directory.stacks} directoryLoading={directory.loading} directoryError={directory.error}
       onSelectStack={(id) => { directory.select(id); navigate('overview') }} />
+      : page === 'costs' ? <div className="page">
+        <header className="page-heading"><h1 tabIndex={-1}>AWS 비용</h1></header>
+        <AwsPricingPanel />
+      </div>
       : directory.loading ? <p className="panel-body subtle" role="status">AWS 환경 목록을 불러오는 중입니다.</p>
       : directory.error ? <section className="card panel live-waiting" role="alert">
         <p>{directory.error}</p>
@@ -66,13 +70,6 @@ function ManagementViews({ stack, renderSelector }: { stack?: ManagedStack; rend
             <Suspense fallback={<p className="panel-body subtle" role="status">보고서 화면 준비 중</p>}>
               <LiveReports preferredNodeId={selection.reportNodeId} onSelect={selectReportNode} onAuditRequested={openAudit} />
             </Suspense>
-          </div>
-        )}
-        {page === 'costs' && (
-          <div className="page">
-            <header className="page-heading"><h1 tabIndex={-1}>AWS 비용</h1></header>
-            {stackSelector}
-            <section className="card panel live-waiting"><div className="waiting-icon"><Plug size={28} aria-hidden="true" /></div><p className="subtle">운영 비용 데이터 소스 연결 대기 중입니다.</p></section>
           </div>
         )}
       </Fragment>

@@ -5,18 +5,18 @@ export const healthServices = [
   { id: 'fargate', name: 'AWS Fargate' },
 ] as const
 
-export const priceOffers = ['AWSELB', 'AmazonS3'] as const
 export type HealthService = typeof healthServices[number]['id']
-export type PriceOffer = typeof priceOffers[number]
-type PriceKey = 'alb' | 'lcu' | 's3'
 export type PublicHealthEvent = { title: string; at: string }
-export type PublicPrices = { publishedAt: string; rates: Partial<Record<PriceKey, number>> }
 
+export const priceOffers = ['AWSELB', 'AmazonS3', 'AmazonVPC'] as const
+export type PriceOffer = typeof priceOffers[number]
+export type PublicPrices = { publishedAt: string; rates: Partial<Record<typeof priceRules[number]['key'], number>> }
 const seoul = 'ap-northeast-2'
 const priceRules = [
   { key: 'alb', offer: 'AWSELB', usage: 'APN2-LoadBalancerUsage', operation: 'LoadBalancing:Application', unit: 'Hrs', end: 'Inf' },
   { key: 'lcu', offer: 'AWSELB', usage: 'APN2-LCUUsage', operation: 'LoadBalancing:Application', unit: 'LCU-Hrs', end: 'Inf' },
   { key: 's3', offer: 'AmazonS3', usage: 'APN2-TimedStorage-ByteHrs', operation: '', unit: 'GB-Mo', end: '51200' },
+  { key: 'ipv4', offer: 'AmazonVPC', usage: 'APN2-PublicIPv4:InUseAddress', operation: '', unit: 'Hrs', end: 'Inf' },
 ] as const
 
 function record(value: unknown): Record<string, unknown> {

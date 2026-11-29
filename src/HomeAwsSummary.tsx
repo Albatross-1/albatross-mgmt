@@ -1,4 +1,4 @@
-import { Cloud, Gauge, LoaderCircle, RefreshCw, TriangleAlert } from 'lucide-react'
+import { ArrowUpRight, Cloud, Gauge, LoaderCircle, RefreshCw, TriangleAlert } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { fetchHomeResources, fetchStoredFreeTierUsage, HomeAwsRequestError, refreshFreeTierUsage } from './homeAwsData'
 import type { FreeTierSnapshot, FreeTierUsage, ResourceRegion } from './homeAwsData'
@@ -64,6 +64,28 @@ function UsageRows({ items }: { items: FreeTierUsage[] }) {
     <FreeTierRow key={JSON.stringify([item.service, item.usage_type, item.operation, item.region, item.free_tier_type, index])} item={item} />)}</ul>
 }
 
+function FreeTierCreditBalance({ usage }: { usage?: FreeTierSnapshot }) {
+  const credit = usage?.credit
+  const amount = credit?.status === 'ready'
+    ? new Intl.NumberFormat('en-US', { style: 'currency', currency: credit.currency }).format(credit.remaining_amount)
+    : undefined
+
+  return <div className="home-credit">
+    <div>
+      <h3>Free Tier 크레딧 잔액</h3>
+      <div role="status">
+        {credit?.status === 'ready' ? <>
+          <strong className="mono">{amount}</strong>
+          <time dateTime={credit.collected_at}>{formatDateTime(Date.parse(credit.collected_at))} KST 조회</time>
+        </> : <small>{credit?.status === 'unavailable' ? 'AWS에서 잔액을 확인할 수 없습니다.' : '잔액은 사용량을 조회하면 함께 확인됩니다.'}</small>}
+      </div>
+    </div>
+    <a href="https://console.aws.amazon.com/billing/home#/credits" target="_blank" rel="noreferrer">
+      크레딧 사용 내역 <ArrowUpRight size={13} aria-hidden="true" />
+    </a>
+  </div>
+}
+
 function HomeAwsSummary({ resources, resourcesError, usage, usageError, usageLoading, refreshing, onRefresh }: {
   resources?: ResourceRegion[]
   resourcesError: boolean
@@ -115,6 +137,7 @@ function HomeAwsSummary({ resources, resourcesError, usage, usageError, usageLoa
       </header>
       {usageLoading && <HomeLoading label="저장된 무료 한도 사용량을 불러오는 중" />}
       {usageError && <HomeWarning>{usageError}</HomeWarning>}
+      <FreeTierCreditBalance usage={usage} />
       {usage && (usage.collected_at === null ? <p className="subtle">이번 달에 조회한 기록이 없습니다.</p>
         : items.length === 0 ? <p className="subtle">AWS에서 반환한 무료 한도 항목이 없습니다.</p>
           : <>

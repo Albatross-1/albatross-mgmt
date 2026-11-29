@@ -5,7 +5,9 @@ export type ResourceRegion = { region: string; collected_at: string | null; coun
 const usageLabels = ['service', 'usage_type', 'operation', 'region', 'unit', 'free_tier_type'] as const
 const usageAmounts = ['actual_usage', 'forecast_usage', 'limit'] as const
 export type FreeTierUsage = Record<typeof usageLabels[number], string | null> & Record<typeof usageAmounts[number], number | null>
-export type FreeTierSnapshot = { billing_month: string; collected_at: string | null; usages: FreeTierUsage[] }
+export type FreeTierCredit = { status: 'ready'; remaining_amount: number; currency: string; collected_at: string }
+  | { status: 'unavailable' }
+export type FreeTierSnapshot = { billing_month: string; collected_at: string | null; usages: FreeTierUsage[]; credit?: FreeTierCredit }
 
 export class HomeAwsRequestError extends Error {
   readonly status: number
@@ -47,6 +49,16 @@ function isUsage(value: unknown): value is FreeTierUsage {
     && usageAmounts.every((key) => isAmount(value[key]))
 }
 
+function parseFreeTierCredit(value: unknown): FreeTierCredit | undefined {
+  if (!isRecord(value)) return undefined
+  const { status, remaining_amount, currency, collected_at } = value
+  if (status === 'ready' && typeof remaining_amount === 'number' && isAmount(remaining_amount)
+    && typeof currency === 'string' && /^[A-Z]{3}$/.test(currency) && isTimestamp(collected_at)) {
+    return { status, remaining_amount, currency, collected_at }
+  }
+  return { status: 'unavailable' }
+}
+
 export function parseHomeResources(value: unknown): ResourceRegion[] {
   if (!isRecord(value) || !Array.isArray(value.regions) || !value.regions.every(isRegion)) throw new Error('Invalid AWS resource summary')
   return value.regions
@@ -57,7 +69,10 @@ export function parseFreeTierSnapshot(value: unknown): FreeTierSnapshot {
     || !Array.isArray(value.usages) || !value.usages.every(isUsage)) throw new Error('Invalid AWS Free Tier snapshot')
   const { billing_month, collected_at, usages } = value
   if (value.status === 'not_collected' && collected_at === null && usages.length === 0) return { billing_month, collected_at, usages }
-  if (value.status === 'ready' && isTimestamp(collected_at)) return { billing_month, collected_at, usages }
+  if (value.status === 'ready' && isTimestamp(collected_at)) {
+    const credit = parseFreeTierCredit(value.credit)
+    return { billing_month, collected_at, usages, ...(credit && { credit }) }
+  }
   throw new Error('Invalid AWS Free Tier collection state')
 }
 

@@ -23,3 +23,12 @@ test('keeps unavailable regions and counts distinct from an observed count of ze
   assert.deepEqual(parseHomeResources({ regions: [ready, unavailable] }), [ready, unavailable])
   assert.throws(() => parseHomeResources({ regions: [{ ...ready, counts: { ...counts, subnets: -1 } }] }))
 })
+
+test('keeps the credit balance optional and distinguishes zero from unavailable', () => {
+  const snapshot = { billing_month: '2026-11', status: 'ready', collected_at: timestamp, usages: [unknownUsage] }
+  const credit = { status: 'ready', remaining_amount: 0, currency: 'USD', collected_at: timestamp }
+  assert.equal(parseFreeTierSnapshot(snapshot).credit, undefined)
+  assert.deepEqual(parseFreeTierSnapshot({ ...snapshot, credit }).credit, credit)
+  assert.deepEqual(parseFreeTierSnapshot({ ...snapshot, credit: { ...credit, remaining_amount: null } }).credit, { status: 'unavailable' })
+  assert.deepEqual(parseFreeTierSnapshot({ ...snapshot, credit: { status: 'unavailable' } }).usages, [unknownUsage])
+})
