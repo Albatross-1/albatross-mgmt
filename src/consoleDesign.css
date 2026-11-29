@@ -275,7 +275,7 @@ html:has(.console-overview) { scrollbar-gutter: stable; }
 
 .console-terraform { overflow: hidden; }
 .console-terraform > header { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; padding: 15px clamp(13px, 2.2vw, 26px); background: linear-gradient(110deg,#edf4ff,var(--surface-soft)); border-bottom: 1px solid var(--line); }
-.console-terraform header > div:nth-child(2) { flex: 1; }
+.console-terraform > header > div:nth-child(2) { flex: 1 1 10rem; }
 .console-terraform h2 { font-size: clamp(1.15rem, 2vw, 1.6rem); font-weight: 700; }
 .console-terraform p, .console-terraform header p, .console-progress-line { color: var(--muted); font-size: .83rem; }
 .console-terraform-body { display: grid; justify-items: start; gap: 8px; padding: 14px clamp(13px, 2.2vw, 26px); }
@@ -327,20 +327,34 @@ html:has(.console-overview) { scrollbar-gutter: stable; }
 .console-source-header h2 { margin: 0; font-size: 1.25rem; }
 .console-source-header p, .console-source-body p { margin: 0; }
 .console-source-body { display: grid; gap: 16px; padding: 16px 20px 20px; }
-.console-source-workspace { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(0, 4fr); gap: 12px; }
-.console-source-files { display: grid; align-content: start; gap: 4px; min-inline-size: 0; max-block-size: 42vh; overflow: auto; }
-.console-source-files button {
-  min-block-size: 36px; padding: 6px 8px; border: 1px solid transparent; border-radius: 6px;
+.console-source-workspace {
+  --source-pane-height: clamp(240px, 44dvh, 560px);
+  display: grid; grid-template-columns: clamp(6rem, 30%, 15rem) minmax(0, 1fr);
+  align-items: start; gap: clamp(8px, 2cqi, 16px);
+}
+.console-source-files { min-inline-size: 0; max-block-size: var(--source-pane-height); overflow: auto; }
+.console-source-tree { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.console-source-tree .console-source-tree { margin-block-start: 4px; padding-inline-start: clamp(5px, 1.25cqi, 10px); }
+.console-source-files button, .console-source-files summary {
+  display: flex; align-items: center; gap: 5px; inline-size: 100%; min-block-size: 36px; padding: 6px 8px;
+  border: 1px solid transparent; border-radius: 6px;
   background: var(--surface-soft); color: var(--ink); font: .8rem/1.5 var(--mono); text-align: start; overflow-wrap: anywhere;
 }
+.console-source-files summary { cursor: pointer; }
+.console-source-files summary::-webkit-details-marker { display: none; }
+.console-source-files svg { flex: none; }
+.console-source-files bdi { min-inline-size: 0; }
+.console-source-files details[open] > summary .console-source-folder-chevron { rotate: 90deg; }
+.console-source-files:dir(rtl) details:not([open]) > summary .console-source-folder-chevron { rotate: 180deg; }
 .console-source-files button[aria-pressed='true'] { border-color: var(--blue-border); background: var(--blue-bg); }
 .console-source-editor { display: grid; gap: 6px; min-inline-size: 0; overflow-wrap: anywhere; }
+.console-source-editor-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
 .console-source-editor textarea, .console-source-output pre {
   inline-size: 100%; min-inline-size: 0; margin: 0; padding: 10px;
   border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft); color: var(--ink);
   font: .82rem/1.55 var(--mono); tab-size: 2;
 }
-.console-source-editor textarea { min-block-size: 240px; block-size: 38vh; resize: vertical; }
+.console-source-editor textarea { min-block-size: 240px; block-size: var(--source-pane-height); resize: vertical; }
 .console-source-output { display: grid; gap: 8px; min-inline-size: 0; }
 .console-source-output h3, .console-source-output h4 { margin: 0; font-size: .9rem; }
 .console-source-output pre { max-block-size: 36vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -348,8 +362,7 @@ html:has(.console-overview) { scrollbar-gutter: stable; }
 .console-source-diagnostic-detail { white-space: pre-wrap; }
 @container (max-width: 540px) {
   .console-source-header, .console-source-body { padding-inline: 12px; }
-  .console-source-workspace { grid-template-columns: minmax(0, 1fr); }
-  .console-source-files { max-block-size: 8.5rem; }
+  .console-source-files button, .console-source-files summary { padding-inline: 5px; }
 }
 .console-service-logs { display: grid; gap: 8px; min-width: 0; padding: 14px 16px; }
 .console-service-logs p { margin: 0; font-size: .8rem; }

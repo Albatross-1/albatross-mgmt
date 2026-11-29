@@ -157,8 +157,8 @@ export function TerraformProgress({ inventory, traffic, run, expected, disconnec
       <div><h2 id="terraform-title">{actions ? 'Terraform 인프라' : 'AWS 인프라 배포'}</h2>
         {inventory && <p>{inventory.project} · {inventory.region}</p>}</div>
       {demo && <span className="app-environment is-demo">모의 배포</span>}
-      {controls}
       {summary && <div className="console-terraform-summary" data-tone={summary.tone}><ResourceMark status={summary} /></div>}
+      {controls}
     </header>
     <div className="console-terraform-body">
       <span className="visually-hidden" role="status">{summary?.label}</span>

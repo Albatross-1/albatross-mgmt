@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { ResourceMark } from './ArchitectureMap'
 import type { ManagedStack } from './stackScope'
 import { postTerraform, readTerraform, TerraformRequestError } from './terraformActionApi'
-import { TerraformSourceWorkspace } from './TerraformSourceWorkspace'
+import { isEditableTerraformSource, TerraformSourceWorkspace } from './TerraformSourceWorkspace'
 import type { TerraformSourceFile } from './TerraformSourceWorkspace'
 import { formatTime } from './time'
 
@@ -50,7 +50,8 @@ function PlanOutput({ result }: { result: SourcePlan }) {
   </section>
 }
 
-export function TerraformSourceControl({ root, stack, active }: { root: string; stack: ManagedStack; active: boolean }) {
+export function TerraformSourceControl({ stack, active }: { stack: ManagedStack; active: boolean }) {
+  const root = '/api/stacks/' + encodeURIComponent(stack.stack_id) + '/terraform'
   const titleId = useId()
   const dialog = useRef<HTMLDialogElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -67,6 +68,7 @@ export function TerraformSourceControl({ root, stack, active }: { root: string; 
   const [planError, setPlanError] = useState('')
   const planId = plan?.status === 'planning' ? plan.plan_id : undefined
   const hasDraft = Object.keys(draft).length > 0
+  const hasEditableFiles = source?.files.some(isEditableTerraformSource)
 
   useEffect(() => {
     if (!open || !active) return
@@ -135,13 +137,14 @@ export function TerraformSourceControl({ root, stack, active }: { root: string; 
   }
 
   async function preview() {
-    if (!source?.revision || !source.preview_enabled || !open || !active || planId || planRequest.current) return
+    if (!source?.revision || !source.preview_enabled || !hasEditableFiles || !open || !active || planId || planRequest.current) return
     const controller = new AbortController()
     planRequest.current = controller
     setPlan(undefined)
     setPlanError('')
     setSubmitting(true)
-    const files = source.files.filter(({ path }) => Object.hasOwn(draft, path)).map(({ path }) => ({ path, content: draft[path] }))
+    const files = source.files.filter((file) => isEditableTerraformSource(file) && Object.hasOwn(draft, file.path))
+      .map(({ path }) => ({ path, content: draft[path] }))
     try {
       const result = await postTerraform<SourcePlan>(root + '/source/plans', { revision: source.revision, files }, controller.signal)
       if (controller.signal.aborted) return
@@ -158,6 +161,7 @@ export function TerraformSourceControl({ root, stack, active }: { root: string; 
   }
 
   function edit(original: TerraformSourceFile, value: string) {
+    if (!isEditableTerraformSource(original)) return
     clearPlan()
     setDraft((previous) => {
       const next = { ...previous }
@@ -173,7 +177,7 @@ export function TerraformSourceControl({ root, stack, active }: { root: string; 
   const indicator = loading ? '원본 파일 불러오는 중' : planning ? 'Plan 실행 중' : ''
 
   return <>
-    <button ref={trigger} type="button" className="btn btn-outline ops-button" onClick={() => {
+    <button ref={trigger} type="button" className="btn btn-outline ops-button" aria-haspopup="dialog" onClick={() => {
       loadSource()
       setOpen(true)
       dialog.current?.showModal()
@@ -205,7 +209,7 @@ export function TerraformSourceControl({ root, stack, active }: { root: string; 
             {(source || sourceError) && <button type="button" className="btn btn-outline ops-button" onClick={loadSource}>
               {hasDraft ? '초안 버리고 원본 다시 불러오기' : '원본 다시 불러오기'}
             </button>}
-            {source?.status === 'ready' && source.files.length > 0 && <button type="button" className="btn btn-solid ops-button"
+            {source?.status === 'ready' && hasEditableFiles && <button type="button" className="btn btn-solid ops-button"
               disabled={!source.revision || !source.preview_enabled || planning} onClick={() => void preview()}>
               <FileCode2 size={16} aria-hidden="true" /> Plan 실행
             </button>}

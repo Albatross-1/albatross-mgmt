@@ -19,6 +19,7 @@ import { ServerMetrics } from './ServerMetrics'
 import { TerraformProgress, useExpectedTopology, useTerraformRun } from './TerraformProgress'
 import { applyProgress } from './terraformProgressState'
 import { TerraformActions } from './TerraformActions'
+import { TerraformSourceControl } from './TerraformSourceControl'
 import type { ManagedStack } from './stackScope'
 import { fetchNodeMetrics } from './metricsData'
 import { ServiceDeployPanel, useOperationRuns } from './OperationRunsPanel'
@@ -392,6 +393,7 @@ function LiveOverviewContent({ active, stack, onAudit, refreshRequest, watchOver
       </div>}
       {(stack || inventory && (!inventory.vpc || watching)) && <TerraformProgress inventory={inventory} traffic={traffic.snapshot} run={terraform.run} expected={expected}
         disconnected={terraform.error} requesting={applyPending} inventoryError={Boolean(error)} trafficError={Boolean(traffic.error)}
+        controls={stack && <TerraformSourceControl key={stack.stack_id} stack={stack} active={active} />}
         actions={stack && <TerraformActions stack={stack} active={active} run={terraform.run} onRun={terraform.track} onApplyPending={setApplyPending} />} />}
       {inventory?.vpc && !requiresWatch && !needsProvisioningWatch(inventory) && <InventorySummary
         localCount={vmware.nodes.length}
