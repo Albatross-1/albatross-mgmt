@@ -11,4 +11,4 @@ terraform -chdir=amazon validate
 
 실제 AWS 적용에는 대상 계정의 AWS 프로필, `variables.tf`에 맞춘 입력 파일과 해당 스택의 기존 상태가 필요합니다. 입력 파일과 상태, 인증서·키는 운영 VM의 승인된 경로에서 관리합니다.
 
-새 스택의 사설 EC2에는 기본으로 Systems Manager 접속 권한을 부여합니다. 이전처럼 Client VPN도 필요하면 `client_vpn`을 설정합니다. SSM을 사용할 때는 관리 VM의 워커가 등록된 EC2에 세션을 열고, EC2는 Regional NAT 또는 SSM용 VPC 엔드포인트로 AWS에 연결합니다.
+운영 Amazon Linux와 Ubuntu는 `enable_ssm_management = true`, `client_vpn = null`로 구성합니다. 사설 EC2의 SSM Agent는 Regional NAT 또는 SSM용 VPC 엔드포인트로 AWS에 연결합니다. 관리 VM은 Terraform에 등록된 EC2에만 세션을 열어 배포, 지표, 로그, DB 복구에 사용합니다.
