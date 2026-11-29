@@ -1,0 +1,8 @@
+---
+packages:
+  - postgresql
+  - postgresql-server
+service: postgresql
+socket_dir: /var/run/postgresql
+init_command: [/usr/bin/postgresql-setup, --initdb]
+initialized_file: /var/lib/pgsql/data/PG_VERSION

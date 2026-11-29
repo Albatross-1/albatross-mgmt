@@ -1,0 +1,78 @@
+---
+- name: PostgreSQL의 기본 비밀번호 저장 방식 확인
+  ansible.builtin.command:
+    argv: ["/usr/sbin/runuser", "-u", "postgres", "--", "psql", "-X", "-w", "-qAt", "-d", "postgres", "-c", "SHOW password_encryption"]
+  environment:
+    PGHOST: "{{ db_socket_dir | default(db_os.socket_dir) }}"
+  register: password_encryption
+  changed_when: false
+
+- name: 새 PostgreSQL 비밀번호에 SCRAM 적용
+  when: password_encryption.stdout != "scram-sha-256"
+  block:
+    - name: PostgreSQL의 기본 비밀번호 저장 방식을 설정하고 다시 로드
+      ansible.builtin.command:
+        argv:
+          - /usr/sbin/runuser
+          - -u
+          - postgres
+          - --
+          - psql
+          - -XwqAt
+          - --set=ON_ERROR_STOP=1
+          - --dbname=postgres
+          - -c
+          - ALTER SYSTEM SET password_encryption TO 'scram-sha-256'
+          - -c
+          - SELECT pg_reload_conf()
+      environment:
+        PGHOST: "{{ db_socket_dir | default(db_os.socket_dir) }}"
+      register: password_default_reload
+      failed_when: password_default_reload.rc != 0 or password_default_reload.stdout != 't'
+
+    - name: 다시 로드한 PostgreSQL 비밀번호 저장 기본값 확인
+      ansible.builtin.command:
+        argv: ["/usr/sbin/runuser", "-u", "postgres", "--", "psql", "-X", "-w", "-qAt", "-d", "postgres", "-c", "SHOW password_encryption"]
+      environment:
+        PGHOST: "{{ db_socket_dir | default(db_os.socket_dir) }}"
+      register: reloaded_password_encryption
+      until: reloaded_password_encryption.stdout == "scram-sha-256"
+      retries: 5
+      delay: 1
+      changed_when: false
+
+- name: 실행 중인 PostgreSQL 클러스터의 인증 설정 파일 찾기
+  ansible.builtin.command:
+    argv: ["/usr/sbin/runuser", "-u", "postgres", "--", "psql", "-X", "-w", "-qAt", "-d", "postgres", "-c", "SHOW hba_file"]
+  environment:
+    PGHOST: "{{ db_socket_dir | default(db_os.socket_dir) }}"
+  register: authentication_file
+  changed_when: false
+
+- name: 애플리케이션 DB 역할의 사설 서브넷 접속 허용
+  ansible.builtin.blockinfile:
+    path: "{{ authentication_file.stdout }}"
+    insertbefore: BOF
+    marker: "# {mark} ALBATROSS APPLICATION ACCESS"
+    block: |
+      host {{ db_app_name }} {{ db_app_role }} 127.0.0.1/32 scram-sha-256
+      {% for cidr in db_app_networks %}
+      host {{ db_app_name }} {{ db_app_role }} {{ cidr }} scram-sha-256
+      {% endfor %}
+  notify: Restart PostgreSQL
+
+- name: PostgreSQL 클러스터의 수신 주소 확인
+  ansible.builtin.command:
+    argv: ["/usr/sbin/runuser", "-u", "postgres", "--", "psql", "-X", "-w", "-qAt", "-d", "postgres", "-c", "SHOW listen_addresses"]
+  environment:
+    PGHOST: "{{ db_socket_dir | default(db_os.socket_dir) }}"
+  register: listen_addresses
+  changed_when: false
+
+- name: 인스턴스 사설 인터페이스에서 PostgreSQL 접속 수신 설정
+  ansible.builtin.command:
+    argv: ["/usr/sbin/runuser", "-u", "postgres", "--", "psql", "-X", "-w", "--set=ON_ERROR_STOP=1", "-d", "postgres", "-c", "ALTER SYSTEM SET listen_addresses TO '*'"]
+  environment:
+    PGHOST: "{{ db_socket_dir | default(db_os.socket_dir) }}"
+  when: listen_addresses.stdout != "*"
+  notify: Restart PostgreSQL

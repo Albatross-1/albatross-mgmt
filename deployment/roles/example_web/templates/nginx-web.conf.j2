@@ -1,0 +1,32 @@
+user {{ 'www-data' if ansible_facts.os_family == 'Debian' else 'nginx' }};
+worker_processes auto;
+pid /run/nginx.pid;
+
+events {
+    worker_connections 1024;
+}
+
+http {
+    include /etc/nginx/mime.types;
+    default_type application/octet-stream;
+    server_tokens off;
+
+    server {
+        listen 80 default_server;
+        root /var/www/albatross;
+
+        location = /healthz {
+            add_header X-Albatross-Node "{{ (albatross_node_id | hash('sha256'))[:24] }}" always;
+            add_header Cache-Control no-store always;
+            default_type text/plain;
+            if (!-f $document_root/index.html) {
+                return 503;
+            }
+            return 200 "ok\n";
+        }
+
+        location / {
+            try_files $uri $uri/ /index.html;
+        }
+    }
+}

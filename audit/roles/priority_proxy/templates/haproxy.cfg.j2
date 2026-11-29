@@ -1,0 +1,41 @@
+global
+    log stdout format raw local0
+
+defaults
+    mode http
+    log global
+    timeout http-request 60s
+    timeout connect 350ms
+    timeout client 65s
+    timeout server 65s
+    timeout check 2s
+    timeout tunnel 1h
+    option http-server-close
+
+frontend private_alb
+    bind {{ ansible_host }}:{{ albatross_priority_proxy.bind_port }}
+    # AWS pings must still measure the local origin and the proxy itself.
+    # Ordinary requests can use the backup while ALB updates its weights.
+    acl alb_check hdr(User-Agent) -m str ELB-HealthChecker/2.0
+    acl local_check path -m str {{ albatross_priority_proxy.path }}
+    use_backend local_health if alb_check local_check
+    default_backend service_origins
+
+backend local_health
+    retries 0
+    server local 127.0.0.1:{{ albatross_priority_proxy.port }}
+
+backend service_origins
+    # Only reconnect when no request was sent. Do not replay app errors or timeouts.
+    retry-on conn-failure
+    retries 2
+    option redispatch 1
+    option httpchk GET {{ albatross_priority_proxy.path }}
+    http-check expect status 200
+    default-server check inter 500ms fastinter 250ms downinter 500ms rise 2 fall 1
+{% for address in albatross_priority_proxy.primary %}
+    server primary_{{ loop.index }} {{ address }}:{{ albatross_priority_proxy.port }} observe layer4 error-limit 1 on-error mark-down
+{% endfor %}
+{% for address in albatross_priority_proxy.standby %}
+    server standby_{{ loop.index }} {{ address }}:{{ albatross_priority_proxy.port }} backup
+{% endfor %}

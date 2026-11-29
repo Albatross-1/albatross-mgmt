@@ -1,0 +1,14 @@
+[Unit]
+Description=Initialize the Albatross example database
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=albatross-api
+WorkingDirectory=/opt/albatross-api
+EnvironmentFile=/etc/albatross/example-api.env
+Environment=PGCONNECT_TIMEOUT=3
+ExecStart=/opt/albatross-api/.venv/bin/alembic upgrade head
+ExecStart=/opt/albatross-api/.venv/bin/python -m app.initial_data
+TimeoutStartSec=120

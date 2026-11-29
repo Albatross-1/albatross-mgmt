@@ -1,0 +1,19 @@
+---
+# MGMT 자동 복구가 선택한 db_restore 인벤토리에서 아래 순서로 실행한다.
+# 운영 DB 중지 확인과 복원 후 Route 53 전환은 MGMT의 복구 프로그램이 맡는다.
+
+# 복구 EC2의 SSH와 cloud-init을 확인하고 패키지를 설치할 수 있도록 준비한다.
+- name: Wait for the recovery instance and prepare package repositories
+  ansible.builtin.import_playbook: prepare-hosts.yml
+  vars:
+    albatross_prepare_hosts: db_restore
+
+# 복구 EC2에 PostgreSQL과 앱 로그인 계정을 준비한다.
+- name: Prepare PostgreSQL on the enrolled recovery instance
+  ansible.builtin.import_playbook: deploy-db.yml
+  vars:
+    db_deploy_hosts: db_restore
+
+# 지정한 S3 백업을 복원하고 앱 계정으로 DB를 조회한 뒤 확인서를 남긴다.
+- name: Restore and verify the application backup
+  ansible.builtin.import_playbook: restore-db.yml

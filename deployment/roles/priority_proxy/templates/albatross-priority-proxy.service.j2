@@ -1,0 +1,19 @@
+[Unit]
+Description=Albatross private AZ priority proxy
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=haproxy
+Group=haproxy
+ExecStart=/usr/sbin/haproxy -Ws -f /etc/haproxy/albatross-priority.cfg
+Restart=always
+RestartSec=1
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

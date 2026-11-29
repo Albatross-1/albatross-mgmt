@@ -1,0 +1,17 @@
+[Unit]
+Description=Albatross example FastAPI
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=albatross-api
+WorkingDirectory=/opt/albatross-api
+EnvironmentFile=/etc/albatross/example-api.env
+Environment=PGCONNECT_TIMEOUT=3
+ExecStart=/usr/bin/env ALBATROSS_NODE_ID={{ albatross_node_id }} /opt/albatross-api/.venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

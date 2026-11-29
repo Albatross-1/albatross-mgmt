@@ -1,0 +1,10 @@
+---
+- name: Deploy the sample FastAPI on the enrolled API instances
+  hosts: api
+  vars:
+    albatross_progress_step: fastapi
+  serial: 1
+  become: true
+  any_errors_fatal: true
+  roles:
+    - example_api

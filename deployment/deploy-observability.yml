@@ -1,0 +1,99 @@
+---
+- name: Install workload and host metrics on the enrolled nodes
+  hosts: web:api:db:db_restore:vmware
+  serial: 2
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  vars:
+    albatross_progress_step: telegraf
+    role_checks:
+      web: [{service: Nginx, kind: http, port: 80, path: /healthz}]
+      api: [{service: FastAPI, kind: http, port: 8000, path: /api/v1/utils/health-check/}]
+      db: [{service: PostgreSQL, kind: postgres, port: 5432}]
+      db_restore: [{service: PostgreSQL, kind: postgres, port: 5432, installed_unit: postgresql.service}]
+    configured_checks: "{{ telegraf_checks | default(group_names | intersect(role_checks.keys() | list) | map('extract', role_checks) | flatten) }}"
+  tasks:
+    - name: 지표 수집 서비스 계정 생성
+      ansible.builtin.user:
+        name: albatross-telegraf
+        system: true
+        create_home: false
+        shell: /usr/sbin/nologin
+
+    - name: 지표 수집 설정 디렉터리 생성
+      ansible.builtin.file:
+        path: /etc/albatross
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: 제공된 Telegraf 실행 파일 설치
+      ansible.builtin.copy:
+        src: "{{ telegraf_binary }}"
+        dest: /usr/local/bin/albatross-telegraf
+        owner: root
+        group: root
+        mode: "0755"
+      notify: Restart metrics collector
+
+    - name: 로컬 서비스 상태 점검 스크립트 설치
+      ansible.builtin.copy:
+        src: files/service_health.py
+        dest: /usr/local/bin/albatross-service-health.py
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart metrics collector
+
+    - name: 상태 점검 대상 설정 저장
+      ansible.builtin.copy:
+        content: "{{ configured_checks | to_nice_json }}"
+        dest: /etc/albatross/telegraf-services.json
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart metrics collector
+
+    - name: Telegraf와 시스템 서비스 설정
+      ansible.builtin.template:
+        src: "{{ item.template }}"
+        dest: "{{ item.path }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - {template: telegraf.conf.j2, path: /etc/albatross/telegraf.conf}
+        - {template: telegraf.service.j2, path: /etc/systemd/system/albatross-telegraf.service}
+      notify: Restart metrics collector
+
+    - name: 지표 수집기를 시작하고 부팅 시 자동 실행 등록
+      ansible.builtin.systemd_service:
+        name: albatross-telegraf.service
+        daemon_reload: true
+        enabled: true
+        state: started
+
+    - name: 지표 수집기 설정 변경 적용
+      ansible.builtin.meta: flush_handlers
+
+    - name: 지표 수집 엔드포인트 응답 확인
+      vars:
+        albatross_progress_checkpoint: true
+      ansible.builtin.uri:
+        url: "http://{{ telegraf_bind_ip | default(ansible_host) }}:9273/metrics"
+        use_proxy: false
+        status_code: 200
+        return_content: true
+      register: metrics
+      until: metrics.status | default(-1) == 200 and 'cpu_usage' in metrics.content | default('')
+      retries: 10
+      delay: 2
+
+  handlers:
+    - name: Restart metrics collector
+      ansible.builtin.systemd_service:
+        name: albatross-telegraf.service
+        daemon_reload: true
+        state: restarted

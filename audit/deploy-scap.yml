@@ -1,0 +1,138 @@
+---
+- name: Select nodes with a configured SCAP profile
+  hosts: web:api:db:db_restore:vmware
+  gather_facts: false
+  vars:
+    albatross_progress_step: scap
+  tasks:
+    - name: Select the OpenSCAP deployment targets
+      ansible.builtin.group_by:
+        key: albatross_scap_deploy
+      when: (albatross_scap | default(none)) is not none
+      changed_when: false
+
+- name: Install OpenSCAP and identify missing data streams
+  hosts: albatross_scap_deploy
+  vars:
+    albatross_progress_step: scap
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Match the configured data stream to the host platform
+      ansible.builtin.assert:
+        that:
+          - >
+            (ansible_facts.distribution == 'Ubuntu' and ansible_facts.distribution_version.startswith('24.04')
+              and albatross_scap.datastream == '/usr/share/xml/scap/ssg/content/ssg-ubuntu2404-ds.xml')
+            or (ansible_facts.distribution == 'Rocky' and ansible_facts.distribution_major_version == '9'
+              and albatross_scap.datastream == '/usr/share/xml/scap/ssg/content/ssg-rl9-ds.xml')
+          - albatross_scap.profile is match('^[A-Za-z0-9_.-]+$')
+
+    - name: Install the operating system's OpenSCAP scanner
+      ansible.builtin.package:
+        name: openscap-scanner
+        state: present
+
+    - name: Find the configured data stream
+      ansible.builtin.stat:
+        path: "{{ albatross_scap.datastream }}"
+      register: albatross_scap_file
+
+    - name: Install the Rocky Linux data stream from its distribution package
+      ansible.builtin.dnf:
+        name: scap-security-guide
+        state: present
+      when: ansible_facts.distribution == "Rocky" and not albatross_scap_file.stat.exists
+
+    - name: Select Ubuntu hosts that need their data stream
+      ansible.builtin.group_by:
+        key: albatross_scap_ubuntu_missing
+      when: ansible_facts.distribution == "Ubuntu" and not albatross_scap_file.stat.exists
+      changed_when: false
+
+- name: Stage and upload the Ubuntu 24.04 data stream
+  hosts: albatross_scap_ubuntu_missing
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  vars:
+    albatross_progress_step: scap
+    albatross_content_release: "0.1.82"
+    albatross_content_sha256: 765e84bdce7f9055f9b9c2dd0ee2b713d4255f8eec94eac6d35ea4973c28919c
+  tasks:
+    - name: Prepare the Ubuntu benchmark and copy it over SSH
+      when: not ansible_check_mode
+      block:
+        - name: Create a staging directory on MGMT
+          ansible.builtin.tempfile:
+            state: directory
+            prefix: albatross-scap-
+          delegate_to: localhost
+          become: false
+          run_once: true
+          register: albatross_scap_stage
+
+        - name: Fetch the pinned ComplianceAsCode release on MGMT
+          ansible.builtin.get_url:
+            url: "https://github.com/ComplianceAsCode/content/releases/download/v{{ albatross_content_release }}/scap-security-guide-{{ albatross_content_release }}.zip"
+            dest: "{{ albatross_scap_stage.path }}/release.zip"
+            checksum: "sha256:{{ albatross_content_sha256 }}"
+            timeout: 90
+            mode: "0600"
+          delegate_to: localhost
+          become: false
+          run_once: true
+
+        - name: Extract only the Ubuntu 24.04 source data stream
+          ansible.builtin.command:
+            argv:
+              - "{{ ansible_playbook_python }}"
+              - "{{ playbook_dir }}/files/extract_ubuntu_scap.py"
+              - "{{ albatross_scap_stage.path }}/release.zip"
+              - "{{ albatross_scap_stage.path }}"
+              - "{{ albatross_content_release }}"
+          delegate_to: localhost
+          become: false
+          run_once: true
+
+        - name: Create the OpenSCAP content directory
+          ansible.builtin.file:
+            path: "{{ albatross_scap.datastream | dirname }}"
+            state: directory
+            owner: root
+            group: root
+            mode: "0755"
+
+        - name: Upload the selected benchmark to the enrolled Ubuntu host
+          ansible.builtin.copy:
+            src: "{{ albatross_scap_stage.path }}/ssg-ubuntu2404-ds.xml"
+            dest: "{{ albatross_scap.datastream }}"
+            force: false
+            owner: root
+            group: root
+            mode: "0644"
+
+      always:
+        - name: Remove the temporary staging directory
+          ansible.builtin.file:
+            path: "{{ albatross_scap_stage.path }}"
+            state: absent
+          when: albatross_scap_stage.path is defined
+          delegate_to: localhost
+          become: false
+          run_once: true
+
+- name: Verify the enrolled SCAP profiles on their targets
+  hosts: albatross_scap_deploy
+  gather_facts: false
+  vars:
+    albatross_progress_step: scap
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Confirm OpenSCAP can read the configured data stream and profile
+      vars:
+        albatross_progress_checkpoint: true
+      ansible.builtin.command:
+        argv: [oscap, info, --profile, "{{ albatross_scap.profile }}", "{{ albatross_scap.datastream }}"]
+      changed_when: false

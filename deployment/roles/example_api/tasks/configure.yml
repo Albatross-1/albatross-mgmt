@@ -1,0 +1,60 @@
+---
+- name: 런타임 환경 설정 파일 설치
+  ansible.builtin.copy:
+    src: "{{ api_env_file }}"
+    dest: /etc/albatross/example-api.env
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  when: api_env_file is defined
+  notify: Restart FastAPI
+
+- name: 인벤토리와 Vault로 DB 연결 및 앱 설정 생성
+  ansible.builtin.template:
+    src: example-api.env.j2
+    dest: /etc/albatross/example-api.env
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  when: api_env_file is not defined
+  notify: Restart FastAPI
+
+- name: 전체 API 활성화 전에 한 호스트에서 DB 스키마 초기화
+  when:
+    - api_prepare_database | default(false) | bool
+    - inventory_hostname == ansible_play_hosts_all[0]
+  block:
+    - name: 스키마 초기화용 일회성 systemd 유닛 설치
+      ansible.builtin.template:
+        src: fastapi-prepare-db.service.j2
+        dest: /etc/systemd/system/fastapi-prepare-db.service
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: DB 마이그레이션을 실행하고 초기 관리자 계정 생성
+      ansible.builtin.systemd_service:
+        name: fastapi-prepare-db.service
+        daemon_reload: true
+        state: started
+
+- name: systemd 서비스 설치
+  ansible.builtin.template:
+    src: fastapi.service.j2
+    dest: /etc/systemd/system/fastapi.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart FastAPI
+
+- name: 설치된 API 서비스 시작
+  ansible.builtin.systemd_service:
+    name: fastapi.service
+    daemon_reload: true
+    enabled: true
+    state: started
+
+- name: API 설정 변경 적용
+  ansible.builtin.meta: flush_handlers

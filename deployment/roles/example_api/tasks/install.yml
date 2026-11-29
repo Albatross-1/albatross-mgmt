@@ -1,0 +1,60 @@
+---
+- name: 배포에 필요한 입력값 확인
+  ansible.builtin.assert:
+    that:
+      - albatross_node_id is match('^i-[a-f0-9]+$')
+      - api_source_dir is match('^/')
+      - api_uv_binary is match('^/')
+      - api_env_file is not defined or api_env_file is match('^/')
+
+- name: API 서비스 계정 생성
+  ansible.builtin.user:
+    name: albatross-api
+    system: true
+    home: /var/lib/albatross-api
+    create_home: true
+    shell: /usr/sbin/nologin
+
+- name: API 애플리케이션 디렉터리 생성
+  ansible.builtin.file:
+    path: /opt/albatross-api
+    state: directory
+    owner: albatross-api
+    mode: "0755"
+
+- name: 서비스 설정 디렉터리 생성
+  ansible.builtin.file:
+    path: /etc/albatross
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: 제공된 Linux용 uv 실행 파일 복사
+  ansible.builtin.copy:
+    src: "{{ api_uv_binary }}"
+    dest: /usr/local/bin/albatross-uv
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: 잠금 파일이 포함된 예시 API 프로젝트 복사
+  ansible.builtin.copy:
+    src: "{{ api_source_dir }}/{{ item }}"
+    dest: "/opt/albatross-api/{{ item }}"
+    owner: albatross-api
+    mode: "u=rwX,g=rX,o=rX"
+  loop:
+    - pyproject.toml
+    - uv.lock
+    - alembic.ini
+    - app/
+  notify: Restart FastAPI
+
+- name: 버전이 고정된 Python 패키지 동기화
+  ansible.builtin.command:
+    argv: ["/usr/sbin/runuser", "-u", "albatross-api", "--", "/usr/local/bin/albatross-uv", "sync", "--locked", "--no-dev"]
+    chdir: /opt/albatross-api
+  environment:
+    UV_NO_PROGRESS: "1"
+  changed_when: false

@@ -1,0 +1,9 @@
+---
+- name: FastAPI 계정과 애플리케이션 설치
+  ansible.builtin.import_tasks: install.yml
+
+- name: FastAPI 환경 설정과 서비스 시작
+  ansible.builtin.import_tasks: configure.yml
+
+- name: FastAPI 응답과 DB 조회 검증
+  ansible.builtin.import_tasks: verify.yml

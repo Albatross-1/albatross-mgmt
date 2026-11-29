@@ -1,0 +1,138 @@
+---
+- name: Select nodes with a configured SCAP profile
+  hosts: web:api:db:db_restore:vmware
+  gather_facts: false
+  vars:
+    albatross_progress_step: scap
+  tasks:
+    - name: OpenSCAP 배포 대상 선택
+      ansible.builtin.group_by:
+        key: albatross_scap_deploy
+      when: (albatross_scap | default(none)) is not none
+      changed_when: false
+
+- name: Install OpenSCAP and identify missing data streams
+  hosts: albatross_scap_deploy
+  vars:
+    albatross_progress_step: scap
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: 호스트 플랫폼에 해당하는 데이터스트림 확인
+      ansible.builtin.assert:
+        that:
+          - >
+            (ansible_facts.distribution == 'Ubuntu' and ansible_facts.distribution_version.startswith('24.04')
+              and albatross_scap.datastream == '/usr/share/xml/scap/ssg/content/ssg-ubuntu2404-ds.xml')
+            or (ansible_facts.distribution == 'Rocky' and ansible_facts.distribution_major_version == '9'
+              and albatross_scap.datastream == '/usr/share/xml/scap/ssg/content/ssg-rl9-ds.xml')
+          - albatross_scap.profile is match('^[A-Za-z0-9_.-]+$')
+
+    - name: 운영체제용 OpenSCAP 스캐너 설치
+      ansible.builtin.package:
+        name: openscap-scanner
+        state: present
+
+    - name: 설정한 데이터스트림 파일 확인
+      ansible.builtin.stat:
+        path: "{{ albatross_scap.datastream }}"
+      register: albatross_scap_file
+
+    - name: Rocky Linux 배포판 패키지에서 데이터스트림 설치
+      ansible.builtin.dnf:
+        name: scap-security-guide
+        state: present
+      when: ansible_facts.distribution == "Rocky" and not albatross_scap_file.stat.exists
+
+    - name: 데이터스트림이 필요한 Ubuntu 호스트 선택
+      ansible.builtin.group_by:
+        key: albatross_scap_ubuntu_missing
+      when: ansible_facts.distribution == "Ubuntu" and not albatross_scap_file.stat.exists
+      changed_when: false
+
+- name: Stage and upload the Ubuntu 24.04 data stream
+  hosts: albatross_scap_ubuntu_missing
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  vars:
+    albatross_progress_step: scap
+    albatross_content_release: "0.1.82"
+    albatross_content_sha256: 765e84bdce7f9055f9b9c2dd0ee2b713d4255f8eec94eac6d35ea4973c28919c
+  tasks:
+    - name: Ubuntu 점검 기준을 준비하고 SSH로 복사
+      when: not ansible_check_mode
+      block:
+        - name: MGMT에 임시 작업 디렉터리 생성
+          ansible.builtin.tempfile:
+            state: directory
+            prefix: albatross-scap-
+          delegate_to: localhost
+          become: false
+          run_once: true
+          register: albatross_scap_stage
+
+        - name: MGMT에서 지정된 ComplianceAsCode 릴리스 내려받기
+          ansible.builtin.get_url:
+            url: "https://github.com/ComplianceAsCode/content/releases/download/v{{ albatross_content_release }}/scap-security-guide-{{ albatross_content_release }}.zip"
+            dest: "{{ albatross_scap_stage.path }}/release.zip"
+            checksum: "sha256:{{ albatross_content_sha256 }}"
+            timeout: 90
+            mode: "0600"
+          delegate_to: localhost
+          become: false
+          run_once: true
+
+        - name: Ubuntu 24.04용 원본 데이터스트림만 추출
+          ansible.builtin.command:
+            argv:
+              - "{{ ansible_playbook_python }}"
+              - "{{ playbook_dir }}/files/extract_ubuntu_scap.py"
+              - "{{ albatross_scap_stage.path }}/release.zip"
+              - "{{ albatross_scap_stage.path }}"
+              - "{{ albatross_content_release }}"
+          delegate_to: localhost
+          become: false
+          run_once: true
+
+        - name: OpenSCAP 점검 데이터 디렉터리 생성
+          ansible.builtin.file:
+            path: "{{ albatross_scap.datastream | dirname }}"
+            state: directory
+            owner: root
+            group: root
+            mode: "0755"
+
+        - name: 등록된 Ubuntu 호스트에 선택한 점검 기준 업로드
+          ansible.builtin.copy:
+            src: "{{ albatross_scap_stage.path }}/ssg-ubuntu2404-ds.xml"
+            dest: "{{ albatross_scap.datastream }}"
+            force: false
+            owner: root
+            group: root
+            mode: "0644"
+
+      always:
+        - name: 임시 작업 디렉터리 삭제
+          ansible.builtin.file:
+            path: "{{ albatross_scap_stage.path }}"
+            state: absent
+          when: albatross_scap_stage.path is defined
+          delegate_to: localhost
+          become: false
+          run_once: true
+
+- name: Verify the enrolled SCAP profiles on their targets
+  hosts: albatross_scap_deploy
+  gather_facts: false
+  vars:
+    albatross_progress_step: scap
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: OpenSCAP의 데이터스트림과 프로파일 읽기 확인
+      vars:
+        albatross_progress_checkpoint: true
+      ansible.builtin.command:
+        argv: [oscap, info, --profile, "{{ albatross_scap.profile }}", "{{ albatross_scap.datastream }}"]
+      changed_when: false

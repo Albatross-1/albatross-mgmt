@@ -1,0 +1,77 @@
+---
+- name: Wait for SSH on the enrolled AWS nodes
+  hosts: "{{ albatross_prepare_hosts | default('web:api:db:db_restore') }}"
+  gather_facts: false
+  any_errors_fatal: true
+  vars:
+    albatross_progress_step: prepare_hosts
+  tasks:
+    - name: 등록한 SSH 자격 증명으로 Ansible 연결 대기
+      vars:
+        albatross_progress_checkpoint: true
+      ansible.builtin.wait_for_connection:
+        timeout: 90
+
+    - name: 인스턴스의 cloud-init 실행 파일 확인
+      ansible.builtin.stat:
+        path: /usr/bin/cloud-init
+      register: cloud_init
+
+    - name: 인스턴스의 최초 부팅 설정 완료 대기
+      ansible.builtin.command:
+        argv: [timeout, '120', /usr/bin/cloud-init, status, --wait]
+      become: true
+      when: cloud_init.stat.exists
+      register: first_boot
+      changed_when: false
+      failed_when: first_boot.rc not in [0, 2]
+
+- name: Refresh the package index on Ubuntu and Debian hosts before installation
+  hosts: "{{ albatross_prepare_hosts | default('web:api:db:db_restore') }}"
+  become: true
+  any_errors_fatal: true
+  vars:
+    albatross_progress_step: prepare_hosts
+  tasks:
+    - name: Ubuntu 서명 패키지 저장소의 HTTPS 접속 설정
+      when: ansible_facts.distribution == 'Ubuntu'
+      block:
+        - name: Ubuntu 패키지 저장소 변수 읽기
+          ansible.builtin.include_vars:
+            file: "{{ playbook_dir }}/vars/Ubuntu.yml"
+            name: ubuntu_repositories
+
+        - name: Ubuntu APT 저장소 설정 파일 찾기
+          ansible.builtin.find:
+            paths: "{{ ubuntu_repositories.apt_sources_dir }}"
+            patterns: ['*.list', '*.sources']
+          register: apt_sources
+
+        - name: 기존 APT 저장소 설정 파일 찾기
+          ansible.builtin.stat:
+            path: "{{ ubuntu_repositories.apt_sources_file }}"
+          register: legacy_sources
+
+        - name: 공식 패키지와 보안 업데이트 저장소에 HTTPS 적용
+          ansible.builtin.replace:
+            path: "{{ item }}"
+            regexp: "{{ ubuntu_repositories.apt_security_pattern }}"
+            replace: 'https://'
+          loop: "{{ ubuntu_sources }}"
+
+        - name: 기본 Ubuntu 패키지 저장소 주소를 공식 HTTPS 미러로 변경
+          ansible.builtin.replace:
+            path: "{{ item }}"
+            regexp: "{{ ubuntu_repositories.apt_archive_pattern }}"
+            replace: "{{ ubuntu_repositories.apt_archive_mirror }}"
+          loop: "{{ ubuntu_sources }}"
+      vars:
+        ubuntu_sources: >-
+          {{ (apt_sources.files | map(attribute='path') | list)
+             + ([ubuntu_repositories.apt_sources_file] if legacy_sources.stat.exists else []) }}
+
+    - name: 설정한 미러에서 패키지 캐시 갱신
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      when: ansible_facts.os_family == 'Debian'

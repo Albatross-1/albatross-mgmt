@@ -1,0 +1,77 @@
+---
+- name: Verify the operating system of each enrolled instance
+  hosts: all
+  any_errors_fatal: true
+  gather_facts: false
+  tags: [identity]
+  tasks:
+    - name: 등록된 SSH 연결로 배포판 정보 수집
+      ansible.builtin.setup:
+        gather_subset: ['!all', '!min', distribution]
+
+    - name: 배포판과 버전이 선택한 스택과 일치하는지 확인
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution == albatross_expected_distribution
+          - ansible_facts.distribution_version == albatross_expected_release
+
+- name: Verify a query on the deployed PostgreSQL database
+  hosts: db
+  any_errors_fatal: true
+  gather_facts: false
+  become: true
+  tags: [postgresql]
+  tasks:
+    - name: PostgreSQL 시스템 계정으로 SQL 쿼리 실행
+      ansible.builtin.command:
+        argv:
+          - /usr/sbin/runuser
+          - -u
+          - postgres
+          - --
+          - psql
+          - -XwqAt
+          - --set=ON_ERROR_STOP=1
+          - --dbname
+          - "{{ db_app_name }}"
+          - --command
+          - SELECT 1
+      environment:
+        PGHOST: "{{ db_socket_dir | default('/var/run/postgresql') }}"
+      changed_when: false
+      register: albatross_query
+      failed_when: albatross_query.rc != 0 or albatross_query.stdout != '1'
+      no_log: true
+
+- name: Verify database reads from each FastAPI process
+  hosts: api
+  any_errors_fatal: true
+  gather_facts: false
+  tags: [fastapi]
+  tasks:
+    - name: 응답의 API 노드와 DB 식별값이 예상 대상과 일치하는지 확인
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8000/api/v1/utils/db-readiness/
+        use_proxy: false
+        status_code: 200
+      register: albatross_database
+      failed_when: >-
+        albatross_database.status | default(-1) != 200
+        or albatross_database.x_albatross_node | default('') != (albatross_node_id | hash('sha256'))[:24]
+        or albatross_database.x_albatross_database | default('') != (hostvars[groups['db'][0]].ansible_host | hash('sha256'))[:24]
+
+- name: Verify the Nginx response of each enrolled Web instance
+  hosts: web
+  any_errors_fatal: true
+  gather_facts: false
+  tags: [nginx]
+  tasks:
+    - name: HTTP 상태 응답의 인스턴스 식별값 확인
+      ansible.builtin.uri:
+        url: http://127.0.0.1/healthz
+        use_proxy: false
+        status_code: 200
+      register: albatross_web
+      failed_when: >-
+        albatross_web.status | default(-1) != 200
+        or albatross_web.x_albatross_node | default('') != (albatross_node_id | hash('sha256'))[:24]

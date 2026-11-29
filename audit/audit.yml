@@ -1,0 +1,82 @@
+---
+- name: Check an enrolled service node
+  hosts: target
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Begin discovering the enrolled node
+      ansible.builtin.include_tasks: tasks/cce-progress.yml
+      vars:
+        cce_stage: discovering
+
+    - name: Collect configuration evidence
+      block:
+        - name: Stage the pinned check and reference catalog on the host
+          ansible.builtin.include_tasks: tasks/kisa-stage.yml
+          vars:
+            kisa_files: [audit_node.py, kisa_controls.py, kisa_controls.json, cce_checks.py]
+
+        - name: Discover the OS and installed assessment services
+          ansible.builtin.command:
+            argv: [/usr/bin/python3, "{{ kisa_stage.path }}/cce_checks.py", discover]
+          environment:
+            ALBATROSS_AUDIT_SCOPE: "{{ albatross_audit_scope | default('auto') }}"
+            ALBATROSS_CCE_CODES: "{{ albatross_cce_codes | default(none) | to_json }}"
+          changed_when: false
+          no_log: true
+          register: detection
+
+        - name: Select controls from the discovered host profile
+          ansible.builtin.set_fact:
+            cce_plan: "{{ detection.stdout | trim | from_json }}"
+
+        - name: Begin staging the selected controls
+          ansible.builtin.include_tasks: tasks/cce-progress.yml
+          vars:
+            cce_stage: staging
+
+        - name: Copy the per-control scripts that apply to this host
+          ansible.builtin.copy:
+            src: "{{ playbook_dir }}/{{ item.script }}"
+            dest: "{{ kisa_stage.path }}/{{ item.code }}.sh"
+            mode: '0600'
+          loop: "{{ albatross_cce_scripts | default([]) | selectattr('code', 'in', cce_plan.codes) | list }}"
+          loop_control:
+            label: "{{ item.code }}"
+          changed_when: false
+
+        - name: Begin executing the selected controls
+          ansible.builtin.include_tasks: tasks/cce-progress.yml
+          vars:
+            cce_stage: checking
+
+        - name: Read the selected configuration scope
+          ansible.builtin.command:
+            argv: [/usr/bin/python3, "{{ kisa_stage.path }}/cce_checks.py", scan]
+          environment:
+            ALBATROSS_CCE_PLAN: "{{ cce_plan | to_json }}"
+            ALBATROSS_SCAP_DATASTREAM: "{{ albatross_scap.datastream | default('') }}"
+            ALBATROSS_SCAP_PROFILE: "{{ albatross_scap.profile | default('') }}"
+          changed_when: false
+          no_log: true
+          register: observation
+
+        - name: Begin collecting the observations on MGMT
+          ansible.builtin.include_tasks: tasks/cce-progress.yml
+          vars:
+            cce_stage: collecting
+      always:
+        - name: Remove the staged check files
+          ansible.builtin.file:
+            path: "{{ kisa_stage.path }}"
+            state: absent
+          when: kisa_stage.path is defined
+
+    - name: Save the normalized node report on MGMT
+      ansible.builtin.copy:
+        content: "{{ observation.stdout | trim | from_json | to_json }}"
+        dest: "{{ albatross_report_path }}"
+        mode: "0600"
+      delegate_to: localhost
+      become: false
+      no_log: true

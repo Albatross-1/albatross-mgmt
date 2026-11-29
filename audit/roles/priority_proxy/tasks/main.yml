@@ -1,0 +1,61 @@
+---
+- name: Validate the private proxy endpoints
+  ansible.builtin.assert:
+    that:
+      - ansible_host is match('^[0-9]+(?:\.[0-9]+){3}$')
+      - albatross_priority_proxy.bind_port | int == 8180
+      - albatross_priority_proxy.port | int in [80, 8000]
+      - albatross_priority_proxy.path in ['/healthz', '/api/v1/utils/db-readiness/']
+      - albatross_priority_proxy.primary | length > 0
+      - albatross_priority_proxy.standby | length > 0
+      - ansible_host in albatross_priority_proxy.primary
+      - albatross_priority_proxy.primary | intersect(albatross_priority_proxy.standby) | length == 0
+      - (albatross_priority_proxy.primary + albatross_priority_proxy.standby) | reject('match', '^[0-9]+(?:\.[0-9]+){3}$') | list | length == 0
+
+- name: Install HAProxy from the distribution repository
+  ansible.builtin.package:
+    name: haproxy
+    state: present
+
+- name: Install the validated HAProxy configuration
+  ansible.builtin.template:
+    src: haproxy.cfg.j2
+    dest: /etc/haproxy/albatross-priority.cfg
+    owner: root
+    group: haproxy
+    mode: '0640'
+    validate: /usr/sbin/haproxy -c -f %s
+  notify: Restart the Albatross priority proxy
+  when: not ansible_check_mode
+
+- name: Install the separate proxy unit
+  ansible.builtin.template:
+    src: albatross-priority-proxy.service.j2
+    dest: /etc/systemd/system/albatross-priority-proxy.service
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Restart the Albatross priority proxy
+
+- name: Start the independent proxy at boot
+  ansible.builtin.systemd_service:
+    name: albatross-priority-proxy.service
+    daemon_reload: true
+    enabled: true
+    state: started
+  when: not ansible_check_mode
+
+- name: Activate the staged configuration before verifying it
+  ansible.builtin.meta: flush_handlers
+
+- name: Verify a response through the primary proxy port
+  # checkov:skip=CKV2_ANSIBLE_1: Same-host private probe. Public HTTPS terminates at ALB.
+  ansible.builtin.uri:
+    url: "http://{{ ansible_host }}:{{ albatross_priority_proxy.bind_port }}{{ albatross_priority_proxy.path }}"
+    status_code: 200
+    use_proxy: false
+  register: priority_proxy_probe
+  until: priority_proxy_probe.status | default(0) == 200
+  retries: 5
+  delay: 1
+  when: not ansible_check_mode

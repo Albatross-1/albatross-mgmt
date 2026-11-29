@@ -1,0 +1,14 @@
+---
+- name: Publish the reached assessment stage on MGMT
+  ansible.builtin.copy:
+    content: >-
+      {{ {'stage': cce_stage,
+          'scopes': (cce_plan | default({})).get('scopes', []),
+          'codes': (cce_plan | default({})).get('codes', []),
+          'platform': (cce_plan | default({})).get('platform', {}).get('label')} | to_json }}
+    dest: "{{ albatross_progress_path }}"
+    mode: '0600'
+  delegate_to: localhost
+  become: false
+  when: albatross_progress_path is defined
+  changed_when: false

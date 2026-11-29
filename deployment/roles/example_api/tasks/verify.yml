@@ -1,0 +1,25 @@
+---
+- name: API 준비 상태와 인스턴스 식별값 확인
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8000/api/v1/utils/health-check/
+    status_code: 200
+    use_proxy: false
+  register: readiness
+  until: >
+    readiness.status | default(-1) == 200
+    and readiness.x_albatross_node | default('') == (albatross_node_id | hash('sha256'))[:24]
+  retries: 10
+  delay: 2
+
+- name: API에서 애플리케이션 데이터베이스 조회 확인
+  vars:
+    albatross_progress_checkpoint: true
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8000/api/v1/utils/db-readiness/
+    status_code: 200
+    use_proxy: false
+  when: api_prepare_database | default(false) | bool
+  register: database_ready
+  until: database_ready.status | default(-1) == 200 and database_ready.x_albatross_database | default('') is match('^[0-9a-f]{24}$')
+  retries: 5
+  delay: 2

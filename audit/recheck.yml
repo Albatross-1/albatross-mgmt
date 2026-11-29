@@ -1,0 +1,70 @@
+---
+- name: Prepare and enable the audit daemon on an enrolled lab node
+  hosts: target
+  gather_facts: true
+  become: true
+  tasks:
+    - name: Confirm the host uses an approved auditd platform
+      ansible.builtin.assert:
+        that:
+          - >
+            (ansible_facts.distribution == "Ubuntu" and ansible_facts.distribution_version.startswith("24.04"))
+            or (ansible_facts.distribution == "Rocky" and ansible_facts.distribution_major_version == "9")
+
+    - name: Read whether auditd is installed or absent
+      ansible.builtin.command:
+        argv: ["systemctl", "show", "--no-pager", "-p", "LoadState", "--value", "auditd.service"]
+      register: auditd_load
+      changed_when: false
+      failed_when: >
+        (auditd_load.stdout | trim) not in ["loaded", "not-found"]
+        or (auditd_load.rc != 0 and (auditd_load.stdout | trim) != "not-found")
+
+    - name: Install auditd on Ubuntu if the unit is absent
+      ansible.builtin.apt:
+        name: auditd
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+      when: ansible_facts.distribution == "Ubuntu" and (auditd_load.stdout | trim) == "not-found"
+
+    - name: Install the audit package on Rocky if the unit is absent
+      ansible.builtin.dnf:
+        name: audit
+        state: present
+      when: ansible_facts.distribution == "Rocky" and (auditd_load.stdout | trim) == "not-found"
+
+    - name: Enable auditd at boot
+      ansible.builtin.systemd_service:
+        name: auditd.service
+        enabled: true
+        daemon_reload: "{{ (auditd_load.stdout | trim) == 'not-found' }}"
+
+    - name: Start auditd on Ubuntu
+      ansible.builtin.systemd_service:
+        name: auditd.service
+        state: started
+      when: ansible_facts.distribution == "Ubuntu"
+
+    - name: Start auditd on Rocky with the audit service wrapper
+      when: ansible_facts.distribution == "Rocky"
+      block:
+        - name: Read the running state of auditd on Rocky
+          ansible.builtin.command:
+            argv: ["systemctl", "show", "--no-pager", "-p", "ActiveState", "--value", "auditd.service"]
+          register: auditd_active
+          changed_when: false
+
+        - name: Ensure the audit service wrapper is available
+          ansible.builtin.dnf:
+            name: initscripts-service
+            state: present
+          when: (auditd_active.stdout | trim) != "active"
+
+        - name: Start the inactive audit service
+          ansible.builtin.command:
+            argv: ["service", "auditd", "start"]
+          when: (auditd_active.stdout | trim) != "active"
+
+- name: Collect the new configuration evidence
+  ansible.builtin.import_playbook: audit.yml

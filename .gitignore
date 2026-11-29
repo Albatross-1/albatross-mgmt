@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+.env
+.env.*
+inventory/
+host_vars/
+group_vars/
+secrets/
+credentials/
+vault/
+known_hosts
+*.pem
+*.key
+*.ovpn
+*.sqlite3
+*.log
+*.retry
