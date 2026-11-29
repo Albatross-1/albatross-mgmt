@@ -41,7 +41,7 @@ MGMT_API_IMAGE=ghcr.io/albatross-1/mgmt-fastapi:v0.1.0-rc.1
 
 ```sh
 sh scripts/team-compose.sh access
-python3.12 scripts/prepare-console-auth.py ops/secrets
+python3.12 scripts/prepare-console-auth.py ops/secrets --generate
 sh scripts/team-compose.sh deploy-interactive
 ```
 

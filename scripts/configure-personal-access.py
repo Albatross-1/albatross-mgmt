@@ -237,11 +237,6 @@ def registry_interactive(command: str) -> int:
     user = input('Your GitHub username: ').strip()
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9-]{0,38}', user):
         raise ValueError('Enter your GitHub username.')
-    with warnings.catch_warnings():
-        warnings.simplefilter('error', GetPassWarning)
-        token = getpass('GitHub token to download Docker images (classic, read:packages): ')
-    if not token:
-        raise ValueError('Enter a GHCR read token.')
     with TemporaryDirectory(prefix='albatross-ghcr-') as docker_config:
         command_env = {**os.environ, 'DOCKER_CONFIG': docker_config}
         docker = ['docker']
@@ -252,13 +247,23 @@ def registry_interactive(command: str) -> int:
             if command == 'install':
                 subprocess.run(['sudo', '-v'], check=True)
             docker = ['sudo', '-n', docker_path, '--config', docker_config]
-        login = subprocess.run(
-            [*docker, 'login', 'ghcr.io', '--username', user, '--password-stdin'],
-            env=command_env, input=token + '\n', text=True, check=False,
-        )
-        del token
-        if login.returncode:
-            return login.returncode
+        for _ in range(3):
+            with warnings.catch_warnings():
+                warnings.simplefilter('error', GetPassWarning)
+                token = getpass('GitHub token to download Docker images (classic, read:packages): ').strip()
+            if not token:
+                print('No token received. Paste the token and press Enter.', file=sys.stderr)
+                continue
+            login = subprocess.run(
+                [*docker, 'login', 'ghcr.io', '--username', user, '--password-stdin'],
+                env=command_env, input=token + '\n', text=True, check=False,
+            )
+            del token
+            if login.returncode == 0:
+                break
+            print('GHCR login failed. Check the token and try again.', file=sys.stderr)
+        else:
+            raise ValueError('GHCR login did not succeed. Check your GitHub username and package permissions.')
         if command == 'install':
             return deploy_verified(docker, command_env, docker_config)
         action = ['pull', '--policy', 'always', 'gateway', 'api'] if command == 'pull-interactive' else ['deploy']
