@@ -10,7 +10,12 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 
-TEAM_REPOS = ('mgmt-db', 'mgmt-terraform-private', 'mgmt-ansible-private')
+TEAM_REPOS = {
+    'mgmt-db': 'v0.1.0-rc.1',
+    'mgmt-terraform-private': 'main',
+    'mgmt-ansible-private': 'main',
+}
+DB_RELEASE_COMMIT = '57163bf1b571075ec9ce6da68495e24a3f6d32c0'
 VERIFIED_RELEASE = 'oci://ghcr.io/albatross-1/mgmt-compose-release:verified'
 GIT_ORIGIN = re.compile(
     r'(https://github\.com/|git@github\.com:|ssh://git@(?:github\.com(?::22)?|ssh\.github\.com:443)/)'
@@ -134,43 +139,53 @@ def checkout_team_repositories() -> None:
     origin = git_origin(root)
     if origin[2].lower() != 'mgmt-docker':
         raise ValueError('Run the installer from the Albatross-1/mgmt-docker checkout.')
-    for name in TEAM_REPOS:
+    for name, ref in TEAM_REPOS.items():
         destination = root.parent / name
-        if destination.exists() or destination.is_symlink():
+        existing = destination.exists() or destination.is_symlink()
+        if existing:
             if destination.is_symlink() or not (destination / '.git').exists():
                 raise ValueError(f'{destination} exists. Use a folder with space for the team checkout.')
             if git_origin(destination)[2].lower() != name:
                 raise ValueError(f'{destination} is connected to a different repository.')
         else:
             url = f'{origin[1]}Albatross-1/{name}.git'
-            subprocess.run(['git', 'clone', '--branch', 'main', '--single-branch', url, str(destination)],
+            subprocess.run(['git', 'clone', '--branch', ref, '--single-branch', url, str(destination)],
                            check=True)
-        revision = subprocess.check_output(['git', '-C', str(destination), 'rev-parse', '--short', 'HEAD'],
+        revision = subprocess.check_output(['git', '-C', str(destination), 'rev-parse', 'HEAD'],
                                            text=True).strip()
-        print(f'{name} {revision}', flush=True)
+        if name == 'mgmt-db':
+            if not existing and revision != DB_RELEASE_COMMIT:
+                raise ValueError(f'{name} {ref} does not match the approved release commit.')
+            if not all((destination / 'sql' / schema).is_file() for schema in
+                       ('00_audit_schema.sql', '01_incident_schema.sql')):
+                raise ValueError(f'{name} is missing production SQL. Use release {ref} for a new installation.')
+        print(f'{name} {revision[:12]}', flush=True)
 
 
 def login_aws(ops: Path) -> None:
-    profile = input('AWS CLI profile [albatross]: ').strip() or 'albatross'
+    profile = input('AWS CLI profile name (press Enter for albatross): ').strip() or 'albatross'
     if not re.fullmatch(r'[A-Za-z0-9_.@+-]+', profile):
         raise ValueError('Enter an AWS CLI profile name.')
 
     identity = ['aws', 'sts', 'get-caller-identity', '--profile', profile, '--no-cli-pager',
                 '--cli-connect-timeout', '8', '--cli-read-timeout', '10']
     if subprocess.run(identity, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode:
-        aws_config = ['aws', 'configure', 'get']
-        sso = any(subprocess.run([*aws_config, key, '--profile', profile], capture_output=True,
-                                 check=False).stdout.strip() for key in ('sso_session', 'sso_start_url'))
-        if sso:
-            subprocess.run(['aws', 'sso', 'login', '--profile', profile, '--use-device-code'], check=True)
+        def profile_value(key: str) -> bytes:
+            return subprocess.run(['aws', 'configure', 'get', key, '--profile', profile],
+                                  capture_output=True, check=False).stdout.strip()
+
+        if profile_value('sso_session') or profile_value('sso_start_url'):
+            login = ['sso', 'login', '--use-device-code']
+        elif profile_value('login_session'):
+            login = ['login', '--remote']
         else:
-            method = input('AWS sign-in method [1: SSO / 2: IAM access keys]: ').strip() or '1'
-            if method == '1':
-                subprocess.run(['aws', 'configure', 'sso', '--profile', profile, '--use-device-code'], check=True)
-            elif method == '2':
-                subprocess.run(['aws', 'configure', '--profile', profile], check=True)
-            else:
-                raise ValueError('Choose 1 for SSO or 2 for IAM access keys.')
+            method = input('AWS login [1: Browser console (default) / 2: Company SSO / 3: Access keys]: ').strip() or '1'
+            choices = {'1': ['login', '--remote'], '2': ['configure', 'sso', '--use-device-code'],
+                       '3': ['configure']}
+            if method not in choices:
+                raise ValueError('Choose 1, 2 or 3 and retry.')
+            login = choices[method]
+        subprocess.run(['aws', *login, '--profile', profile], check=True)
         subprocess.run(identity, stdout=subprocess.DEVNULL, check=True)
     configure_aws(ops, profile)
 

@@ -10,7 +10,7 @@
 
 ```sh
 git clone --branch main https://github.com/Albatross-1/mgmt-docker.git
-git clone --branch main https://github.com/Albatross-1/mgmt-db.git
+git clone --branch v0.1.0-rc.1 https://github.com/Albatross-1/mgmt-db.git
 cd mgmt-docker
 sudo bash scripts/bootstrap-vm.sh
 ```
