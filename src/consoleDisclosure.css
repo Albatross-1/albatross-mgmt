@@ -1,0 +1,134 @@
+.infrastructure-console-heading {
+  flex-wrap: wrap;
+  padding-block: 6px;
+}
+.infrastructure-console:has(.infrastructure-console-toggle[aria-expanded='false']) .infrastructure-console-heading {
+  border-block-end: 0;
+}
+.infrastructure-console-heading h2 { flex: 1; }
+.infrastructure-console-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-block-size: 42px;
+  padding-inline: 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+.infrastructure-console-toggle .console-disclosure-chevron { margin-inline-start: auto; }
+.infrastructure-console-toggle:hover { background: var(--surface-soft); }
+.console-disclosure-chevron { flex: none; color: var(--muted); }
+:is(.infrastructure-console-toggle[aria-expanded='true'], .deployment-disclosure[open] > summary) > .console-disclosure-chevron {
+  rotate: 180deg;
+}
+.infrastructure-console-toggle:focus-visible, .deployment-disclosure > summary:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.ansible-deploy-button { display: inline-flex; align-items: center; gap: 5px; }
+.deployment-summary {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  min-inline-size: 0;
+  font-size: .84rem;
+}
+.deployment-summary p { margin: 0; }
+.deployment-latest {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  min-inline-size: 0;
+  border: 1px solid var(--light-line);
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+.deployment-run-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.deployment-run-line > span, .deployment-history-run { display: inline-flex; align-items: center; gap: 7px; }
+.deployment-run-line time, .deployment-history-run time { color: var(--muted); font-size: .75rem; }
+.deployment-phases, .deployment-stages { list-style: none; margin: 0; padding: 0; }
+.deployment-phases {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 116px), 1fr));
+  gap: 6px;
+}
+.deployment-phases li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-inline-size: 0;
+  padding: 6px 7px;
+  border: 1px solid var(--light-line);
+  border-radius: 8px;
+  background: var(--paper);
+  font-size: .78rem;
+}
+.deployment-phases li > svg { flex: none; color: var(--muted); }
+.deployment-phases li > .console-resource-mark { margin-inline-start: auto; flex: none; }
+.deployment-phases li[data-tone='blue'] { border-color: var(--blue-border); background: var(--blue-bg); }
+.deployment-phases li[data-tone='bad'] { border-color: var(--bad); background: var(--bad-bg); }
+.deployment-failure {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bad-bg);
+  color: var(--bad);
+  overflow-wrap: anywhere;
+}
+.deployment-failure p { color: var(--ink); }
+.deployment-disclosure { min-inline-size: 0; }
+.deployment-disclosure > summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 36px;
+  padding: 3px 8px;
+  border: 1px solid var(--light-line);
+  border-radius: 7px;
+  background: var(--paper);
+  cursor: pointer;
+  font-weight: 650;
+  list-style: none;
+}
+.deployment-disclosure > summary::-webkit-details-marker { display: none; }
+.deployment-disclosure > summary:hover { border-color: var(--blue-border); }
+.deployment-history > div { display: grid; gap: 6px; margin-block-start: 6px; padding-inline-start: 8px; }
+.deployment-details { display: grid; gap: 10px; margin-block-start: 8px; }
+.deployment-details dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr));
+  gap: 6px;
+  margin: 0;
+}
+.deployment-details dl > div {
+  display: grid;
+  align-content: start;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--paper);
+}
+.deployment-details dt { color: var(--muted); font-size: .73rem; }
+.deployment-details dd { min-inline-size: 0; margin: 0; }
+.deployment-details code, .deployment-revision code { overflow-wrap: anywhere; }
+.deployment-revision { padding: 7px 8px; }
+.deployment-stages { display: grid; gap: 6px; }
+.deployment-stages li { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 8px; }
+.deployment-stages li p { color: var(--muted); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .console-disclosure-chevron { transition: rotate 150ms ease-out; }
+}

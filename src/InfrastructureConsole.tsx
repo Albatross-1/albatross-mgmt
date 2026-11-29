@@ -1,6 +1,7 @@
-import { ArrowDown, ArrowDownToLine, LoaderCircle, Plug, SquareTerminal, Unplug } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { ArrowDown, ArrowDownToLine, ChevronDown, LoaderCircle, Plug, SquareTerminal, Unplug } from 'lucide-react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { formatTime } from './time'
+import './consoleDisclosure.css'
 
 type Connection = 'connecting' | 'ready' | 'reconnecting' | 'closed'
 type Tool = 'terraform' | 'ansible' | 'aws'
@@ -50,6 +51,8 @@ function ConsoleRows({ entries }: { entries: ConsoleEntry[] }) {
 }
 
 export function InfrastructureConsole({ stackId, active }: { stackId: string; active: boolean }) {
+  const panelId = useId()
+  const [expanded, setExpanded] = useState(false)
   const [entries, setEntries] = useState<ConsoleEntry[]>([])
   const [connection, setConnection] = useState<Connection>('connecting')
   const [following, setFollowing] = useState(true)
@@ -58,13 +61,14 @@ export function InfrastructureConsole({ stackId, active }: { stackId: string; ac
   const lastId = useRef(0)
 
   useEffect(() => {
+    if (!active || !expanded) return
     let source: EventSource | undefined
     function close() {
       source?.close()
       source = undefined
     }
     function updateVisibility() {
-      if (!active || document.hidden) {
+      if (document.hidden) {
         close()
         return
       }
@@ -102,11 +106,11 @@ export function InfrastructureConsole({ stackId, active }: { stackId: string; ac
       document.removeEventListener('visibilitychange', updateVisibility)
       close()
     }
-  }, [active, stackId])
+  }, [active, expanded, stackId])
 
   useLayoutEffect(() => {
-    if (following && log.current) log.current.scrollTop = log.current.scrollHeight
-  }, [entries, following, cleared])
+    if (expanded && following && log.current) log.current.scrollTop = log.current.scrollHeight
+  }, [entries, following, cleared, expanded])
 
   const lastEntry = entries.at(-1)
   const previous = cleared ? entries.filter(({ id }) => id <= cleared.lastEntryId) : []
@@ -121,41 +125,50 @@ export function InfrastructureConsole({ stackId, active }: { stackId: string; ac
   const ConnectionIcon = connection === 'ready' ? Plug : connection === 'closed' ? Unplug : LoaderCircle
 
   return <section className="card panel infrastructure-console" aria-labelledby="infrastructure-console-title">
-    <header className="panel-heading">
-      <h2 id="infrastructure-console-title"><SquareTerminal size={16} aria-hidden="true" />인프라 실행 콘솔</h2>
-      <span className="subtle infrastructure-console-status">읽기 전용
+    <header className="panel-heading infrastructure-console-heading">
+      <h2 id="infrastructure-console-title"><button className="infrastructure-console-toggle" type="button"
+        aria-expanded={expanded} aria-controls={panelId} onClick={() => {
+          if (!expanded) setConnection('connecting')
+          setExpanded(!expanded)
+        }}>
+        <SquareTerminal size={16} aria-hidden="true" />인프라 실행 콘솔
+        <ChevronDown className="console-disclosure-chevron" size={16} aria-hidden="true" />
+      </button></h2>
+      {expanded && <span className="subtle infrastructure-console-status">읽기 전용
         <span className="infrastructure-console-connection" data-state={connection} title={connectionLabels[connection]}>
           <ConnectionIcon size={18} aria-hidden="true" />
           <span className="visually-hidden" role="status">{connectionLabels[connection]}</span>
         </span>
-      </span>
+      </span>}
     </header>
-    <div ref={log} className="infrastructure-console-output" style={cleared ? { blockSize: cleared.height } : undefined}
-      role="log" aria-label="인프라 실행 출력" aria-live="off" tabIndex={0}
-      onScroll={(event) => {
-        const { scrollHeight, scrollTop, clientHeight } = event.currentTarget
-        setFollowing(scrollHeight - scrollTop - clientHeight < 20)
-      }}>
-      {cleared ? <>
-        <ConsoleRows entries={previous} />
-        <div className="infrastructure-console-since-clear">
-          {current.length ? <ConsoleRows entries={current} /> : <p>위로 스크롤하면 이전 로그를 볼 수 있습니다.</p>}
+    <div id={panelId} hidden={!expanded}>
+      <div ref={log} className="infrastructure-console-output" style={cleared ? { blockSize: cleared.height } : undefined}
+        role="log" aria-label="인프라 실행 출력" aria-live="off" tabIndex={0}
+        onScroll={(event) => {
+          const { scrollHeight, scrollTop, clientHeight } = event.currentTarget
+          setFollowing(scrollHeight - scrollTop - clientHeight < 20)
+        }}>
+        {cleared ? <>
+          <ConsoleRows entries={previous} />
+          <div className="infrastructure-console-since-clear">
+            {current.length ? <ConsoleRows entries={current} /> : <p>위로 스크롤하면 이전 로그를 볼 수 있습니다.</p>}
+          </div>
+        </> : current.length ? <ConsoleRows entries={current} /> : <div className="infrastructure-console-empty" role="img" aria-label="실행 출력 대기" title="실행 출력 대기">
+          <SquareTerminal size={22} aria-hidden="true" />
+        </div>}
+      </div>
+      <div className="infrastructure-console-footer">
+        <span className="subtle">KST</span>
+        <div className="inventory-actions">
+          <button className="btn btn-outline ops-button infrastructure-console-clear" type="button" disabled={!lastEntry}
+            title="이후 로그 보기. 위로 스크롤하면 이전 로그를 볼 수 있습니다." onClick={clearView}>
+            <ArrowDownToLine size={14} aria-hidden="true" />비우기
+          </button>
+          <button className="btn btn-text ops-button infrastructure-console-follow" type="button"
+            aria-label="로그 맨 아래로 이동" title="로그 맨 아래로 이동" aria-disabled={following} onClick={() => { if (!following) setFollowing(true) }}>
+            <ArrowDown size={17} aria-hidden="true" />
+          </button>
         </div>
-      </> : current.length ? <ConsoleRows entries={current} /> : <div className="infrastructure-console-empty" role="img" aria-label="실행 출력 대기" title="실행 출력 대기">
-        <SquareTerminal size={22} aria-hidden="true" />
-      </div>}
-    </div>
-    <div className="infrastructure-console-footer">
-      <span className="subtle">KST</span>
-      <div className="inventory-actions">
-        <button className="btn btn-outline ops-button infrastructure-console-clear" type="button" disabled={!lastEntry}
-          title="이후 로그 보기. 위로 스크롤하면 이전 로그를 볼 수 있습니다." onClick={clearView}>
-          <ArrowDownToLine size={14} aria-hidden="true" />비우기
-        </button>
-        <button className="btn btn-text ops-button infrastructure-console-follow" type="button"
-          aria-label="로그 맨 아래로 이동" title="로그 맨 아래로 이동" aria-disabled={following} onClick={() => { if (!following) setFollowing(true) }}>
-          <ArrowDown size={17} aria-hidden="true" />
-        </button>
       </div>
     </div>
   </section>

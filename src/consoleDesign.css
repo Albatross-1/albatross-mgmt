@@ -321,11 +321,6 @@ html:has(.console-overview) { scrollbar-gutter: stable; }
 }
 .console-source-dialog::backdrop { background: rgb(20 32 46 / .52); }
 .ansible-deployment .panel-heading { flex-wrap: wrap; gap: 8px; }
-.ansible-run code { overflow-wrap: anywhere; }
-.ansible-stages { margin: 0; padding-inline-start: 1.4rem; }
-.ansible-stages { display: grid; gap: .4rem; }
-.ansible-stages li span { display: block; }
-.ansible-stages li[data-status="failed"] strong { color: #9d2929; }
 .console-source-header, .console-source-toolbar {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
 }

@@ -33,7 +33,6 @@ export const executionErrors: Record<string, string> = {
   apply_failed: 'Terraform 구성을 완료하지 못했습니다. 실행 기록과 현재 상태를 확인하세요.',
   destroy_failed: 'Terraform 삭제를 완료하지 못했습니다. 실행 기록과 현재 상태를 확인하세요.',
   backup_bucket_not_empty: '백업 또는 버전이 들어 있는 S3 버킷의 삭제가 AWS에서 거부됐습니다.',
-  unsafe_backup_bucket_destroy: 'S3 강제 삭제가 Terraform 상태에 기록돼 있습니다. 안전한 구성 계획을 적용한 뒤 삭제를 다시 계획하세요.',
   service_busy: '서비스 가동 또는 중지가 진행 중입니다.',
   service_stop_required: '서비스를 중지하고 확인한 뒤 인프라를 삭제하세요.',
   service_state_unavailable: '서비스 중지 상태를 확인한 뒤 인프라를 삭제할 수 있습니다.',
