@@ -56,6 +56,7 @@ from .terraform_runs import TerraformRunDetail, TerraformRunStore, TerraformRuns
 from .terraform_api import router as terraform_router
 from .terraform_ecs_cleanup import observe_ecs_cleanup
 from .terraform_source_api import router as terraform_source_router
+from .ansible_api import router as ansible_router
 from .terraform_topology import dashboard_topology
 from .traffic import Edge, TrafficSnapshot, discover_edges, example_edge, snapshot
 from .vmware import ScrapeTarget, VmwareInventory, inventory_from, scrape_targets
@@ -143,6 +144,7 @@ app.include_router(free_tier_router)
 app.include_router(audit_router, dependencies=[Depends(require_prod_audits)])
 app.include_router(terraform_router)
 app.include_router(terraform_source_router)
+app.include_router(ansible_router)
 app.include_router(service_logs_router)
 
 
