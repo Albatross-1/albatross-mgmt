@@ -415,7 +415,7 @@ function LiveOverviewContent({ active, stack, onAudit, refreshRequest, watchOver
             {active && instance && <ServerMetrics key={instance.id} nodeId={instance.id} load={fetchNodeMetrics} refreshMs={healthPollInterval} />}
             {active && instance && stackId && <ServiceLogsPanel key={instance.id} stackId={stackId}
               node={{ id: instance.id, name: logNodeName }}
-              kinds={nodeLogServices(instance.role, nodeServices.filter(({ kind }) => kind === 'service').map(({ name }) => name))} />}
+              kinds={nodeLogServices(workloads)} />}
           </> : selection && <>
             <NetworkInspector selection={selection} inventory={inventory} traffic={traffic.snapshot} backup={backup} onSelect={setSelection} />
             {active && stackId && selection.kind === 'alb' && <ServiceLogsPanel key={selection.id} stackId={stackId} kinds={['proxy']} />}

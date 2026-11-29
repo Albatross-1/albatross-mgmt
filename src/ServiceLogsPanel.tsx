@@ -6,20 +6,22 @@ import type { ServiceLogHistory, ServiceLogKind, ServiceLogNode, ServiceLogRow, 
 import { formatTime } from './time'
 
 const labels: Record<ServiceLogKind, string> = { web: 'NGINX', api: 'FastAPI', db: 'PostgreSQL', proxy: 'HAProxy' }
-const allKinds: ServiceLogKind[] = ['web', 'api', 'db', 'proxy']
 
 export function ServiceLogsPanel({ stackId, node, kinds }: { stackId: string; node?: ServiceLogNode; kinds: ServiceLogKind[] }) {
   const [selected, setSelected] = useState<ServiceLogKind>()
-  const choices = kinds.length ? kinds : allKinds
-  const service = selected && choices.includes(selected) ? selected : choices[0]
+  const service = selected && kinds.includes(selected) ? selected : kinds[0]
 
   return <section className="console-service-logs" aria-label="서비스 로그">
-    {choices.length > 1 && <div className="inventory-actions console-service-log-choices" role="group" aria-label="서비스 로그 선택">
-      {choices.map((kind) => <button key={kind} type="button" aria-pressed={service === kind}
+    {!service && <div className="console-service-log-heading">
+      <h3>로그</h3>
+      <ResourceMark status={{ label: '로그를 연결할 서비스 확인 중', tone: 'blue' }} />
+    </div>}
+    {kinds.length > 1 && <div className="inventory-actions console-service-log-choices" role="group" aria-label="서비스 로그 선택">
+      {kinds.map((kind) => <button key={kind} type="button" aria-pressed={service === kind}
         className={`btn ${service === kind ? 'btn-solid' : 'btn-outline'} ops-button`}
         onClick={() => setSelected(kind)}>{labels[kind]}</button>)}
     </div>}
-    <ServiceLogViewer key={JSON.stringify([stackId, node?.id, node?.name, service])} stackId={stackId} node={node} service={service} />
+    {service && <ServiceLogViewer key={JSON.stringify([stackId, node?.id, node?.name, service])} stackId={stackId} node={node} service={service} />}
   </section>
 }
 

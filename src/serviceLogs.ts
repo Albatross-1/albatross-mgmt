@@ -6,16 +6,12 @@ export type ServiceLogNode = { id: string; name?: string | null }
 export type ServiceLogRow = ServiceLogLine & { key: string; position: number; node: string; stream: string }
 export type ServiceLogHistory = { rows: ServiceLogRow[]; snapshotKeys: ReadonlySet<string> }
 
-const roleKinds = new Map<string, ServiceLogKind>([['web', 'web'], ['api', 'api'], ['db', 'db'], ['db_restore', 'db'],
-  ['proxy', 'proxy'], ['haproxy', 'proxy']])
 const nameKinds = new Map<string, ServiceLogKind>([['nginx', 'web'], ['fastapi', 'api'], ['postgresql', 'db'], ['haproxy', 'proxy']])
 const historyLimit = 2400
 
-export function nodeLogServices(role: string | null | undefined, observedNames: readonly string[]) {
-  const declared = roleKinds.get(role?.toLowerCase() ?? '')
+export function nodeLogServices(confirmedNames: readonly string[]) {
   const kinds = new Set<ServiceLogKind>()
-  if (declared) kinds.add(declared)
-  for (const name of observedNames) {
+  for (const name of confirmedNames) {
     const kind = nameKinds.get(name.trim().toLowerCase())
     if (kind) kinds.add(kind)
   }

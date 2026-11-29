@@ -32,9 +32,10 @@ test('uses the source node ID when present and falls back to exact legacy names 
   assert.deepEqual(sourcesForNode(sources), sources)
 })
 
-test('discovers the logs of responding services and services with a declared role', () => {
-  assert.deepEqual(nodeLogServices('db_restore', ['PostgreSQL', 'FastAPI']), ['db', 'api'])
-  assert.deepEqual(nodeLogServices(undefined, ['HAProxy', 'Telegraf']), ['proxy'])
+test('maps only confirmed service names to log sources', () => {
+  assert.deepEqual(nodeLogServices([]), [])
+  assert.deepEqual(nodeLogServices(['PostgreSQL', 'FastAPI', 'fastapi']), ['db', 'api'])
+  assert.deepEqual(nodeLogServices(['HAProxy', 'Telegraf']), ['proxy'])
 })
 
 test('keeps older rows after rotation and uses log IDs to distinguish identical messages', () => {
