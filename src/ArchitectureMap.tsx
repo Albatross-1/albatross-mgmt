@@ -1,5 +1,4 @@
-import { ArrowRight, Cloud, Globe, HardDrive, Layers, LoaderCircle, Lock, Network, Route, Server } from 'lucide-react'
-import type { LucideIcon } from 'lucide-react'
+import { ArrowRight, Cloud, Globe, HardDrive, Layers, Lock, Network, Route, Server } from 'lucide-react'
 import { useMemo } from 'react'
 import type { ReactNode } from 'react'
 import { albMapTopology } from './albMapTopology'
@@ -11,30 +10,15 @@ import { formatDateTime } from './time'
 import type { TrafficSnapshot } from './trafficData'
 import { TopologyConnections } from './TopologyConnections'
 import type { ArchitectureLink } from './TopologyConnections'
-import { StatusMark } from './visuals'
-import type { Tone } from './visuals'
+import { TopologyNodeCard } from './TopologyNodeCard'
+import { ResourceMark } from './visuals'
+import type { ResourceStatus } from './visuals'
 import { webNodesFirst } from './workloadIdentity'
 
 export type ResourceSelection = { kind: 'vpc' | 'zone' | 'subnet' | 'nat' | 'alb' | 'node' | 's3'; id: string }
-export type ResourceStatus = { label: string; tone: Tone; icon?: LucideIcon }
-
-const serviceMarks = new Map([['NGINX', 'nginx'], ['FastAPI', 'fastapi'], ['PostgreSQL', 'postgresql']])
 const exposure = { public: '퍼블릭 서브넷', private: '프라이빗 서브넷', unknown: '서브넷' }
 const exposureIcon = { public: Globe, private: Lock, unknown: Layers }
 const exposureOrder = { public: 0, private: 1, unknown: 2 }
-
-export function WorkloadMark({ names }: { names: readonly string[] }) {
-  const mark = names.map((name) => serviceMarks.get(name)).find(Boolean)
-  return mark ? <img className="flow-service-mark" src={'/service-marks/' + mark + '.svg'} alt="" width={22} height={22} />
-    : <Server size={21} aria-hidden="true" />
-}
-
-export function ResourceMark({ status }: { status: ResourceStatus }) {
-  const Icon = status.icon ?? (status.tone === 'blue' ? LoaderCircle : undefined)
-  return <span className="console-resource-mark" role="img" aria-label={status.label} title={status.label}>
-    {Icon ? <span className={`status-mark ${status.tone}${Icon === LoaderCircle ? ' console-loading-mark' : ''}`} aria-hidden="true"><Icon size={14} /></span>
-      : <StatusMark tone={status.tone} />}</span>
-}
 
 export function inventoryStatus(state?: string | null): ResourceStatus {
   if (state === 'available' || state === 'active' || state === 'attached') return { label: '사용 가능', tone: 'good' }
@@ -95,6 +79,35 @@ function architectureLinks(inventory: AwsInventory | undefined, attachments: Rea
 const albAttachmentId = (arn: string, subnetId: string) => `topology-alb-attachment:${arn}:${subnetId}`
 const natRouteId = (id: string, subnetId: string) => `topology-nat-route:${id}:${subnetId}`
 
+function groupBy<T>(items: readonly T[], keyOf: (item: T) => string | null | undefined) {
+  const groups = new Map<string, T[]>()
+  for (const item of items) {
+    const key = keyOf(item)
+    if (!key) continue
+    const group = groups.get(key)
+    if (group) group.push(item)
+    else groups.set(key, [item])
+  }
+  return groups
+}
+
+function groupTopology(inventory?: AwsInventory) {
+  const subnets = inventory?.subnets ?? []
+  const nodes = inventory?.instances ?? []
+  const gateways = inventory?.nat_gateways ?? []
+  const zoneSubnets = groupBy(subnets, ({ availability_zone }) => availability_zone)
+  for (const group of zoneSubnets.values()) group.sort((a, b) => exposureOrder[a.exposure] - exposureOrder[b.exposure])
+  const subnetById = new Map(subnets.map((subnet) => [subnet.id, subnet]))
+  return {
+    zoneSubnets, subnetById,
+    nodeById: new Map(nodes.map((node) => [node.id, node])),
+    subnetNodes: groupBy(nodes, ({ subnet_id }) => subnet_id),
+    subnetGateways: groupBy(gateways, ({ subnet_id }) => subnet_id),
+    sharedNats: gateways.filter(({ subnet_id }) => !subnet_id),
+    ungrouped: nodes.filter(({ subnet_id }) => !subnet_id || !subnetById.has(subnet_id)),
+  }
+}
+
 type MapProps = {
   inventory?: AwsInventory
   traffic?: TrafficSnapshot
@@ -109,20 +122,14 @@ type MapProps = {
 }
 
 export function ArchitectureMap({ inventory, traffic, backup, local = [], serviceNamesByNode, databaseLinks, selection, onSelect, nodeStatus, controls }: MapProps) {
-  const zones = [...new Set(inventory?.subnets.map(({ availability_zone }) => availability_zone) ?? [])]
-  const subnets = inventory?.subnets ?? []
-  const nodes = inventory?.instances ?? []
-  const natGateways = inventory?.nat_gateways ?? []
-  const sharedNats = natGateways.filter(({ subnet_id }) => !subnet_id)
+  const { zoneSubnets, subnetById, nodeById, subnetNodes, subnetGateways, sharedNats, ungrouped } = useMemo(() => groupTopology(inventory), [inventory])
   const alb = useMemo(() => albMapTopology(inventory, traffic), [inventory, traffic])
   const links = useMemo(() => architectureLinks(inventory, alb.attachments, databaseLinks, backup), [inventory, alb.attachments, databaseLinks, backup])
   const multipleAlbs = (traffic?.edges.length ?? 0) > 1
-  const shownIds = new Set(subnets.map(({ id }) => id))
-  const ungrouped = nodes.filter(({ subnet_id }) => !subnet_id || !shownIds.has(subnet_id))
   const { vpc } = inventory ?? {}
   const selectedZone = selection?.kind === 'zone' ? selection.id
-    : selection?.kind === 'node' ? nodes.find(({ id }) => id === selection.id)?.availability_zone
-    : selection?.kind === 'subnet' ? subnets.find(({ id }) => id === selection.id)?.availability_zone
+    : selection?.kind === 'node' ? nodeById.get(selection.id)?.availability_zone
+    : selection?.kind === 'subnet' ? subnetById.get(selection.id)?.availability_zone
     : undefined
 
   function binding(kind: ResourceSelection['kind'], id: string) {
@@ -132,34 +139,18 @@ export function ArchitectureMap({ inventory, traffic, backup, local = [], servic
 
   function renderNodes(items: AwsInstance[], localNodes = false) {
     const compute = localNodes ? 'VMware' : 'EC2'
-    const hasSeparateApi = items.some(({ id }) => {
-      const services = serviceNamesByNode.get(id)
-      return services?.includes('FastAPI') && !services.includes('NGINX')
-    })
     return webNodesFirst(items, serviceNamesByNode).map((node) => {
-      const status = nodeStatus(node)
-      const name = node.name ?? node.id
       const workloads = serviceNamesByNode.get(node.id) ?? []
-      const title = workloads.join(' · ') || compute
-      const albTarget = !localNodes && alb.targetNodeIds.has(node.id)
-      const isNginx = workloads.includes('NGINX')
-      const nginxIp = !localNodes && isNginx ? node.private_ip : undefined
-      return <button key={node.id} id={'topology-node:' + node.id}
-        className={hasSeparateApi && isNginx ? 'flow-node flow-node-web-priority' : 'flow-node'} {...binding('node', node.id)}
-        aria-label={[title, name, nginxIp ? '사설 IP ' + nginxIp : undefined, albTarget ? 'ALB 등록 대상' : undefined, status.label].filter(Boolean).join(' · ')}>
-        <span className="flow-node-identity"><WorkloadMark names={workloads} /><strong>{title}</strong></span>
-        <ResourceMark status={status} />
-        <span className="flow-node-meta">{workloads.length > 0 && <span className="flow-compute-label">{compute}</span>}<small>{name}</small>
-          {albTarget && <span className="flow-node-alb" title="ALB 등록 대상"><Network size={12} aria-hidden="true" />ALB</span>}
-        </span>
-        {nginxIp && <small className="flow-node-address">사설 IP <code>{nginxIp}</code></small>}
-      </button>
+      return <TopologyNodeCard key={node.id} id={node.id} name={node.name ?? node.id} compute={compute} workloads={workloads}
+        status={nodeStatus(node)} privateIp={!localNodes && workloads.includes('NGINX') ? node.private_ip : undefined}
+        albTarget={!localNodes && alb.targetNodeIds.has(node.id)} selected={selection?.kind === 'node' && selection.id === node.id}
+        onSelect={() => onSelect({ kind: 'node', id: node.id })} />
     })
   }
 
   function renderSubnet(subnet: AwsSubnet) {
     const ExposureIcon = exposureIcon[subnet.exposure] ?? Layers
-    const nats = natGateways.filter(({ subnet_id }) => subnet_id === subnet.id)
+    const nats = subnetGateways.get(subnet.id) ?? []
     const natRoutes = sharedNats.filter(({ id }) => activeRoute(subnet, id))
     const edges = alb.attachments.get(subnet.id) ?? []
     return <div key={subnet.id} className="flow-subnet" data-exposure={subnet.exposure}>
@@ -179,7 +170,7 @@ export function ArchitectureMap({ inventory, traffic, backup, local = [], servic
         {natRoutes.map((gateway) => <button key={gateway.id} id={natRouteId(gateway.id, subnet.id)} className="flow-resource-button flow-nat-route"
           {...binding('nat', gateway.id)}><Route size={14} aria-hidden="true" />{gateway.availability_mode === 'regional' ? '리전 NAT 경로' : '공용 NAT 경로'}</button>)}
       </div>}
-      <div className="flow-nodes">{renderNodes(nodes.filter(({ subnet_id }) => subnet_id === subnet.id))}</div>
+      <div className="flow-nodes">{renderNodes(subnetNodes.get(subnet.id) ?? [])}</div>
     </div>
   }
 
@@ -207,17 +198,15 @@ export function ArchitectureMap({ inventory, traffic, backup, local = [], servic
             <Route size={20} aria-hidden="true" /><span><strong>{gateway.availability_mode === 'regional' ? '리전 NAT' : 'VPC 공용 NAT'}</strong>
               <small>{gateway.name ?? gateway.id}</small></span><ResourceMark status={inventoryStatus(gateway.state)} /></button>)}
         </div>}
-        {zones.length > 0 ? <div className="flow-zones">
-          {zones.map((zone) => {
-            const zoneSubnets = subnets.filter(({ availability_zone }) => zone === availability_zone)
-              .sort((a, b) => exposureOrder[a.exposure] - exposureOrder[b.exposure])
-            return <section key={zone} className="flow-zone" data-selected={zone === selectedZone || undefined} aria-label={'가용 영역 ' + zone}>
+        {zoneSubnets.size > 0 ? <div className="flow-zones">
+          {[...zoneSubnets].map(([zone, subnets]) => (
+            <section key={zone} className="flow-zone" data-selected={zone === selectedZone || undefined} aria-label={'가용 영역 ' + zone}>
               <h3><button className="flow-resource-button" id={'topology-az:' + zone} {...binding('zone', zone)}>
                 <Layers size={16} aria-hidden="true" /><strong>{'AZ ' + zone.slice(-1).toUpperCase()}</strong><code>{zone}</code>
               </button></h3>
-              {zoneSubnets.map(renderSubnet)}
+              {subnets.map(renderSubnet)}
             </section>
-          })}
+          ))}
         </div> : <div className="console-map-note"><ResourceMark status={{ label: '서브넷 확인 대기', tone: 'muted' }} /></div>}
         {inventory?.gateway_status?.nat_gateways === 'unavailable' &&
           <div className="console-map-note console-map-warning"><ResourceMark status={{ label: 'NAT 정보 조회 실패', tone: 'bad' }} /></div>}

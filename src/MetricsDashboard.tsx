@@ -1,7 +1,8 @@
 import type { ColDef } from 'ag-grid-community'
 import { ChartColumn, ChartLine, ChartNoAxesCombined, ChevronDown, Network } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { MetricChart, formatMetric, recentSampleCount } from './MetricCharts'
+import { MetricChart, recentSampleCount } from './MetricCharts'
+import { formatMetric } from './metricFormat'
 import type { MetricSeries, MetricsLoader, MetricsSnapshot } from './metricsData'
 import { formatTime } from './time'
 

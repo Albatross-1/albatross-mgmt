@@ -35,16 +35,22 @@ export function TopologyConnections({ links, selectedAlb }: { links: Architectur
     if (!canvas) return
     const anchors = new Map(Array.from(canvas.querySelectorAll<HTMLElement>('[id]'), (element) => [element.id, element]))
     let lastGeometry: string | undefined
+    let scheduledMeasure: number | undefined
 
     const measure = () => {
       const canvasBounds = canvas.getBoundingClientRect()
+      const boxes = new Map<Element, Box>()
       const boundsFor = (element: Element): Box => {
+        const existing = boxes.get(element)
+        if (existing) return existing
         const rect = element.getBoundingClientRect()
         const left = Math.round(rect.left - canvasBounds.left)
         const top = Math.round(rect.top - canvasBounds.top)
         const width = Math.round(rect.width)
         const height = Math.round(rect.height)
-        return { left, right: left + width, top, bottom: top + height, x: left + width / 2, y: top + height / 2 }
+        const box = { left, right: left + width, top, bottom: top + height, x: left + width / 2, y: top + height / 2 }
+        boxes.set(element, box)
+        return box
       }
       const next = links.flatMap((link) => {
         const source = anchors.get(link.from)
@@ -115,7 +121,13 @@ export function TopologyConnections({ links, selectedAlb }: { links: Architectur
     }
 
     measure()
-    const observer = new ResizeObserver(measure)
+    const observer = new ResizeObserver(() => {
+      if (scheduledMeasure !== undefined) return
+      scheduledMeasure = requestAnimationFrame(() => {
+        scheduledMeasure = undefined
+        measure()
+      })
+    })
     observer.observe(canvas)
     canvas.querySelectorAll('.flow-zone').forEach((area) => observer.observe(area))
     for (const { from, to } of links) {
@@ -124,7 +136,10 @@ export function TopologyConnections({ links, selectedAlb }: { links: Architectur
       if (source) observer.observe(source)
       if (target) observer.observe(target)
     }
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      if (scheduledMeasure !== undefined) cancelAnimationFrame(scheduledMeasure)
+    }
   }, [links])
 
   return <svg ref={layer} className="flow-map-lines" data-alb-selected={selectedAlb ? true : undefined} width="100%" height="100%" aria-hidden="true">

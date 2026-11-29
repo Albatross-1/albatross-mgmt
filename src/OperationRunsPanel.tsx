@@ -1,6 +1,6 @@
 import { Check, Clock3, SkipForward, Unplug, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { ResourceMark } from './ArchitectureMap'
+import { ResourceMark } from './visuals'
 import { currentOperationRuns, emptyOperationRunState, latestOperationSteps, operationRunPollInterval, pollOperationRuns } from './operationRuns'
 import type { OperationEvent, OperationRun, OperationRunState } from './operationRuns'
 import { formatTime } from './time'

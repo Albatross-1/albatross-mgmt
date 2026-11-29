@@ -1,5 +1,5 @@
 import { Activity, ArrowDownToLine, ChevronDown, ExternalLink, RefreshCw, Server, ShieldCheck, Timer, TriangleAlert } from 'lucide-react'
-import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { albStatus } from './AlbTopology'
 import { AlbTrafficPanel } from './AlbTrafficPanel'
@@ -12,8 +12,8 @@ import type { AwsInstance, AwsInventory, AwsSubnet } from './awsInventory'
 import { databaseEvidence } from './databaseEvidence'
 import { useDatabaseBackup } from './databaseBackup'
 import type { DatabaseEvidence } from './databaseEvidence'
-import { ArchitectureMap, NetworkInspector, ResourceMark, WorkloadMark } from './ArchitectureMap'
-import type { ResourceSelection, ResourceStatus } from './ArchitectureMap'
+import { ArchitectureMap, NetworkInspector } from './ArchitectureMap'
+import type { ResourceSelection } from './ArchitectureMap'
 import { OverviewWorkbench } from './OverviewWorkbench'
 import { ServerMetrics } from './ServerMetrics'
 import { TerraformProgress, useExpectedTopology, useTerraformRun } from './TerraformProgress'
@@ -38,7 +38,8 @@ import { formatTime } from './time'
 import { useAlbTraffic } from './trafficData'
 import type { AlbTarget, TrafficSnapshot } from './trafficData'
 import { useVmwareInventory } from './vmwareInventory'
-import type { Tone } from './visuals'
+import { ResourceMark, WorkloadMark } from './visuals'
+import type { ResourceStatus, Tone } from './visuals'
 import { runningServiceNames } from './workloadIdentity'
 
 const pollInterval = 60_000
@@ -342,18 +343,25 @@ function LiveOverviewContent({ active, stack, onAudit, refreshRequest, watchOver
   const recoveryStatus = recoveryQuery.status
   const recovery = recoveryStatus && inventory?.instances.some(({ id, role }) => id === recoveryStatus.target_id && role === 'db_restore') ? recoveryStatus : undefined
   const recoveryRecord = recoveryStatus === null ? null : recovery
-  const evidence = databaseEvidence(traffic.snapshot, inventory?.instances ?? [], recoveryRecord)
-  const connectedDatabases = new Set(evidence.connections.map(({ database }) => database.id))
-  const databaseChecks = new Map(evidence.checks.map((check) => [check.app.id, check]))
-  const targetsByNode = new Map<string, AlbTarget[]>()
-  for (const group of traffic.snapshot?.health ?? []) {
-    for (const target of group.targets) {
-      if (!target.node_id) continue
-      const registrations = targetsByNode.get(target.node_id) ?? []
-      registrations.push(target)
-      targetsByNode.set(target.node_id, registrations)
+  const evidence = useMemo(() => databaseEvidence(traffic.snapshot, inventory?.instances ?? [], recoveryRecord),
+    [traffic.snapshot, inventory?.instances, recoveryRecord])
+  const { connectedDatabases, databaseChecks, databaseLinks } = useMemo(() => ({
+    connectedDatabases: new Set(evidence.connections.map(({ database }) => database.id)),
+    databaseChecks: new Map(evidence.checks.map((check) => [check.app.id, check])),
+    databaseLinks: evidence.connections.map(({ app, database }) => ({ appId: app.id, databaseId: database.id })),
+  }), [evidence])
+  const targetsByNode = useMemo(() => {
+    const nodes = new Map<string, AlbTarget[]>()
+    for (const group of traffic.snapshot?.health ?? []) {
+      for (const target of group.targets) {
+        if (!target.node_id) continue
+        const registrations = nodes.get(target.node_id) ?? []
+        registrations.push(target)
+        nodes.set(target.node_id, registrations)
+      }
     }
-  }
+    return nodes
+  }, [traffic.snapshot?.health])
   const selectedId = selection?.kind === 'node' ? selection.id : undefined
   const vm = vmware.nodes.find(({ id }) => id === selectedId)
   const instance = vm ?? inventory?.instances.find(({ id }) => id === selectedId)
@@ -404,9 +412,8 @@ function LiveOverviewContent({ active, stack, onAudit, refreshRequest, watchOver
       {vmware.error && <p className="panel-body subtle" role="alert">{vmware.error}</p>}
       {(inventory?.vpc || vmware.nodes.length > 0) && (
         <OverviewWorkbench selection={selection} onClose={closeDetails} map={<ArchitectureMap inventory={inventory} traffic={traffic.snapshot} backup={backup}
-          local={vmware.nodes} serviceNamesByNode={serviceNamesByNode} databaseLinks={evidence.connections.map(({ app, database }) => ({
-            appId: app.id, databaseId: database.id,
-          }))} selection={selection} onSelect={setSelection} nodeStatus={(node) => statusFor(node)} />}>
+          local={vmware.nodes} serviceNamesByNode={serviceNamesByNode} databaseLinks={databaseLinks}
+          selection={selection} onSelect={setSelection} nodeStatus={(node) => statusFor(node)} />}>
           {selection?.kind === 'node' ? <>
             <InstanceDetails instance={instance} subnet={selectedSubnet} local={Boolean(vm)}
               workloads={workloads} example={example} databaseEndpoint={inventory?.database_endpoint}
@@ -415,10 +422,10 @@ function LiveOverviewContent({ active, stack, onAudit, refreshRequest, watchOver
               databaseCheck={databaseChecks.get(instance?.id ?? '')}
               databaseConnected={connectedDatabases.has(instance?.id ?? '')} healthError={serviceHealth.error} audit={audit} onAudit={onAudit}
               recoveryPhase={recovery && recovery.target_id === instance?.id ? recovery.phase : undefined} />
-            {active && instance && <ServerMetrics key={instance.id} nodeId={instance.id} load={fetchNodeMetrics} refreshMs={healthPollInterval} />}
-            {active && instance && stackId && <ServiceLogsPanel key={instance.id} stackId={stackId}
-              node={{ id: instance.id, name: logNodeName }}
-              kinds={nodeLogServices(workloads)} />}
+            {active && instance && <Fragment key={instance.id}>
+              <ServerMetrics nodeId={instance.id} load={fetchNodeMetrics} refreshMs={healthPollInterval} />
+              {stackId && <ServiceLogsPanel stackId={stackId} node={{ id: instance.id, name: logNodeName }} kinds={nodeLogServices(workloads)} />}
+            </Fragment>}
           </> : selection && <>
             <NetworkInspector selection={selection} inventory={inventory} traffic={traffic.snapshot} backup={backup} onSelect={setSelection} />
             {active && stackId && selection.kind === 'alb' && <ServiceLogsPanel key={selection.id} stackId={stackId} kinds={['proxy']} />}

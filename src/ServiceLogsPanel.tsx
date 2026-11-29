@@ -1,6 +1,6 @@
 import { ArrowDownToLine, Maximize2, RefreshCw, X } from 'lucide-react'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { ResourceMark } from './ArchitectureMap'
+import { ResourceMark } from './visuals'
 import { mergeServiceLogHistory, parseServiceLogs, serviceLogExpiry, sourcesForNode } from './serviceLogs'
 import type { ServiceLogHistory, ServiceLogKind, ServiceLogNode, ServiceLogRow, ServiceLogs } from './serviceLogs'
 import { formatTime } from './time'

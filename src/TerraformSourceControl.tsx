@@ -1,6 +1,6 @@
 import { FileCode2, X } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
-import { ResourceMark } from './ArchitectureMap'
+import { ResourceMark } from './visuals'
 import type { ManagedStack } from './stackScope'
 import { postTerraform, readTerraform, TerraformRequestError } from './terraformActionApi'
 import { isEditableTerraformSource, TerraformSourceWorkspace } from './TerraformSourceWorkspace'

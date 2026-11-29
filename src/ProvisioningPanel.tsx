@@ -1,12 +1,11 @@
 import { ListTree } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { ResourceMark } from './ArchitectureMap'
 import type { AwsInventory } from './awsInventory'
 import { emptyProvisioningTimeline, observeProvisioning, provisioningPollInterval } from './provisioningTimeline'
 import type { ProvisioningEvent } from './provisioningTimeline'
 import type { ServiceObservation } from './serviceHealth'
 import { formatDateTime, formatTime } from './time'
-import { StatusMark } from './visuals'
+import { ResourceMark, StatusMark } from './visuals'
 import type { Tone } from './visuals'
 
 const resourceLabels: Record<ProvisioningEvent['kind'], string> = {
