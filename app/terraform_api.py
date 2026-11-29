@@ -8,6 +8,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request,
 from pydantic import BaseModel, ConfigDict
 
 from .database_settings import database_dsn
+from .service_lifecycle import guard_terraform
 from .stacks import selected_stack
 from .terraform_execution import ExecutionError, Operation, Preview, SOURCE, TerraformExecutor, configured_origin, load_runner
 from .terraform_runs import TerraformEvent, TerraformRunDetail, TerraformRunStore
@@ -23,6 +24,9 @@ ERROR_MESSAGES = {
     "aws_credentials": "실행기의 AWS 자격 증명을 확인하세요.",
     "aws_account_mismatch": "실행기의 AWS 계정이 등록 대상과 일치하지 않습니다.",
     "state_busy": "이 Terraform 상태에서 다른 작업이 진행 중입니다.",
+    "service_busy": "이 스택의 서비스 가동 또는 중지가 진행 중입니다.",
+    "service_stop_required": "이 스택의 서비스를 중지하고 확인한 뒤 인프라를 삭제하세요.",
+    "service_state_unavailable": "등록된 서버의 서비스 중지 상태를 확인한 뒤 인프라를 삭제할 수 있습니다.",
     "plan_not_found": "이 스택의 계획을 찾을 수 없습니다. 다시 조회하세요.",
     "plan_expired": "계획이 만료되었습니다. 다시 생성하세요.",
     "plan_not_ready": "승인할 수 있는 계획이 준비되지 않았습니다.",
@@ -35,6 +39,7 @@ ERROR_MESSAGES = {
 }
 HTTP_STATUS = {
     "state_busy": 409, "plan_not_found": 404, "plan_expired": 410,
+    "service_busy": 409, "service_stop_required": 409, "service_state_unavailable": 409,
     "plan_not_ready": 409, "request_conflict": 409,
     "plan_approval_required": 409, "variable_editing_disabled": 404, "revision_conflict": 409, "stale_plan": 409,
 }
@@ -125,6 +130,7 @@ def schedule_run(runner: TerraformExecutor, store: TerraformRunStore, run_id: UU
         if previous:
             lock.close()
             return previous
+        guard_terraform(runner, destroy=operation == "destroy")
         if approved_variables:
             runner.verify_variable_plan(run_id, runner.verified_state())
         elif operation == "destroy":
@@ -160,20 +166,34 @@ def schedule_run(runner: TerraformExecutor, store: TerraformRunStore, run_id: UU
 @router.get("/execution", dependencies=[Depends(no_cache)])
 def execution_status(stack_id: str):
     variable_editing_enabled = False
+    destroy_message = None
     try:
         runner, store = runner_and_store(stack_id)
         variable_editing_enabled = runner.target.variable_editing_enabled
-        if runner.has_pending_work(store):
-            with reserve(runner, store):
-                pass
+        try:
+            with runner.reserve():
+                if runner.has_pending_work(store):
+                    runner.reconcile(store)
+                try:
+                    guard_terraform(runner, destroy=True)
+                except ExecutionError as exc:
+                    if exc.code not in {"service_stop_required", "service_state_unavailable"}:
+                        raise
+                    destroy_message = ERROR_MESSAGES[exc.code]
+        except ExecutionError as exc:
+            raise error(exc.code) from None
+        except (OSError, ValueError, TypeError):
+            raise error("runner_error") from None
     except HTTPException as exc:
         if exc.status_code == 404:
             raise
         code = exc.detail["code"]
-        return {"stack_id": stack_id, "enabled": code == "state_busy", "busy": code == "state_busy",
+        busy = code in {"state_busy", "service_busy"}
+        return {"stack_id": stack_id, "enabled": busy, "busy": busy, "destroy_allowed": False,
                 "variable_editing_enabled": variable_editing_enabled, "message": exc.detail["message"]}
     return {"stack_id": stack_id, "enabled": True, "busy": False,
-            "variable_editing_enabled": variable_editing_enabled}
+            "variable_editing_enabled": variable_editing_enabled,
+            "destroy_allowed": destroy_message is None, "destroy_message": destroy_message}
 
 
 @router.post("/apply", status_code=202, response_model=TerraformRunDetail,
@@ -204,6 +224,7 @@ def prepare_variable_plan(stack_id: str, body: VariablePlanRequest, background: 
         raise error("variable_editing_disabled")
     lock = reserve(runner, store)
     try:
+        guard_terraform(runner)
         stored = runner.open_variable_draft(body, uuid4())
         previous = runner.stored_variable_plan()
         if previous and previous.draft == body:
@@ -263,11 +284,15 @@ def prepare_destroy(stack_id: str, _body: EmptyRequest, background: BackgroundTa
     runner, store = runner_and_store(stack_id)
     lock = reserve(runner, store)
     try:
+        guard_terraform(runner, destroy=True)
         preview = Preview(plan_id=uuid4(), status="planning")
         runner.invalidate_preview()
         runner.write_preview(preview)
         background.add_task(runner.prepare_destroy, lock, preview.plan_id)
         return preview
+    except ExecutionError as exc:
+        lock.close()
+        raise error(exc.code) from None
     except BaseException:
         lock.close()
         raise

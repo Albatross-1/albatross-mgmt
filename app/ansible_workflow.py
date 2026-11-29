@@ -86,6 +86,14 @@ class DeploymentStore:
             columns = {row["name"] for row in connection.execute("PRAGMA table_info(deployments)")}
             if "source_kind" not in columns:
                 connection.execute("ALTER TABLE deployments ADD COLUMN source_kind TEXT NOT NULL DEFAULT 'approved'")
+            if "action" not in columns:
+                connection.execute("ALTER TABLE deployments ADD COLUMN action TEXT NOT NULL DEFAULT 'start'")
+            if "state_digest" not in columns:
+                connection.execute("ALTER TABLE deployments ADD COLUMN state_digest TEXT")
+            connection.execute("""CREATE TABLE IF NOT EXISTS service_observations (
+                stack TEXT PRIMARY KEY, state_digest TEXT NOT NULL, observed_at TEXT NOT NULL,
+                vpc TEXT, state TEXT NOT NULL, code TEXT NOT NULL
+            )""")
 
     @contextmanager
     def transaction(self, write=False):
@@ -102,21 +110,49 @@ class DeploymentStore:
         return {
             "stack_id": row["stack"], "run_id": row["id"], "source_revision": row["revision"],
             "source_kind": row["source_kind"], "retry_of": row["retry_of"], "status": row["status"],
+            "action": row["action"],
             "created_at": row["started"], "updated_at": row["updated"], "vpc_id": row["vpc"],
             "vpn_endpoint_id": row["vpn"], "events": json.loads(row["events"]),
         }
 
-    def submit(self, stack, request, revision, retry_of):
+    def replay(self, stack, request, retry_of, action):
+        with self.transaction() as connection:
+            row = connection.execute("SELECT * FROM deployments WHERE stack=? AND request=?", (stack, request)).fetchone()
+        if row:
+            if (retry_of, action) != (row["retry_of"], row["action"]):
+                raise WorkflowError("idempotency_conflict")
+            return self.response(row)
+
+    def active(self, stack):
+        with self.transaction() as connection:
+            row = connection.execute("SELECT * FROM deployments WHERE stack=? AND status IN (?, ?)",
+                                     (stack, *RUNNING)).fetchone()
+        return self.response(row) if row else None
+
+    def observation(self, stack):
+        with self.transaction() as connection:
+            row = connection.execute("SELECT * FROM service_observations WHERE stack=?", (stack,)).fetchone()
+        return dict(row) if row else None
+
+    def observe(self, stack, state_digest, vpc, state, code):
+        with self.transaction(write=True) as connection:
+            connection.execute("""INSERT INTO service_observations
+                (stack, state_digest, observed_at, vpc, state, code) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(stack) DO UPDATE SET state_digest=excluded.state_digest,
+                observed_at=excluded.observed_at, vpc=excluded.vpc, state=excluded.state, code=excluded.code""",
+                               (stack, state_digest, now(), vpc, state, code))
+
+    def submit(self, stack, request, revision, retry_of, action="start", state_digest=None):
         with self.transaction(write=True) as connection:
             row = connection.execute("SELECT * FROM deployments WHERE stack=? AND request=?", (stack, request)).fetchone()
             if row:
-                if retry_of != row["retry_of"]:
+                if (retry_of, action) != (row["retry_of"], row["action"]):
                     raise WorkflowError("idempotency_conflict")
                 return self.response(row)
             if retry_of:
                 prior = connection.execute(
-                    "SELECT status FROM deployments WHERE stack=? AND id=?", (stack, retry_of)).fetchone()
-                if not prior or prior["status"] != "failed":
+                    "SELECT status, action FROM deployments WHERE stack=? AND id=?", (stack, retry_of)).fetchone()
+                if not prior or (prior["status"], prior["action"]) != ("failed", action):
                     raise WorkflowError("invalid_retry")
             current = connection.execute(
                 "SELECT id FROM deployments WHERE stack=? AND status IN (?, ?)", (stack, *RUNNING)).fetchone()
@@ -125,9 +161,10 @@ class DeploymentStore:
             timestamp = now()
             ident = str(uuid4())
             connection.execute("""INSERT INTO deployments
-                (id, stack, request, revision, retry_of, status, started, updated, source_kind)
-                VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, 'release')""",
-                (ident, stack, request, revision, retry_of, timestamp, timestamp))
+                (id, stack, request, revision, retry_of, status, started, updated, source_kind, action, state_digest)
+                VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, 'release', ?, ?)""",
+                (ident, stack, request, revision, retry_of, timestamp, timestamp, action, state_digest))
+            connection.execute("DELETE FROM service_observations WHERE stack=?", (stack,))
             row = connection.execute("SELECT * FROM deployments WHERE id=?", (ident,)).fetchone()
         return self.response(row)
 
@@ -147,7 +184,8 @@ class DeploymentStore:
             if row is None:
                 return None
             connection.execute("UPDATE deployments SET status='running', updated=? WHERE id=?", (now(), row["id"]))
-            return self.response(connection.execute("SELECT * FROM deployments WHERE id=?", (row["id"],)).fetchone())
+            claimed = connection.execute("SELECT * FROM deployments WHERE id=?", (row["id"],)).fetchone()
+            return {**self.response(claimed), "state_digest": claimed["state_digest"]}
 
     def record(self, ident, step, status, code, *, vpc=None, vpn=None, finished=None):
         with self.transaction(write=True) as connection:

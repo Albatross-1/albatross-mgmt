@@ -76,6 +76,12 @@
 - 실행기는 등록된 소스의 해시를 대조한 뒤 전체 `deploy.yml`을 실행한다. 같은 스택은 한 번에 하나만 실행하고 중단된 배포를 자동으로 다시 실행하지 않는다.
 - 기존 `/api/stacks/{stack_id}/console/stream`의 `tool=ansible` 이벤트는 같은 실행 UUID를 사용한다. 기존 VPC별 Ansible·복구 조회를 유지하고 서버 자격 증명과 원시 stdout/stderr를 응답에 싣지 않는다.
 
+### 인프라와 서비스 수명 주기
+
+- `GET /ansible/deployments`는 기존 실행 이력과 함께 `lifecycle`의 상태, 확인 시각, VPC, 가동·중지 가능 여부와 근거 코드를 반환한다. `POST /ansible/deployments`는 `action=start|stop`을 받으며 이전 클라이언트의 기본값은 `start`다. 멱등성은 스택, 요청 ID, 작업과 재시도 대상에 적용한다.
+- 인증된 서비스 요청은 Terraform과 같은 스택 잠금에서 현재 state와 배포 대상의 관측을 확인한 뒤 예약한다. 실행 중이거나 대기 중인 작업이 있으면 같은 스택의 다른 변경을 거부한다.
+- 삭제 계획과 승인, Terraform 삭제 직전에 최신 관측을 확인한다. 등록 대상 없음, 미설치 또는 중지를 확인한 경우 기존 삭제 승인 흐름을 사용한다. 실행 중이거나 관측이 오래되거나 실패한 경우 차단한다. Terraform의 백업 버킷 `BucketNotEmpty` 오류는 버킷 이름과 함께 실행 결과에 기록한다.
+
 - `MGMT_ANSIBLE_PROGRESS_DIR`에서 Ansible이 원자적으로 갱신한 `<run_id>.json`을 읽는다. Compose의 경로는 `/etc/albatross/ansible-progress`이며 호스트의 `ops/inventory/ansible-progress`에 대응한다. 경로 설정, 디렉터리 또는 일치하는 실행이 없으면 `runs`는 빈 배열이다.
 - 실행에는 `run_id`(UUID), `kind`(`deploy`, `recovery`), `vpc_id`, `inventory_set`(실제 프로젝트 식별자), `status`(`running`, `succeeded`, `failed`), `updated_at`, `incident_id`(ID 또는 `null`), `events`를 제공한다. VPC ID는 정확히 일치해야 하며 실행별 기록을 최신 갱신순으로 반환한다.
 - 이벤트는 `seq`, `step`, `status`(`running`, `succeeded`, `failed`, `skipped`), `observed_at`, `node_id`, `evidence`를 제공한다. `node_id`와 `evidence`는 `null`일 수 있다. 시각은 RFC3339 UTC로 제공하고, 응답에는 정해진 필드와 콜백이 만든 증거만 포함한다. Ansible 원문 출력과 비밀값은 공개하지 않는다.
