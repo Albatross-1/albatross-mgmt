@@ -229,7 +229,7 @@ def install_team() -> int:
         set_env('MGMT_ANSIBLE_DIR', '../mgmt-ansible-private')
     ops = Path(os.environ.get('MGMT_OPS_DIR') or env_value('MGMT_OPS_DIR') or './ops')
     login_aws(ops)
-    subprocess.run([sys.executable, 'scripts/prepare-console-auth.py', str(ops / 'secrets')], check=True)
+    subprocess.run([sys.executable, 'scripts/prepare-console-auth.py', str(ops / 'secrets'), '--generate'], check=True)
     return registry_interactive('install')
 
 
@@ -239,7 +239,7 @@ def registry_interactive(command: str) -> int:
         raise ValueError('Enter your GitHub username.')
     with warnings.catch_warnings():
         warnings.simplefilter('error', GetPassWarning)
-        token = getpass('GHCR read:packages token: ')
+        token = getpass('GitHub token to download Docker images (classic, read:packages): ')
     if not token:
         raise ValueError('Enter a GHCR read token.')
     with TemporaryDirectory(prefix='albatross-ghcr-') as docker_config:
