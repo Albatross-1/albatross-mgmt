@@ -79,7 +79,7 @@ export function TerraformActions({ stack, active, run, onRun, onApplyPending }: 
     }
     void update()
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [active, root, runActive, open])
+  }, [active, root, runActive])
 
   useEffect(() => {
     const element = dialog.current
