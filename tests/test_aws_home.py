@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
-from app.aws_free_tier import FreeTierUsage, main as initialize_free_tier
+from app.aws_free_tier import FreeTierCredit, FreeTierUsage, main as initialize_free_tier
 from app.aws_resource_summary import EC2_LIVE_STATES, NAT_LIVE_STATES, ResourceCounts
 from app.main import app
 from tests import isolate_management_endpoint
@@ -28,6 +28,8 @@ OTHER_ACCOUNT = "222222222222"
 TEST_DSN = os.getenv("ALBATROSS_FREE_TIER_TEST_DSN")
 NOVEMBER = datetime(2026, 11, 29, 10, 0, tzinfo=UTC)
 DECEMBER = datetime(2026, 12, 1, tzinfo=UTC)
+UNAVAILABLE_CREDIT = FreeTierCredit(status="unavailable")
+ACTIVE_PLAN = {"accountPlanType": "PAID", "accountPlanStatus": "ACTIVE"}
 
 
 def fixture_client(service: str, region: str = "us-east-1"):
@@ -188,6 +190,9 @@ class FreeTierCacheTests(TestCase):
         }], "nextToken": "next"}, {"maxResults": 1000})
         usage_stubs.add_response("get_free_tier_usage", {"freeTierUsages": [{"service": "Lambda"}]},
                                  {"maxResults": 1000, "nextToken": "next"})
+        usage_stubs.add_response("get_account_plan_state", {
+            **ACTIVE_PLAN, "accountId": ACCOUNT, "accountPlanRemainingCredits": {"amount": 0, "unit": "USD"},
+        }, {})
         response = self.refresh()
         self.assertEqual(response.status_code, 200, response.text)
         snapshot = response.json()
@@ -198,18 +203,60 @@ class FreeTierCacheTests(TestCase):
         self.assertIsNone(snapshot["usages"][0]["region"])
         self.assertEqual(snapshot["usages"][1]["service"], "Lambda")
         self.assertIsNone(snapshot["usages"][1]["actual_usage"])
+        self.assertEqual(snapshot["credit"], {"status": "ready", "remaining_amount": 0, "currency": "USD",
+                                              "collected_at": "2026-11-29T10:00:00Z"})
         self.assertEqual(self.cached(), snapshot)
         usage_stubs.assert_no_pending_responses()
         self.assertEqual([call.args[0] for call in session.client.call_args_list], ["sts", "freetier"])
         with patch.dict(os.environ, {"MGMT_AWS_ACCOUNT_ID": OTHER_ACCOUNT}):
             self.assertEqual(self.cached()["status"], "not_collected")
+            self.assertNotIn("credit", self.cached())
         self.clock.return_value = DECEMBER
         self.assertEqual(self.cached()["billing_month"], "2026-12")
         self.assertEqual(self.cached()["status"], "not_collected")
         self.assertEqual(session.client.call_count, 2)
 
+    def test_optional_credit_failure_still_saves_usage(self):
+        for error_code in ("AccessDeniedException", "ResourceNotFoundException", "InternalServerException", None, "wrong_account"):
+            with self.subTest(error_code=error_code):
+                stubs, _ = self.aws_clients()
+                stubs.add_response("get_free_tier_usage", {"freeTierUsages": [{"service": "EC2"}]}, {"maxResults": 1000})
+                if error_code is None:
+                    stubs.add_response("get_account_plan_state", {**ACTIVE_PLAN, "accountId": ACCOUNT}, {})
+                elif error_code == "wrong_account":
+                    stubs.add_response("get_account_plan_state", {
+                        **ACTIVE_PLAN, "accountId": OTHER_ACCOUNT,
+                        "accountPlanRemainingCredits": {"amount": 100, "unit": "USD"},
+                    }, {})
+                else:
+                    stubs.add_client_error("get_account_plan_state", service_error_code=error_code, expected_params={})
+                response = self.refresh()
+                self.assertEqual(response.status_code, 200, response.text)
+                snapshot = response.json()
+                self.assertEqual(snapshot["status"], "ready")
+                self.assertEqual(snapshot["usages"][0]["service"], "EC2")
+                self.assertEqual(snapshot["credit"], UNAVAILABLE_CREDIT.model_dump(mode="json"))
+                self.assertEqual(self.cached(), snapshot)
+                stubs.assert_no_pending_responses()
+
+    def test_additive_migration_preserves_existing_rows_and_checks_before_aws(self):
+        with psycopg.connect(self.dsn) as conn:
+            conn.execute("ALTER TABLE albatross_aws_free_tier_snapshot DROP COLUMN credit")
+            conn.execute("INSERT INTO albatross_aws_free_tier_snapshot VALUES (%s, %s, %s, '[{\"service\":\"EC2\"}]')",
+                         (ACCOUNT, NOVEMBER.date().replace(day=1), NOVEMBER))
+        with patch("app.aws_free_tier.boto3.Session") as aws:
+            self.assertEqual(self.refresh().json()["detail"]["code"], "FREE_TIER_CACHE_WRITE_FAILED")
+            with patch("sys.argv", ["aws_free_tier", "init"]):
+                initialize_free_tier()
+                initialize_free_tier()
+            snapshot = self.cached()
+            self.assertEqual(snapshot["status"], "ready")
+            self.assertEqual(snapshot["usages"][0]["service"], "EC2")
+            self.assertNotIn("credit", snapshot)
+            aws.assert_not_called()
+
     def test_preserves_last_success_on_partial_provider_or_database_failure(self):
-        with patch("app.aws_free_tier.fetch_usage", return_value=[]):
+        with patch("app.aws_free_tier.fetch_usage_and_credit", return_value=([], UNAVAILABLE_CREDIT)):
             initial = self.refresh()
         self.assertEqual((initial.status_code, initial.json()["status"], initial.json()["usages"]), (200, "ready", []))
         usage_stubs, _ = self.aws_clients()
@@ -219,24 +266,25 @@ class FreeTierCacheTests(TestCase):
                                     expected_params={"maxResults": 1000, "nextToken": "next"})
         forbidden = self.refresh()
         self.assertEqual((forbidden.status_code, forbidden.json()["detail"]["code"]), (503, "FREE_TIER_AWS_FORBIDDEN"))
+        usage_stubs.assert_no_pending_responses()
         self.assertEqual(self.cached(), initial.json())
         with psycopg.connect(self.dsn) as conn:
             conn.execute("ALTER TABLE albatross_aws_free_tier_snapshot ADD CHECK (jsonb_array_length(usages) = 0)")
-        with patch("app.aws_free_tier.fetch_usage", return_value=[FreeTierUsage(service="EC2")]):
+        with patch("app.aws_free_tier.fetch_usage_and_credit", return_value=([FreeTierUsage(service="EC2")], UNAVAILABLE_CREDIT)):
             write_error = self.refresh()
         self.assertEqual((write_error.status_code, write_error.json()["detail"]["code"]),
                          (503, "FREE_TIER_CACHE_WRITE_FAILED"))
         self.assertEqual(self.cached(), initial.json())
 
     def test_concurrent_refresh_and_month_boundary_do_not_write(self):
-        with (psycopg.connect(self.dsn) as conn, patch("app.aws_free_tier.fetch_usage") as fetch):
+        with (psycopg.connect(self.dsn) as conn, patch("app.aws_free_tier.fetch_usage_and_credit") as fetch):
             conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"albatross.free_tier.{ACCOUNT}",))
             locked = self.refresh()
             self.assertEqual((locked.status_code, locked.json()["detail"]["code"]),
                              (409, "FREE_TIER_REFRESH_IN_PROGRESS"))
             fetch.assert_not_called()
         self.clock.side_effect = [NOVEMBER, DECEMBER]
-        with patch("app.aws_free_tier.fetch_usage", return_value=[]):
+        with patch("app.aws_free_tier.fetch_usage_and_credit", return_value=([], UNAVAILABLE_CREDIT)):
             month_changed = self.refresh()
         self.assertEqual((month_changed.status_code, month_changed.json()["detail"]["code"]),
                          (409, "FREE_TIER_MONTH_CHANGED"))

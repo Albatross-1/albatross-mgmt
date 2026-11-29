@@ -42,11 +42,19 @@ class FreeTierUsage(BaseModel):
     limit: float | None = None
 
 
+class FreeTierCredit(BaseModel):
+    status: Literal["ready", "unavailable"]
+    remaining_amount: float | None = Field(default=None, strict=True, ge=0, allow_inf_nan=False)
+    currency: str | None = Field(default=None, strict=True, pattern=r"^[A-Z]{3}$")
+    collected_at: AwareDatetime | None = None
+
+
 class FreeTierSnapshot(BaseModel):
     billing_month: str
     collected_at: AwareDatetime | None = None
     usages: list[FreeTierUsage] = Field(default_factory=list)
     status: Literal["ready", "not_collected"] = "not_collected"
+    credit: FreeTierCredit | None = Field(default=None, exclude_if=lambda credit: credit is None)
 
 
 def failure(status: int, code: str, message: str) -> HTTPException:
@@ -91,15 +99,29 @@ def load_snapshot(account: str, month: date) -> FreeTierSnapshot:
     month_key = month.isoformat()[:7]
     with connect() as conn:
         row = conn.execute(
-            "SELECT collected_at, usages FROM albatross_aws_free_tier_snapshot WHERE account_id = %s AND billing_month = %s",
+            "SELECT collected_at, usages, credit FROM albatross_aws_free_tier_snapshot "
+            "WHERE account_id = %s AND billing_month = %s",
             (account, month),
         ).fetchone()
     if row is None:
         return FreeTierSnapshot(billing_month=month_key)
-    return FreeTierSnapshot(billing_month=month_key, collected_at=row[0], usages=row[1], status="ready")
+    return FreeTierSnapshot(billing_month=month_key, collected_at=row[0], usages=row[1], credit=row[2], status="ready")
 
 
-def fetch_usage(account: str) -> list[FreeTierUsage]:
+def fetch_credit(freetier, account: str) -> FreeTierCredit:
+    try:
+        plan = freetier.get_account_plan_state()
+        balance = plan.get("accountPlanRemainingCredits")
+        if plan.get("accountId") == account and isinstance(balance, dict):
+            amount, currency = balance.get("amount"), balance.get("unit")
+            if amount is not None and currency is not None:
+                return FreeTierCredit(status="ready", remaining_amount=amount, currency=currency, collected_at=utc_now())
+    except (BotoCoreError, ClientError, AttributeError, TypeError, ValueError) as exc:
+        logger.warning("Free Tier credit balance unavailable (%s)", type(exc).__name__)
+    return FreeTierCredit(status="unavailable")
+
+
+def fetch_usage_and_credit(account: str) -> tuple[list[FreeTierUsage], FreeTierCredit]:
     try:
         session = boto3.Session()
         with closing(session.client("sts", region_name=BILLING_REGION, config=AWS_CONFIG)) as identity:
@@ -107,7 +129,8 @@ def fetch_usage(account: str) -> list[FreeTierUsage]:
                 raise failure(409, "FREE_TIER_ACCOUNT_MISMATCH", "AWS 자격 증명의 계정이 등록 계정과 다릅니다.")
         with closing(session.client("freetier", region_name=BILLING_REGION, config=AWS_CONFIG)) as freetier:
             pages = freetier.get_paginator("get_free_tier_usage").paginate(PaginationConfig={"PageSize": 1000})
-            return [FreeTierUsage.model_validate(item) for page in pages for item in page["freeTierUsages"]]
+            usages = [FreeTierUsage.model_validate(item) for page in pages for item in page["freeTierUsages"]]
+            return usages, fetch_credit(freetier, account)
     except ClientError as exc:
         code = exc.response.get("Error", {}).get("Code")
         if code in {"AccessDenied", "AccessDeniedException", "UnauthorizedOperation", "ForbiddenException"}:
@@ -126,22 +149,24 @@ def refresh_snapshot(account: str) -> FreeTierSnapshot:
         if not locked[0]:
             raise failure(409, "FREE_TIER_REFRESH_IN_PROGRESS", "같은 AWS 계정의 사용량을 새로고침하고 있습니다.")
         # Check the migration before making AWS calls, even when the cache is empty.
-        conn.execute("SELECT 1 FROM albatross_aws_free_tier_snapshot LIMIT 0")
+        conn.execute("SELECT credit FROM albatross_aws_free_tier_snapshot LIMIT 0")
         month = billing_month(utc_now())
-        usages = fetch_usage(account)
+        usages, credit = fetch_usage_and_credit(account)
         collected_at = utc_now()
         if billing_month(collected_at) != month:
             raise failure(409, "FREE_TIER_MONTH_CHANGED", "AWS 청구월이 바뀌었습니다. 다시 새로고침하세요.")
         conn.execute(
             """
-            INSERT INTO albatross_aws_free_tier_snapshot (account_id, billing_month, collected_at, usages)
-            VALUES (%s, %s, %s, %s)
+            INSERT INTO albatross_aws_free_tier_snapshot (account_id, billing_month, collected_at, usages, credit)
+            VALUES (%s, %s, %s, %s, %s)
             ON CONFLICT (account_id, billing_month) DO UPDATE
-            SET collected_at = EXCLUDED.collected_at, usages = EXCLUDED.usages
+            SET collected_at = EXCLUDED.collected_at, usages = EXCLUDED.usages, credit = EXCLUDED.credit
             """,
-            (account, month, collected_at, Jsonb([usage.model_dump(mode="json") for usage in usages])),
+            (account, month, collected_at, Jsonb([usage.model_dump(mode="json") for usage in usages]),
+             Jsonb(credit.model_dump(mode="json"))),
         )
-    return FreeTierSnapshot(billing_month=month.isoformat()[:7], collected_at=collected_at, usages=usages, status="ready")
+    return FreeTierSnapshot(billing_month=month.isoformat()[:7], collected_at=collected_at, usages=usages,
+                            credit=credit, status="ready")
 
 
 @router.get("", response_model=FreeTierSnapshot, dependencies=[Depends(require_prod)])

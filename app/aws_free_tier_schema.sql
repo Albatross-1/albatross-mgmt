@@ -5,3 +5,6 @@ CREATE TABLE IF NOT EXISTS albatross_aws_free_tier_snapshot (
     usages jsonb NOT NULL CHECK (jsonb_typeof(usages) = 'array'),
     PRIMARY KEY (account_id, billing_month)
 );
+
+ALTER TABLE albatross_aws_free_tier_snapshot
+    ADD COLUMN IF NOT EXISTS credit jsonb CHECK (jsonb_typeof(credit) = 'object');
