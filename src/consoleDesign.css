@@ -308,6 +308,7 @@ html:has(.console-overview) { scrollbar-gutter: stable; }
 .console-plan-changes li > span { display: block; font-size: .84rem; color: var(--muted); }
 .console-source-dialog {
   inline-size: min(1100px, calc(100% - 24px));
+  max-inline-size: none;
   max-block-size: calc(100dvh - 24px);
   overflow: auto;
   overscroll-behavior: contain;
