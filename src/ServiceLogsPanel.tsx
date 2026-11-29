@@ -161,7 +161,7 @@ function ServiceLogViewer({ stackId, node, service }: { stackId: string; node?: 
     <button type="button" className="btn btn-text ops-button" aria-label="서비스 로그 새로고침" aria-busy={refreshing}
       disabled={refreshing} onClick={() => void load(true)}><RefreshCw size={14} aria-hidden="true" />새로고침</button>
     <button type="button" className="btn btn-outline ops-button" disabled={!history.rows.length}
-      title="현재 마지막 줄을 기준으로 새 로그 보기" onClick={flush}><ArrowDownToLine size={14} aria-hidden="true" />Flush</button>
+      title="이후 로그 보기. 위로 스크롤하면 이전 로그를 볼 수 있습니다." onClick={flush}><ArrowDownToLine size={14} aria-hidden="true" />비우기</button>
   </>
 
   return <>

@@ -1,4 +1,4 @@
-import { ArrowDown, LoaderCircle, Plug, SquareTerminal, Unplug } from 'lucide-react'
+import { ArrowDown, ArrowDownToLine, LoaderCircle, Plug, SquareTerminal, Unplug } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { formatTime } from './time'
 
@@ -37,10 +37,23 @@ function parseEntry(kind: ConsoleEntry['kind'], event: MessageEvent<string>): Co
   }
 }
 
+function ConsoleRows({ entries }: { entries: ConsoleEntry[] }) {
+  if (!entries.length) return null
+  return <ol className="infrastructure-console-entries">
+    {entries.map((entry) => <li key={entry.id} data-error={entry.kind === 'log' ? entry.stream === 'stderr' : entry.status === 'failed'}>
+      <time dateTime={entry.at}>{formatTime(Date.parse(entry.at))}</time>
+      <span title={entry.run_id}>{entry.tool}</span>
+      <span>{entry.kind === 'log' ? entry.text : <strong>{runLabels[entry.status]}
+        {entry.exit_code !== null && <> · 종료 코드 {entry.exit_code}</>}</strong>}</span>
+    </li>)}
+  </ol>
+}
+
 export function InfrastructureConsole({ stackId, active }: { stackId: string; active: boolean }) {
   const [entries, setEntries] = useState<ConsoleEntry[]>([])
   const [connection, setConnection] = useState<Connection>('connecting')
   const [following, setFollowing] = useState(true)
+  const [cleared, setCleared] = useState<{ lastEntryId: number; height: number }>()
   const log = useRef<HTMLDivElement>(null)
   const lastId = useRef(0)
 
@@ -70,6 +83,8 @@ export function InfrastructureConsole({ stackId, active }: { stackId: string; ac
         if (source !== stream) return
         lastId.current = 0
         setEntries([])
+        setCleared(undefined)
+        setFollowing(true)
       })
       for (const kind of ['log', 'run'] as const) {
         stream.addEventListener(kind, (event: MessageEvent<string>) => {
@@ -91,7 +106,17 @@ export function InfrastructureConsole({ stackId, active }: { stackId: string; ac
 
   useLayoutEffect(() => {
     if (following && log.current) log.current.scrollTop = log.current.scrollHeight
-  }, [entries, following])
+  }, [entries, following, cleared])
+
+  const lastEntry = entries.at(-1)
+  const previous = cleared ? entries.filter(({ id }) => id <= cleared.lastEntryId) : []
+  const current = cleared ? entries.filter(({ id }) => id > cleared.lastEntryId) : entries
+
+  function clearView() {
+    if (!lastEntry || !log.current) return
+    setCleared({ lastEntryId: lastEntry.id, height: log.current.offsetHeight })
+    setFollowing(true)
+  }
 
   const ConnectionIcon = connection === 'ready' ? Plug : connection === 'closed' ? Unplug : LoaderCircle
 
@@ -105,28 +130,33 @@ export function InfrastructureConsole({ stackId, active }: { stackId: string; ac
         </span>
       </span>
     </header>
-    <div ref={log} className="infrastructure-console-output" role="log" aria-label="인프라 실행 출력" aria-live="off" tabIndex={0}
+    <div ref={log} className="infrastructure-console-output" style={cleared ? { blockSize: cleared.height } : undefined}
+      role="log" aria-label="인프라 실행 출력" aria-live="off" tabIndex={0}
       onScroll={(event) => {
         const { scrollHeight, scrollTop, clientHeight } = event.currentTarget
         setFollowing(scrollHeight - scrollTop - clientHeight < 20)
       }}>
-      {entries.length ? <ol className="infrastructure-console-entries">
-        {entries.map((entry) => <li key={entry.id} data-error={entry.kind === 'log' ? entry.stream === 'stderr' : entry.status === 'failed'}>
-          <time dateTime={entry.at}>{formatTime(Date.parse(entry.at))}</time>
-          <span title={entry.run_id}>{entry.tool}</span>
-          <span>{entry.kind === 'log' ? entry.text : <strong>{runLabels[entry.status]}
-            {entry.exit_code !== null && <> · 종료 코드 {entry.exit_code}</>}</strong>}</span>
-        </li>)}
-      </ol> : <div className="infrastructure-console-empty" role="img" aria-label="실행 출력 대기" title="실행 출력 대기">
+      {cleared ? <>
+        <ConsoleRows entries={previous} />
+        <div className="infrastructure-console-since-clear">
+          {current.length ? <ConsoleRows entries={current} /> : <p>위로 스크롤하면 이전 로그를 볼 수 있습니다.</p>}
+        </div>
+      </> : current.length ? <ConsoleRows entries={current} /> : <div className="infrastructure-console-empty" role="img" aria-label="실행 출력 대기" title="실행 출력 대기">
         <SquareTerminal size={22} aria-hidden="true" />
       </div>}
     </div>
     <div className="infrastructure-console-footer">
       <span className="subtle">KST</span>
-      <button className="btn btn-text ops-button infrastructure-console-follow" type="button"
-        aria-label="로그 맨 아래로 이동" title="로그 맨 아래로 이동" aria-disabled={following} onClick={() => { if (!following) setFollowing(true) }}>
-        <ArrowDown size={17} aria-hidden="true" />
-      </button>
+      <div className="inventory-actions">
+        <button className="btn btn-outline ops-button infrastructure-console-clear" type="button" disabled={!lastEntry}
+          title="이후 로그 보기. 위로 스크롤하면 이전 로그를 볼 수 있습니다." onClick={clearView}>
+          <ArrowDownToLine size={14} aria-hidden="true" />비우기
+        </button>
+        <button className="btn btn-text ops-button infrastructure-console-follow" type="button"
+          aria-label="로그 맨 아래로 이동" title="로그 맨 아래로 이동" aria-disabled={following} onClick={() => { if (!following) setFollowing(true) }}>
+          <ArrowDown size={17} aria-hidden="true" />
+        </button>
+      </div>
     </div>
   </section>
 }

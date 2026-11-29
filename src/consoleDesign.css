@@ -252,18 +252,22 @@ html:has(.console-overview) { scrollbar-gutter: stable; }
   overflow: auto;
   overscroll-behavior: contain;
   overflow-anchor: none;
-  padding: 10px 16px;
+  padding-inline: 16px;
   background: var(--surface-soft);
   font: .78rem/1.6 var(--mono);
 }
 .infrastructure-console-output:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
-.infrastructure-console-empty { display: grid; min-height: 128px; place-items: center; color: var(--muted); }
+.infrastructure-console-empty { display: grid; min-height: 150px; place-items: center; color: var(--muted); }
+.infrastructure-console-since-clear { min-block-size: 100%; padding-block: 10px; }
+.infrastructure-console-since-clear p { margin: 0; color: var(--muted); font-family: var(--ui-font); }
 .infrastructure-console-entries { list-style: none; margin: 0; padding: 0; }
+.infrastructure-console-output > .infrastructure-console-entries { padding-block: 10px; }
 .infrastructure-console-entries li { display: grid; grid-template-columns: 8ch 9ch minmax(0, 1fr); gap: 8px; }
 .infrastructure-console-entries li > :last-child { white-space: pre-wrap; overflow-wrap: anywhere; }
 .infrastructure-console-entries li > time, .infrastructure-console-entries li > :nth-child(2) { color: var(--muted); }
 .infrastructure-console-entries li[data-error='true'] > :last-child { color: var(--red, #a12d29); }
 .infrastructure-console-footer { display: flex; align-items: center; justify-content: space-between; padding: 4px 12px 4px 16px; }
+.infrastructure-console-clear { display: inline-flex; align-items: center; gap: 4px; }
 .infrastructure-console-follow { display: inline-grid; place-items: center; min-inline-size: 44px; --bs-btn-padding-x: 0; }
 .infrastructure-console-footer button[aria-disabled='true'] { opacity: .55; cursor: default; }
 .console-related { padding: 12px 14px; }
