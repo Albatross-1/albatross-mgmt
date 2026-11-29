@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import socket
 import stat
 import subprocess
@@ -18,7 +19,8 @@ from .stacks import selected_stack
 from .terraform_api import no_cache, same_origin
 from .terraform_execution import ExecutionError, TerraformExecutor, json_digest, load_runner, write_runtime_json
 from .terraform_source_protocol import (
-    MAX_FILES, MAX_FILE_BYTES, MAX_MESSAGE_BYTES, MAX_RESPONSE_BYTES, SOCKET_TIMEOUT, validate_source_files,
+    MAX_FILES, MAX_FILE_BYTES, MAX_MESSAGE_BYTES, MAX_RESPONSE_BYTES, PREVIEW_OVERRIDE,
+    SOCKET_TIMEOUT, TF_NAME, validate_source_files,
 )
 
 if sys.platform == "linux":
@@ -30,6 +32,11 @@ APPROVED_REMOTE = "https://github.com/Albatross-1/mgmt-terraform.git"
 PLAN_TTL = timedelta(minutes=15)
 SOCKET_ENV = "MGMT_TERRAFORM_SOURCE_SOCKET"
 GIT_TOKEN_ENV = "MGMT_TERRAFORM_SOURCE_GIT_TOKEN_FILE"
+MAX_TREE_DEPTH = 12
+MAX_TREE_ENTRIES = 8192
+MAX_TREE_FILES = 256
+MAX_TREE_BYTES = 2 * 1024 * 1024
+SOURCE_DIRECTORY = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}")
 ASKPASS_BODY = '''
 import os
 import sys
@@ -48,10 +55,14 @@ else:
 '''
 
 
-class SourceFile(BaseModel):
+class SourceDraftFile(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     path: str
     content: str
+
+
+class SourceFile(SourceDraftFile):
+    editable: bool = True
 
 
 class TerraformSource(BaseModel):
@@ -65,7 +76,7 @@ class TerraformSource(BaseModel):
 class SourcePlanRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     revision: str = Field(pattern=r"^[0-9a-f]{64}$")
-    files: list[SourceFile] = Field(default_factory=list, max_length=MAX_FILES)
+    files: list[SourceDraftFile] = Field(default_factory=list, max_length=MAX_FILES)
 
     @model_validator(mode="after")
     def validate_draft_files(self):
@@ -116,27 +127,60 @@ def source_runner(stack_id: str) -> TerraformExecutor:
         raise source_error(503, exc.code if isinstance(exc, ExecutionError) else "source_unavailable") from None
 
 
-def source_filename(name: str) -> bool:
-    return not name.startswith(".") and name.endswith((".tf", ".tf.json"))
+def source_path(path: str) -> bool:
+    *directories, name = path.split("/")
+    if len(directories) > MAX_TREE_DEPTH or not all(SOURCE_DIRECTORY.fullmatch(part) for part in directories):
+        return False
+    if not name.startswith(".") and name.endswith((".tf", ".tf.json")):
+        if not TF_NAME.fullmatch(name) or (not directories and name == PREVIEW_OVERRIDE):
+            raise ValueError("Invalid Terraform source name")
+        return True
+    return False
+
+
+class SourceTree:
+    def __init__(self):
+        self.files: list[SourceFile] = []
+        self.total_bytes = 0
+
+    def append(self, path: str, data: bytes):
+        if (len(self.files) >= MAX_TREE_FILES or len(data) > MAX_FILE_BYTES
+                or self.total_bytes + len(data) > MAX_TREE_BYTES):
+            raise ValueError("Terraform source tree is too large")
+        self.files.append(SourceFile(path=path, content=data.decode("utf-8"), editable="/" not in path))
+        self.total_bytes += len(data)
+
+
+def raise_walk_error(error: OSError):
+    raise error
 
 
 def local_files(root: Path) -> list[SourceFile]:
     if not root.is_absolute() or root.resolve(strict=True) != root or not root.is_dir():
         raise ValueError("Invalid registered source path")
-    candidates = sorted(path for path in root.iterdir() if source_filename(path.name))
-    if len(candidates) > MAX_FILES:
-        raise ValueError("Too many source files")
-    files = []
-    for path in candidates:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, "rb") as source:
-            if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
-                raise ValueError("An original source file is not a regular file")
-            data = source.read(MAX_FILE_BYTES + 1)
-        if len(data) > MAX_FILE_BYTES:
-            raise ValueError("An original source file is too large")
-        files.append(SourceFile(path=path.name, content=data.decode("utf-8")))
-    return files
+    tree = SourceTree()
+    entries_seen = 0
+    for directory, children, names, directory_fd in os.fwalk(root, onerror=raise_walk_error, follow_symlinks=False):
+        relative = Path(directory).relative_to(root)
+        entries_seen += len(children) + len(names)
+        if entries_seen > MAX_TREE_ENTRIES:
+            raise ValueError("Terraform source tree has too many entries")
+        if len(relative.parts) < MAX_TREE_DEPTH:
+            children[:] = [child for child in children if SOURCE_DIRECTORY.fullmatch(child)]
+        else:
+            children.clear()
+        for name in names:
+            path = (relative / name).as_posix()
+            if not source_path(path):
+                continue
+            if relative.parts and not stat.S_ISREG(os.stat(name, dir_fd=directory_fd, follow_symlinks=False).st_mode):
+                continue
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
+            with os.fdopen(fd, "rb") as source:
+                if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                    raise ValueError("An original source file is not a regular file")
+                tree.append(path, source.read(MAX_FILE_BYTES + 1))
+    return tree.files
 
 
 def git_operation(directory: Path, *arguments: str) -> bytes:
@@ -173,22 +217,26 @@ def remote_files(ref: str) -> tuple[list[SourceFile], str | None]:
             git_operation(directory, "fetch", "--quiet", "--depth=1", "--no-tags", APPROVED_REMOTE, ref)
             if git_operation(directory, "rev-parse", "FETCH_HEAD").decode("ascii").strip() != refs[ref]:
                 return [], "source_ref_changed"
-            files = []
-            for entry in git_operation(directory, "ls-tree", "-z", "FETCH_HEAD").decode("utf-8").split("\0"):
+            tree = SourceTree()
+            entries = git_operation(directory, "ls-tree", "-r", "-l", "-z", "--full-tree", "FETCH_HEAD").split(b"\0")
+            if len(entries) > MAX_TREE_ENTRIES + 1:
+                raise ValueError("Terraform remote source tree has too many entries")
+            for entry in entries:
                 if not entry:
                     continue
-                header, name = entry.split("\t", 1)
-                if not source_filename(name):
+                header, encoded_name = entry.split(b"\t", 1)
+                name = encoded_name.decode("utf-8", errors="surrogateescape")
+                if not source_path(name):
                     continue
-                mode, kind, _ = header.split()
-                if mode not in {"100644", "100755"} or kind != "blob" or len(files) == MAX_FILES:
+                mode, kind, object_id, size = header.decode("ascii").split()
+                if mode not in {"100644", "100755"} or kind != "blob":
+                    if "/" in name:
+                        continue
                     raise ValueError("Invalid remote source")
-                ref_path = f"FETCH_HEAD:{name}"
-                if int(git_operation(directory, "cat-file", "-s", ref_path)) > MAX_FILE_BYTES:
+                if int(size) > MAX_FILE_BYTES:
                     raise ValueError("Remote source file too large")
-                content = git_operation(directory, "show", ref_path).decode("utf-8")
-                files.append(SourceFile(path=name, content=content))
-            return files, None if files else "source_remote_empty"
+                tree.append(name, git_operation(directory, "cat-file", "blob", object_id))
+            return tree.files, None if tree.files else "source_remote_empty"
         except (OSError, subprocess.SubprocessError, ValueError):
             return [], "source_remote_unavailable"
 
@@ -205,7 +253,10 @@ def read_source(runner: TerraformExecutor) -> TerraformSource:
             if not files:
                 status = "unavailable" if error in {"source_remote_unavailable", "source_ref_changed"} else "empty"
                 return TerraformSource(status=status, error=error)
-        payload = [item.model_dump() for item in files]
+        files.sort(key=lambda item: item.path)
+        payload = [item.model_dump(exclude={"editable"}) for item in files if item.editable]
+        if not payload:
+            return TerraformSource(status="ready", files=files)
         validate_source_files(payload)
         return TerraformSource(status="ready", preview_enabled=preview_enabled, files=files, revision=json_digest({
             "stack": runner.target.stack_id, "lineage": str(runner.target.lineage), "files": payload,
@@ -274,7 +325,7 @@ def start_source_plan(stack_id: str, body: SourcePlanRequest, background: Backgr
             raise source_error(404 if original.status == "empty" else 503, original.error or "source_unavailable")
         if original.revision != body.revision:
             raise source_error(409, "source_revision_conflict")
-        files = {item.path: item for item in original.files}
+        files = {item.path: SourceDraftFile(path=item.path, content=item.content) for item in original.files if item.editable}
         for item in body.files:
             if item.path not in files:
                 raise source_error(422, "source_file_not_registered")

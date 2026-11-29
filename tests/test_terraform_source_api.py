@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.terraform_execution import write_runtime_json
-from app.terraform_source_api import SourceFile, WorkerResult, preview_lock, read_source
+from app.terraform_source_api import SourceFile, WorkerResult, preview_lock, read_source, remote_files
 from tests import isolate_management_endpoint
 
 
@@ -52,13 +52,72 @@ class TerraformSourceAPITests(TestCase):
         isolate_management_endpoint(self)
         response = self.client.get(self.source())
         self.assertEqual(response.headers["Cache-Control"], "no-store")
-        self.assertEqual(response.json()["files"], [{"path": "main.tf", "content": "# Preserve CRLF\r\n"},
-                                                    {"path": "variables.tf.json", "content": '{"variable": {"name": {}}}'}])
+        self.assertEqual(response.json()["files"], [
+            {"path": "main.tf", "content": "# Preserve CRLF\r\n", "editable": True},
+            {"path": "variables.tf.json", "content": '{"variable": {"name": {}}}', "editable": True},
+        ])
         self.assertNotEqual(response.json()["revision"], self.client.get(self.source("ubuntu")).json()["revision"])
         root = self.runners["amazon"].root
         (root / "unsafe.tf").symlink_to(root / "private.key")
         response = self.client.get(self.source()).json()
         self.assertEqual((response["status"], response["files"]), ("unavailable", []))
+
+    def test_tree_reveals_nested_regular_files_and_keeps_root_revision(self):
+        isolate_management_endpoint(self)
+        root = self.runners["amazon"].root
+        revision = self.client.get(self.source()).json()["revision"]
+        (root / "modules" / "web").mkdir(parents=True)
+        (root / "modules" / "web" / "main.tf.json").write_text("{}")
+        (root / "modules" / "variables.tf").write_bytes(b"# module\r\n")
+        (root / "modules" / "secret.auto.tfvars").write_text("hidden")
+        (root / "modules" / "unsafe.tf").symlink_to(root / "private.key")
+        (root / "linked").symlink_to(self.runners["ubuntu"].root, target_is_directory=True)
+        (root / ".terraform").mkdir()
+        (root / ".terraform" / "download.tf").write_text("hidden")
+        source = self.client.get(self.source()).json()
+        self.assertEqual(source["revision"], revision)
+        self.assertEqual(source["files"][1:3], [
+            {"path": "modules/variables.tf", "content": "# module\r\n", "editable": False},
+            {"path": "modules/web/main.tf.json", "content": "{}", "editable": False},
+        ])
+        self.assertEqual(len(source["files"]), 4)
+        (root / "main.tf").unlink()
+        (root / "variables.tf.json").unlink()
+        nested = self.client.get(self.source()).json()
+        self.assertEqual(nested["status"], "ready")
+        self.assertEqual(nested["files"], source["files"][1:3])
+        self.assertIsNone(nested["revision"])
+        self.assertFalse(nested["preview_enabled"])
+
+    def test_remote_tree_reads_regular_nested_blobs_and_skips_hidden_paths(self):
+        def git_response(_directory, *command):
+            match command[0]:
+                case "ls-remote":
+                    return b"ref-hash\trefs/heads/main\n"
+                case "rev-parse":
+                    return b"ref-hash\n"
+                case "ls-tree":
+                    self.assertIn("-r", command)
+                    rows = [
+                        b"100644 blob root  2\tmain.tf",
+                        b"100644 blob module  2\tmodules/db/main.tf.json",
+                        b"120000 blob link  10\tmodules/symlink.tf",
+                        b"160000 commit submodule -\tmodules/child.tf",
+                        b"100644 blob secret  2\t.terraform/provider.tf",
+                    ]
+                    return b"\0".join(rows) + b"\0"
+                case "cat-file":
+                    self.assertIn(command[-1], ("root", "module"))
+                    return b"{}"
+                case _:
+                    return b""
+
+        with patch("app.terraform_source_api.git_operation", side_effect=git_response):
+            files, error = remote_files("refs/heads/main")
+        self.assertIsNone(error)
+        self.assertEqual([(item.path, item.editable) for item in files], [
+            ("main.tf", True), ("modules/db/main.tf.json", False),
+        ])
 
     def test_git_fallback_only_for_empty_root(self):
         runner = self.runners["amazon"]
@@ -74,6 +133,9 @@ class TerraformSourceAPITests(TestCase):
     def test_plan_hands_off_edits_and_preserves_originals_and_stack_scope(self):
         isolate_management_endpoint(self)
         route = self.source() + "/plans"
+        root = self.runners["amazon"].root
+        (root / "modules").mkdir()
+        (root / "modules" / "main.tf").write_text("# Read-only")
         revision = self.client.get(self.source()).json()["revision"]
         edited = {"path": "main.tf", "content": "# Draft"}
         body = {"revision": revision, "files": [edited]}
@@ -84,6 +146,9 @@ class TerraformSourceAPITests(TestCase):
             worker.assert_called_once_with(os.environ["MGMT_TERRAFORM_SOURCE_SOCKET"], "amazon", [
                 edited, {"path": "variables.tf.json", "content": '{"variable": {"name": {}}}'},
             ])
+            body["files"] = [{"path": "modules/main.tf", "content": "# Draft"}]
+            self.assertEqual(self.client.post(route, json=body, headers=self.headers).status_code, 422)
+            worker.assert_called_once()
         plan_id = response.json()["plan_id"]
         self.assertEqual(self.client.get(f"{route}/{plan_id}").json()["stdout"], "native output")
         self.assertEqual(self.client.get(f"{self.source('ubuntu')}/plans/{plan_id}").status_code, 404)
