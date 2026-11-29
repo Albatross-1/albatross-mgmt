@@ -162,7 +162,8 @@ export function DeploymentRuns({ runs, registeredRevision }: { runs: Deployment[
 
   const stages = latestStages(latest.events)
   const failures = stages.filter(({ status }) => status === 'failed')
-  const failedStage = failures.filter(({ step }) => step !== 'deployment').at(-1) ?? failures.at(-1)
+  const failedStage = failures.find(({ code }) => code === 'ansible_failed')
+    ?? failures.filter(({ step }) => step !== 'deployment').at(-1) ?? failures.at(-1)
 
   return <div className="deployment-summary">
     <div className="deployment-latest" data-run-id={latest.run_id}>
