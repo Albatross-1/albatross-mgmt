@@ -18,11 +18,14 @@
         albatross_progress_checkpoint: true
       ansible.builtin.stat:
         path: "{{ item }}"
-      loop:
-        - "{{ web_build_dir | default(playbook_dir ~ '/../example-fe/dist') }}/index.html"
-        - "{{ api_source_dir | default(playbook_dir ~ '/../example-be') }}/uv.lock"
-        - "{{ api_uv_binary }}"
-        - "{{ telegraf_binary }}"
+      loop: >-
+        {{
+          [api_uv_binary, telegraf_binary]
+          + ([] if web_github_release is defined
+            else [(web_build_dir | default(playbook_dir ~ '/../example-fe/dist')) ~ '/index.html'])
+          + ([] if api_github_release is defined
+            else [(api_source_dir | default(playbook_dir ~ '/../example-be')) ~ '/uv.lock'])
+        }}
       register: artifact
       failed_when: not (artifact.stat.isreg | default(false))
 

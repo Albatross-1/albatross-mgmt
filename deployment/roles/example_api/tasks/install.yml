@@ -3,7 +3,7 @@
   ansible.builtin.assert:
     that:
       - albatross_node_id is match('^i-[a-f0-9]+$')
-      - api_source_dir is match('^/')
+      - api_github_release is defined or (api_source_dir | default('')) is match('^/')
       - api_uv_binary is match('^/')
       - api_env_file is not defined or api_env_file is match('^/')
 
@@ -30,13 +30,86 @@
     group: root
     mode: "0755"
 
-- name: 제공된 Linux용 uv 실행 파일 복사
+- name: EC2에서 uv 직접 다운로드 및 설치
+  when: ansible_facts.get('architecture') == 'x86_64'
+  vars:
+    uv_install_path: /usr/local/bin/albatross-uv
+    uv_member: uv-x86_64-unknown-linux-gnu/uv
+    uv_sha256: 3b9d43bace955a409eb6f012b0932a4935534bdb54b85b9fd696cabbb15979a0
+  block:
+    - name: 설치된 uv 체크섬 확인
+      ansible.builtin.stat:
+        path: "{{ uv_install_path }}"
+        checksum_algorithm: sha256
+      register: uv_installed
+
+    - name: uv이 없거나 체크섬이 다르면 교체
+      when: uv_installed.stat.checksum | default('') != uv_sha256
+      block:
+        - name: uv 다운로드 임시 디렉터리 생성
+          ansible.builtin.tempfile:
+            state: directory
+            prefix: albatross-uv-
+          register: uv_download_dir
+
+        - name: EC2에서 uv HTTPS 다운로드 및 아카이브 체크섬 검증
+          ansible.builtin.get_url:
+            url: https://github.com/astral-sh/uv/releases/download/0.10.7/uv-x86_64-unknown-linux-gnu.tar.gz
+            dest: "{{ uv_download_dir.path }}/uv.tar.gz"
+            checksum: sha256:9ac6cee4e379a5abfca06e78a777b26b7ba1f81cb7935b97054d80d85ac00774
+            use_proxy: false
+            timeout: 60
+            mode: "0600"
+          register: uv_download
+          until: uv_download is succeeded
+          retries: 2
+          delay: 2
+
+        - name: 아카이브에서 uv 실행 파일만 추출
+          ansible.builtin.unarchive:
+            src: "{{ uv_download_dir.path }}/uv.tar.gz"
+            dest: "{{ uv_download_dir.path }}"
+            remote_src: true
+            include: ["{{ uv_member }}"]
+
+        - name: 추출한 uv 실행 파일의 체크섬 검증
+          ansible.builtin.stat:
+            path: "{{ uv_download_dir.path }}/{{ uv_member }}"
+            checksum_algorithm: sha256
+          register: uv_extracted
+          failed_when: uv_extracted.stat.checksum | default('') != uv_sha256
+
+        - name: 검증한 uv 실행 파일 설치
+          ansible.builtin.copy:
+            src: "{{ uv_download_dir.path }}/{{ uv_member }}"
+            dest: "{{ uv_install_path }}"
+            remote_src: true
+            owner: root
+            group: root
+            mode: "0755"
+      always:
+        - name: uv 다운로드 임시 디렉터리 삭제
+          ansible.builtin.file:
+            path: "{{ uv_download_dir.path }}"
+            state: absent
+          when: uv_download_dir.path is defined
+
+    - name: uv 실행 권한과 소유자 확인
+      ansible.builtin.file:
+        path: "{{ uv_install_path }}"
+        state: file
+        owner: root
+        group: root
+        mode: "0755"
+
+- name: 그 외 대상에 관리 노드의 uv 실행 파일 설치
   ansible.builtin.copy:
     src: "{{ api_uv_binary }}"
     dest: /usr/local/bin/albatross-uv
     owner: root
     group: root
     mode: "0755"
+  when: ansible_facts.get('architecture') != 'x86_64'
 
 - name: 잠금 파일이 포함된 예시 API 프로젝트 복사
   ansible.builtin.copy:
@@ -49,7 +122,12 @@
     - uv.lock
     - alembic.ini
     - app/
+  when: api_github_release is not defined
   notify: Restart FastAPI
+
+- name: GitHub에서 검증한 API 소스 설치
+  ansible.builtin.include_tasks: install-github-release.yml
+  when: api_github_release is defined
 
 - name: 버전이 고정된 Python 패키지 동기화
   ansible.builtin.command:
