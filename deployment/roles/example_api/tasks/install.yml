@@ -3,7 +3,7 @@
   ansible.builtin.assert:
     that:
       - albatross_node_id is match('^i-[a-f0-9]+$')
-      - api_github_release is defined or (api_source_dir | default('')) is match('^/')
+      - github_release_socket is defined or api_github_release is defined or (api_source_dir | default('')) is match('^/')
       - api_uv_binary is match('^/')
       - api_env_file is not defined or api_env_file is match('^/')
 
@@ -122,12 +122,14 @@
     - uv.lock
     - alembic.ini
     - app/
-  when: api_github_release is not defined
+  when: api_github_release is not defined and github_release_socket is not defined
   notify: Restart FastAPI
 
 - name: GitHub에서 검증한 API 소스 설치
   ansible.builtin.include_tasks: install-github-release.yml
-  when: api_github_release is defined
+  vars:
+    api_github_download: "{{ api_github_response.json | default(api_github_release) }}"
+  when: api_github_release is defined or github_release_socket is defined
 
 - name: 버전이 고정된 Python 패키지 동기화
   ansible.builtin.command:

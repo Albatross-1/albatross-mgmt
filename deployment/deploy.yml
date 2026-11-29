@@ -21,9 +21,9 @@
       loop: >-
         {{
           [api_uv_binary, telegraf_binary]
-          + ([] if web_github_release is defined
+          + ([] if web_github_release is defined or github_release_socket is defined
             else [(web_build_dir | default(playbook_dir ~ '/../example-fe/dist')) ~ '/index.html'])
-          + ([] if api_github_release is defined
+          + ([] if api_github_release is defined or github_release_socket is defined
             else [(api_source_dir | default(playbook_dir ~ '/../example-be')) ~ '/uv.lock'])
         }}
       register: artifact

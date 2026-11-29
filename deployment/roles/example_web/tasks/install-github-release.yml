@@ -1,10 +1,23 @@
 ---
+- name: 관리 워커에 Nginx 화면 다운로드 링크 요청
+  ansible.builtin.uri:
+    url: "http://localhost/web"
+    unix_socket: "{{ github_release_socket }}"
+    return_content: true
+    use_proxy: false
+    timeout: 40
+  delegate_to: localhost
+  become: false
+  no_log: true
+  register: web_github_response
+  when: github_release_socket is defined
+
 - name: GitHub Nginx 화면 아카이브 설정 검증
   ansible.builtin.assert:
     that:
-      - web_github_release is mapping
-      - (web_github_release.url | default('')) is match('^https://(release-assets|objects)\.githubusercontent\.com/')
-      - (web_github_release.sha256 | default('')) is match('^[a-f0-9]{64}$')
+      - web_github_download is mapping
+      - (web_github_download.url | default('')) is match('^https://(release-assets|objects)\.githubusercontent\.com/')
+      - (web_github_download.sha256 | default('')) is match('^[a-f0-9]{64}$')
   no_log: true
 
 - name: 검증한 GitHub Nginx 화면 아카이브 설치
@@ -17,9 +30,9 @@
 
     - name: EC2에서 GitHub Nginx 화면 다운로드 및 SHA-256 검증
       ansible.builtin.get_url:
-        url: "{{ web_github_release.url }}"
+        url: "{{ web_github_download.url }}"
         dest: "{{ web_release_stage.path }}/release.tar.gz"
-        checksum: "sha256:{{ web_github_release.sha256 }}"
+        checksum: "sha256:{{ web_github_download.sha256 }}"
         use_proxy: false
         timeout: 60
         mode: "0600"
@@ -44,6 +57,15 @@
         remote_src: true
         owner: root
         group: root
+
+    - name: Nginx가 문서 루트와 화면 파일을 읽게 권한 정리
+      ansible.builtin.file:
+        path: /var/www/albatross
+        state: directory
+        recurse: true
+        owner: root
+        group: root
+        mode: "u=rwX,g=rX,o=rX"
 
     - name: 설치한 Nginx 화면 필수 파일 검증
       ansible.builtin.stat:

@@ -7,4 +7,4 @@
 
 실제 서버에서 실행할 때는 해당 환경의 인벤토리, SSH 접속 설정과 필요한 변수 파일을 준비합니다. 전체 배포 순서는 [배포 플레이북](deployment/deploy.yml), CCE 사용법은 [점검 문서](audit/README.md)에서 확인할 수 있습니다.
 
-EC2는 Telegraf와 uv를 HTTPS로 직접 받고 SHA-256을 확인합니다. GitHub 릴리스로 앱을 설치하려면 Web과 API에 각각 `web_github_release`, `api_github_release`를 전달합니다. 값은 만료 URL인 `url`과 압축 파일의 `sha256`입니다. 관리 VM에서 URL을 발급하고, 각 EC2는 파일을 검증한 후 설치합니다.
+EC2는 Telegraf와 uv를 HTTPS로 직접 받고 SHA-256을 확인합니다. 운영 배포에서는 관리 VM 워커가 승인한 GitHub 릴리스에 대해 30분 동안 새 다운로드 링크를 발급합니다. 각 EC2는 설치 직전에 링크를 받아 파일을 검증합니다. 단독 실행 시에는 유효한 `url`과 `sha256`을 `web_github_release`, `api_github_release`로 전달할 수도 있습니다.
