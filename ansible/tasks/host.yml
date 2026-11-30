@@ -1,0 +1,116 @@
+---
+- name: Prepare required host tools
+  become: true
+  block:
+    - name: Install Ubuntu packages
+      ansible.builtin.apt:
+        name: [ca-certificates, curl, git, iptables, jq, openssh-client, openssl, python3.12, rsync, unzip]
+        cache_valid_time: 3600
+      when: ansible_facts.distribution == 'Ubuntu'
+
+    - name: Install Rocky Linux packages
+      ansible.builtin.dnf:
+        name: "{{ ['ca-certificates', 'container-selinux', 'git', 'jq', 'openssh-clients', 'openssl',
+                   'policycoreutils-python-utils', 'python3.12', 'rsync', 'tar', 'unzip',
+                   'iptables-nft' if ansible_facts.distribution_major_version == '9' else 'iptables'] }}"
+      when: ansible_facts.distribution == 'Rocky'
+
+    - name: Check for a system-managed Docker CLI
+      ansible.builtin.stat:
+        path: /usr/bin/docker
+      register: team_system_docker
+
+    - name: Check for a locally installed Docker CLI
+      ansible.builtin.stat:
+        path: /usr/local/bin/docker
+        follow: false
+      register: team_local_docker
+
+    - name: Check for the team-managed Docker service
+      ansible.builtin.stat:
+        path: /etc/systemd/system/albatross-docker.service
+      register: team_managed_docker
+
+    - name: Create the download cache
+      ansible.builtin.file:
+        path: "{{ team_tools_cache }}"
+        state: directory
+        mode: '0755'
+
+    - name: Download verified host tools
+      ansible.builtin.get_url:
+        url: "{{ item.value.url }}"
+        dest: "{{ team_tools_cache }}/{{ item.value.file }}"
+        checksum: "sha256:{{ item.value.sha256 }}"
+        mode: '0644'
+        timeout: 60
+      loop: "{{ team_artifacts | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      when: >-
+        item.key not in ['docker', 'compose'] or team_managed_docker.stat.exists or
+        (not team_system_docker.stat.exists and not team_local_docker.stat.exists)
+
+    - name: Check the installed AWS CLI version
+      ansible.builtin.command: /usr/local/bin/aws --version
+      register: team_installed_aws
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Unpack the verified AWS CLI installer
+      ansible.builtin.unarchive:
+        src: "{{ team_tools_cache }}/{{ team_artifacts.aws.file }}"
+        dest: "{{ team_tools_cache }}"
+        remote_src: true
+        creates: "{{ team_tools_cache }}/aws/dist/aws"
+
+    - name: Install the AWS CLI
+      ansible.builtin.command:
+        argv: ["{{ team_tools_cache }}/aws/install", --bin-dir, /usr/local/bin, --install-dir, /usr/local/aws-cli, --update]
+      when: "'aws-cli/' ~ team_aws_version ~ ' ' not in team_installed_aws.stdout"
+      changed_when: true
+
+    - name: Unpack Terraform and GitHub CLI
+      ansible.builtin.unarchive:
+        src: "{{ team_tools_cache }}/{{ item.file }}"
+        dest: "{{ team_tools_cache }}"
+        remote_src: true
+        creates: "{{ team_tools_cache }}/{{ item.binary }}"
+        include: ["{{ item.binary }}"]
+      loop:
+        - { file: "{{ team_artifacts.terraform.file }}", binary: terraform }
+        - { file: "{{ team_artifacts.github.file }}", binary: "gh_{{ team_gh_version }}_linux_amd64/bin/gh" }
+
+    - name: Install Terraform and GitHub CLI
+      ansible.builtin.copy:
+        src: "{{ team_tools_cache }}/{{ item.binary }}"
+        dest: "/usr/local/bin/{{ item.name }}"
+        remote_src: true
+        mode: '0755'
+      loop:
+        - { name: terraform, binary: terraform }
+        - { name: gh, binary: "gh_{{ team_gh_version }}_linux_amd64/bin/gh" }
+
+    - name: Configure Docker for a new or team-managed host
+      ansible.builtin.include_tasks: docker.yml
+      when: (not team_system_docker.stat.exists and not team_local_docker.stat.exists) or team_managed_docker.stat.exists
+
+    - name: Choose the installed Docker CLI
+      ansible.builtin.set_fact:
+        team_docker_cli: "{{ '/usr/bin/docker' if team_system_docker.stat.exists and not team_managed_docker.stat.exists
+                             else '/usr/local/bin/docker' }}"
+
+    - name: Check Docker Engine access with the installer's privileges
+      ansible.builtin.command:
+        argv: ["{{ team_docker_cli }}", info]
+      register: team_docker_ready
+      changed_when: false
+      retries: 12
+      delay: 2
+      until: team_docker_ready.rc == 0
+
+    - name: Check the Compose plugin
+      ansible.builtin.command:
+        argv: ["{{ team_docker_cli }}", compose, version]
+      changed_when: false

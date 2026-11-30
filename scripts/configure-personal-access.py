@@ -10,23 +10,6 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 
-TEAM_REPOS = {
-    'mgmt-db': ('v0.1.0-rc.1', '57163bf1b571075ec9ce6da68495e24a3f6d32c0'),
-    'mgmt-terraform-private': ('main', 'a3117f2171b934eafaec81278dcb87179d4ee76c'),
-    'mgmt-ansible-private': ('main', 'e4ca4deeb6d7958a72b7cc69c0c443d237ca6475'),
-}
-TEAM_IMAGES = {
-    'MGMT_FE_IMAGE': 'mgmt-fe',
-    'MGMT_API_IMAGE': 'mgmt-fastapi',
-    'MGMT_WORKER_IMAGE': 'mgmt-fastapi',
-}
-DEFAULT_AWS_REGION = 'ap-northeast-2'
-GIT_ORIGIN = re.compile(
-    r'(https://github\.com/|git@github\.com:|ssh://git@(?:github\.com(?::22)?|ssh\.github\.com:443)/)'
-    r'Albatross-1/([A-Za-z0-9_-]+)(?:\.git)?', re.IGNORECASE,
-)
-
-
 def write_private(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=path.parent, delete=False) as temporary:
@@ -129,118 +112,6 @@ def configure_access() -> None:
     print('Access configuration saved on this VM.')
 
 
-def git_origin(directory: Path) -> re.Match:
-    result = subprocess.run(['git', 'config', '--local', '--get', 'remote.origin.url'],
-                            cwd=directory, capture_output=True, text=True, check=False)
-    match = GIT_ORIGIN.fullmatch(result.stdout.strip())
-    if result.returncode or match is None:
-        raise ValueError(f'{directory.name}: expected a GitHub.com origin for Albatross-1.')
-    return match
-
-
-def checkout_team_repositories() -> None:
-    root = Path.cwd()
-    origin = git_origin(root)
-    if origin[2].lower() != 'mgmt-docker':
-        raise ValueError('Run the installer from the Albatross-1/mgmt-docker checkout.')
-    for name, (ref, approved) in TEAM_REPOS.items():
-        destination = root.parent / name
-        existing = destination.exists() or destination.is_symlink()
-        if existing:
-            if destination.is_symlink() or not (destination / '.git').exists():
-                raise ValueError(f'{destination} exists. Use a folder with space for the team checkout.')
-            if git_origin(destination)[2].lower() != name:
-                raise ValueError(f'{destination} is connected to a different repository.')
-        else:
-            url = f'{origin[1]}Albatross-1/{name}.git'
-            subprocess.run(['git', 'clone', '--branch', ref, '--single-branch', url, str(destination)],
-                           check=True)
-        revision = subprocess.check_output(['git', '-C', str(destination), 'rev-parse', 'HEAD'],
-                                           text=True).strip()
-        if revision != approved:
-            if existing or name == 'mgmt-db':
-                raise ValueError(
-                    f'{name}: expected {approved[:12]}, found {revision[:12]}. '
-                    'Use a separate parent directory to keep the existing checkout.'
-                )
-            subprocess.run(['git', '-C', str(destination), 'switch', '--detach', approved], check=True)
-        if name == 'mgmt-db' and not all(
-            (destination / 'sql' / schema).is_file()
-            for schema in ('00_audit_schema.sql', '01_incident_schema.sql')
-        ):
-            raise ValueError(f'{name} is missing the production SQL files.')
-        print(f'{name} {approved[:12]}', flush=True)
-
-
-def login_aws(ops: Path) -> None:
-    profile = input('AWS CLI profile name (press Enter for albatross): ').strip() or 'albatross'
-    if not re.fullmatch(r'[A-Za-z0-9_.@+-]+', profile):
-        raise ValueError('Enter an AWS CLI profile name.')
-
-    identity = ['aws', 'sts', 'get-caller-identity', '--profile', profile, '--no-cli-pager',
-                '--cli-connect-timeout', '8', '--cli-read-timeout', '10']
-    if subprocess.run(identity, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode:
-        def profile_value(key: str) -> bytes:
-            return subprocess.run(['aws', 'configure', 'get', key, '--profile', profile],
-                                  capture_output=True, check=False).stdout.strip()
-
-        if profile_value('sso_session') or profile_value('sso_start_url'):
-            login = ['sso', 'login', '--use-device-code']
-        elif profile_value('login_session'):
-            login = ['login', '--remote']
-        else:
-            method = input('AWS login [1: Browser console (default) / 2: Company SSO / 3: Access keys]: ').strip() or '1'
-            choices = {'1': ['login', '--remote'], '2': ['configure', 'sso', '--use-device-code'],
-                       '3': ['configure']}
-            if method not in choices:
-                raise ValueError('Choose 1, 2 or 3 and retry.')
-            login = choices[method]
-        if login[0] == 'login' and not profile_value('region'):
-            region = input(f'AWS region [{DEFAULT_AWS_REGION} (Seoul)]: ').strip() or DEFAULT_AWS_REGION
-            subprocess.run(['aws', 'configure', 'set', 'region', region, '--profile', profile], check=True)
-        subprocess.run(['aws', *login, '--profile', profile], check=True)
-        subprocess.run(identity, stdout=subprocess.DEVNULL, check=True)
-    configure_aws(ops, profile)
-
-
-def pinned_images(path: Path) -> bytes:
-    images = {}
-    for line in path.read_text(encoding='utf-8').splitlines():
-        if not line.strip() or line.lstrip().startswith('#'):
-            continue
-        key, separator, value = line.partition('=')
-        repository = TEAM_IMAGES.get(key)
-        if (not separator or not repository or key in images
-                or not re.fullmatch(rf'ghcr\.io/albatross-1/{repository}@sha256:[0-9a-f]{{64}}', value)):
-            raise ValueError('Invalid pinned image in images.team.env.')
-        images[key] = value
-    if images.keys() != TEAM_IMAGES.keys():
-        raise ValueError('images.team.env must contain the FE, API and worker images.')
-    return ''.join(f'{key}={images[key]}\n' for key in TEAM_IMAGES).encode()
-
-
-def deploy_pinned(command_env: dict, docker_config: str) -> int:
-    images = pinned_images(Path('images.team.env'))
-    pending = Path(docker_config) / 'verified-images.env'
-    write_private(pending, images)
-    active_env = {**command_env, 'MGMT_IMAGE_ENV_FILE': str(pending)}
-    status = subprocess.run(['sh', 'scripts/team-compose.sh', 'deploy'], env=active_env, check=False).returncode
-    if status == 0:
-        write_private(Path('.env.images'), images)
-    return status
-
-
-def install_team() -> int:
-    checkout_team_repositories()
-    subprocess.run(['sh', 'scripts/team-compose.sh', 'init'], check=True)
-    if not env_value('MGMT_ANSIBLE_DIR'):
-        set_env('MGMT_ANSIBLE_DIR', '../mgmt-ansible-private')
-    ops = Path(os.environ.get('MGMT_OPS_DIR') or env_value('MGMT_OPS_DIR') or './ops')
-    login_aws(ops)
-    subprocess.run([sys.executable, 'scripts/prepare-console-auth.py', str(ops / 'secrets'), '--generate'], check=True)
-    return registry_interactive('install')
-
-
 def registry_interactive(command: str) -> int:
     user = input('Your GitHub username: ').strip()
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9-]{0,38}', user):
@@ -252,8 +123,6 @@ def registry_interactive(command: str) -> int:
             docker_path = shutil.which('docker')
             if docker_path is None:
                 raise ValueError('Docker CLI was not found on this VM.')
-            if command == 'install':
-                subprocess.run(['sudo', '-v'], check=True)
             docker = ['sudo', '-n', docker_path, '--config', docker_config]
         for _ in range(3):
             with warnings.catch_warnings():
@@ -272,8 +141,6 @@ def registry_interactive(command: str) -> int:
             print('GHCR login failed. Check the token and try again.', file=sys.stderr)
         else:
             raise ValueError('GHCR login did not succeed. Check your GitHub username and package permissions.')
-        if command == 'install':
-            return deploy_pinned(command_env, docker_config)
         action = ['pull', '--policy', 'always', 'gateway', 'api'] if command == 'pull-interactive' else ['deploy']
         return subprocess.run(['sh', 'scripts/team-compose.sh', *action],
                               env=command_env, check=False).returncode
@@ -286,8 +153,6 @@ if __name__ == '__main__':
     try:
         if sys.argv[1] == 'access':
             configure_access()
-        elif sys.argv[1] == 'install':
-            sys.exit(install_team())
         elif sys.argv[1] in {'pull-interactive', 'deploy-interactive'}:
             sys.exit(registry_interactive(sys.argv[1]))
     except (EOFError, KeyboardInterrupt):
@@ -297,8 +162,8 @@ if __name__ == '__main__':
     except subprocess.TimeoutExpired:
         sys.exit('Credential validation timed out.')
     except GetPassWarning:
-        sys.exit('This terminal cannot hide token input. Run the installer in a different terminal.')
+        sys.exit('This terminal cannot hide token input. Run the command in a different terminal.')
     except subprocess.CalledProcessError as error:
-        sys.exit(f'Installation stopped after a command failed (exit {error.returncode}). Fix the error above and retry.')
+        sys.exit(f'Stopped after a command failed (exit {error.returncode}). Fix the error above and retry.')
     except (OSError, ValueError) as error:
         sys.exit(str(error))

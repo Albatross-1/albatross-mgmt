@@ -2,12 +2,12 @@
 
 [첫 설치](README.md)로 띄운 관리 서버에 팀에서 승인한 AWS 실습 스택을 연결합니다. 계정을 공유하는 경우 각 사람이 사용할 프로젝트 태그와 네트워크 범위를 먼저 정합니다.
 
-`install.sh`는 기본 관리 서버를 올립니다. 이 문서에서 `ops/terraform-team.env`와 `ops/ansible-team.env`를 직접 만든 뒤 마지막 기동 명령을 실행하세요. Compose가 `couldn't find env file`을 표시하면 오류에 나온 파일을 해당 단계에서 먼저 준비합니다.
+README의 Ansible 플레이북은 기본 관리 서버와 AWS 인벤토리를 올립니다. 이 문서에서 `ops/terraform-team.env`와 `ops/ansible-team.env`를 직접 만든 뒤 마지막 기동 명령을 실행하세요. Compose가 `couldn't find env file`을 표시하면 오류에 나온 파일을 해당 단계에서 먼저 준비합니다.
 
 ## Terraform 연결
 
-1. 설치된 [Terraform 소스](https://github.com/Albatross-1/mgmt-terraform-private/blob/a3117f2171b934eafaec81278dcb87179d4ee76c/README.md)의 `amazon/`·`ubuntu/`에 본인 계정에 맞춘 입력 파일과 별도 state를 준비합니다. `enable_ssm_management = true`, `client_vpn = null`을 사용합니다.
-2. [스택 등록 예시](stacks.example.json)를 참고해 실제 프로젝트·리전과 계정이 일치하는 `stacks.json`을 준비합니다. `sh scripts/team-compose.sh access`를 실행해 AWS CLI 프로필과 승인된 스택 파일을 연결합니다.
+1. 설치된 [Terraform 소스](https://github.com/Albatross-1/mgmt-terraform-private/blob/a3117f2171b934eafaec81278dcb87179d4ee76c/README.md)의 `ops/sources/mgmt-terraform-private/amazon/`·`ubuntu/`에 본인 계정에 맞춘 입력 파일과 별도 state를 준비합니다. `enable_ssm_management = true`, `client_vpn = null`을 사용합니다.
+2. [스택 등록 예시](stacks.example.json)를 참고해 실제 프로젝트·리전과 계정이 일치하는 `stacks.json`을 준비합니다. 팀 VM에서는 `ops/inventory/stacks.json`에 승인된 설정을 저장합니다.
 3. 각 스택의 실제 state lineage와 구성 지문을 [Terraform 실행 대상 등록 방법](TEAM-VMWARE.md#terraform-실행-연결)에 따라 `targets.json`에 적습니다. 컨테이너 안의 작업 경로는 `/srv/terraform/amazon`·`/srv/terraform/ubuntu`입니다. VM에서 `ops/terraform-team.env`를 만듭니다.
 
    ```dotenv
@@ -37,10 +37,12 @@
    sudo systemctl daemon-reload
    sudo systemctl enable --now albatross-ansible-web
 
-   ansible-playbook -i localhost, ../mgmt-ansible-private/management/configure-ssm-paths.yml \
+   ansible-playbook -i localhost, ops/sources/mgmt-ansible-private/management/configure-ssm-paths.yml \
      --tags install -K -e "ssm_source_dir=$PWD/scripts" \
      -e "controller_registry=$PWD/ops/inventory/stacks.json"
 
+   sudo -v
+   export MGMT_DOCKER_SUDO=1
    export MGMT_TERRAFORM_ENABLED=1
    export MGMT_TERRAFORM_ENV=ops/terraform-team.env
    export MGMT_ANSIBLE_ENV=ops/ansible-team.env

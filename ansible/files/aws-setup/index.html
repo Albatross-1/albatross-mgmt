@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Albatross AWS 연결</title>
+  <link rel="stylesheet" href="./setup.css">
+  <script src="./setup.js" defer></script>
+</head>
+<body>
+  <main>
+    <p class="brand">Albatross</p>
+    <h1>AWS 연결</h1>
+    <p id="status" role="status" aria-live="polite">연결 상태를 확인하고 있습니다.</p>
+    <p><a href="/">관리 화면 열기</a></p>
+    <button id="start" type="button" hidden>AWS 로그인 시작</button>
+    <form id="finish" hidden>
+      <p><a id="aws-link" target="_blank" rel="noopener noreferrer">AWS 로그인 화면 열기</a></p>
+      <label for="code">AWS 인증 코드</label>
+      <input id="code" name="code" type="password" autocomplete="off" maxlength="2048" required>
+      <button type="submit">연결 완료</button>
+    </form>
+  </main>
+</body>
+</html>

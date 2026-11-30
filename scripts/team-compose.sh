@@ -13,8 +13,15 @@ docker_cli() {
     fi
 }
 
+team_aws_enabled() {
+    grep -q '^MGMT_TEAM_AWS_CLI_HOST=/' .env 2>/dev/null
+}
+
 compose() {
     export MGMT_ENV=prod
+    if team_aws_enabled; then
+        set -- -f compose.team.yaml "$@"
+    fi
     if [ "${MGMT_TERRAFORM_ENABLED:-0}" = 1 ]; then
         set -- -f compose.terraform.yaml "$@"
     fi
@@ -29,7 +36,7 @@ compose() {
 }
 
 check_terraform_exposure() {
-    if [ "${MGMT_TERRAFORM_ENABLED:-0}" != 1 ]; then
+    if [ "${MGMT_TERRAFORM_ENABLED:-0}" != 1 ] && ! team_aws_enabled; then
         return
     fi
     compose config --format json | jq -e '
@@ -37,7 +44,7 @@ check_terraform_exposure() {
           all(.[]; .host_ip == "127.0.0.1" or .host_ip == "::1")) and
         (.services.api.ports | length == 0)
     ' >/dev/null || {
-        printf 'Terraform execution requires a loopback gateway and no published API port.\n' >&2
+        printf 'Terraform execution and team AWS setup require a loopback gateway and no published API port.\n' >&2
         exit 1
     }
 }

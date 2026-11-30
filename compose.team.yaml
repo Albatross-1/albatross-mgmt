@@ -1,0 +1,19 @@
+# Only the Ansible team installation uses the local AWS connection page.
+services:
+  api:
+    command: [python, -m, uvicorn, "app.team_setup:app", --host, 0.0.0.0, --port, "8001"]
+    environment:
+      AWS_PROFILE: albatross-team
+    volumes:
+      - ./ansible/files/team_setup.py:/srv/mgmt/app/team_setup.py:ro,z
+      - type: bind
+        source: "${MGMT_TEAM_AWS_CLI_HOST:?Use the team install playbook}"
+        target: /opt/albatross/aws-cli
+        read_only: true
+        bind:
+          create_host_path: false
+          selinux: z
+      - "${MGMT_OPS_DIR:-./ops}/aws:/run/aws:rw,z"
+  gateway:
+    volumes:
+      - ./ansible/files/aws-setup:/usr/share/nginx/html/setup/aws:ro,z

@@ -1,36 +1,16 @@
 # 팀원 VMware 초기 설정과 GHCR 배포
 
-처음 설치할 때는 [README의 설치 스크립트](README.md)를 사용합니다. 아래에는 수동 설치와 운영 절차가 있습니다.
+처음 설치할 때는 [README의 Ansible 설치](README.md)를 사용합니다. 아래에는 수동 설치와 운영 절차가 있습니다.
 
 지원 환경은 인터넷과 sudo를 사용할 수 있는 x86-64 Ubuntu 24.04, Rocky Linux 8, Rocky Linux 9입니다. FE와 FastAPI는 조직 GHCR에서 받습니다. PostgreSQL 스키마는 승인된 `mgmt-db` 체크아웃에서 적용하고, Ansible Core는 FastAPI와 같은 이미지에서 실행합니다.
 
 ## 최초 설치
 
-팀원 계정으로 `Albatross-1/mgmt-docker`와 `Albatross-1/mgmt-db`를 같은 디렉터리에 체크아웃합니다. HTTPS에서 암호를 요구하면 두 저장소를 읽을 수 있는 본인 GitHub 토큰을 프롬프트에 입력합니다. 본인 SSH 키로 GitHub 인증을 설정한 경우에는 SSH 클론 주소를 사용할 수 있습니다. Git이 없는 VM은 Ubuntu에서 `sudo apt-get update && sudo apt-get install -y git`, Rocky에서 `sudo dnf install -y git`으로 준비합니다.
-
-```sh
-git clone --branch main https://github.com/Albatross-1/mgmt-docker.git
-git clone --branch v0.1.0-rc.1 https://github.com/Albatross-1/mgmt-db.git
-cd mgmt-docker
-sudo bash scripts/bootstrap-vm.sh
-```
-
-SSH 세션을 끊고 다시 로그인해 `docker` 그룹을 반영합니다. 이 그룹의 구성원은 Docker를 통해 호스트의 root 권한을 사용할 수 있습니다. 부트스트랩은 기존 Podman 및 OS의 기본 Python을 유지하고 `albatross-docker.service`를 등록합니다. 다른 Docker Engine이 이미 실행 중인 호스트는 기존 서비스와 데이터 경로를 확인한 뒤 별도로 전환합니다.
-
-```sh
-docker version
-docker compose version
-python3.12 --version
-terraform version
-aws --version
-sh scripts/team-compose.sh init
-```
-
-처음 실행하면 현재 팀원 계정의 UID·GID로 `.env`를 준비하고, DB와 Grafana 암호, 인벤토리 디렉터리와 `.env.images`를 생성합니다. 기존 파일은 재사용합니다. 기본 관리 주소는 `http://127.0.0.1:8080`이고 Grafana는 `/grafana/`입니다. 초기 Grafana 계정은 `admin`이며 암호는 팀원 VM의 `ops/secrets/grafana_password`에 있습니다. 다른 PC에서 접속하려면 SSH 포워딩을 사용하거나 관리망 주소에 맞춰 `MGMT_HTTP_BIND`와 `MGMT_HTTP_ORIGIN`을 함께 설정합니다.
+[README](README.md)의 팀원 설치를 사용합니다.
 
 ## 운영 이미지 선택과 배포
 
-`scripts/install.sh`는 [팀 릴리스의 이미지 다이제스트](images.team.env)를 읽습니다. 배포할 다이제스트를 이미 정해 두었다면 수동으로 `.env.images`에 적고 아래 절차를 사용합니다. `init`이 처음 만든 `.env.images`에는 이전 `v0.1.0-rc.1`에 해당하는 예시 다이제스트가 들어 있습니다.
+팀 설치 플레이북은 [팀 릴리스의 이미지 다이제스트](images.team.env)를 읽습니다. 배포할 다이제스트를 이미 정해 두었다면 수동으로 `.env.images`에 적고 아래 절차를 사용합니다. `init`이 처음 만든 `.env.images`에는 이전 `v0.1.0-rc.1`에 해당하는 예시 다이제스트가 들어 있습니다.
 
 ```dotenv
 MGMT_FE_IMAGE=ghcr.io/albatross-1/mgmt-fe:v0.1.0-rc.1

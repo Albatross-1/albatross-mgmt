@@ -1,0 +1,94 @@
+---
+- name: Install pinned management containers
+  become: true
+  when: not ansible_check_mode
+  vars:
+    team_compose: ["{{ team_docker_cli }}", compose, --env-file, .env, --env-file, images.team.env,
+                   -f, compose.yaml, -f, compose.ghcr.yaml, -f, compose.team.yaml]
+  block:
+    - name: Render the team Compose project
+      ansible.builtin.command:
+        argv: "{{ team_compose + ['config', '--format', 'json'] }}"
+        chdir: "{{ team_root }}"
+      register: team_rendered_compose
+      changed_when: false
+      no_log: true
+
+    - name: Read only the necessary Compose project metadata
+      ansible.builtin.set_fact:
+        team_compose_project: "{{ (team_rendered_compose.stdout | from_json).name }}"
+        team_gateway_ports: "{{ (team_rendered_compose.stdout | from_json).services.gateway.ports | default([]) }}"
+        team_api_ports: "{{ (team_rendered_compose.stdout | from_json).services.api.ports | default([]) }}"
+        team_database_mount_path: "{{ ((team_rendered_compose.stdout | from_json).services.postgres.volumes
+          | selectattr('target', 'equalto', '/run/secrets/db_password') | first).source }}"
+      no_log: true
+
+    - name: Require the local gateway and an unpublished API
+      ansible.builtin.assert:
+        that:
+          - team_gateway_ports | length > 0
+          - (team_gateway_ports | map(attribute='host_ip', default='') | difference(['127.0.0.1', '::1'])) | length == 0
+          - team_api_ports | length == 0
+        fail_msg: The team AWS connection page requires a loopback-only gateway and an unpublished API.
+
+    - name: Look for an existing management database in that project
+      ansible.builtin.command:
+        argv: ["{{ team_docker_cli }}", ps, --all, --quiet, --filter, "label=com.docker.compose.project={{ team_compose_project }}",
+               --filter, label=com.docker.compose.service=postgres]
+      register: team_existing_databases
+      changed_when: false
+
+    - name: Inspect the existing management project containers
+      ansible.builtin.command:
+        argv: ["{{ team_docker_cli }}", inspect, "{{ item }}"]
+      loop: "{{ team_existing_databases.stdout_lines }}"
+      register: team_existing_mounts
+      changed_when: false
+      no_log: true
+
+    - name: Require that existing containers belong to this installation
+      ansible.builtin.assert:
+        that:
+          - existing_mount.Source | default("") == team_database_mount_path
+          - (old_files | map('basename') | difference(['compose.yaml', 'compose.ghcr.yaml', 'compose.team.yaml'])) | length == 0
+        fail_msg: >-
+          This Compose project belongs to another directory or uses a separate operations configuration.
+          Use the existing deployment configuration or choose another project name for a separate installation.
+      vars:
+        inspected: "{{ item.stdout | from_json | first }}"
+        existing_mount: "{{ inspected.Mounts | selectattr('Destination', 'equalto', '/run/secrets/db_password')
+                             | first | default({}) }}"
+        old_files: "{{ (inspected.Config.Labels['com.docker.compose.project.config_files'] | default('')).split(',') }}"
+      loop: "{{ team_existing_mounts.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Pull pinned public management images
+      ansible.builtin.command:
+        argv: "{{ team_compose + ['pull', '--policy', 'missing'] }}"
+        chdir: "{{ team_root }}"
+      register: team_image_pull
+      changed_when: "'Pulled' in team_image_pull.stderr"
+
+    - name: Start the management stack and wait for health checks
+      ansible.builtin.command:
+        argv: "{{ team_compose + ['up', '--detach', '--no-build', '--pull', 'never', '--wait', '--wait-timeout', '180'] }}"
+        chdir: "{{ team_root }}"
+      register: team_deployment
+      changed_when: "team_deployment.stderr is search('Created|Recreated|Started')"
+
+- name: Save the image manifest for later Compose operations
+  ansible.builtin.copy:
+    src: "{{ team_root }}/images.team.env"
+    dest: "{{ team_root }}/.env.images"
+    remote_src: true
+    mode: '0600'
+  when: not ansible_check_mode
+
+- name: Print the console login location
+  ansible.builtin.debug:
+    msg:
+      - "Open the configured management address (default http://127.0.0.1:8080)."
+      - "After signing in, open /setup/aws/ to connect your AWS account."
+      - "Username: albatross. First-time password file: {{ team_ops }}/secrets/console-auth/initial-password"
+  when: not ansible_check_mode
