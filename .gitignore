@@ -4,10 +4,13 @@
 !.env.example
 /.local/
 /deploy/ops/
+.pki/
 *.pem
 *.key
 *.tfstate
 *.tfstate.*
+*.tfplan
+*.dpapi
 .terraform/
 
 # Build outputs and local caches

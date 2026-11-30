@@ -8,6 +8,7 @@
 
 1. [Terraform 소스](../../terraform/README.md)의 `amazon/`·`ubuntu/`를 참고해 본인 계정에 맞춘 입력 파일과 기존 state를 별도 작업 디렉터리에 준비합니다. 웹에서 처음 구성하는 스택의 작업 파일은 `deploy/ops/terraform/`에 생성됩니다. `enable_ssm_management = true`, `client_vpn = null`을 사용합니다.
    Amazon Linux 2023 스택을 CLI로 준비할 때는 [입력 예시](../../terraform/amazon/terraform.tfvars.example)의 계정 ID, 리전의 AMI, SSH 공개 키와 ALB 접속을 허용할 공인 IP를 실제 환경에 맞춥니다.
+   기존 스택이 ALB 인증서와 같은 로컬 파일을 참조하면 그 파일도 기존 경로에 준비합니다. 기존 state와 인증서 개인 키는 VM에서 접근 권한을 제한해 보관합니다.
 2. [스택 등록 예시](../../deploy/stacks.example.json)를 참고해 실제 프로젝트·리전과 계정이 일치하는 `stacks.json`을 준비합니다. 팀 VM에서는 `ops/inventory/stacks.json`에 승인된 설정을 저장합니다.
 3. 각 스택의 실제 state lineage와 구성 지문을 [Terraform 실행 대상 등록 방법](team-deploy.md#terraform-실행-연결)에 따라 `targets.json`에 적습니다. 컨테이너 안의 작업 경로는 `/srv/terraform/amazon`·`/srv/terraform/ubuntu`입니다. VM에서 `ops/terraform-team.env`를 만듭니다.
 

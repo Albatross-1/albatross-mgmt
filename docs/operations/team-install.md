@@ -1,31 +1,14 @@
-# Albatross 관리 서버
-
-Albatross는 VMware에 설치하는 관리 서버입니다. 팀원은 각자 VM에 같은 구성을 설치하고, 한 관리 웹에서 자신의 AWS 계정을 연결해 인프라를 구성하고 운영 현황을 확인합니다.
+# 팀 설치 가이드
 
 ## 팀원 설치
 
 ### 1. VM에 관리 서버 설치
 
-인터넷에 연결된 Ubuntu 24.04 또는 Rocky Linux 8/9 x86-64 VM을 준비합니다. 본인 SSH 키로 접속하고, `sudo`를 사용할 수 있는 일반 계정에서 실행합니다. Git과 Ansible이 없다면 운영체제에 맞춰 설치합니다.
-
-- Ubuntu에서 `sudo apt-get update && sudo apt-get install -y git ansible-core`
-- Rocky Linux에서 `sudo dnf install -y git ansible-core`
-
-```sh
-git clone https://github.com/Albatross-1/albatross-mgmt.git
-cd albatross-mgmt
-ansible-playbook -K deploy/ansible/install.yml -e team_personal_recovery=true
-```
-
-설치기는 Docker를 준비하고 [팀 이미지 목록](../../deploy/images.team.env)에 있는 공개 GHCR 이미지를 로그인 없이 받습니다. 같은 저장소의 [DB 스키마](../../db/sql/), [Terraform](../../terraform/)과 [Ansible](../../ansible/)을 사용합니다. 개인 VM에 설치할 때 위 명령의 `team_personal_recovery=true`로 로그인 화면의 비밀번호 초기화를 켭니다.
+VM에 SSH로 접속한 뒤 루트 README의 설치 명령을 실행합니다. [VM 준비와 설치](../../README.md#설치)
 
 ### 2. 관리 웹 접속
 
-Windows PowerShell에서 본인 접속 정보로 SSH 포워딩을 열어 둡니다.
-
-```powershell
-ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8080:127.0.0.1:8080 -i "개인키_경로" "사용자@VM_IP"
-```
+Windows PowerShell에서 SSH 포워딩을 열어 둡니다. [포워딩 명령](../../README.md#2-관리-웹-열기)
 
 [관리 화면](http://127.0.0.1:8080)에서 `albatross`로 로그인합니다. 처음 로그인할 때 쓸 비밀번호는 VM에서 확인합니다.
 
@@ -52,6 +35,12 @@ AWS 로그인 기본 리전은 `us-east-1`이고, 기본 인벤토리와 실습 
 스택당 EC2 5대와 NAT 게이트웨이, ALB 등을 사용하므로 AWS 요금이 발생합니다. 허용할 ALB 클라이언트 IP가 있으면 첫 AWS 연결 전에 `.env`에 `MGMT_TEAM_EDGE_IPV4_CIDRS`를 쉼표로 구분하여 지정합니다. 기본값은 문서 예제 주소만 허용합니다.
 
 같은 프로젝트의 VPC가 이미 있으면 운영 현황에서 조회할 수 있습니다. 구성하려면 기존 Terraform state를 먼저 등록합니다. 기존 state 등록과 **서비스 가동·중지** 워커 설정은 [실습 스택 등록](lifecycle.md)을 참고합니다.
+
+#### EC2 할당량으로 구성이 실패했을 때
+
+EC2 시작 오류가 `VcpuLimitExceeded`이면 선택한 리전에서 On-Demand 표준 인스턴스의 vCPU 할당량과 기존 사용량을 확인합니다. 기본 구성은 스택마다 `t3.small` 5대를 시작합니다. 실행 기록에서 상세 오류를 찾기 어려우면 AWS CloudTrail의 `RunInstances` 이벤트를 확인합니다. [EC2 서비스 할당량](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-resource-limits.html)
+
+중간에 실패한 경우에도 VPC, NAT 게이트웨이, ALB가 남을 수 있습니다. 실습을 중단하려면 같은 스택에서 **인프라 삭제**를 누르고 삭제 계획을 확인한 뒤 **삭제 실행**을 누릅니다. 작업이 완료되면 실행 기록과 AWS 구성도에서 결과를 확인합니다.
 
 ## 기존 팀 VM 전환
 

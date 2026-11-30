@@ -19,6 +19,8 @@ cd albatross-mgmt
 ansible-playbook -K deploy/ansible/install.yml -e team_personal_recovery=true
 ```
 
+팀원이 모두 같은 버전을 설치하려면 `git clone`에 `--branch <버전 태그>`를 추가합니다. [릴리스 목록](https://github.com/Albatross-1/albatross-mgmt/releases)
+
 ### 2. 관리 웹 열기
 
 Windows PowerShell에서 VM 접속 정보를 넣고 SSH 포워딩을 실행합니다.
