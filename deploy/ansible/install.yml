@@ -7,6 +7,8 @@
     - versions.yml
   vars:
     team_root: "{{ (playbook_dir ~ '/..') | realpath }}"
+    team_db_sql: "{{ (team_root ~ '/../db/sql') | realpath }}"
+    team_images_file: "{{ team_root }}/images.team.env"
     team_operator: "{{ ansible_facts.user_id }}"
     team_home: "{{ ansible_facts.env.HOME }}"
     team_aws_region: ap-northeast-2
@@ -28,6 +30,15 @@
           - team_ubuntu_project is match('^[a-z][a-z0-9-]{1,22}$')
           - team_amazon_project != team_ubuntu_project
         fail_msg: Run as the normal operator on an Ubuntu 24.04 or Rocky 8/9 x86-64 VM.
+
+    - name: Verify the bundled management database schema
+      ansible.builtin.stat:
+        path: "{{ team_db_sql }}/{{ item }}"
+      loop:
+        - 00_audit_schema.sql
+        - 01_incident_schema.sql
+      register: team_schema_files
+      failed_when: not team_schema_files.stat.isreg | default(false)
 
     - name: Prepare management VM
       ansible.builtin.import_tasks: tasks/host.yml

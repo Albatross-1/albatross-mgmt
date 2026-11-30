@@ -121,4 +121,4 @@
 - 배포와 복원 중 같은 실행 ID에서 관측 이벤트가 늘어나는지 확인한다. 두 OS 프로젝트의 VPC, 동일 VPC의 여러 실행, 진행 파일이 없는 VPC를 조회해 범위를 검증한다. 복원 진행 성공 뒤에도 DNS와 앱 검증이 기존 API의 증거에 따라 갱신되어야 한다.
 - AWS 비용 실데이터 연동의 완료 기준은 지정한 계정·기간의 서비스별 집계를 조회 권한으로 받아 출처, 집계일과 함께 반환하는 것이다. 개발 비용 표는 시드 데이터를 사용한다.
 
-실행과 요청 예시는 [README](README.md), CCE 작업 인터페이스는 [audit_api.py](app/audit_api.py), 사고 시각 계산과 저장은 [incidents.py](app/incidents.py)에 있다.
+실행과 요청 예시는 [README](../../api/README.md), CCE 작업 인터페이스는 [audit_api.py](../../api/app/audit_api.py), 사고 시각 계산과 저장은 [incidents.py](../../api/app/incidents.py)에 있다.

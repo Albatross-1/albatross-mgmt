@@ -28,8 +28,6 @@ team_artifacts:
     file: "awscli-{{ team_aws_version }}.zip"
     sha256: ff2631c32c5db291b099600f404bc493454ec66c125ff4604625da90480c1f47
 team_sources:
-  - repo: mgmt-db
-    revision: 57163bf1b571075ec9ce6da68495e24a3f6d32c0
   - repo: mgmt-terraform-private
     revision: a3117f2171b934eafaec81278dcb87179d4ee76c
   - repo: mgmt-ansible-private

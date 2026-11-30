@@ -2,30 +2,28 @@
 
 VMware의 Linux MGMT에서 Nginx 관리 화면, FastAPI, CCE 워커, 관리 PostgreSQL, Prometheus와 Grafana를 Docker Compose로 실행합니다. 관리 HTTP 포트만 호스트에 공개합니다. PostgreSQL 보고서, Prometheus 시계열, Grafana 설정은 각각 볼륨에 보존합니다.
 
-새 팀원 VM에서 조직 이미지를 받아 운영하려면 [VMware 초기 설정과 GHCR 배포](TEAM-VMWARE.md)를 따릅니다.
+새 팀원 VM은 [팀 설치 가이드](team-install.md)에서 시작합니다. 이 문서의 Compose 명령은 저장소의 `deploy/`에서 실행합니다.
 
 ## 배포 버전 호환성
 
-여러 AWS 스택과 사고 타임라인을 사용하려면 스택 선택·사고 화면이 들어 있는 FE, `app.stacks`·`app.incidents`·`app.terraform_runs`가 들어 있는 FastAPI, 그리고 해당 앱과 호환되는 `mgmt-db` 리비전을 함께 준비합니다. GHCR로 배포할 때는 이 조합에 해당하는 승인된 FE·FastAPI 태그 또는 다이제스트를 `.env.images`에 설정합니다. 운영 DB에는 `00_audit_schema.sql`과 `01_incident_schema.sql`이 필요합니다. 새 dev 데모에는 `01_incident_schema.sql`, `10_demo_schema.sql`, `11_demo_seed.sql`, `13_demo_incidents.sql`, `14_demo_web16.sql`이 필요합니다.
-
-FE, FastAPI, `mgmt-db`의 호환 태그는 모두 `v0.1.0-rc.1`입니다. [팀원 설치 절차](TEAM-VMWARE.md)에 나오는 DB 태그와 [고정 이미지 참조](images.env.example)를 함께 사용합니다. 기존 단일 환경은 `MGMT_STACKS_FILE`을 비워 두고 `AWS_REGION`, `MGMT_AWS_PROJECT`와 호스트 인벤토리 설정을 사용할 수 있습니다.
+팀 설치는 [고정 이미지 조합](../../deploy/images.team.env)과 같은 Git 리비전의 `db/sql`을 사용합니다. 운영 DB에는 `00_audit_schema.sql`과 `01_incident_schema.sql`이 필요합니다. 기존 단일 환경은 `MGMT_STACKS_FILE`을 비워 두고 `AWS_REGION`, `MGMT_AWS_PROJECT`와 호스트 인벤토리 설정을 사용할 수 있습니다.
 
 ## 데모 실행
 
-`mgmt-docker`, `mgmt-fastapi`, `mgmt-fe`, [mgmt-db](https://github.com/Albatross-1/mgmt-db)를 같은 상위 디렉터리에 둡니다. `mgmt-db`의 위치가 다르면 `MGMT_DB_SQL_DIR`에 해당 체크아웃의 `sql` 디렉터리를 지정합니다.
+통합 저장소의 `deploy/`에서 실행합니다.
 
 ```sh
 sh init.sh
 MGMT_ENV=dev docker compose up -d --build --wait
 ```
 
-기본 주소는 `http://127.0.0.1:8080`입니다. PostgreSQL이 준비되면 `schema` 서비스가 호환 `mgmt-db` 체크아웃의 데모 시드를 적용합니다. **장애 타임라인**에서 시드 사고를 열고 **사고 보고서 보기**로 이동할 수 있습니다. 타임라인과 보고서는 FastAPI의 `/api/incidents`에서 조회합니다.
+기본 주소는 `http://127.0.0.1:8080`입니다. PostgreSQL이 준비되면 `schema` 서비스가 `db/sql`의 데모 시드를 적용합니다. **장애 타임라인**에서 시드 사고를 열고 **사고 보고서 보기**로 이동할 수 있습니다. 타임라인과 보고서는 FastAPI의 `/api/incidents`에서 조회합니다.
 
 데모는 `demo-database` 볼륨을 사용합니다. 시드가 재실행되면 누락된 문서를 추가하고 이미 저장된 문서를 보존합니다. 현재 시드 상태는 `MGMT_ENV=dev docker compose logs schema`에서 확인합니다.
 
 ## 운영 시작
 
-`mgmt-docker`, `mgmt-fastapi`, `mgmt-fe`, `mgmt-ansible`, `mgmt-db`를 같은 상위 디렉터리에 둡니다. 운영의 `schema` 서비스는 CCE 저장소를 초기화하고 `mgmt-db/sql`에서 `00_audit_schema.sql`, `01_incident_schema.sql` 등 운영 SQL을 순서대로 적용합니다.
+운영의 `schema` 서비스는 `db/sql`에서 `00_audit_schema.sql`, `01_incident_schema.sql` 등 운영 SQL을 순서대로 적용합니다. 외부 CCE 점검 체크아웃이 필요한 환경은 `MGMT_AUDIT_REPO_DIR`을 지정합니다.
 
 ```sh
 sh init.sh
@@ -52,7 +50,7 @@ MGMT_ENV=prod docker compose up -d --build --wait
 
 ### 여러 AWS 스택 등록
 
-1. [스택 예시](stacks.example.json)를 `ops/inventory/stacks.json`으로 복사하고 `stack_id`, `project`와 `region`을 실제 환경에 맞춥니다. `project`는 Terraform의 `Project` 태그와 일치해야 합니다. 스택 ID와 프로젝트는 각각 고유해야 하며, `default_stack_id`가 가리키는 스택에 공용 VMware 인벤토리가 표시됩니다.
+1. [스택 예시](../../deploy/stacks.example.json)를 `ops/inventory/stacks.json`으로 복사하고 `stack_id`, `project`와 `region`을 실제 환경에 맞춥니다. `project`는 Terraform의 `Project` 태그와 일치해야 합니다. 스택 ID와 프로젝트는 각각 고유해야 하며, `default_stack_id`가 가리키는 스택에 공용 VMware 인벤토리가 표시됩니다.
 2. Terraform 상태별로 생성한 `audit-aws.json`을 예시의 스택별 하위 디렉터리에 둡니다. 등록 파일에 상대 경로로 적은 CCE 인벤토리와 복구 상태는 `stacks.json`이 있는 디렉터리를 기준으로 찾습니다. CCE 워커는 공용 `ops/inventory/ssh-known-hosts`를 읽으므로 파일에 점검하는 모든 노드의 검증된 호스트 키를 등록합니다.
 3. `.env`에 `MGMT_STACKS_FILE=/etc/albatross/stacks.json`을 설정합니다. `GET /api/stacks`를 지원하는 FastAPI 버전이 필요합니다. API와 워커가 등록 파일·인벤토리를 읽고, Prometheus는 같은 등록 파일의 스택별 리전과 프로젝트 태그를 수집 대상으로 사용합니다. AWS 프로필은 모든 등록 리전에서 필요한 조회 권한을 가져야 합니다. 기존 VPC·서브넷·인스턴스·라우팅 조회에 더해 `ec2:DescribeInternetGateways`와 `ec2:DescribeNatGateways`가 필요합니다.
 4. 유효한 등록 파일로 스택을 시작한 뒤 `/api/stacks`에서 등록과 기본값을 확인하고 Prometheus의 대상에서 스택별 `telegraf-ec2-<stack_id>` 작업을 확인합니다. 등록 설정이 없는 기존 설치는 `AWS_REGION`과 `MGMT_AWS_PROJECT`를 계속 사용합니다.
@@ -105,7 +103,7 @@ docker compose --env-file .env --env-file ops/inventory/terraform.env \
 docker compose --env-file .env --env-file ops/inventory/terraform.env logs -f db-recovery
 ```
 
-`db-recovery`는 별도로 시작하는 Compose 서비스입니다. Terraform에 복구 EC2가 한 대 등록된 구성을 사용합니다. Vault를 확인한 뒤 운영 DB EC2를 5초 간격으로 확인하고, 중지·종료가 확인되면 검증된 백업을 복원합니다. 복구 확인이 끝나면 사설 DNS를 전환하고 작업을 종료합니다. 운영 화면 **PostgreSQL 복구**에서 감시 상태, 복원, DNS, FastAPI의 실제 DB 조회를 확인할 수 있습니다. [복구에 필요한 AWS 권한](../mgmt-fastapi/README.md#복구-노드로-사설-dns-전환)
+`db-recovery`는 별도로 시작하는 Compose 서비스입니다. Terraform에 복구 EC2가 한 대 등록된 구성을 사용합니다. Vault를 확인한 뒤 운영 DB EC2를 5초 간격으로 확인하고, 중지·종료가 확인되면 검증된 백업을 복원합니다. 복구 확인이 끝나면 사설 DNS를 전환하고 작업을 종료합니다. 운영 화면 **PostgreSQL 복구**에서 감시 상태, 복원, DNS, FastAPI의 실제 DB 조회를 확인할 수 있습니다. [복구에 필요한 AWS 권한](api.md#복구-노드로-사설-dns-전환)
 
 `.env`의 `MGMT_DR_RTO_SECONDS`와 `MGMT_DR_RPO_SECONDS`에 팀이 정한 목표를 초 단위로 입력합니다. 목표는 사고가 생성될 때 기록됩니다. 값이 비어 있으면 화면에 목표 미설정이 표시됩니다. 장애 감지, 복원 확인, 사설 DNS 전환과 앱 정상화 이벤트는 운영 `database` 볼륨에 저장됩니다.
 

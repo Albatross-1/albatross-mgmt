@@ -1,6 +1,6 @@
 # Albatross 관리 API 운영 가이드
 
-[처음 실행하기](../README.md) · [API 계약](../prd.md)
+[처음 실행하기](../../api/README.md) · [API 계약](../development/api-requirements.md)
 
 관리 화면에 AWS 인벤토리, Prometheus 지표와 서비스 상태, Ansible 점검 및 PostgreSQL 보고서 API를 제공합니다. `MGMT_ENV=dev`에서는 PostgreSQL에 시드한 데모 데이터를 제공합니다. 운영 API는 `MGMT_ENV=prod`일 때 열립니다.
 
@@ -48,7 +48,7 @@ python -m app.auth_recovery --socket /run/albatross-recovery/password.sock
 
 두 번째 명령은 위 이미지에서 복구 서비스의 Compose `command`로 실행합니다. 복구 사용자가 쓸 수 있는 전용 런타임 디렉터리를 준비하고, 복구 프로세스와 개인 루프백 프록시에만 연결합니다. 소켓 모드는 `0660`이므로 프록시 프로세스에 연결 권한을 부여합니다. Rocky의 SELinux를 적용하는 경우 컨테이너와 호스트 프록시 양쪽에서 접근 가능한 런타임 레이블을 사용합니다. 복구 프로세스의 TCP 포트와 AWS 관련 마운트는 구성하지 않습니다.
 
-개인 VM의 실제 호스트 루프백에 바인딩된 프록시는 브라우저의 `Host`를 유지한 채 두 복구 주소만 이 소켓으로 전달하고, 요청 본문을 4 KiB로 제한합니다. 기존 로컬 SSH 포워딩도 그 루프백 주소로 연결합니다. 같은 Docker 네트워크의 일반 게이트웨이와 TCP API에는 복구 주소를 연결하지 않습니다. [개인 VM 설치 안내](https://github.com/Albatross-1/mgmt-docker/blob/main/TEAM-VMWARE.md)
+개인 VM의 실제 호스트 루프백에 바인딩된 프록시는 브라우저의 `Host`를 유지한 채 두 복구 주소만 이 소켓으로 전달하고, 요청 본문을 4 KiB로 제한합니다. 기존 로컬 SSH 포워딩도 그 루프백 주소로 연결합니다. 같은 Docker 네트워크의 일반 게이트웨이와 TCP API에는 복구 주소를 연결하지 않습니다. [개인 VM 설치 안내](team-install.md)
 
 | 요청 | 응답 |
 | --- | --- |
@@ -167,7 +167,7 @@ python3 /path/to/mgmt-fastapi/app/deployment_console.py --directory "$CONSOLE_DI
 
 ### 데모
 
-`mgmt-docker`의 dev Compose가 데모 스키마와 시드를 적용합니다. 이 API만 로컬에서 실행한다면 `.env`에 `MGMT_ENV=dev`와 데모 DB의 `MGMT_DB_DSN`을 지정한 뒤 `uv run --env-file .env python -m app.demo_data ../mgmt-db/sql`로 초기화합니다. API 단독 실행에는 [mgmt-db v0.1.0-rc.1의 SQL](https://github.com/Albatross-1/mgmt-db/tree/v0.1.0-rc.1/sql)을 사용합니다. [Compose 안내](https://github.com/Albatross-1/mgmt-docker#데모-실행)
+`mgmt-docker`의 dev Compose가 데모 스키마와 시드를 적용합니다. 이 API만 로컬에서 실행한다면 `.env`에 `MGMT_ENV=dev`와 데모 DB의 `MGMT_DB_DSN`을 지정한 뒤 `uv run --env-file .env python -m app.demo_data ../db/sql`로 초기화합니다. API 단독 실행에는 [이 저장소의 SQL](../../db/sql/)을 사용합니다. [Compose 안내](management.md#데모-실행)
 
 | 메서드 | 경로 | 반환 내용 |
 | --- | --- | --- |
@@ -272,8 +272,8 @@ Linux MGMT의 `app.db_recovery`는 백업 선택, 복구 EC2의 PostgreSQL 준�
 
 ```bash
 uv run --locked --group ops python -m app.db_recovery \
-  --config ../mgmt-docker/ops/inventory/database-recovery.json \
-  --inventory ../mgmt-docker/ops/inventory/deployment.json \
+  --config ../deploy/ops/inventory/database-recovery.json \
+  --inventory ../deploy/ops/inventory/deployment.json \
   --variables /path/to/workloads.vault.yml --ask-vault-pass \
   --latest --apply
 ```
@@ -299,15 +299,15 @@ EC2 조회의 일시적 연결 오류는 간격을 늘리며 최대 5회 재시�
 ```bash
 ANSIBLE_VAULT_PASSWORD_FILE=/path/to/vault-password \
 uv run --locked --group ops python -m app.db_recovery \
-  --config ../mgmt-docker/ops/inventory/database-recovery.json \
-  --inventory ../mgmt-docker/ops/inventory/deployment.json \
+  --config ../deploy/ops/inventory/database-recovery.json \
+  --inventory ../deploy/ops/inventory/deployment.json \
   --variables /path/to/workloads.vault.yml \
   --latest --watch --apply
 ```
 
 무인 실행에서는 MGMT 계정이 읽을 수 있는 Vault 암호 파일을 지정합니다. 화면에서는 **복원 중**부터 DNS 전환과 FastAPI 연결 확인까지 같은 복구 상태를 조회합니다. [Ansible Vault 암호 파일 설정](https://docs.ansible.com/ansible/latest/reference_appendices/config.html#default-vault-password-file)
 
-Terraform 출력에 VPC ID가 있으면 감시 상태를 복구 실행 이력과 별도 파일에 기록합니다. 관리 API는 `/api/database/recovery-watch`로 이 상태를 제공합니다. 정상 감시 신호가 오래 갱신되지 않으면 화면에서 이를 표시합니다. Compose는 `--vault-password-file`과 컨테이너의 검증된 SSH 파일 경로를 사용하며, Vault를 읽을 수 있는지 먼저 확인합니다. [Compose로 감시 시작](https://github.com/Albatross-1/mgmt-docker#postgresql-복구-감시)
+Terraform 출력에 VPC ID가 있으면 감시 상태를 복구 실행 이력과 별도 파일에 기록합니다. 관리 API는 `/api/database/recovery-watch`로 이 상태를 제공합니다. 정상 감시 신호가 오래 갱신되지 않으면 화면에서 이를 표시합니다. Compose는 `--vault-password-file`과 컨테이너의 검증된 SSH 파일 경로를 사용하며, Vault를 읽을 수 있는지 먼저 확인합니다. [Compose로 감시 시작](management.md#postgresql-복구-감시)
 
 #### 기존 복구 확인서로 DNS만 전환
 

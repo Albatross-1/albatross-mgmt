@@ -11,9 +11,9 @@ def main() -> None:
     directory = Path("/run/mgmt-sql")
     scripts = sorted(directory.glob("0[0-9]_*.sql"))
     if directory / "00_audit_schema.sql" not in scripts:
-        raise SystemExit("The approved mgmt-db SQL checkout is missing 00_audit_schema.sql.")
+        raise SystemExit("The management SQL directory is missing 00_audit_schema.sql.")
     if find_spec("app.incidents") is not None and directory / "01_incident_schema.sql" not in scripts:
-        raise SystemExit("The approved mgmt-db SQL checkout is missing 01_incident_schema.sql.")
+        raise SystemExit("The management SQL directory is missing 01_incident_schema.sql.")
 
     dsn = database_dsn()
     AuditStore(dsn).initialize()

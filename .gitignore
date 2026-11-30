@@ -1,0 +1,29 @@
+# Per-machine configuration and generated data
+.env
+.env.*
+!.env.example
+/.local/
+/deploy/ops/
+*.pem
+*.key
+*.tfstate
+*.tfstate.*
+.terraform/
+
+# Build outputs and local caches
+node_modules/
+dist/
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.py[cod]
+*.tsbuildinfo
+*.log
+*.dump
+*.backup
+
+# Local editors
+.idea/
+.vscode/
+.DS_Store

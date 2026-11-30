@@ -27,7 +27,7 @@ services:
     secrets: !reset []
     volumes:
       - *db-password
-      - ${MGMT_DB_SQL_DIR:-../mgmt-db/sql}:/run/mgmt-sql:ro,z
+      - ${MGMT_DB_SQL_DIR:-../db/sql}:/run/mgmt-sql:ro,z
       - ./scripts:/srv/mgmt/scripts:ro,z
 
   api:

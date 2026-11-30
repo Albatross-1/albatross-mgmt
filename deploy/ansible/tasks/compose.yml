@@ -3,7 +3,7 @@
   become: true
   when: not ansible_check_mode
   vars:
-    team_compose: ["{{ team_docker_cli }}", compose, --env-file, .env, --env-file, images.team.env,
+    team_compose: ["{{ team_docker_cli }}", compose, --env-file, .env, --env-file, "{{ team_images_file }}",
                    -f, compose.yaml, -f, compose.ghcr.yaml, -f, compose.team.yaml]
   block:
     - name: Render the team Compose project
@@ -85,7 +85,7 @@
 
 - name: Save the image manifest for later Compose operations
   ansible.builtin.copy:
-    src: "{{ team_root }}/images.team.env"
+    src: "{{ team_images_file }}"
     dest: "{{ team_root }}/.env.images"
     remote_src: true
     mode: '0600'

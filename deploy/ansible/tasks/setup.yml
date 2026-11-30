@@ -170,7 +170,7 @@
     - { key: MGMT_UID, value: "{{ ansible_facts.user_uid }}" }
     - { key: MGMT_GID, value: "{{ ansible_facts.user_gid }}" }
     - { key: MGMT_STACKS_FILE, value: /etc/albatross/stacks.json }
-    - { key: MGMT_DB_SQL_DIR, value: "{{ team_ops }}/sources/mgmt-db/sql" }
+    - { key: MGMT_DB_SQL_DIR, value: "{{ team_db_sql }}" }
     - { key: MGMT_ANSIBLE_DIR, value: "{{ team_ops }}/sources/mgmt-ansible-private" }
     - { key: MGMT_TEAM_AWS_CLI_HOST, value: "{{ team_tools_cache }}/aws/dist" }
     - { key: AWS_REGION, value: "{{ team_effective_region }}" }

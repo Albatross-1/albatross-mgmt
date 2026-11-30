@@ -1,16 +1,16 @@
 # 팀원 VMware 초기 설정과 GHCR 배포
 
-처음 설치할 때는 [README의 Ansible 설치](README.md)를 사용합니다. 아래에는 수동 설치와 운영 절차가 있습니다.
+처음 설치할 때는 [README의 Ansible 설치](team-install.md)를 사용합니다. 아래에는 수동 설치와 운영 절차가 있습니다.
 
 지원 환경은 인터넷과 sudo를 사용할 수 있는 x86-64 Ubuntu 24.04, Rocky Linux 8, Rocky Linux 9입니다. FE와 FastAPI는 조직 GHCR에서 받습니다. PostgreSQL 스키마는 승인된 `mgmt-db` 체크아웃에서 적용하고, Ansible Core는 FastAPI와 같은 이미지에서 실행합니다.
 
 ## 최초 설치
 
-[README](README.md)의 팀원 설치를 사용합니다.
+[README](team-install.md)의 팀원 설치를 사용합니다.
 
 ## 운영 이미지 선택과 배포
 
-팀 설치 플레이북은 [팀 릴리스의 이미지 다이제스트](images.team.env)를 읽습니다. 배포할 다이제스트를 이미 정해 두었다면 수동으로 `.env.images`에 적고 아래 절차를 사용합니다. `init`이 처음 만든 `.env.images`에는 이전 `v0.1.0-rc.1`에 해당하는 예시 다이제스트가 들어 있습니다.
+팀 설치 플레이북은 [팀 릴리스의 이미지 다이제스트](../../deploy/images.team.env)를 읽습니다. 배포할 다이제스트를 이미 정해 두었다면 수동으로 `.env.images`에 적고 아래 절차를 사용합니다. `init`이 처음 만든 `.env.images`에는 이전 `v0.1.0-rc.1`에 해당하는 예시 다이제스트가 들어 있습니다.
 
 ```dotenv
 MGMT_FE_IMAGE=ghcr.io/albatross-1/mgmt-fe:v0.1.0-rc.1
@@ -28,7 +28,7 @@ sh scripts/team-compose.sh deploy-interactive
 `access`는 운영 연동에 필요한 다음 항목을 받습니다. 빈 VM에서 관리 화면 설치만 확인하려면 Enter를 눌러 건너뜁니다. 다시 실행할 때 비워 둔 항목은 기존 설정을 유지합니다.
 
 - AWS를 연동할 팀원은 VM에서 회사 계정으로 `aws configure sso --profile albatross`와 `aws sso login --profile albatross`를 실행합니다. 조직에서 개인 IAM 키를 발급했다면 `aws configure --profile albatross`로 프로필을 준비합니다. `access`에서 프로필 이름을 선택하면 Compose가 읽는 로컬 자격 파일을 생성합니다. SSO·역할의 임시 세션은 표시된 만료 시각 전에 다시 로그인하고 `access`를 실행한 뒤 `sh scripts/team-compose.sh up -d --force-recreate api prometheus`로 갱신합니다. [AWS CLI 프로필 자격 증명 내보내기](https://docs.aws.amazon.com/cli/latest/reference/configure/export-credentials.html)
-- `stacks.json`은 팀에서 승인한 프로젝트와 리전 설정을 지정합니다. 템플릿은 `stacks.example.json`이며 `project`가 AWS `Project` 태그와 일치해야 합니다. Terraform이 내보낸 스택별 인벤토리와 수집 포트 접근은 [운영 설정](OPERATIONS.md#인벤토리와-권한)을 따릅니다.
+- `stacks.json`은 팀에서 승인한 프로젝트와 리전 설정을 지정합니다. 템플릿은 `stacks.example.json`이며 `project`가 AWS `Project` 태그와 일치해야 합니다. Terraform이 내보낸 스택별 인벤토리와 수집 포트 접근은 [운영 설정](management.md#인벤토리와-권한)을 따릅니다.
 - CCE나 운영 자동화가 필요한 팀원은 본인이 관리하는 전용 SSH 키 파일 경로와 검증한 `known_hosts` 파일 경로를 입력합니다. 워크로드 SSH와 Git 동기화 SSH는 각각 지정할 수 있습니다. 팀에서 해당 공개 키를 대상에 등록해야 합니다. 자동화용 개인 키에는 팀의 운영 권한 범위를 적용합니다.
 
 `deploy-interactive`는 GHCR 토큰을 가린 입력으로 받아 배포 중에만 임시 Docker 설정을 사용합니다. AWS 자격 파일과 SSH 키는 Git에서 제외된 VM의 `ops`에 권한 `0600`으로 저장됩니다. 정기 배포 자동화는 이미 해당 VM의 Docker 인증을 준비한 상태에서 `deploy`를 사용할 수 있습니다.
@@ -45,7 +45,7 @@ sh scripts/team-compose.sh exec -T prometheus wget -qO- http://127.0.0.1:9090/-/
 sh scripts/team-compose.sh run --rm --no-deps worker ansible localhost -i localhost, -c local -m ansible.builtin.ping
 ```
 
-CCE 점검과 운영 플레이북을 사용하려면 팀에서 승인한 `mgmt-ansible` 체크아웃을 준비해 `.env`의 `MGMT_AUDIT_REPO_DIR`과 `MGMT_AUDIT_REVISION`을 설정합니다. 복구용 체크아웃을 별도로 둘 때는 `MGMT_ANSIBLE_DIR`을 지정합니다. 기타 운영 설정은 [인벤토리와 권한](OPERATIONS.md#인벤토리와-권한)을 따릅니다. Terraform의 출력으로 생성된 변수도 적용하려면 `MGMT_TERRAFORM_ENV=ops/inventory/terraform.env sh scripts/team-compose.sh deploy`를 사용합니다. 초기 설치 때는 AWS 인벤토리와 등록 키 없이도 관리 스택과 Ansible 로컬 실행을 확인할 수 있습니다. 조직의 `mgmt-ansible`과 `mgmt-terraform` 원격이 비어 있는 경우 팀이 별도로 승인한 소스를 사용합니다.
+CCE 점검과 운영 플레이북을 사용하려면 팀에서 승인한 `mgmt-ansible` 체크아웃을 준비해 `.env`의 `MGMT_AUDIT_REPO_DIR`과 `MGMT_AUDIT_REVISION`을 설정합니다. 복구용 체크아웃을 별도로 둘 때는 `MGMT_ANSIBLE_DIR`을 지정합니다. 기타 운영 설정은 [인벤토리와 권한](management.md#인벤토리와-권한)을 따릅니다. Terraform의 출력으로 생성된 변수도 적용하려면 `MGMT_TERRAFORM_ENV=ops/inventory/terraform.env sh scripts/team-compose.sh deploy`를 사용합니다. 초기 설치 때는 AWS 인벤토리와 등록 키 없이도 관리 스택과 Ansible 로컬 실행을 확인할 수 있습니다. 조직의 `mgmt-ansible`과 `mgmt-terraform` 원격이 비어 있는 경우 팀이 별도로 승인한 소스를 사용합니다.
 
 ## 업데이트와 이전 이미지 선택
 
@@ -115,7 +115,7 @@ sh scripts/team-compose.sh deploy
 
 ## 조직 릴리스 발행
 
-배포할 커밋을 검토한 다음 `mgmt-fe`와 `mgmt-fastapi`에서 각각 `v1.2.3` 같은 새 태그를 푸시합니다. 각 워크플로는 해당 커밋의 Dockerfile과 잠금 파일로 `linux/amd64` 이미지를 빌드하고 해당 저장소의 `GITHUB_TOKEN`으로 조직 패키지에 발행합니다. FE는 빌드 시 `MGMT_ENV=prod`를 사용합니다. 발행된 다이제스트는 Actions 실행 요약에서 확인합니다. 버전 태그는 이동시키지 말고 패키지의 가시성을 Private으로 유지합니다. 패키지가 저장소 권한을 상속하지 않는 경우 관리자가 팀 읽기 권한과 해당 저장소의 Actions 발행 권한을 지정합니다.
+통합 저장소의 후보 커밋에 `v1.2.3-rc.1` 같은 태그를 푸시합니다. [이미지 발행 워크플로](../../.github/workflows/publish-images.yml)는 체크가 통과하면 해당 커밋의 `web/`과 `api/`에서 `linux/amd64` 이미지를 만들어 조직 GHCR에 발행합니다. Actions 실행 요약에서 다이제스트를 확인하고 새 Rocky에서 검증한 조합을 [팀 이미지 목록](../../deploy/images.team.env)에 기록합니다. 팀 VM이 새 패키지를 읽을 수 있는지도 확인합니다. [GHCR 패키지 권한](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
 
 ## 버전 기준
 

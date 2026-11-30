@@ -1,6 +1,6 @@
 x-management-build: &management-build
   build:
-    context: ../mgmt-fastapi
+    context: ../api
     args:
       MGMT_UID: ${MGMT_UID:-1000}
       MGMT_GID: ${MGMT_GID:-1000}
@@ -58,7 +58,7 @@ services:
       <<: *database-env
     volumes:
       - type: bind
-        source: ${MGMT_DB_SQL_DIR:-../mgmt-db/sql}
+        source: ${MGMT_DB_SQL_DIR:-../db/sql}
         target: /run/mgmt-sql
         read_only: true
         bind:
@@ -234,7 +234,7 @@ services:
 
   gateway:
     build:
-      context: ../mgmt-fe
+      context: ../web
       args:
         MGMT_ENV: ${MGMT_ENV:-prod}
     restart: unless-stopped

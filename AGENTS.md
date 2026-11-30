@@ -1,0 +1,5 @@
+# Albatross 관리 저장소 작업 지침
+
+- 관련 계약을 확인하고 해당 서비스의 기존 테스트를 실행한다. [화면](docs/development/web-requirements.md) · [API](docs/development/api-requirements.md) · [관리 DB](docs/development/db-requirements.md)
+- 실행 경로와 팀 설치가 함께 바뀌면 통합 Compose 구성과 [팀 설치 가이드](docs/operations/team-install.md)를 대조한다.
+- 로컬 환경 설정과 작업 자료는 각 경로의 `.gitignore`와 루트의 `.local/`을 사용한다.

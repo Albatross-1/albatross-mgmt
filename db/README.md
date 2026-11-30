@@ -1,6 +1,6 @@
 # Albatross MGMT PostgreSQL
 
-관리 API의 CCE 점검 큐·현재 판정, 복구 사고 기록과 관리 화면의 데모 데이터를 관리합니다. [DB 구성도와 ERD](docs/schema.md)
+관리 API의 CCE 점검 큐·현재 판정, 복구 사고 기록과 관리 화면의 데모 데이터를 관리합니다. [DB 구성도와 ERD](../docs/development/db-schema.md)
 
 | 파일 | 내용 |
 | --- | --- |
@@ -15,11 +15,11 @@
 
 ## Compose에서 데모 실행
 
-`MGMT_ENV=dev`로 Compose를 시작하면 DB 초기화 서비스가 점검과 사고 시연에 필요한 시드를 적용합니다. 관리 화면은 FastAPI를 통해 데모 환경과 사고를 조회합니다. 시드와 DB 파일은 dev 전용 볼륨 `demo-database`를 사용합니다. [mgmt-docker 데모 실행](https://github.com/Albatross-1/mgmt-docker#데모-실행)
+`MGMT_ENV=dev`로 Compose를 시작하면 DB 초기화 서비스가 점검과 사고 시연에 필요한 시드를 적용합니다. 관리 화면은 FastAPI를 통해 데모 환경과 사고를 조회합니다. 시드와 DB 파일은 dev 전용 볼륨 `demo-database`를 사용합니다. [mgmt-docker 데모 실행](../docs/operations/management.md#데모-실행)
 
 ## 단독 데모 PostgreSQL 시작
 
-다음 명령은 저장소 디렉터리에서 실행합니다. PostgreSQL 이미지는 [mgmt-docker](https://github.com/Albatross-1/mgmt-docker)의 Compose와 같은 `postgres:18.6`을 사용합니다. 데이터는 `albatross-db-demo` 볼륨에 저장되고, PC의 로컬 포트 `55432`로 접속할 수 있습니다. [PostgreSQL Docker 공식 이미지](https://hub.docker.com/_/postgres)
+다음 명령은 저장소 디렉터리에서 실행합니다. PostgreSQL 이미지는 [배포 구성](../deploy/)의 Compose와 같은 `postgres:18.6`을 사용합니다. 데이터는 `albatross-db-demo` 볼륨에 저장되고, PC의 로컬 포트 `55432`로 접속할 수 있습니다. [PostgreSQL Docker 공식 이미지](https://hub.docker.com/_/postgres)
 
 Linux 또는 macOS의 Bash
 
@@ -80,7 +80,7 @@ python scripts/export_demo.py --host 127.0.0.1 --port 5432 --user albatross --da
 
 ## 운영 관리 DB
 
-운영 PostgreSQL은 [mgmt-docker](https://github.com/Albatross-1/mgmt-docker)의 `postgres` 서비스와 볼륨을 사용합니다. Compose의 `schema` 작업은 [mgmt-fastapi](https://github.com/Albatross-1/mgmt-fastapi)의 `AuditStore.initialize()`를 실행하고 `01_incident_schema.sql`을 적용합니다. 기존 DB의 마이그레이션도 이 경로에서 처리합니다.
+운영 PostgreSQL은 [배포 구성](../deploy/)의 `postgres` 서비스와 볼륨을 사용합니다. Compose의 `schema` 작업은 [관리 API](../api/)의 `AuditStore.initialize()`를 실행하고 `01_incident_schema.sql`을 적용합니다. 기존 DB의 마이그레이션도 이 경로에서 처리합니다.
 
 기존 `mgmt-docker` 디렉터리에 Compose 설정과 DB 암호 파일이 준비된 상태에서 실행합니다.
 
