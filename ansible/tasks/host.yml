@@ -71,6 +71,28 @@
       when: "'aws-cli/' ~ team_aws_version ~ ' ' not in team_installed_aws.stdout"
       changed_when: true
 
+    - name: Label the AWS CLI bind source for SELinux
+      when:
+        - ansible_facts.selinux.status | default('disabled') == 'enabled'
+        - not ansible_check_mode
+      block:
+        - name: Check the AWS CLI label policy
+          ansible.builtin.command:
+            argv: [matchpathcon, -n, "{{ team_tools_cache }}/aws/dist/aws"]
+          register: team_aws_label
+          changed_when: false
+
+        - name: Register the AWS CLI directory with SELinux
+          ansible.builtin.command:
+            argv: [semanage, fcontext, -a, -t, container_file_t, "{{ team_tools_cache | regex_escape }}/aws/dist(/.*)?"]
+          when: "'container_file_t:' not in team_aws_label.stdout"
+
+        - name: Apply SELinux file contexts to the AWS CLI
+          ansible.builtin.command:
+            argv: [restorecon, -RFv, "{{ team_tools_cache }}/aws/dist"]
+          register: team_aws_restored
+          changed_when: team_aws_restored.stdout | length > 0
+
     - name: Unpack Terraform and GitHub CLI
       ansible.builtin.unarchive:
         src: "{{ team_tools_cache }}/{{ item.file }}"
