@@ -213,16 +213,13 @@ async def start_aws_login(request: Request):
         ready = False
         stage = "configure"
         try:
-            setup = await spawn_aws(home, "configure", "set", "region", REGION)
-            try:
-                await asyncio.wait_for(setup.communicate(), timeout=10)
-                if setup.returncode != 0:
-                    raise RuntimeError("AWS CLI could not configure its region")
-            finally:
-                await stop(setup)
+            # The isolated profile only needs its default resource region before sign-in.
+            if not re.fullmatch(r"[a-z][a-z0-9-]+", REGION):
+                raise ValueError("Invalid AWS resource region")
+            (home / "config").write_text(f"[profile {PROFILE}]\nregion = {REGION}\n")
             stage = "sign-in"
             process = await spawn_aws(home, "login", "--redirect-port", str(port), region=SIGNIN_REGION)
-            url = await asyncio.wait_for(read_signin_url(process), timeout=15)
+            url = await asyncio.wait_for(read_signin_url(process), timeout=35)
             query = parse_qs(urlsplit(url).query)
             state = query.get("state", [""])[0]
             redirect = f"http://127.0.0.1:{port}{CALLBACK_PATH}"
