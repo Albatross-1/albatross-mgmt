@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
+from app.ansible_workflow import DeploymentStore
 from app.main import app
 from tests import isolate_management_endpoint
 from app.stacks import selected_stack
@@ -99,6 +100,46 @@ class TerraformExecutionTests(TestCase):
 
     def state(self, index=0):
         return json.loads((self.root / self.stacks[index] / "terraform.tfstate").read_bytes())
+
+    def test_workload_observation_and_service_queue_gate_the_registered_operations(self):
+        self.apply()
+        workspace = self.root / "workspace"
+        workspace.mkdir()
+        settings = {
+            "MGMT_ANSIBLE_WEB_STATE_DIR": str(workspace),
+            "MGMT_ANSIBLE_DEPLOY_REVISION": "a" * 64,
+            "MGMT_ANSIBLE_WEB_STACKS": ",".join(self.stacks),
+        }
+        with patch.dict(os.environ, settings):
+            stack = self.stacks[0]
+            store = DeploymentStore(workspace)
+            runner = load_runner(selected_stack(stack))
+            digest = runner.verified_state().digest
+            url = f"/api/stacks/{stack}/ansible/deployments"
+            request = {**HEADERS, "X-Albatross-Ansible": "1", "Idempotency-Key": str(uuid4())}
+            self.assertEqual(self.client.post(url, json={}, headers=request).json()["detail"]["code"], "service_not_ready")
+            self.assertEqual(self.post("destroy-plans").json()["detail"]["code"], "service_state_unavailable")
+            store.observe(stack, digest, "vpc-test", "stopped", "services_observed")
+            plan_id = self.preview()
+            store.observe(stack, digest, "vpc-test", "running", "services_observed")
+            self.assertEqual(self.post(f"destroy-plans/{plan_id}/confirm").json()["detail"]["code"], "service_stop_required")
+            with runner.reserve():
+                self.assertEqual(self.client.post(url, json={"action": "stop"}, headers=request)
+                                 .json()["detail"]["code"], "state_busy")
+            stop = self.client.post(url, json={"action": "stop"}, headers=request)
+            self.assertEqual(stop.status_code, 202, stop.text)
+            self.assertEqual(self.client.post(url, json={"action": "stop"}, headers=request).json()["run_id"],
+                             stop.json()["run_id"])
+            self.assertEqual(self.client.post(url, json={"action": "start"}, headers=request)
+                             .json()["detail"]["code"], "idempotency_conflict")
+            self.assertEqual(self.post("apply", {"request_id": str(uuid4())}).json()["detail"]["code"], "service_busy")
+            self.assertTrue(self.client.get(self.route("execution")).json()["busy"])
+            self.assertEqual(self.apply(index=1)["status"], "succeeded")
+            claimed = store.claim_deployment(stack)
+            store.observe(stack, digest, "vpc-test", "stopped", "services_observed")
+            store.record(claimed["run_id"], "deployment", "succeeded", "deployment_succeeded", finished="succeeded")
+            self.assertEqual(self.confirm(plan_id)["status"], "succeeded")
+            self.assertFalse(self.client.get(self.route("execution")).json()["destroy_allowed"])
 
     def enable_variables(self):
         for target in self.targets:

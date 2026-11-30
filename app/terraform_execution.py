@@ -2,6 +2,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -32,11 +33,13 @@ logger = logging.getLogger(__name__)
 SOURCE = "dashboard"
 PLAN_TTL = timedelta(minutes=5)
 Operation = Literal["apply", "destroy"]
+NONEMPTY_BUCKET = re.compile(r"deleting S3 Bucket \(([a-z0-9][a-z0-9.-]{1,61}[a-z0-9])\):.*\bBucketNotEmpty\b")
 
 
 class ExecutionError(Exception):
-    def __init__(self, code: str):
+    def __init__(self, code: str, aws_id: str | None = None):
         self.code = code
+        self.aws_id = aws_id
         super().__init__(code)
 
 
@@ -220,9 +223,23 @@ class TerraformExecutor:
         options = {"cwd": self.root, "env": self.environment, "stdin": subprocess.DEVNULL,
                    "pass_fds": (lock.fileno(),), "timeout": timeout}
         try:
-            if console and args[0] in {"plan", "apply"}:
-                code = relay_command(command, console.publish, **options)
+            if (console and args[0] in {"plan", "apply"}) or failure == "destroy_failed":
+                bucket = None
+
+                def publish(stream: str, line: str):
+                    nonlocal bucket
+                    if failure == "destroy_failed" and stream == "stderr" and (match := NONEMPTY_BUCKET.search(line)):
+                        bucket = match[1]
+                        if console:
+                            console.append("log", stream=stream, text=f"S3 {bucket}: BucketNotEmpty")
+                    elif console:
+                        console.publish(stream, line)
+
+                publisher = publish if failure == "destroy_failed" else console.publish
+                code = relay_command(command, publisher, **options)
                 if code:
+                    if bucket:
+                        raise ExecutionError("backup_bucket_not_empty", bucket)
                     raise ExecutionError(failure)
                 return b""
             result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, **options)
@@ -435,10 +452,11 @@ class TerraformExecutor:
 
     @staticmethod
     def update(store: TerraformRunStore, run: TerraformRunDetail, step: str, status: str,
-               evidence: str | None = None) -> TerraformRunDetail:
+               evidence: str | None = None, aws_id: str | None = None) -> TerraformRunDetail:
         now = datetime.now(UTC)
         event = TerraformEvent(
             seq=len(run.events) + 1, source=SOURCE, step=step, status=status, observed_at=now, evidence=evidence,
+            aws_id=aws_id,
         )
         next_run = TerraformRunDetail.model_validate({
             **run.model_dump(exclude={"events"}), "status": status, "updated_at": now,
@@ -544,8 +562,10 @@ class TerraformExecutor:
                         raise ExecutionError("plan_expired")
                 cleanup_count = 0
                 if destroy_plan is not None:
+                    from .service_lifecycle import guard_terraform
                     from .terraform_ecs_cleanup import queue_task_definitions
 
+                    guard_terraform(self, destroy=True)
                     cleanup_count = queue_task_definitions(self, run.run_id, destroy_plan)
                 self.command(lock, "apply", "-input=false", "-lock-timeout=0s", "-no-color", str(path),
                              failure="apply_failed" if operation == "apply" else "destroy_failed", timeout=None,
@@ -560,7 +580,8 @@ class TerraformExecutor:
                 failure = error_code(exc)
                 if console:
                     console.append("log", stream="stderr", text=f"Terraform run failed ({failure}).")
-                self.update(store, run, operation, "failed", failure)
+                self.update(store, run, operation, "failed", failure,
+                            exc.aws_id if isinstance(exc, ExecutionError) else None)
             else:
                 self.update(store, run, operation, "succeeded")
                 succeeded = True
