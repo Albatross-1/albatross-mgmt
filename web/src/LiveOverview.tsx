@@ -1,0 +1,482 @@
+import { Activity, ArrowDownToLine, ChevronDown, ExternalLink, RefreshCw, Server, ShieldCheck, Timer, TriangleAlert } from 'lucide-react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import type { ReactNode } from 'react'
+import { albStatus } from './AlbTopology'
+import { AlbTrafficPanel } from './AlbTrafficPanel'
+import { emptyAlbTimeline, observeAlb } from './availabilityTimeline'
+import { useAuditCatalog } from './auditApi'
+import type { AuditScope } from './auditApi'
+import { AvailabilityPanel } from './AvailabilityPanel'
+import { fetchAwsInventory } from './awsInventory'
+import type { AwsInstance, AwsInventory, AwsSubnet } from './awsInventory'
+import { databaseEvidence } from './databaseEvidence'
+import { useDatabaseBackup } from './databaseBackup'
+import type { DatabaseEvidence } from './databaseEvidence'
+import { ArchitectureMap, NetworkInspector } from './ArchitectureMap'
+import type { ResourceSelection } from './ArchitectureMap'
+import { OverviewWorkbench } from './OverviewWorkbench'
+import { ServerMetrics } from './ServerMetrics'
+import { TerraformProgress, useExpectedTopology, useTerraformRun } from './TerraformProgress'
+import { applyProgress } from './terraformProgressState'
+import { TerraformActions } from './TerraformActions'
+import { TerraformSourceControl } from './TerraformSourceControl'
+import type { ManagedStack } from './stackScope'
+import { fetchNodeMetrics } from './metricsData'
+import { ServiceDeployPanel, useOperationRuns } from './OperationRunsPanel'
+import { InfrastructureConsole } from './InfrastructureConsole'
+import { AnsibleDeployment } from './AnsibleDeployment'
+import { ServiceLogsPanel } from './ServiceLogsPanel'
+import { nodeLogServices } from './serviceLogs'
+import { ProvisioningPanel } from './ProvisioningPanel'
+import { needsProvisioningWatch, provisioningPollInterval } from './provisioningTimeline'
+import { RecoveryPanel } from './RecoveryPanel'
+import { useRecoveryStatus } from './recoveryStatus'
+import type { RecoveryPhase } from './recoveryStatus'
+import { healthPollInterval, useServiceHealth } from './serviceHealth'
+import type { ServiceObservation } from './serviceHealth'
+import { formatTime } from './time'
+import { useAlbTraffic } from './trafficData'
+import type { AlbTarget, TrafficSnapshot } from './trafficData'
+import { useVmwareInventory } from './vmwareInventory'
+import { ResourceMark, WorkloadMark } from './visuals'
+import type { ResourceStatus, Tone } from './visuals'
+import { runningServiceNames } from './workloadIdentity'
+
+const pollInterval = 60_000
+const instanceStates: Record<string, { label: string; tone: Tone }> = {
+  registered: { label: '등록됨', tone: 'muted' },
+  running: { label: '실행 중', tone: 'muted' },
+  stopped: { label: '중지됨', tone: 'bad' },
+  stopping: { label: '중지 중', tone: 'muted' },
+  pending: { label: '시작 중', tone: 'blue' },
+  'shutting-down': { label: '종료 중', tone: 'muted' },
+  terminated: { label: '종료됨', tone: 'bad' },
+}
+
+const serviceStates = {
+  healthy: { label: '정상', tone: 'good' },
+  unhealthy: { label: '응답 확인 실패', tone: 'bad' },
+  unknown: { label: '미확인', tone: 'muted' },
+} satisfies Record<ServiceObservation['state'], { label: string; tone: Tone }>
+
+const collectorStates = {
+  healthy: { label: '응답 확인', tone: 'good' },
+  unhealthy: { label: '연결 실패', tone: 'bad' },
+  unknown: serviceStates.unknown,
+} satisfies Record<ServiceObservation['state'], { label: string; tone: Tone }>
+
+function collectorStatus(services: ServiceObservation[]): ResourceStatus {
+  const checks = services.filter(({ kind }) => kind === 'collector')
+  if (checks.some(({ state }) => state === 'unhealthy')) return collectorStates.unhealthy
+  return checks.length > 0 && checks.every(({ state }) => state === 'healthy') ? collectorStates.healthy : collectorStates.unknown
+}
+
+type DatabaseCheck = DatabaseEvidence['checks'][number]
+
+const databaseCheckStates = {
+  connected: { label: 'DB 조회 성공', tone: 'good' },
+  unavailable: { label: 'DB 조회 실패', tone: 'bad' },
+  unidentified: { label: 'DB 대상 미확인', tone: 'muted' },
+} satisfies Record<DatabaseCheck['state'], { label: string; tone: Tone }>
+
+const recoveryNodeStates: Record<RecoveryPhase, { label: string; tone: Tone }> = {
+  restoring: { label: '복원 중', tone: 'blue' },
+  restore_failed: { label: '복원 실패', tone: 'bad' },
+  switching_dns: { label: '복원 확인', tone: 'blue' },
+  dns_active: { label: '앱 연결 대기', tone: 'blue' },
+  dns_observed: { label: '앱 연결 대기', tone: 'blue' },
+  dns_failed: { label: '전환 확인 필요', tone: 'bad' },
+}
+
+function instanceStatus(instance: AwsInstance, services: ServiceObservation[], targets: AlbTarget[], databaseConnected: boolean, phase?: RecoveryPhase, databaseCheck?: DatabaseCheck): { label: string; tone: Tone } {
+  const { state } = instance
+  if (state === 'stopped' || state === 'terminated') return instanceStates[state]
+  if (databaseCheck?.state === 'unavailable') return databaseCheckStates.unavailable
+  const applicationChecks = [
+    ...services.filter(({ kind }) => kind !== 'collector').map(({ state }) => serviceStates[state]),
+    ...targets.map(albStatus),
+  ]
+  if (databaseConnected) applicationChecks.push(serviceStates.healthy)
+  if (applicationChecks.some((check) => check.tone === 'bad')) return serviceStates.unhealthy
+  if (services.some(({ kind, state }) => kind === 'collector' && state === 'unhealthy')) {
+    return { label: '수집기 연결 실패', tone: 'bad' }
+  }
+  if (state === 'running' || state === 'registered') {
+    if (phase && !databaseConnected) return recoveryNodeStates[phase]
+    if (applicationChecks.length > 0 && applicationChecks.every((check) => check.tone === 'good')) return serviceStates.healthy
+    const pending = applicationChecks.find((check) => check.tone === 'blue')
+    if (pending) return pending
+  }
+  return instanceStates[state] ?? { label: state, tone: 'muted' }
+}
+
+function nginxAccess(traffic: TrafficSnapshot | undefined, stackId: string | undefined, nodeId: string) {
+  if (!traffic?.example_origin || !/^https?:\/\//.test(traffic.example_origin)) return undefined
+  const probe = traffic.probes.find(({ path, outcome, status_code }) => path === '/healthz' && outcome === 'observed' && status_code === 200)
+  const groups = new Set(traffic.edges.find(({ arn }) => arn === probe?.edge_arn)?.groups.map(({ arn }) => arn))
+  if (!traffic.health.some(({ group_arn, targets }) => groups.has(group_arn) && targets.some(({ node_id }) => node_id === nodeId))) return undefined
+  if (stackId && /^[a-z0-9-]+$/.test(stackId) && ['127.0.0.1', 'localhost'].includes(window.location.hostname)) {
+    const url = new URL('/', window.location.origin)
+    url.hostname = stackId + '.albatross.localhost'
+    return { origin: traffic.example_origin, href: url.href }
+  }
+  return { origin: traffic.example_origin, href: traffic.example_origin }
+}
+
+function InstanceDetails({ instance, subnet, local, workloads, services, targets, example, databaseEndpoint, databaseConnected, databaseCheck, recoveryPhase, healthError, audit, onAudit }: {
+  instance?: AwsInstance
+  subnet?: AwsSubnet
+  local: boolean
+  workloads: readonly string[]
+  services: ServiceObservation[]
+  targets: AlbTarget[]
+  example?: ReturnType<typeof nginxAccess>
+  databaseEndpoint?: AwsInventory['database_endpoint']
+  databaseConnected: boolean
+  databaseCheck?: DatabaseCheck
+  recoveryPhase?: RecoveryPhase
+  healthError?: string
+  audit: ReturnType<typeof useAuditCatalog>
+  onAudit: (id: string, scope?: AuditScope) => void
+}) {
+  const checks = services.filter(({ kind }) => kind === 'service')
+  const health = instance && (checks.length || targets.length || databaseCheck || databaseConnected || recoveryPhase)
+    ? instanceStatus(instance, checks, targets, databaseConnected, recoveryPhase, databaseCheck) : serviceStates.unknown
+  const enrolled = audit.catalog?.targets.some(({ id }) => id === instance?.id) ?? false
+  let auditHint: string | undefined
+  if (audit.error) auditHint = '점검 설정 확인 필요'
+  else if (!audit.catalog) auditHint = '점검 대상 조회 중'
+  else if (!enrolled) auditHint = '점검 대상 등록 대기'
+  else if (!audit.catalog.ready) auditHint = 'Git 스크립트 동기화 필요'
+  const nginxScope = enrolled && workloads.includes('NGINX') ? audit.catalog?.scopes?.find(({ id }) => id === 'nginx') : undefined
+  const facts = instance ? local ? [
+    { label: '노드 ID', value: instance.id },
+    { label: '관리 주소', value: instance.private_ip },
+  ] : [
+    { label: 'EC2 상태', value: instanceStates[instance.state]?.label ?? instance.state },
+    ...(targets.length > 0 ? [{ label: 'ALB 대상 상태', value: targets.map((target) => albStatus(target).label).join(' · ') }] : []),
+    ...(databaseCheck ? [{ label: 'DB 연결', value: databaseCheckStates[databaseCheck.state].label }] : []),
+    ...(databaseConnected ? [{ label: 'PostgreSQL', value: '앱 연결 확인' }] : []),
+    ...(databaseEndpoint && workloads.includes('PostgreSQL') ? [{ label: '사설 DB 접속 주소', value: `${databaseEndpoint.hostname}:${databaseEndpoint.port}` }] : []),
+    { label: '인스턴스 ID', value: instance.id },
+    { label: '가용 영역', value: instance.availability_zone },
+    { label: '서브넷', value: subnet?.name ?? instance.subnet_id },
+    ...(subnet?.name ? [{ label: '서브넷 ID', value: instance.subnet_id }] : []),
+    { label: 'CIDR', value: subnet?.cidrs.join(' · ') },
+    { label: '유형', value: instance.instance_type },
+    { label: '프라이빗 IP', value: instance.private_ip },
+  ] : []
+
+  const compute = local ? 'VMware' : 'EC2'
+  return (
+    <div className="console-inspector-body">
+      {instance && <div className="console-selected-service">
+        <WorkloadMark names={workloads} /><div><h3>{workloads.join(' · ') || compute}</h3><p>{instance.name ?? instance.id}</p></div>
+        {workloads.length > 0 && <span className="flow-compute-label">{compute}</span>}
+      </div>}
+      {instance ? (
+        <div className="live-instance-details console-live-detail">
+          {example && <div className="console-service-access">
+            <div><span>ALB 접속 주소</span><code>{example.origin}</code></div>
+            <a className="btn btn-solid ops-button" href={example.href} target="_blank" rel="noreferrer noopener">접속하기<ExternalLink size={14} aria-hidden="true" /></a>
+          </div>}
+          <dl className="console-detail-checks">
+            <div><dt>서비스 헬스체크</dt><dd><ResourceMark status={health} /></dd></div>
+            <div><dt>지표 수집기</dt><dd><ResourceMark status={collectorStatus(services)} /></dd></div>
+          </dl>
+          <div className="instance-audit-actions">
+            <button className="btn btn-outline ops-button" type="button" disabled={!enrolled}
+              aria-describedby={auditHint ? 'instance-audit-hint' : undefined} onClick={() => onAudit(instance.id)}><ShieldCheck size={16} aria-hidden="true" />이 서버 점검</button>
+            {nginxScope && <button className="btn btn-outline ops-button" type="button" onClick={() => onAudit(instance.id, nginxScope.id)}>Nginx 점검</button>}
+            {auditHint && <small id="instance-audit-hint" className="subtle" role="status" title={audit.error}>{auditHint}</small>}
+          </div>
+          <details className="detail-disclosure">
+            <summary>서비스·네트워크 정보 <ChevronDown size={16} aria-hidden="true" /></summary>
+            {!local && instance.name === null && <p className="subtle">Name 태그 없음</p>}
+            <section className="live-services" aria-labelledby="service-checks-title">
+              <header>
+                <h3 id="service-checks-title">헬스체크 대상</h3>
+                <span className="subtle">{healthPollInterval / 1000}초마다 조회</span>
+              </header>
+              {services.length > 0 && (
+                <ul>{services.map((service) => {
+                  const collector = service.kind === 'collector'
+                  const check = (collector ? collectorStates : serviceStates)[service.state]
+                  const scope = enrolled && !collector && service.state === 'healthy'
+                    && audit.catalog?.scopes?.find(({ service: name }) => name === service.name)
+                  return <li key={`${service.kind}:${service.name}`}>
+                    <span>{collector && '수집기 · '}{service.name}</span>
+                    <span className="live-service-actions">
+                      <ResourceMark status={check} />
+                      {scope && scope.id !== nginxScope?.id && <button className="btn btn-text ops-button live-service-audit" type="button"
+                        title={`${service.name} 점검`} aria-label={`${service.name} 점검`} onClick={() => onAudit(instance.id, scope.id)}>
+                        <ShieldCheck size={16} aria-hidden="true" />
+                      </button>}
+                    </span>
+                  </li>
+                })}</ul>
+              )}
+              {!services.some(({ kind }) => kind !== 'collector') && <p className="live-empty">{healthError ?? '수집된 서비스 상태 없음'}</p>}
+            </section>
+            <dl>{facts.map(({ label, value }) => <div key={label}><dt>{label}</dt><dd className="mono">{value || '—'}</dd></div>)}</dl>
+          </details>
+        </div>
+      ) : <p className="subtle">조회된 인스턴스가 없습니다.</p>}
+    </div>
+  )
+}
+
+type InventoryState = { inventory?: AwsInventory; loading: boolean; watching: boolean; error?: string }
+type OverviewHeaderState = { stackId?: string; awsVersion: number; inventory?: AwsInventory; loading: boolean; watching: boolean; requiresWatch: boolean }
+type LiveOverviewProps = {
+  active: boolean; stack?: ManagedStack; renderStackSelector: (inventory?: AwsInventory) => ReactNode; onAudit: (id: string, scope?: AuditScope) => void
+  awsAvailable: boolean; awsVersion: number; awsNotice: ReactNode
+}
+
+export function LiveOverview({ active, stack, renderStackSelector, onAudit, awsAvailable, awsVersion, awsNotice }: LiveOverviewProps) {
+  const stackId = stack?.stack_id
+  const [refreshRequest, setRefreshRequest] = useState(0)
+  const [header, setHeader] = useState<OverviewHeaderState>()
+  const [watch, setWatch] = useState<{ stackId?: string; enabled?: boolean }>({ stackId })
+  if (watch.stackId !== stackId) setWatch({ stackId })
+
+  const current = awsAvailable && header?.stackId === stackId && header?.awsVersion === awsVersion ? header : undefined
+  const inventory = current?.inventory
+  const region = stack?.region || inventory?.region
+  const loading = current?.loading ?? true
+  const watching = current?.watching ?? false
+  const requiresWatch = current?.requiresWatch ?? false
+
+  return (
+    <div className="page overview-page console-overview">
+      <header className="page-heading">
+        <div>
+          <h1 tabIndex={-1}>운영 현황</h1>
+          <p>{region ? <>{region === 'ap-northeast-2' && '서울 리전 · '}<span className="mono">{region}</span></>
+            : <span aria-hidden="true">&nbsp;</span>}</p>
+        </div>
+        {awsAvailable && <div className="console-overview-actions">
+          <span className="mono inventory-updated">최근 조회 {inventory
+            ? <time dateTime={inventory.collected_at}>{formatTime(Date.parse(inventory.collected_at))} KST</time>
+            : '--:--:-- KST'}</span>
+          <div className="inventory-actions">
+            <button className="btn btn-text ops-button inventory-watch" type="button" aria-pressed={watching} disabled={requiresWatch}
+              title={requiresWatch ? 'Terraform 작업 중에는 AWS 구성을 5초마다 갱신합니다.' : 'AWS 구성 조회 간격을 60초와 5초 사이에서 전환'}
+              onClick={() => setWatch({ stackId, enabled: !watching })}><Timer size={16} aria-hidden="true" />5초 자동 갱신</button>
+            <button className="btn btn-solid ops-button inventory-refresh" type="button" disabled={loading} aria-busy={loading}
+              title="AWS 구성 새로고침" onClick={() => setRefreshRequest((previous) => previous + 1)}>
+              <RefreshCw size={16} aria-hidden="true" />새로고침
+            </button>
+          </div>
+        </div>}
+      </header>
+      {renderStackSelector(inventory)}
+      {awsNotice}
+      <LiveOverviewContent key={stackId ?? ''} active={active} stack={stack} onAudit={onAudit} awsAvailable={awsAvailable} awsVersion={awsVersion}
+        refreshRequest={refreshRequest} watchOverride={watch.stackId === stackId ? watch.enabled : undefined} onHeaderChange={setHeader} />
+    </div>
+  )
+}
+
+const emptyInventory: InventoryState = { loading: true, watching: false }
+
+function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion, refreshRequest, watchOverride, onHeaderChange }: Omit<LiveOverviewProps, 'renderStackSelector' | 'awsNotice'> & {
+  refreshRequest: number; watchOverride?: boolean; onHeaderChange: (state: OverviewHeaderState) => void
+}) {
+  const stackId = stack?.stack_id
+  const [selection, setSelection] = useState<ResourceSelection>()
+  const [cache, setCache] = useState<{ version: number; value: InventoryState }>()
+  const state = awsAvailable && cache?.version === awsVersion ? cache.value : emptyInventory
+  const [applyPending, setApplyPending] = useState(false)
+
+  const terraform = useTerraformRun(stackId, active && awsAvailable)
+  const expected = useExpectedTopology(stackId, active && awsAvailable, terraform.run)
+  const terraformActive = terraform.run?.status === 'running' || terraform.run?.status === 'queued'
+  const traffic = useAlbTraffic(state.inventory?.vpc?.id)
+  const [albTimeline, setAlbTimeline] = useState(emptyAlbTimeline)
+  const trafficSnapshot = traffic.snapshot
+  const trafficInventory = state.inventory?.instances
+  useEffect(() => {
+    if (trafficSnapshot) setAlbTimeline((previous) => observeAlb(previous, trafficSnapshot, trafficInventory))
+  }, [trafficSnapshot, trafficInventory])
+  const alb = state.inventory?.vpc?.id && albTimeline.vpcId === state.inventory.vpc.id ? albTimeline : emptyAlbTimeline
+  const { awaitingInventory } = applyProgress({ inventory: state.inventory, traffic: traffic.snapshot,
+    run: terraform.run, expected, inventoryError: Boolean(state.error), trafficError: Boolean(traffic.error),
+    disconnected: terraform.error, requesting: applyPending })
+  const requiresWatch = terraformActive || awaitingInventory
+
+  useEffect(() => {
+    if (!active || !awsAvailable) return
+    const controller = new AbortController()
+    let timer: number | undefined
+    let watching = watchOverride
+    function update(updateValue: (previous: InventoryState) => InventoryState) {
+      setCache((previous) => ({ version: awsVersion, value: updateValue(previous?.version === awsVersion ? previous.value : emptyInventory) }))
+    }
+
+    async function load() {
+      try {
+        const inventory = await fetchAwsInventory(controller.signal)
+        if (stackId && inventory.stack_id && inventory.stack_id !== stackId) throw new Error('선택한 환경의 응답과 일치하지 않습니다.')
+        if (!controller.signal.aborted) {
+          const shouldWatch = watchOverride ?? needsProvisioningWatch(inventory)
+          watching = shouldWatch
+          update(() => ({ inventory, watching: shouldWatch, loading: false }))
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'AWS 인벤토리 조회에 실패했습니다.'
+        if (!controller.signal.aborted) update((previous) => ({ ...previous, loading: false, error: message }))
+      }
+      if (!controller.signal.aborted) timer = window.setTimeout(load, watching || requiresWatch ? provisioningPollInterval : pollInterval)
+    }
+
+    update((previous) => ({ ...previous, loading: true }))
+    void load()
+    return () => { controller.abort(); window.clearTimeout(timer) }
+  }, [active, awsAvailable, awsVersion, refreshRequest, stackId, watchOverride, requiresWatch])
+
+  const { inventory, loading, error } = state
+  const backup = useDatabaseBackup(active && awsAvailable ? stackId : undefined, inventory?.vpc?.id)
+  const watching = requiresWatch || (watchOverride ?? state.watching)
+  useLayoutEffect(() => {
+    onHeaderChange({ stackId, awsVersion, inventory, loading, watching, requiresWatch })
+  }, [stackId, awsVersion, inventory, loading, watching, requiresWatch, onHeaderChange])
+
+  const vmware = useVmwareInventory()
+  const serviceHealth = useServiceHealth(active && Boolean(inventory?.instances.length || vmware.nodes.length), stackId)
+  const serviceNamesByNode = useMemo(() => new Map([...(inventory?.instances ?? []), ...vmware.nodes].map((node) =>
+    [node.id, runningServiceNames(node, serviceHealth.servicesByNode.get(node.id))] as const)),
+  [inventory?.instances, vmware.nodes, serviceHealth.servicesByNode])
+  const operationRuns = useOperationRuns(inventory?.vpc?.id)
+  const recoveryQuery = useRecoveryStatus(inventory?.instances.some(({ role }) => role === 'db_restore') ? inventory.vpc?.id : undefined)
+  const recoveryStatus = recoveryQuery.status
+  const recovery = recoveryStatus && inventory?.instances.some(({ id, role }) => id === recoveryStatus.target_id && role === 'db_restore') ? recoveryStatus : undefined
+  const recoveryRecord = recoveryStatus === null ? null : recovery
+  const evidence = useMemo(() => databaseEvidence(traffic.snapshot, inventory?.instances ?? [], recoveryRecord),
+    [traffic.snapshot, inventory?.instances, recoveryRecord])
+  const { connectedDatabases, databaseChecks, databaseLinks } = useMemo(() => ({
+    connectedDatabases: new Set(evidence.connections.map(({ database }) => database.id)),
+    databaseChecks: new Map(evidence.checks.map((check) => [check.app.id, check])),
+    databaseLinks: evidence.connections.map(({ app, database }) => ({ appId: app.id, databaseId: database.id })),
+  }), [evidence])
+  const targetsByNode = useMemo(() => {
+    const nodes = new Map<string, AlbTarget[]>()
+    for (const group of traffic.snapshot?.health ?? []) {
+      for (const target of group.targets) {
+        if (!target.node_id) continue
+        const registrations = nodes.get(target.node_id) ?? []
+        registrations.push(target)
+        nodes.set(target.node_id, registrations)
+      }
+    }
+    return nodes
+  }, [traffic.snapshot?.health])
+  const selectedId = selection?.kind === 'node' ? selection.id : undefined
+  const vm = vmware.nodes.find(({ id }) => id === selectedId)
+  const instance = vm ?? inventory?.instances.find(({ id }) => id === selectedId)
+  const audit = useAuditCatalog(active && Boolean(instance))
+  const selectedSubnet = inventory?.subnets.find(({ id }) => id === instance?.subnet_id)
+  const workloads = serviceNamesByNode.get(instance?.id ?? '') ?? []
+  const nodeServices = serviceHealth.servicesByNode.get(instance?.id ?? '') ?? []
+  const matchingNames = instance?.name
+    ? [...(inventory?.instances ?? []), ...vmware.nodes].filter(({ name }) => name === instance.name)
+    : []
+  const logNodeName = matchingNames.length === 1 ? instance?.name : undefined
+  const example = instance && !vm && inventory?.vpc && trafficSnapshot?.vpc_id === inventory.vpc.id && workloads.includes('NGINX')
+    ? nginxAccess(trafficSnapshot, stackId, instance.id) : undefined
+
+  function statusFor(node: AwsInstance, includeCollector = true) {
+    const checks = serviceHealth.servicesByNode.get(node.id) ?? []
+    return instanceStatus(node, includeCollector ? checks : checks.filter(({ kind }) => kind === 'service'), targetsByNode.get(node.id) ?? [],
+      connectedDatabases.has(node.id), recovery?.target_id === node.id ? recovery.phase : undefined, databaseChecks.get(node.id))
+  }
+
+  function selectNode(id: string) { setSelection({ kind: 'node', id }) }
+
+  function closeDetails() {
+    if (selection) {
+      setSelection(undefined)
+      window.requestAnimationFrame(() => document.getElementById('topology-' + selection.kind + ':' + selection.id)?.focus({ preventScroll: true }))
+    }
+  }
+
+  return (
+    <>
+      {error && <div className="live-notice" role="alert"><TriangleAlert size={18} aria-hidden="true" /><div>
+        <strong>{inventory ? '마지막으로 확인한 구성도를 표시합니다.' : 'AWS 인벤토리를 불러오지 못했습니다.'}</strong><p>{error}</p>
+      </div></div>}
+      {awsAvailable && !inventory && !error && <div className="card panel console-inventory-loading" role="status">
+        <ResourceMark status={{ label: 'AWS 인벤토리 조회 중', tone: 'blue' }} />
+        <span className="visually-hidden">AWS 인벤토리 조회 중</span>
+      </div>}
+      {awsAvailable && (stack || inventory && (!inventory.vpc || watching)) && <TerraformProgress inventory={inventory} traffic={traffic.snapshot} run={terraform.run} expected={expected}
+        disconnected={terraform.error} requesting={applyPending} inventoryError={Boolean(error)} trafficError={Boolean(traffic.error)}
+        controls={stack && <TerraformSourceControl key={stack.stack_id} stack={stack} active={active} />}
+        actions={stack && <TerraformActions stack={stack} active={active} run={terraform.run} onRun={terraform.track} onApplyPending={setApplyPending} />} />}
+      {inventory?.vpc && !requiresWatch && !needsProvisioningWatch(inventory) && <InventorySummary
+        localCount={vmware.nodes.length}
+        health={inventory.instances.map((node) => statusFor(node, false))}
+        collectors={inventory.instances.map(({ id }) => collectorStatus(serviceHealth.servicesByNode.get(id) ?? []))}
+      />}
+      {vmware.error && <p className="panel-body subtle" role="alert">{vmware.error}</p>}
+      {(inventory?.vpc || vmware.nodes.length > 0) && (
+        <OverviewWorkbench selection={selection} onClose={closeDetails} map={<ArchitectureMap inventory={inventory} traffic={traffic.snapshot} backup={backup}
+          local={vmware.nodes} serviceNamesByNode={serviceNamesByNode} databaseLinks={databaseLinks}
+          selection={selection} onSelect={setSelection} nodeStatus={(node) => statusFor(node)} />}>
+          {selection?.kind === 'node' ? <>
+            <InstanceDetails instance={instance} subnet={selectedSubnet} local={Boolean(vm)}
+              workloads={workloads} example={example} databaseEndpoint={inventory?.database_endpoint}
+              services={nodeServices}
+              targets={targetsByNode.get(instance?.id ?? '') ?? []}
+              databaseCheck={databaseChecks.get(instance?.id ?? '')}
+              databaseConnected={connectedDatabases.has(instance?.id ?? '')} healthError={serviceHealth.error} audit={audit} onAudit={onAudit}
+              recoveryPhase={recovery && recovery.target_id === instance?.id ? recovery.phase : undefined} />
+            {active && instance && <Fragment key={instance.id}>
+              <ServerMetrics nodeId={instance.id} load={fetchNodeMetrics} refreshMs={healthPollInterval} />
+              {stackId && <ServiceLogsPanel stackId={stackId} node={{ id: instance.id, name: logNodeName }} kinds={nodeLogServices(workloads)} />}
+            </Fragment>}
+          </> : selection && <>
+            <NetworkInspector selection={selection} inventory={inventory} traffic={traffic.snapshot} backup={backup} onSelect={setSelection} />
+            {active && stackId && selection.kind === 'alb' && <ServiceLogsPanel key={selection.id} stackId={stackId} kinds={['proxy']} />}
+          </>}
+        </OverviewWorkbench>
+      )}
+      <div className="console-observation-grid">
+        {stackId && <InfrastructureConsole key={stackId} stackId={stackId} active={active} />}
+        {awsAvailable && stack && <AnsibleDeployment key={stack.stack_id} stackId={stack.stack_id} active={active} />}
+        {awsAvailable && !stackId && watching && <ProvisioningPanel key={inventory?.vpc?.id} inventory={inventory} services={serviceHealth.servicesByNode} healthAt={serviceHealth.collectedAt} />}
+        {inventory?.vpc && <ServiceDeployPanel state={operationRuns} />}
+        <RecoveryPanel status={recovery} watch={recoveryQuery.watch} error={recoveryQuery.error ?? recoveryQuery.watchError}
+          operations={operationRuns} instances={inventory?.instances ?? []} evidence={evidence} onSelect={selectNode} />
+        {inventory?.vpc && <AvailabilityPanel servicesByNode={serviceHealth.servicesByNode} serviceCollectedAt={serviceHealth.collectedAt}
+          alb={alb} nodes={[...inventory.instances, ...vmware.nodes]} />}
+      </div>
+      {inventory?.vpc && <AlbTrafficPanel traffic={traffic} timeline={alb} instances={inventory.instances} vpcId={inventory.vpc.id} onSelect={selectNode} />}
+    </>
+  )
+}
+
+function InventorySummary({ localCount, health, collectors }: { localCount: number; health: ResourceStatus[]; collectors: ResourceStatus[] }) {
+  const total = health.length
+
+  return (
+    <section className="summary-strip overview-summary console-live-summary" aria-label="운영 요약">
+      <section className="stat">
+        <h2><Server size={16} aria-hidden="true" />등록된 서버</h2>
+        <div className="console-summary-reading"><strong>{total + localCount}대</strong><small>AWS {total} · VMware {localCount}</small></div>
+      </section>
+      <SummaryCheck title="AWS 헬스체크" icon={<Activity size={16} aria-hidden="true" />} checks={health} />
+      <SummaryCheck title="AWS 지표 수집기" icon={<ArrowDownToLine size={16} aria-hidden="true" />} checks={collectors} />
+    </section>
+  )
+}
+
+function SummaryCheck({ title, icon, checks }: { title: string; icon: ReactNode; checks: ResourceStatus[] }) {
+  const good = checks.filter(({ tone }) => tone === 'good').length
+  const status: ResourceStatus = checks.find(({ tone }) => tone === 'bad')
+    ?? (good && good === checks.length ? { label: '전체 확인', tone: 'good' } : { label: '일부 또는 전체 확인 대기', tone: 'muted' })
+  return <section className="stat">
+    <h2>{icon}{title}</h2>
+    <div className="console-summary-reading"><strong>{good} / {checks.length}</strong><ResourceMark status={status} /></div>
+  </section>
+}

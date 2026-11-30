@@ -1,0 +1,93 @@
+import { useEffect, useState, useSyncExternalStore } from 'react'
+
+export type ManagedStack = {
+  stack_id: string
+  display_name: string
+  os: string | null
+  project: string
+  region: string
+  vpc_id: string | null
+}
+
+const selectionEvent = 'albatross:stack'
+
+function subscribe(listener: () => void) {
+  window.addEventListener(selectionEvent, listener)
+  window.addEventListener('popstate', listener)
+  return () => {
+    window.removeEventListener(selectionEvent, listener)
+    window.removeEventListener('popstate', listener)
+  }
+}
+
+function selectedStack() {
+  return new URLSearchParams(window.location.search).get('stack_id') ?? undefined
+}
+
+function selectStack(stackId?: string) {
+  const url = new URL(window.location.href)
+  if (stackId) url.searchParams.set('stack_id', stackId)
+  else url.searchParams.delete('stack_id')
+  if (url.href !== window.location.href) {
+    const current = url.hash.split('/')
+    if (current[0] === '#incidents' || current[0] === '#reports') {
+      url.hash = current[0] === '#reports' && current[1] === 'incident' ? '#reports/incident' : current[0]
+    }
+    window.history.replaceState(null, '', url)
+    window.dispatchEvent(new Event(selectionEvent))
+  }
+}
+
+export function scopedApi(path: string, stackId = selectedStack()) {
+  if (!stackId || __MGMT_ENV__ !== 'prod') return path
+  const url = new URL(path, window.location.origin)
+  url.searchParams.set('stack_id', stackId)
+  return url.pathname + url.search
+}
+
+export function useStackDirectory() {
+  const selected = useSyncExternalStore(subscribe, selectedStack)
+  const [directory, setDirectory] = useState<{ stacks: ManagedStack[]; loading: boolean; error?: string }>({ stacks: [], loading: true })
+  const [attempt, retry] = useState(0)
+  useEffect(() => {
+    const controller = new AbortController()
+    async function load() {
+      try {
+        const response = await fetch('/api/stacks', { signal: controller.signal, cache: 'no-store' })
+        // The earlier, single-project API works without a stack query parameter.
+        if (response.status === 404 || response.status === 405) {
+          if (!controller.signal.aborted) {
+            selectStack()
+            setDirectory({ stacks: [], loading: false })
+          }
+          return
+        }
+        if (!response.ok) throw new Error('AWS 환경 목록을 불러오지 못했습니다.')
+        const payload = await response.json()
+        const registered = payload?.stacks
+        if (!Array.isArray(registered) || registered.some((stack) => !stack || typeof stack.stack_id !== 'string' ||
+          typeof stack.display_name !== 'string' || typeof stack.project !== 'string' || typeof stack.region !== 'string')) {
+          throw new Error('AWS 환경 목록 응답을 확인하세요.')
+        }
+        if (!controller.signal.aborted) {
+          const current = selectedStack()
+          const initial = registered.find((stack) => stack.stack_id === current)
+            ?? registered.find((stack) => stack.stack_id === payload.default_stack_id) ?? registered[0]
+          selectStack(initial?.stack_id)
+          setDirectory({ stacks: registered, loading: false })
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) setDirectory({ stacks: [], loading: false,
+          error: error instanceof Error ? error.message : 'AWS 환경 목록을 불러오지 못했습니다.' })
+      }
+    }
+    void load()
+    return () => controller.abort()
+  }, [attempt])
+
+  const active = directory.stacks.find((stack) => stack.stack_id === selected)
+  return { ...directory, active, select: selectStack, refresh: () => {
+    setDirectory((previous) => ({ ...previous, loading: true }))
+    retry((previous) => previous + 1)
+  } }
+}

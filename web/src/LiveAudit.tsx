@@ -1,0 +1,182 @@
+import { ChevronDown, Clock, FileText, Play, RefreshCw } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import type { ReactNode } from 'react'
+import { AuditCheckList, AuditScopeTags } from './AuditCheckPlan'
+import { auditScopeLabel, pendingRun, selectedCceScopes, startScans, syncCatalog, useAuditCatalog, useAuditRuns } from './auditApi'
+import type { AuditRun, AuditScope, ScanScope } from './auditApi'
+import { useServiceHealth } from './serviceHealth'
+import { formatDateTime } from './time'
+import { StatusMark } from './visuals'
+import type { Tone } from './visuals'
+
+const states = {
+  queued: { label: '대기', tone: 'muted' },
+  running: { label: '실행 중', tone: 'blue' },
+  succeeded: { label: '보고서 저장', tone: 'good' },
+  failed: { label: '실행 오류', tone: 'bad' },
+} satisfies Record<AuditRun['state'], { label: string; tone: Tone }>
+
+const stages = {
+  discovering: 'OS·서비스 확인',
+  staging: '스크립트 전송',
+  checking: 'Ansible 점검',
+  collecting: '결과 수집',
+} satisfies Record<NonNullable<AuditRun['progress']>['stage'], string>
+
+export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onReport }: {
+  stackSelector?: ReactNode; nodeId?: string; initialScope?: AuditScope; onReport: (nodeId: string) => void
+}) {
+  const { catalog, error: catalogError, reload: reloadCatalog } = useAuditCatalog(true)
+  const [operation, setOperation] = useState<'sync' | 'scan'>()
+  const [error, setError] = useState<string>()
+  const [selected, setSelected] = useState<string[]>(nodeId ? [nodeId] : [])
+  const [scope, setScope] = useState<ScanScope>(initialScope === 'fastapi' ? 'auto' : initialScope)
+  const jobs = useAuditRuns()
+  const { servicesByNode } = useServiceHealth(Boolean(catalog?.targets.length))
+
+  useEffect(() => {
+    if (catalog) setSelected((previous) => previous.filter((id) => catalog.targets.some((target) => target.id === id)))
+  }, [catalog])
+
+  const runs = jobs.runs ?? []
+  const latestByNode = new Map<string, AuditRun>()
+  for (const run of runs) {
+    if (!latestByNode.has(run.node_id)) latestByNode.set(run.node_id, run)
+  }
+  const completedNodes = new Set(runs.filter(({ state }) => state === 'succeeded').map(({ node_id }) => node_id))
+  const busyNodes = new Set(runs.filter(pendingRun).map((run) => run.node_id))
+  const missingNode = nodeId && catalog && !catalog.targets.some(({ id }) => id === nodeId)
+  const validScope = scope === 'auto' || Boolean(catalog?.scopes?.some(({ id }) => id === scope))
+
+  function targetScopes(id: string) {
+    const names = (servicesByNode.get(id) ?? []).filter(({ kind }) => kind === 'service').map(({ name }) => name)
+    return selectedCceScopes(scope, names)
+  }
+
+  const plannedScopes = new Set(selected.flatMap(targetScopes))
+  const plannedChecks = (catalog?.checks ?? []).filter((check) => plannedScopes.has(check.scope))
+
+  async function sync() {
+    setError(undefined)
+    setOperation('sync')
+    try {
+      await syncCatalog()
+      reloadCatalog()
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : '스크립트 동기화에 실패했습니다.')
+    } finally {
+      setOperation(undefined)
+    }
+  }
+
+  async function scan() {
+    setError(undefined)
+    setOperation('scan')
+    try {
+      await startScans(selected, scope)
+      jobs.reload()
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : '점검을 요청하지 못했습니다.')
+    } finally {
+      setOperation(undefined)
+    }
+  }
+
+  return (
+    <div className="page console-audit-page">
+      <header className="page-heading"><h1 tabIndex={-1}>CCE 점검</h1></header>
+      {stackSelector}
+      {(error || catalogError) && <p className="card panel panel-body" role="alert">{error ?? catalogError}</p>}
+      <div className="console-audit-grid">
+        <div className="panel-stack">
+          <section className="card panel" aria-labelledby="live-catalog-title">
+            <header className="panel-heading"><h2 id="live-catalog-title">Git 점검 스크립트</h2></header>
+            <div className="panel-body audit-catalog">
+              <p className="subtle" role="status">
+                {operation === 'sync' ? '동기화 중' : catalog ? catalog.ready ? '동기화 완료' : '동기화 필요' : catalogError ? '점검 설정 필요' : '점검 설정 조회 중'}
+                {catalog && <code title={catalog.revision}> · {catalog.revision.slice(0, 12)}</code>}
+              </p>
+              <button className="btn btn-outline ops-button" type="button" disabled={!catalog || Boolean(operation)} onClick={() => void sync()}><RefreshCw size={16} aria-hidden="true" />스크립트 동기화</button>
+            </div>
+          </section>
+          <section className="card panel" aria-labelledby="live-targets-title">
+            <header className="panel-heading"><h2 id="live-targets-title">점검 대상</h2><span className="subtle mono">{selected.length}대 선택</span></header>
+            {missingNode && <p className="panel-body subtle" role="status">선택한 노드의 점검 등록을 확인하세요.</p>}
+            {catalog?.scopes?.length ? <div className="audit-scope">
+              <label htmlFor="audit-scope">점검 범위</label>
+              <span className="select-wrap"><select id="audit-scope" className="form-control" value={scope} disabled={Boolean(operation)} onChange={(event) => {
+                const next = catalog.scopes?.find(({ id }) => id === event.target.value)
+                if (next) setScope(next.id)
+              }}>
+                {!validScope && <option value={scope} disabled>점검 범위를 다시 선택하세요</option>}
+                {catalog.scopes.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+              </select><ChevronDown size={16} aria-hidden="true" /></span>
+            </div> : null}
+            {scope === 'auto' && <p className="audit-scope-hint subtle">Unix를 기본으로 선택합니다. Web·DB는 접속 후 설치 서비스를 확인해 실행합니다.</p>}
+            {catalog?.targets.length ? (
+              <ul className="targets-list" aria-label="등록된 점검 대상">
+                {catalog.targets.map((target) => {
+                  const checked = selected.includes(target.id)
+                  return (
+                    <li key={target.id}>
+                      <label className={`target-row ${checked ? 'checked' : ''}`}>
+                        <input type="checkbox" checked={checked} aria-label={target.name}
+                          disabled={Boolean(operation) || (!checked && (busyNodes.has(target.id) || selected.length >= 10))}
+                          onChange={() => setSelected((previous) => checked ? previous.filter((id) => id !== target.id) : [...previous, target.id])} />
+                        <span className="target-id"><strong>{target.name}</strong><small className="mono">{target.id}</small></span>
+                        {checked && <AuditScopeTags scopes={targetScopes(target.id)} />}
+                        {busyNodes.has(target.id) && <span className="badge tag blue">작업 진행 중</span>}
+                      </label>
+                    </li>
+                  )
+                })}
+              </ul>
+            ) : <p className="panel-body subtle">등록된 점검 대상 없음</p>}
+            <AuditCheckList checks={plannedChecks} />
+            <footer className="run-controls">
+              <button className="btn btn-solid ops-button" type="button" disabled={!catalog?.ready || !validScope || !selected.length || selected.some((id) => busyNodes.has(id)) || Boolean(operation)}
+                onClick={() => void scan()}><Play size={16} aria-hidden="true" />점검 실행</button>
+            </footer>
+          </section>
+        </div>
+        <div className="panel-stack">
+          <section className="card panel" aria-labelledby="live-job-title">
+            <header className="panel-heading">
+              <h2 id="live-job-title"><Clock size={16} aria-hidden="true" />점검 상태</h2>
+              <button type="button" className="btn btn-text ops-button" onClick={jobs.reload}><RefreshCw size={14} aria-hidden="true" />다시 조회</button>
+            </header>
+            {jobs.error && <p className="panel-body subtle" role="alert">{jobs.error}</p>}
+            {latestByNode.size ? (
+              <ul className="audit-job-list" aria-live="polite">
+                {[...latestByNode.values()].map((run) => {
+                  const status = states[run.state]
+                  const scopeName = auditScopeLabel(catalog, run.audit_scope)
+                  const task = run.web16_plan_id ? 'WEB-16 적용 및 재점검' : run.kind === 'repair' ? '조치 및 재점검' : scopeName
+                  return (
+                    <li key={run.id}>
+                      <div><strong>{run.node_name}</strong><small>{task} · {formatDateTime(Date.parse(run.requested_at))}</small>
+                        {run.progress?.platform && <small>{run.progress.platform}{run.progress.codes.length > 0 && ` · ${run.progress.codes.length}개 항목`}</small>}
+                        {run.progress && run.progress.scopes.length > 0 && <AuditScopeTags scopes={run.progress.scopes} />}
+                        {run.progress && run.progress.codes.length > 0 && <details className="audit-executed-checks">
+                          <summary>적용 항목</summary><p className="mono subtle">{run.progress.codes.join(' · ')}</p>
+                        </details>}
+                        {run.state === 'running' && run.progress && <ol className="console-audit-steps" aria-label="현재 점검 단계">
+                          {Object.entries(stages).map(([step, label]) => <li key={step} aria-current={step === run.progress?.stage ? 'step' : undefined}>
+                            <StatusMark tone={step === run.progress?.stage ? 'blue' : 'muted'} />{label}
+                          </li>)}
+                        </ol>}
+                        {run.error && <small className="audit-job-error">{run.error}</small>}
+                      </div>
+                      <span className={`badge tag ${status.tone}`}><StatusMark tone={status.tone} />{run.state === 'running' && run.progress ? stages[run.progress.stage] : status.label}</span>
+                      {completedNodes.has(run.node_id) && <button type="button" className="btn btn-text ops-button" onClick={() => onReport(run.node_id)} aria-label={`${run.node_name} 현재 보고서 보기`}><FileText size={16} aria-hidden="true" />보기</button>}
+                    </li>
+                  )
+                })}
+              </ul>
+            ) : !jobs.error && <p className="panel-body subtle">{jobs.runs ? '실행한 점검 없음' : '점검 상태 조회 중'}</p>}
+          </section>
+        </div>
+      </div>
+    </div>
+  )
+}
