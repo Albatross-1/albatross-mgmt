@@ -34,7 +34,13 @@ sh scripts/team-compose.sh ps --all
 curl -fsS http://127.0.0.1:8080/api/health
 ```
 
-`deploy`는 설치 때 저장한 설정과 이미지를 사용합니다. Docker 권한 오류가 나면 VM에 SSH로 다시 접속한 뒤 실행하세요. 이미지를 새로 받아야 하는데 GHCR 인증 오류가 나면 `sh scripts/team-compose.sh deploy-interactive`로 본인의 토큰을 다시 입력하세요.
+`deploy`는 설치 때 저장한 설정과 이미지를 사용합니다. 설치 직후 `docker.sock` 권한 오류가 나면 VM에 SSH로 다시 접속한 뒤 `docker info`로 권한을 확인하세요. 지금 터미널에서 바로 기동하려면 아래처럼 실행합니다.
+
+```sh
+sudo -v && MGMT_DOCKER_SUDO=1 sh scripts/team-compose.sh deploy
+```
+
+이미지를 새로 받아야 하는데 GHCR 인증 오류가 나면 `sh scripts/team-compose.sh deploy-interactive`로 본인의 토큰을 다시 입력하세요.
 
 AWS 실습 스택을 연결한 VM에서는 [실습 스택 등록](TEAM-LIFECYCLE.md#호스트-워커와-ssm-연결)의 기동 명령을 사용합니다. `ops/terraform-team.env`와 `ops/ansible-team.env`는 실습 등록 중에 직접 만드는 파일입니다. 기본 설치 중에 실습용 환경 변수를 이미 설정했다면 아래 명령으로 지운 뒤 기본 기동 명령을 실행합니다.
 
