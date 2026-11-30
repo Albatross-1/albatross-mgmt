@@ -76,7 +76,7 @@ def verify_workflow(source, role, revision):
         repository, repository_id = REPOSITORIES[role]
         expected = {
             "iss": ISSUER, "aud": "albatross-example-deploy",
-            "repository": repository, "repository_id": repository_id, "repository_visibility": "private",
+            "repository": repository, "repository_id": repository_id, "repository_visibility": "public",
             "ref": "refs/heads/main", "event_name": "push", "sha": revision, "workflow_sha": revision,
             "workflow_ref": f"{repository}/.github/workflows/deploy-example.yml@refs/heads/main",
             "runner_environment": "self-hosted",
