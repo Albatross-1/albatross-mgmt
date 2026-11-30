@@ -127,7 +127,7 @@ def prepare_stack(stack, inputs: dict) -> dict:
                 cwd=work, env={"PATH": os.environ["PATH"], "HOME": os.environ["HOME"], "TF_IN_AUTOMATION": "1",
                                "TF_CLI_CONFIG_FILE": os.devnull},
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                timeout=240, check=True,
+                timeout=600, check=True,
             )
             lineage = str(uuid4())
             write_json(work / "terraform.tfstate", {
