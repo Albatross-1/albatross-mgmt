@@ -42,6 +42,7 @@
 
     - name: Prepare management VM
       ansible.builtin.import_tasks: tasks/host.yml
+      tags: [bootstrap]
 
     - name: Prepare repository checkouts and Compose settings
       ansible.builtin.import_tasks: tasks/setup.yml

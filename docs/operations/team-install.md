@@ -14,10 +14,24 @@ Albatross는 VMware에 설치하는 관리 서버입니다. 팀원은 각자 VM�
 ```sh
 git clone https://github.com/Albatross-1/albatross-mgmt.git
 cd albatross-mgmt
+```
+
+#### GHCR 읽기 인증
+
+비공개 팀 이미지를 처음 받을 VM은 아래 명령으로 Docker를 설치한 뒤, 본인 GitHub 계정으로 GHCR에 로그인합니다. 비밀번호 프롬프트에 `read:packages` 권한을 갖고 조직 패키지를 읽을 수 있는 토큰을 입력합니다. [GitHub Container registry 인증](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry)
+
+```sh
+ansible-playbook -K deploy/ansible/install.yml --tags bootstrap
+sudo -H "$(command -v docker)" login ghcr.io
+```
+
+저장소 루트에서 설치합니다.
+
+```sh
 ansible-playbook -K deploy/ansible/install.yml
 ```
 
-플레이북이 Docker와 필요한 도구를 설치하고, 이 저장소의 DB SQL과 고정된 Terraform·Ansible 소스를 사용해 관리 서버를 시작합니다. 사용한 이미지는 [팀 이미지 목록](../../deploy/images.team.env)에서 확인할 수 있습니다.
+플레이북은 이 저장소의 DB SQL, 고정된 Terraform·Ansible 소스와 [팀 이미지 목록](../../deploy/images.team.env)의 이미지로 관리 서버를 시작합니다.
 
 ### 2. 관리 웹 접속
 

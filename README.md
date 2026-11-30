@@ -4,7 +4,7 @@ Albatross 팀원이 각자 VMware에서 관리 웹을 실행하고, 자신의 AW
 
 ## 시작하기
 
-Git과 Ansible이 설치된 Ubuntu 24.04 또는 Rocky Linux 8/9 x86-64 VM에 일반 계정으로 접속합니다.
+Git과 Ansible이 설치된 Ubuntu 24.04 또는 Rocky Linux 8/9 x86-64 VM에 일반 계정으로 접속합니다. 비공개 팀 이미지 조합을 사용하는 경우 GHCR 읽기 인증을 준비합니다. [GHCR 접속 준비](docs/operations/team-install.md#ghcr-읽기-인증)
 
 ```sh
 git clone https://github.com/Albatross-1/albatross-mgmt.git
