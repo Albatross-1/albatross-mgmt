@@ -21,6 +21,9 @@ compose() {
     if [ -n "${MGMT_TERRAFORM_ENV:-}" ]; then
         set -- --env-file "$MGMT_TERRAFORM_ENV" "$@"
     fi
+    if [ -n "${MGMT_ANSIBLE_ENV:-}" ]; then
+        set -- --env-file "$MGMT_ANSIBLE_ENV" -f compose.ansible.yaml "$@"
+    fi
     docker_cli compose --env-file .env --env-file "${MGMT_IMAGE_ENV_FILE:-.env.images}" \
         -f compose.yaml -f compose.ghcr.yaml "$@"
 }
@@ -57,6 +60,31 @@ check_bind_sources() {
     done
 }
 
+check_project_ownership() {
+    config=$(compose config --format json)
+    project=$(printf '%s\n' "$config" | jq -er '.name')
+    database_bind=$(printf '%s\n' "$config" | jq -er '
+        .services.postgres.volumes[] |
+        select(.type == "bind" and .target == "/run/secrets/db_password") |
+        .source')
+    databases=$(docker_cli ps --all --quiet \
+        --filter "label=com.docker.compose.project=$project" \
+        --filter "label=com.docker.compose.service=postgres")
+    for container in $databases; do
+        current_bind=$(docker_cli inspect --format '
+            {{- range .Mounts -}}
+              {{- if eq .Destination "/run/secrets/db_password" -}}
+                {{- .Source -}}
+              {{- end -}}
+            {{- end -}}' "$container")
+        if [ -z "$current_bind" ] ||
+            [ "$(realpath -- "$current_bind")" != "$(realpath -- "$database_bind")" ]; then
+            printf 'Project %s uses a different database password file. Pick a different Compose project for a fresh install.\n' "$project" >&2
+            exit 1
+        fi
+    done
+}
+
 case "${1:-}" in
     init)
         if [ "$(id -u)" -eq 0 ]; then
@@ -79,6 +107,7 @@ case "${1:-}" in
     deploy)
         lock
         check_bind_sources
+        check_project_ownership
         check_terraform_exposure
         compose pull --policy missing
         compose up --detach --no-build --pull never --wait --wait-timeout 180

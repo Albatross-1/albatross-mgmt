@@ -30,7 +30,7 @@ sh scripts/team-compose.sh init
 
 ## 운영 이미지 선택과 배포
 
-`scripts/install.sh`는 GHCR의 `verified` 릴리스에서 FE와 FastAPI의 다이제스트를 읽습니다. 배포할 다이제스트를 이미 정해 두었다면 수동으로 `.env.images`에 적고 아래 절차를 사용합니다. `init`이 처음 만든 `.env.images`에는 이전 `v0.1.0-rc.1`에 해당하는 예시 다이제스트가 들어 있습니다.
+`scripts/install.sh`는 [팀 릴리스의 이미지 다이제스트](images.team.env)를 읽습니다. 배포할 다이제스트를 이미 정해 두었다면 수동으로 `.env.images`에 적고 아래 절차를 사용합니다. `init`이 처음 만든 `.env.images`에는 이전 `v0.1.0-rc.1`에 해당하는 예시 다이제스트가 들어 있습니다.
 
 ```dotenv
 MGMT_FE_IMAGE=ghcr.io/albatross-1/mgmt-fe:v0.1.0-rc.1

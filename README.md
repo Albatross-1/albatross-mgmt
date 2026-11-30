@@ -1,8 +1,12 @@
 # Albatross 관리 서버
 
-Ubuntu 24.04 또는 Rocky Linux 8/9 VMware에서 Git, `sudo`, 팀 GitHub 저장소 읽기 권한을 준비합니다.
+AWS 서버의 CCE 취약점 점검·조치와 인프라 운영을 위한 관리 화면입니다.
 
-1. VM에서 아래 명령을 실행합니다.
+## 팀원 설치
+
+Ubuntu 24.04 또는 Rocky Linux 8/9 x86-64 VM에서 Git, `sudo`, 팀 저장소와 GHCR 패키지 읽기 권한을 준비합니다.
+
+1. VM에서 본인 계정으로 실행합니다.
 
    ```sh
    git clone --branch main https://github.com/Albatross-1/mgmt-docker.git
@@ -10,15 +14,19 @@ Ubuntu 24.04 또는 Rocky Linux 8/9 VMware에서 Git, `sudo`, 팀 GitHub 저장�
    sh scripts/install.sh
    ```
 
-2. AWS 설정 질문에 Enter를 누르면 서울 리전을 사용합니다. 평소 쓰던 브라우저에서 AWS 콘솔에 먼저 로그인하고, 터미널이 보여 주는 링크에서 승인한 뒤 코드를 터미널에 붙여넣습니다.
-3. GitHub 사용자명과 `read:packages` 권한이 있는 classic PAT를 입력합니다. [GitHub 토큰 안내](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry)
-4. 설치가 끝나면 VM에서 [관리 화면](http://127.0.0.1:8080)을 엽니다. Windows에서 열려면 `ssh -N -L 8080:127.0.0.1:8080 사용자@VM_IP`를 실행해 둔 뒤 같은 주소로 접속합니다.
+2. AWS CLI 프로필은 Enter를 누르면 `albatross`입니다. 평소 AWS 콘솔 로그인으로 접속한다면 브라우저 로그인을 선택합니다. 서울 리전은 `ap-northeast-2`입니다. [AWS CLI 브라우저 로그인](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html)
+3. GitHub 사용자명과 본인의 `read:packages` 권한이 있는 classic PAT를 입력합니다. 입력한 토큰은 화면에 보이지 않습니다. 조직이 SSO를 요구하면 토큰도 승인합니다. [GHCR 인증 안내](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry)
+4. VM의 [관리 화면](http://127.0.0.1:8080)에 접속합니다. Windows에서 보려면 PowerShell에 포워딩을 열어 둔 뒤 같은 주소를 사용합니다.
 
-`albatross` 계정의 첫 암호는 VM의 `ops/secrets/console-auth/initial-password`에 준비됩니다. 로그인한 뒤 우측 계정 메뉴에서 바꿀 수 있습니다. [Terraform·Ansible 운영 설정](OPERATIONS.md)
+   ```powershell
+   ssh -N -L 127.0.0.1:8080:127.0.0.1:8080 사용자@VM_IP
+   ```
 
-## 예시 서비스 배포
+첫 로그인 계정은 `albatross`이고 초기 암호는 VM의 `ops/secrets/console-auth/initial-password`에 생성됩니다. 로그인 뒤 우측 계정 메뉴에서 바꿀 수 있습니다. 설치기는 DB·Terraform·Ansible 소스와 [고정된 GHCR 이미지](images.team.env)를 받아 Docker Compose를 시작합니다.
 
-1. 관리 화면에서 스택을 선택해 **인프라 구성 → 서비스 가동**을 실행합니다.
-2. SSM을 쓸 스택은 워커 설정의 `management_transport`를 `ssm`으로 지정하고 관리 VM에 AWS Session Manager 플러그인을 설치합니다.
-3. `github_releases`를 활성화한 워커는 검증된 비공개 GitHub 릴리스에서 자료를 고릅니다. 30분 동안 EC2가 설치를 시작할 때마다 새 URL을 발급합니다. 관리 VM에는 두 저장소의 릴리스 읽기 권한이 필요합니다.
-4. 예시 FE·BE의 `main`에 푸시하면 관리 VM에서 검증하고 릴리스를 게시합니다. 실행 중인 EC2가 해당 파일을 받아 검증한 뒤 서비스를 갱신합니다.
+```sh
+curl -fsS http://127.0.0.1:8080/api/health
+sh scripts/team-compose.sh ps --all
+```
+
+AWS 실습의 **인프라 구성 → 서비스 가동 → 서비스 중지 → 인프라 삭제**까지 사용하려면 [실습 스택 등록](TEAM-LIFECYCLE.md)을 이어서 진행하세요.

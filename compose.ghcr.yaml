@@ -45,6 +45,7 @@ services:
 
   worker:
     <<: [*api-image, *api-user]
+    image: "${MGMT_WORKER_IMAGE:-${MGMT_API_IMAGE}}"
     build: !reset null
     secrets: !reset []
     volumes:

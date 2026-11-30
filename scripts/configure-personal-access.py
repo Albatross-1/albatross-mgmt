@@ -11,13 +11,16 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 
 TEAM_REPOS = {
-    'mgmt-db': 'v0.1.0-rc.1',
-    'mgmt-terraform-private': 'main',
-    'mgmt-ansible-private': 'main',
+    'mgmt-db': ('v0.1.0-rc.1', '57163bf1b571075ec9ce6da68495e24a3f6d32c0'),
+    'mgmt-terraform-private': ('main', 'a3117f2171b934eafaec81278dcb87179d4ee76c'),
+    'mgmt-ansible-private': ('main', 'e4ca4deeb6d7958a72b7cc69c0c443d237ca6475'),
 }
-DB_RELEASE_COMMIT = '57163bf1b571075ec9ce6da68495e24a3f6d32c0'
+TEAM_IMAGES = {
+    'MGMT_FE_IMAGE': 'mgmt-fe',
+    'MGMT_API_IMAGE': 'mgmt-fastapi',
+    'MGMT_WORKER_IMAGE': 'mgmt-fastapi',
+}
 DEFAULT_AWS_REGION = 'ap-northeast-2'
-VERIFIED_RELEASE = 'oci://ghcr.io/albatross-1/mgmt-compose-release:verified'
 GIT_ORIGIN = re.compile(
     r'(https://github\.com/|git@github\.com:|ssh://git@(?:github\.com(?::22)?|ssh\.github\.com:443)/)'
     r'Albatross-1/([A-Za-z0-9_-]+)(?:\.git)?', re.IGNORECASE,
@@ -140,7 +143,7 @@ def checkout_team_repositories() -> None:
     origin = git_origin(root)
     if origin[2].lower() != 'mgmt-docker':
         raise ValueError('Run the installer from the Albatross-1/mgmt-docker checkout.')
-    for name, ref in TEAM_REPOS.items():
+    for name, (ref, approved) in TEAM_REPOS.items():
         destination = root.parent / name
         existing = destination.exists() or destination.is_symlink()
         if existing:
@@ -154,13 +157,19 @@ def checkout_team_repositories() -> None:
                            check=True)
         revision = subprocess.check_output(['git', '-C', str(destination), 'rev-parse', 'HEAD'],
                                            text=True).strip()
-        if name == 'mgmt-db':
-            if not existing and revision != DB_RELEASE_COMMIT:
-                raise ValueError(f'{name} {ref} does not match the approved release commit.')
-            if not all((destination / 'sql' / schema).is_file() for schema in
-                       ('00_audit_schema.sql', '01_incident_schema.sql')):
-                raise ValueError(f'{name} is missing production SQL. Use release {ref} for a new installation.')
-        print(f'{name} {revision[:12]}', flush=True)
+        if revision != approved:
+            if existing or name == 'mgmt-db':
+                raise ValueError(
+                    f'{name}: expected {approved[:12]}, found {revision[:12]}. '
+                    'Use a separate parent directory to keep the existing checkout.'
+                )
+            subprocess.run(['git', '-C', str(destination), 'switch', '--detach', approved], check=True)
+        if name == 'mgmt-db' and not all(
+            (destination / 'sql' / schema).is_file()
+            for schema in ('00_audit_schema.sql', '01_incident_schema.sql')
+        ):
+            raise ValueError(f'{name} is missing the production SQL files.')
+        print(f'{name} {approved[:12]}', flush=True)
 
 
 def login_aws(ops: Path) -> None:
@@ -194,25 +203,24 @@ def login_aws(ops: Path) -> None:
     configure_aws(ops, profile)
 
 
-def deploy_verified(docker: list[str], command_env: dict, docker_config: str) -> int:
-    checked = subprocess.run([*docker, 'compose', '-f', VERIFIED_RELEASE, 'config', '--format', 'json'],
-                             capture_output=True, check=False, env=command_env)
-    if checked.returncode:
-        raise ValueError('Could not read the verified release. Check GHCR access to mgmt-compose-release.')
-    try:
-        services = json.loads(checked.stdout)['services']
-        frontend = services['gateway']['image']
-        api = services['api']['image']
-        same_api = all(services[service]['image'] == api for service in
-                       ('worker', 'schema', 'monitoring-config', 'db-recovery'))
-    except (KeyError, TypeError, json.JSONDecodeError):
-        raise ValueError('The verified release is missing its FE or FastAPI image references.') from None
-    if (not isinstance(frontend, str) or not isinstance(api, str) or not same_api
-            or not re.fullmatch(r'ghcr\.io/albatross-1/mgmt-fe@sha256:[0-9a-f]{64}', frontend)
-            or not re.fullmatch(r'ghcr\.io/albatross-1/mgmt-fastapi@sha256:[0-9a-f]{64}', api)):
-        raise ValueError('The verified release must contain one pinned FE/FastAPI image pair.')
+def pinned_images(path: Path) -> bytes:
+    images = {}
+    for line in path.read_text(encoding='utf-8').splitlines():
+        if not line.strip() or line.lstrip().startswith('#'):
+            continue
+        key, separator, value = line.partition('=')
+        repository = TEAM_IMAGES.get(key)
+        if (not separator or not repository or key in images
+                or not re.fullmatch(rf'ghcr\.io/albatross-1/{repository}@sha256:[0-9a-f]{{64}}', value)):
+            raise ValueError('Invalid pinned image in images.team.env.')
+        images[key] = value
+    if images.keys() != TEAM_IMAGES.keys():
+        raise ValueError('images.team.env must contain the FE, API and worker images.')
+    return ''.join(f'{key}={images[key]}\n' for key in TEAM_IMAGES).encode()
 
-    images = f'MGMT_FE_IMAGE={frontend}\nMGMT_API_IMAGE={api}\n'.encode()
+
+def deploy_pinned(command_env: dict, docker_config: str) -> int:
+    images = pinned_images(Path('images.team.env'))
     pending = Path(docker_config) / 'verified-images.env'
     write_private(pending, images)
     active_env = {**command_env, 'MGMT_IMAGE_ENV_FILE': str(pending)}
@@ -265,7 +273,7 @@ def registry_interactive(command: str) -> int:
         else:
             raise ValueError('GHCR login did not succeed. Check your GitHub username and package permissions.')
         if command == 'install':
-            return deploy_verified(docker, command_env, docker_config)
+            return deploy_pinned(command_env, docker_config)
         action = ['pull', '--policy', 'always', 'gateway', 'api'] if command == 'pull-interactive' else ['deploy']
         return subprocess.run(['sh', 'scripts/team-compose.sh', *action],
                               env=command_env, check=False).returncode
