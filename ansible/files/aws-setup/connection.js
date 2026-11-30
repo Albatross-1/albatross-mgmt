@@ -21,6 +21,24 @@ export function returnPath(value) {
   return value && /^\/(?:\?[^#]*)?#(?:home|costs|overview)$/.test(value) ? value : "/";
 }
 
+export const popupKey = "albatross.aws.popup";
+
+export function popupId() {
+  const id = sessionStorage.getItem(popupKey);
+  return id && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id) ? id : null;
+}
+
+export function notifyPopup(id, state, message) {
+  if (!id || typeof BroadcastChannel !== "function") return;
+  try {
+    const channel = new BroadcastChannel("albatross:aws-login:" + id);
+    channel.postMessage({ state, message });
+    channel.close();
+  } catch {
+    // The dashboard also polls the authenticated connection status.
+  }
+}
+
 export async function prepareTerraform(status, selectedStack) {
   let result = await request("/prepare", {});
   if (!result.enabled) return "";

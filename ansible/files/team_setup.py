@@ -90,18 +90,28 @@ async def stop(process: asyncio.subprocess.Process) -> None:
         await process.wait()
 
 
-async def account_id(home: Path) -> str | None:
+async def verify_account(home: Path) -> tuple[str | None, bool]:
     process = await spawn_aws(home, "sts", "get-caller-identity", "--output", "json")
     try:
         output, _ = await asyncio.wait_for(process.communicate(), timeout=12)
         if process.returncode != 0:
-            return None
+            detail = output.lower()
+            expired = any(message in detail for message in (
+                b"expiredtoken", b"invalidclienttokenid", b"session has expired", b"token has expired",
+                b"invalid_grant", b"unable to locate credentials",
+            ))
+            return None, expired
         account = json.loads(output)["Account"]
-        return account if re.fullmatch(r"\d{12}", account) else None
+        return (account if re.fullmatch(r"\d{12}", account) else None), False
     except (TimeoutError, ValueError, KeyError, TypeError):
-        return None
+        return None, False
     finally:
         await stop(process)
+
+
+async def account_id(home: Path) -> str | None:
+    account, _ = await verify_account(home)
+    return account
 
 
 def session_owner(request: Request) -> bytes:
@@ -183,8 +193,15 @@ def activate(home: Path, account: str) -> None:
 @router.get("")
 async def aws_status(request: Request):
     session_owner(request)
-    account = await account_id(ACTIVE_HOME) if ACTIVE_HOME.is_symlink() else None
-    return {"connected": account is not None, "account": account, "region": REGION}
+    has_login = ACTIVE_HOME.is_symlink()
+    try:
+        account, expired = await verify_account(ACTIVE_HOME) if has_login else (None, False)
+    except OSError:
+        account, expired = None, False
+    if has_login and not (account or expired):
+        raise HTTPException(503, "AWS 연결을 확인하지 못했습니다. 다시 확인하세요.")
+    return {"connected": account is not None, "account": account, "region": REGION,
+            "session_expired": expired}
 
 
 async def prepare_terraform(account: str) -> None:
