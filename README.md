@@ -22,7 +22,15 @@ Ubuntu 24.04 또는 Rocky Linux 8/9 x86-64 VM에서 Git, `sudo`, 팀 저장소�
    ssh -N -L 127.0.0.1:8080:127.0.0.1:8080 사용자@VM_IP
    ```
 
-첫 로그인 계정은 `albatross`이고 초기 암호는 VM의 `ops/secrets/console-auth/initial-password`에 생성됩니다. 로그인 뒤 우측 계정 메뉴에서 바꿀 수 있습니다. 설치기는 DB·Terraform·Ansible 소스와 [고정된 GHCR 이미지](images.team.env)를 받아 Docker Compose를 시작합니다.
+첫 로그인 계정은 `albatross`입니다. 초기 암호는 아래 명령으로 확인하세요. 끝에 줄바꿈을 붙여 암호만 편하게 복사할 수 있습니다.
+
+```sh
+cat ops/secrets/console-auth/initial-password && printf '\n'
+```
+
+최초 기동 때 만들어진 계정과 변경한 암호는 관리 DB에 남습니다. 기존 DB 볼륨으로 다시 설치해도 초기 암호 파일이 현재 암호를 덮어쓰지 않습니다. 로그인 뒤 우측 계정 메뉴에서 암호를 변경할 수 있습니다.
+
+설치기는 DB·Terraform·Ansible 소스와 [고정된 GHCR 이미지](images.team.env)를 받아 Docker Compose를 시작합니다.
 
 ## 관리 서버 다시 실행
 
