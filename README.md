@@ -63,3 +63,31 @@ ansible-playbook -K ansible/install.yml
 이전 팀 설치에서 실행 대상을 준비한 뒤 **인프라 구성**이 계속 비활성화돼 있으면 [AWS 연결 화면](http://127.0.0.1:8080/setup/aws/)에서 **Terraform 실행 대상 준비**를 누르고 운영 현황을 다시 엽니다.
 
 운영자용 구성과 배포 절차는 [운영 설정](OPERATIONS.md)을 참고합니다.
+
+## 실습 중 문제가 생겼을 때
+
+### AWS 인벤토리가 비어 있거나 인증 오류가 표시됩니다
+
+인증 오류가 표시되면 관리 웹의 **AWS 로그인**으로 다시 연결합니다. 예전 CLI 설치를 사용 중이라면 VM에서 `aws sts get-caller-identity --profile albatross`로 세션을 확인하고, [AWS 프로필 연결 절차](TEAM-VMWARE.md#운영-이미지-선택과-배포)에 따라 관리 API에 다시 반영합니다. CLI 프로필에서 임시 자격 증명을 파일로 복사해 쓰는 구성에서는 CLI 로그인이 계속 유효해도 관리 API가 쓰는 복사본은 먼저 만료될 수 있습니다. AWS 로그인 캐시, 자격 증명 파일, VM별 설정은 로컬에 보관합니다.
+
+인벤토리 조회는 성공하지만 비어 있다면 연결한 AWS 계정과 리전, VPC의 `Project` 태그가 선택한 스택과 일치하는지 확인합니다. 이전 Compose 구성에서는 `AWS_REGION`과 `MGMT_AWS_PROJECT`도 확인합니다.
+
+### 터미널에서 만든 Terraform 스택을 연결합니다
+
+Amazon 스택을 CLI로 직접 만들 때는 Terraform 저장소의 [입력 예시](https://github.com/Albatross-1/mgmt-terraform-private/blob/309a201ef2178988f77b1062fdb82aa96796b0fd/amazon/terraform.tfvars.example)를 참고해 실제 작업 폴더에 `terraform.tfvars`를 준비합니다. AWS 계정 ID, 해당 리전의 AL2023 AMI, SSH 공개키, ALB 접속을 허용할 PC의 공인 IPv4(`/32`)를 본인 환경에 맞춥니다. 설치된 고정 Terraform 소스에 예시 파일이 없다면 링크의 예시를 사용합니다. 실제 `terraform.tfvars`와 `terraform.tfstate`는 각자 보관하고 Git에 올리지 않습니다.
+
+기존 스택에서 웹의 **Terraform 파일** 창이 열리지 않으면 작업 폴더와 기존 state가 등록됐는지 확인합니다. 같은 state는 재사용하며, Terraform 파일이나 입력을 바꾸면 실행 대상의 구성 지문을 갱신합니다. [실행 대상 등록](TEAM-VMWARE.md#terraform-실행-연결)
+
+### 예시 서비스 헬스 체크와 지표가 표시되지 않습니다
+
+관리 서버의 [헬스 체크](http://127.0.0.1:8080/api/health)가 정상이어도 예시 서비스는 별도로 배포해야 합니다. EC2가 모두 SSM에 연결되고 Ansible 워커가 준비되면 **서비스 가동**을 실행합니다. 배포가 끝나면 ALB 웹·API 타깃의 헬스 상태와 Prometheus의 Telegraf 대상이 모두 정상인지 확인합니다. [호스트 워커와 SSM 연결](TEAM-LIFECYCLE.md#호스트-워커와-ssm-연결)
+
+- FastAPI 초기화가 실패하면 API 노드의 `fastapi-prepare-db` 로그에서 DB 연결과 앱 설정 오류를 확인합니다. Vault의 초기 관리자 이메일은 앱이 허용하는 형식이어야 합니다.
+- Nginx의 `/healthz`가 `503`이면 웹 루트의 `index.html`이 있고 Nginx가 상위 디렉터리를 통과해 읽을 수 있는지 확인합니다. 릴리스를 수동으로 압축 해제한 경우 공개 정적 파일과 디렉터리에 적용된 권한도 확인합니다.
+- Prometheus가 EC2를 찾았는데 수집이 시간 초과되면 노드에서 Telegraf가 실행 중인지, 관리 VM에서 노드의 TCP `9273`에 도달할 수 있는지 확인합니다. [지표 수집 설정](OPERATIONS.md#인벤토리와-권한)
+
+### 인프라 삭제 버튼이 잠기거나 삭제가 실패합니다
+
+**서비스 중지**를 완료한 뒤 관리 화면이 중지 상태를 확인할 때까지 기다립니다. Terraform 실행이나 상태 확인이 잠금을 잡고 있으면 삭제 버튼이 잠시 비활성화될 수 있습니다. 삭제 전에 AWS 연결이 유효한지 확인하고, 삭제 계획에 표시되는 스택과 리소스를 검토합니다.
+
+삭제가 실패하면 실행 기록과 AWS 콘솔에서 실제로 남은 리소스를 확인합니다. 일부만 삭제된 뒤 웹이 서비스 상태를 확인할 수 없다면 원래 Terraform 작업 폴더와 state로 돌아가, 같은 AWS 계정에서 새 `terraform plan -destroy`를 만들어 남은 대상만 정리합니다. 완료 후 Terraform state와 AWS에서 EC2, ALB, NAT Gateway, VPC 등이 제거됐는지 확인합니다.
