@@ -14,8 +14,9 @@ export function useAwsConnection() {
 
   const check = useCallback(() => {
     if (activeRequest.current) return activeRequest.current
-    const signal = lifetime.current?.signal
-    if (!signal || signal.aborted) return Promise.resolve(last.current)
+    const controller = lifetime.current
+    if (!controller || controller.signal.aborted) return Promise.resolve(last.current)
+    const signal = controller.signal
 
     async function load(): Promise<AwsConnection> {
       try {
