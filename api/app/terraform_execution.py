@@ -421,8 +421,9 @@ class TerraformExecutor:
         names = []
         if (self.root / "az_priority.py").exists():
             names.append("az_priority.py")
-        az_priority = variables.get("enable_az_priority", {}).get("value")
-        if az_priority is True or az_priority == "true":
+        planned_resources = plan.get("planned_values", {}).get("root_module", {}).get("resources", ())
+        if any(resource.get("type") == "archive_file" and resource.get("name") == "az_priority"
+               for resource in (*planned_resources, *plan.get("resource_changes", ()))):
             names.append(".terraform/az-priority.zip")
         if certificate_dir := variables.get("lab_certificate_directory", {}).get("value"):
             roles = ("alb", "vpn") if variables.get("client_vpn", {}).get("value", True) else ("alb",)

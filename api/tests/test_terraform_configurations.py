@@ -134,3 +134,11 @@ class ConfigurationRunsTests(TestCase):
             self.confirm(plan.plan_id)
         self.assertEqual(failure.exception.detail["code"], "stale_plan")
         self.assertEqual(json.loads(self.state.read_text())["resources"], [])
+
+    def test_only_plans_using_the_legacy_archive_require_the_generated_zip(self):
+        self.assertEqual(self.runner.approval_artifacts({"variables": {"enable_az_priority": {"value": True}}}), {})
+        generated = self.runner.root / ".terraform" / "az-priority.zip"
+        generated.parent.mkdir()
+        generated.write_bytes(b"fixture archive")
+        plan = {"planned_values": {"root_module": {"resources": [{"type": "archive_file", "name": "az_priority"}]}}}
+        self.assertIn(".terraform/az-priority.zip", self.runner.approval_artifacts(plan))
