@@ -13,7 +13,6 @@ on:
 
 permissions:
   contents: read
-  packages: read
 
 jobs:
   install:
@@ -28,13 +27,8 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install 'ansible-core>=2.19,<2.20'
-      - name: Install from one checkout
-        env:
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          ansible-playbook -i localhost, deploy/ansible/install.yml --tags bootstrap
-          printf '%s' "$GHCR_TOKEN" | sudo -H "$(command -v docker)" login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          ansible-playbook -i localhost, deploy/ansible/install.yml -e team_personal_recovery=true
+      - name: Install from one checkout with anonymous image pulls
+        run: ansible-playbook -i localhost, deploy/ansible/install.yml -e team_personal_recovery=true
       - name: Verify the console and bundled sources
         run: |
           curl -fsS http://127.0.0.1:8080/ > /dev/null

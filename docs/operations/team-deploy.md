@@ -8,12 +8,12 @@
 
 팀 설치 플레이북과 수동 `init`은 [팀 릴리스의 이미지 다이제스트](../../deploy/images.team.env)를 읽습니다. 다른 조합을 검증하거나 배포하려면 별도의 `.env.images`에 사용할 다이제스트를 지정합니다.
 
-본인 GitHub 계정에 두 패키지의 읽기 권한이 있어야 합니다. GHCR은 `read:packages` 권한이 있는 개인용 classic PAT를 사용하며, 조직 SSO가 필요하면 토큰을 해당 조직에 승인합니다. Git 체크아웃 인증과 GHCR 인증은 각각 설정합니다. [GitHub Container Registry 인증](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry)
+공개 관리 이미지는 로그인 없이 받습니다. 비공개 운영 패키지를 쓰는 환경은 `read:packages` 권한이 있는 GitHub 클래식 토큰으로 인증합니다. 조직이 SSO를 사용하면 토큰도 승인합니다. [GitHub Container Registry 인증](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry)
 
 ```sh
 sh scripts/team-compose.sh access
 python3.12 scripts/prepare-console-auth.py ops/secrets --generate
-sh scripts/team-compose.sh deploy-interactive
+sh scripts/team-compose.sh deploy
 ```
 
 `access`는 운영 연동에 필요한 다음 항목을 받습니다. 빈 VM에서 관리 화면 설치만 확인하려면 Enter를 눌러 건너뜁니다. 다시 실행할 때 비워 둔 항목은 기존 설정을 유지합니다.
@@ -22,7 +22,7 @@ sh scripts/team-compose.sh deploy-interactive
 - `stacks.json`은 팀에서 승인한 프로젝트와 리전 설정을 지정합니다. 템플릿은 `stacks.example.json`이며 `project`가 AWS `Project` 태그와 일치해야 합니다. Terraform이 내보낸 스택별 인벤토리와 수집 포트 접근은 [운영 설정](management.md#인벤토리와-권한)을 따릅니다.
 - CCE나 운영 자동화가 필요한 팀원은 본인이 관리하는 전용 SSH 키 파일 경로와 검증한 `known_hosts` 파일 경로를 입력합니다. 워크로드 SSH와 Git 동기화 SSH는 각각 지정할 수 있습니다. 팀에서 해당 공개 키를 대상에 등록해야 합니다. 자동화용 개인 키에는 팀의 운영 권한 범위를 적용합니다.
 
-`deploy-interactive`는 GHCR 토큰을 가린 입력으로 받아 배포 중에만 임시 Docker 설정을 사용합니다. AWS 자격 파일과 SSH 키는 Git에서 제외된 VM의 `ops`에 권한 `0600`으로 저장됩니다. 정기 배포 자동화는 이미 해당 VM의 Docker 인증을 준비한 상태에서 `deploy`를 사용할 수 있습니다.
+비공개 이미지에 일회성 인증이 필요하면 `deploy-interactive`를 사용합니다. 토큰을 가린 입력으로 받고 배포 중에만 임시 Docker 설정을 씁니다. AWS 자격 파일과 SSH 키는 Git에서 제외된 VM의 `ops`에 권한 `0600`으로 저장합니다.
 
 `deploy`는 마운트 경로를 확인하고 필요한 이미지를 받은 뒤 기존 볼륨에 연결해 기동합니다. 관리 DB의 운영 SQL(`0x_*.sql`)은 API 기동 전에 순서대로 적용됩니다. 별도 위치의 SQL은 `MGMT_DB_SQL_DIR`로 지정합니다. 모드와 프로젝트 이름 기본값은 각각 `prod`, `albatross-mgmt`입니다. 기존 운영 Compose 볼륨을 이어 쓸 때는 기존 컨테이너의 `com.docker.compose.project` 라벨과 볼륨을 먼저 확인하고 `.env`의 `COMPOSE_PROJECT_NAME`을 기존 이름에 맞춥니다.
 
@@ -41,7 +41,7 @@ sh scripts/team-compose.sh run --rm --no-deps worker ansible localhost -i localh
 ## 업데이트와 이전 이미지 선택
 
 1. 현재 `.env.images`의 두 이미지 참조와 대응하는 DB SQL 리비전을 기록합니다. 스키마 변경이 있는 릴리스는 적용 전에 DB를 백업하고 이전 앱과 스키마의 호환성을 확인합니다.
-2. `.env.images`에 새 태그 또는 다이제스트를 적고 GHCR에 로그인한 뒤 같은 `sh scripts/team-compose.sh deploy`로 갱신합니다. 위 헬스체크를 반복합니다.
+2. `.env.images`에 새 태그 또는 다이제스트를 적고 `sh scripts/team-compose.sh deploy`로 갱신합니다. 위 헬스체크를 반복합니다.
 3. 이전 버전으로 돌아갈 때는 기록한 호환 태그 또는 다이제스트를 다시 적고 같은 명령으로 기동합니다. 이미지 선택으로 PostgreSQL의 스키마나 레코드가 이전 상태로 돌아가지는 않습니다.
 
 같은 Compose 프로젝트로 실행하면 PostgreSQL, Prometheus, Grafana 볼륨을 재사용합니다. 데이터가 필요한 환경에서 `down --volumes`는 볼륨을 삭제합니다.
@@ -50,7 +50,7 @@ sh scripts/team-compose.sh run --rm --no-deps worker ansible localhost -i localh
 
 현재 Compose 프로젝트 이름과 DB·Prometheus·Grafana 볼륨을 확인합니다. 새 릴리스 경로에서는 기존 `.env`를 사용하고, `MGMT_TERRAFORM_ENV`로 전달할 환경 파일을 이용해 `MGMT_OPS_DIR`, `MGMT_AUDIT_REPO_DIR`, `MGMT_DB_SQL_DIR`의 실제 경로를 지정합니다. `MGMT_STACKS_FILE=/etc/albatross/stacks.json`은 기존 인벤토리에 연결합니다. 기존 DB를 백업하고, 관리 API에 포함된 Terraform 이력 스키마는 Compose의 `schema` 서비스에서 초기화합니다.
 
-릴리스의 정확한 GHCR 다이제스트를 `.env.images`에 고정합니다. Docker에 sudo가 필요한 운영 VM에서는 운영자가 `sudo /usr/local/bin/docker login ghcr.io`의 암호 프롬프트에 조직 패키지를 읽을 수 있는 토큰을 입력하고, 아래 명령을 운영자 계정으로 실행합니다.
+릴리스의 GHCR 다이제스트를 `.env.images`에 고정합니다. 비공개 운영 패키지를 쓰는 VM은 `sudo /usr/local/bin/docker login ghcr.io`의 암호 프롬프트에 조직 패키지를 읽을 수 있는 토큰을 입력합니다. 아래 명령은 운영자 계정에서 실행합니다.
 
 ```sh
 export MGMT_DOCKER_SUDO=1
@@ -64,7 +64,7 @@ sh scripts/team-compose.sh deploy
 
 ### 검증된 GHCR 릴리스로 기동
 
-`deploy/compose.vmware-entry.yaml`을 `albatross-mgmt/`와 `terraform.env`가 있는 상위 디렉터리에 `compose.yaml`로 복사합니다. 그 디렉터리에서 실행하면 Compose가 GHCR의 `mgmt-compose-release:verified`에서 FE·FastAPI 다이제스트를 읽습니다. Compose는 `up`마다 이미지를 확인하고 기존 `albatross-mgmt` 프로젝트의 PostgreSQL·Prometheus·Grafana 볼륨을 재사용합니다. VM의 GHCR 계정에는 릴리스 패키지와 두 이미지의 읽기 권한이 있어야 합니다.
+`deploy/compose.vmware-entry.yaml`을 `albatross-mgmt/`와 `terraform.env`가 있는 상위 디렉터리에 `compose.yaml`로 복사합니다. 그 디렉터리에서 실행하면 Compose가 GHCR의 `mgmt-compose-release:verified`에서 FE·FastAPI 다이제스트를 읽습니다. Compose는 `up`마다 이미지를 확인하고 기존 `albatross-mgmt` 프로젝트의 PostgreSQL·Prometheus·Grafana 볼륨을 재사용합니다. 릴리스 패키지가 비공개라면 VM에 읽기 권한을 설정합니다.
 
 ```sh
 sudo /usr/local/bin/docker compose up -d --wait
@@ -106,7 +106,7 @@ sh scripts/team-compose.sh deploy
 
 ## 조직 릴리스 발행
 
-통합 저장소의 후보 커밋에 `v1.2.3-rc.1` 같은 태그를 푸시합니다. [이미지 발행 워크플로](../../.github/workflows/publish-images.yml)는 체크가 통과하면 해당 커밋의 `web/`과 `api/`에서 `linux/amd64` 이미지를 만들어 조직 GHCR에 발행합니다. Actions 실행 요약에서 다이제스트를 확인하고 새 Rocky에서 검증한 조합을 [팀 이미지 목록](../../deploy/images.team.env)에 기록합니다. 팀 VM이 새 패키지를 읽을 수 있는지도 확인합니다. [GHCR 패키지 권한](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
+통합 저장소의 후보 커밋에 `v1.2.3-rc.1` 같은 태그를 푸시합니다. [이미지 발행 워크플로](../../.github/workflows/publish-images.yml)는 체크가 통과하면 해당 커밋의 `web/`과 `api/`에서 `linux/amd64` 이미지를 만들어 조직 GHCR에 발행합니다. Actions 실행 요약에서 다이제스트를 확인하고 새 Rocky에서 검증한 조합을 [팀 이미지 목록](../../deploy/images.team.env)에 기록합니다. 팀 설치 검증은 로그인 없이 두 이미지를 받습니다. [GHCR 패키지 권한](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
 
 ## 버전 기준
 
