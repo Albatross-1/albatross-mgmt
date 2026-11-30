@@ -19,11 +19,11 @@ team_aws_enabled() {
 
 compose() {
     export MGMT_ENV=prod
-    if team_aws_enabled; then
-        set -- -f compose.team.yaml "$@"
-    fi
     if [ "${MGMT_TERRAFORM_ENABLED:-0}" = 1 ]; then
         set -- -f compose.terraform.yaml "$@"
+    fi
+    if team_aws_enabled; then
+        set -- -f compose.team.yaml "$@"
     fi
     if [ -n "${MGMT_TERRAFORM_ENV:-}" ]; then
         set -- --env-file "$MGMT_TERRAFORM_ENV" "$@"

@@ -5,9 +5,6 @@ h1 { margin: 0; font-size: 30px; }
 p { margin: 0 0 16px; }
 .brand { color: #495c76; font-weight: 700; }
 a { color: #154bb8; }
-button, input { padding: 10px 13px; font: inherit; border-radius: 8px; }
-input { display: block; width: 100%; margin: 6px 0 16px; border: 1px solid #8291a8; }
-button { color: #fff; border: 1px solid #194bb4; background: #194bb4; cursor: pointer; }
+button { padding: 10px 13px; font: inherit; border-radius: 8px; color: #fff; border: 1px solid #194bb4; background: #194bb4; cursor: pointer; }
 button:disabled { opacity: .65; cursor: progress; }
 :focus-visible { outline: 3px solid #4272c9; outline-offset: 3px; }
-form { margin-top: 20px; }

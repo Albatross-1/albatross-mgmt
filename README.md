@@ -29,8 +29,12 @@ ansible-playbook -K ansible/install.yml
    cat ops/secrets/console-auth/initial-password && printf '\n'
    ```
 
-3. 홈·운영 현황·AWS 비용에서 **AWS 로그인**을 누릅니다. AWS에서 받은 일회용 코드를 [AWS 연결 화면](http://127.0.0.1:8080/setup/aws/)에 넣고 **연결 완료**를 누릅니다. 세션이 만료되면 **AWS 로그인**이 다시 표시됩니다.
+3. 홈·운영 현황·AWS 비용에서 **AWS 로그인**을 누릅니다. 같은 탭의 AWS 공식 화면에서 로그인 또는 MFA를 마치면 Albatross로 돌아옵니다. 세션이 만료되면 **AWS 로그인**이 다시 표시됩니다.
+
+AWS 로그인은 브라우저의 `http://127.0.0.1` 관리 주소를 콜백에 사용합니다. SSH 로컬 포트가 8080과 다르면 VM의 `.env`에서 `MGMT_AUTH_ORIGIN`에 브라우저 주소를 지정합니다. 인증 기본 리전은 `us-east-1`이며, 필요한 경우 `MGMT_TEAM_AWS_SIGNIN_REGION`으로 변경할 수 있습니다. `MGMT_TEAM_AWS_ACCOUNT_ID`를 지정하면 해당 AWS 계정만 연결할 수 있습니다.
 
 기존 기본 설치 VM은 `git pull --ff-only` 후 같은 플레이북을 실행합니다. 관리 DB와 초기 비밀번호 파일을 재사용합니다. 기본 인벤토리는 서울의 `albatross-amazon`과 `albatross-ubuntu`를 조회합니다.
 
-웹에서 **인프라 구성·삭제, 서비스 가동·중지**에 사용할 AWS 환경은 [실습 스택 등록](TEAM-LIFECYCLE.md)에서 연결합니다.
+새 AWS 실습 스택의 Terraform 실행 대상은 AWS 로그인 후 준비됩니다. 운영 현황에서 Amazon Linux 또는 Ubuntu를 선택하고 **인프라 구성**을 누르면 연결한 AWS 계정에서 프로비저닝을 시작합니다. 스택당 EC2 5대, NAT 게이트웨이와 ALB 등을 사용하므로 AWS 요금이 발생할 수 있습니다. 허용할 ALB 클라이언트 IP가 있으면 첫 연결 전에 VM의 `.env`에 `MGMT_TEAM_EDGE_IPV4_CIDRS`를 쉼표로 구분하여 지정합니다. 기본값은 문서 예제 주소만 허용합니다.
+
+기존 AWS 환경의 Terraform state 등록과 **서비스 가동·중지**에 필요한 워커 설정은 [실습 스택 등록](TEAM-LIFECYCLE.md)을 참고합니다.

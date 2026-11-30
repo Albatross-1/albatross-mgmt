@@ -77,6 +77,12 @@
       register: team_deployment
       changed_when: "team_deployment.stderr is search('Created|Recreated|Started')"
 
+    - name: Initialize the management database's Terraform run tables
+      ansible.builtin.command:
+        argv: "{{ team_compose + ['exec', '-T', 'api', 'python', '-m', 'app.terraform_runs', 'init'] }}"
+        chdir: "{{ team_root }}"
+      changed_when: false
+
 - name: Save the image manifest for later Compose operations
   ansible.builtin.copy:
     src: "{{ team_root }}/images.team.env"

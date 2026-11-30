@@ -50,6 +50,36 @@
     - secrets/console-auth
     - sources
     - ssh
+    - terraform
+    - terraform/runs
+
+- name: Preserve or seed the team Terraform target registry
+  ansible.builtin.copy:
+    content: "[]\n"
+    dest: "{{ team_ops }}/terraform/targets.json"
+    force: false
+    mode: '0600'
+
+- name: Generate this VM's workload SSH key
+  ansible.builtin.command:
+    argv: [ssh-keygen, -q, -t, ed25519, -N, '', -f, "{{ team_ops }}/ssh/team-terraform"]
+    creates: "{{ team_ops }}/ssh/team-terraform"
+  no_log: true
+
+- name: Recover the workload public key if needed
+  ansible.builtin.command:
+    argv: [ssh-keygen, -y, -f, "{{ team_ops }}/ssh/team-terraform"]
+  register: team_workload_public_key
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Preserve or install the workload public key
+  ansible.builtin.copy:
+    content: "{{ team_workload_public_key.stdout }}\n"
+    dest: "{{ team_ops }}/ssh/team-terraform.pub"
+    force: false
+    mode: '0644'
+  when: not ansible_check_mode
 
 - name: Check pinned dependency paths
   ansible.builtin.stat:
