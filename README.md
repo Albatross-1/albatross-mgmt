@@ -4,12 +4,12 @@ Albatross 팀원이 각자 VMware에서 관리 웹을 실행하고, 자신의 AW
 
 ## 시작하기
 
-Git과 Ansible이 설치된 Ubuntu 24.04 또는 Rocky Linux 8/9 x86-64 VM에 일반 계정으로 접속합니다. 비공개 팀 이미지 조합을 사용하는 경우 GHCR 읽기 인증을 준비합니다. [GHCR 접속 준비](docs/operations/team-install.md#ghcr-읽기-인증)
+Git과 Ansible이 설치된 Ubuntu 24.04 또는 Rocky Linux 8/9 x86-64 VM에 일반 계정으로 접속합니다. 팀 이미지를 받으려면 처음 한 번 GHCR 읽기 인증을 설정합니다. [GHCR 접속 준비](docs/operations/team-install.md#ghcr-읽기-인증)
 
 ```sh
 git clone https://github.com/Albatross-1/albatross-mgmt.git
 cd albatross-mgmt
-ansible-playbook -K deploy/ansible/install.yml
+ansible-playbook -K deploy/ansible/install.yml -e team_personal_recovery=true
 ```
 
 SSH 포워딩으로 [관리 웹](http://127.0.0.1:8080)을 열고 `albatross`로 로그인합니다. 접속 명령과 AWS 연결, 웹에서 인프라를 구성하는 절차는 [팀 설치 가이드](docs/operations/team-install.md)에 있습니다.

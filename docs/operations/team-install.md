@@ -25,10 +25,10 @@ ansible-playbook -K deploy/ansible/install.yml --tags bootstrap
 sudo -H "$(command -v docker)" login ghcr.io
 ```
 
-저장소 루트에서 설치합니다.
+개인 VMware에 관리 웹을 설치하고 로그인 화면에서 비밀번호 초기화를 쓸 수 있게 합니다.
 
 ```sh
-ansible-playbook -K deploy/ansible/install.yml
+ansible-playbook -K deploy/ansible/install.yml -e team_personal_recovery=true
 ```
 
 플레이북은 이 저장소의 DB SQL, 고정된 Terraform·Ansible 소스와 [팀 이미지 목록](../../deploy/images.team.env)의 이미지로 관리 서버를 시작합니다.
