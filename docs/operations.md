@@ -37,6 +37,26 @@ uv run --env-file .env uvicorn app.main:app --host 127.0.0.1 --port 8001
 
 인증 변경 요청은 브라우저와 같은 출처에서 보냅니다. 오류는 `{"detail":{"code":"…","message":"…"}}`입니다. 자격 증명이 틀리면 `401`, 요청 형식이나 새 비밀번호 길이(12~128자)가 잘못되면 `422`입니다. 반복 실패 시 `429`와 `Retry-After`를 반환합니다. 세션은 12시간 후 만료됩니다. PostgreSQL 통합 테스트는 격리 DB에 `ALBATROSS_AUTH_TEST_DSN`을 설정해 실행합니다.
 
+### 개인 VM 비밀번호 복구
+
+개인 VM Compose에서만 기존 FastAPI 이미지의 복구 서비스를 별도로 실행합니다. 같은 관리 PostgreSQL 연결과 브라우저의 루프백 `MGMT_AUTH_ORIGIN`, 기존 `MGMT_AUTH_COOKIE_SECURE` 값을 전달합니다. 기존 `albatross` 계정과 인증 테이블을 사용하므로 추가 SQL이나 초기 비밀번호 파일은 필요 없습니다.
+
+```sh
+docker build --tag albatross-local/mgmt-fastapi:password-recovery .
+python -m app.auth_recovery --socket /run/albatross-recovery/password.sock
+```
+
+두 번째 명령은 위 이미지에서 복구 서비스의 Compose `command`로 실행합니다. 복구 사용자가 쓸 수 있는 전용 런타임 디렉터리를 준비하고, 복구 프로세스와 개인 루프백 프록시에만 연결합니다. 소켓 모드는 `0660`이므로 프록시 프로세스에 연결 권한을 부여합니다. Rocky의 SELinux를 적용하는 경우 컨테이너와 호스트 프록시 양쪽에서 접근 가능한 런타임 레이블을 사용합니다. 복구 프로세스의 TCP 포트와 AWS 관련 마운트는 구성하지 않습니다.
+
+개인 VM의 실제 호스트 루프백에 바인딩된 프록시는 브라우저의 `Host`를 유지한 채 두 복구 주소만 이 소켓으로 전달하고, 요청 본문을 4 KiB로 제한합니다. 기존 로컬 SSH 포워딩도 그 루프백 주소로 연결합니다. 같은 Docker 네트워크의 일반 게이트웨이와 TCP API에는 복구 주소를 연결하지 않습니다. [개인 VM 설치 안내](https://github.com/Albatross-1/mgmt-docker/blob/main/TEAM-VMWARE.md)
+
+| 요청 | 응답 |
+| --- | --- |
+| `GET /api/auth/password/recovery` | 연결된 개인 VM에서 `200 {"enabled":true}` |
+| `POST /api/auth/password/reset` | 같은 출처의 JSON `{"new_password":"…"}` → `204` 및 기존 세션 폐기. 로그인 화면에서 새 비밀번호로 로그인합니다. |
+
+일반 경로는 `404`를 반환합니다. 개인 경로에서는 출처 오류를 `403 AUTH_ORIGIN_DENIED`, 입력 오류를 `422 AUTH_INVALID_INPUT`, 재시도 제한을 `429 AUTH_RATE_LIMITED`, 인증 DB 문제를 `503 AUTH_UNAVAILABLE`로 구분합니다. `429`는 `Retry-After`를 반환합니다. 비밀번호와 기존 여타 데이터는 관리 DB를 사용하며, 복구 서비스가 새 로그인 세션을 만들지 않습니다.
+
 ## 두 AWS 스택 연결
 
 운영 API와 CCE 워커에 `MGMT_STACKS_FILE=/etc/albatross/stacks.json`을 지정하고 같은 인벤토리 디렉터리를 마운트합니다. 스택별 파일 경로는 설정 파일 옆에서 해석합니다. `stack_id`는 VPC 생성 전에 고정하고 `project`는 Terraform의 실제 `Project` 태그 및 Prometheus 라벨과 일치시킵니다. 프로젝트 라벨은 스택마다 고유해야 합니다. 아래 값은 등록 형식의 예시입니다.

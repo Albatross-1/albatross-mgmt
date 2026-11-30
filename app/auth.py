@@ -108,6 +108,16 @@ def lock_account(conn) -> dict:
     return account
 
 
+def replace_password(conn, password: str):
+    salt = secrets.token_bytes(16)
+    conn.execute(
+        "UPDATE albatross_auth_account SET password_salt = %s, password_hash = %s, "
+        "failed_attempts = 0, retry_after = NULL WHERE username = %s",
+        (salt, password_hash(password, salt), USERNAME),
+    )
+    conn.execute("DELETE FROM albatross_auth_session WHERE username = %s", (USERNAME,))
+
+
 def check_password(conn, account: dict, password: str, code: str, message: str):
     now = datetime.now(UTC)
     retry_after = account["retry_after"]
@@ -298,12 +308,7 @@ def change_password(body: PasswordChange, request: Request):
             raise auth_required()
         check_password(conn, account, body.current_password, "AUTH_INVALID_CURRENT_PASSWORD",
                        "현재 비밀번호가 올바르지 않습니다.")
-        salt = secrets.token_bytes(16)
-        conn.execute(
-            "UPDATE albatross_auth_account SET password_salt = %s, password_hash = %s WHERE username = %s",
-            (salt, password_hash(body.new_password, salt), USERNAME),
-        )
-        conn.execute("DELETE FROM albatross_auth_session WHERE username = %s", (USERNAME,))
+        replace_password(conn, body.new_password)
         token = new_session(conn)
     response = Response(status_code=204)
     update_cookie(request, response, token)

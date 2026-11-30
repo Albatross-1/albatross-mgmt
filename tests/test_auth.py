@@ -1,7 +1,13 @@
+import json
 import os
 import secrets
+import socket
+import subprocess
+import sys
+from http.client import HTTPConnection
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import monotonic, sleep
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
 from uuid import uuid4
@@ -12,11 +18,56 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 
 from app.auth import BOOTSTRAP_FILE_VAR, SESSION_COOKIE, USERNAME, session_hash
+from app.auth_recovery import recovery_app, recovery_socket
 from app.main import app
 
 TEST_DSN = os.getenv("ALBATROSS_AUTH_TEST_DSN")
 ORIGIN = "http://127.0.0.1:8080"
 AUTH_URL = "/api/auth"
+RECOVERY_URL = f"{AUTH_URL}/password/recovery"
+RESET_URL = f"{AUTH_URL}/password/reset"
+
+
+class UnixConnection(HTTPConnection):
+    def __init__(self, path):
+        super().__init__("127.0.0.1:8080", timeout=3)
+        self.path = path
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(self.timeout)
+        self.sock.connect(os.fspath(self.path))
+
+
+def private_request(path, method, route, body=None, origin=ORIGIN):
+    conn = UnixConnection(path)
+    headers = {"Origin": origin} if origin else {}
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+    try:
+        conn.request(method, route, json.dumps(body) if body is not None else None, headers)
+        result = conn.getresponse()
+        return result.status, result.headers, result.read()
+    finally:
+        conn.close()
+
+
+@skipUnless(os.name == "posix", "Requires a Unix domain socket")
+class RecoverySocketTests(TestCase):
+    def test_restart_reclaims_only_its_stale_socket(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory).resolve() / "password.sock"
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stale:
+                stale.bind(os.fspath(path))
+            with recovery_socket(path):
+                self.assertEqual(path.stat().st_mode & 0o777, 0o660)
+                with self.assertRaises(BlockingIOError), recovery_socket(path):
+                    self.fail("Opened a second listener for the same private socket")
+            self.assertFalse(path.exists())
+            path.write_text("fixture", encoding="utf-8")
+            with self.assertRaises(ValueError), recovery_socket(path):
+                self.fail("Replaced a non-socket file")
+            self.assertEqual(path.read_text(encoding="utf-8"), "fixture")
 
 
 class AuthenticationBoundaryTests(TestCase):
@@ -63,6 +114,20 @@ class AuthenticationBoundaryTests(TestCase):
                 self.assertEqual((discovery.status_code, discovery.json()), (200, []))
                 self.assertEqual(self.client.get("/api/stacks", headers=headers).status_code, 401)
 
+    def test_recovery_routes_hide_on_tcp_even_with_forwarded_loopback_headers(self):
+        private = TestClient(recovery_app(Path("/run/test-private/password.sock"), ORIGIN), base_url=ORIGIN)
+        headers = {"Origin": ORIGIN, "X-Forwarded-For": "127.0.0.1", "X-Forwarded-Host": "127.0.0.1:8080"}
+        for client in (self.client, private):
+            with self.subTest(client=client):
+                self.assertEqual(client.get(RECOVERY_URL, headers=headers).status_code, 404)
+                self.assertEqual(client.post(RESET_URL, json={"new_password": secrets.token_urlsafe(16)},
+                                             headers=headers).status_code, 404)
+
+    def test_recovery_configuration_rejects_non_loopback_origin(self):
+        for origin in ("", "https://management.example", "http://127.0.0.1@management.example", "http://127.0.0.1/"):
+            with self.subTest(origin=origin), self.assertRaises(ValueError):
+                recovery_app(Path("/run/test-private/password.sock"), origin)
+
 
 @skipUnless(TEST_DSN, "Set ALBATROSS_AUTH_TEST_DSN to an isolated PostgreSQL database")
 class AuthenticationIntegrationTests(TestCase):
@@ -94,6 +159,83 @@ class AuthenticationIntegrationTests(TestCase):
 
     def login(self, client, password, origin=ORIGIN):
         return self.post(client, "login", {"username": USERNAME, "password": password}, origin)
+
+    def start_recovery(self):
+        path = Path(self.enterContext(TemporaryDirectory())) / "password.sock"
+        process = subprocess.Popen([sys.executable, "-m", "app.auth_recovery", "--socket", os.fspath(path)],
+                                   env={**os.environ, BOOTSTRAP_FILE_VAR: ""}, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL)
+
+        def stop():
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+
+        self.addCleanup(stop)
+        deadline = monotonic() + 5
+        while monotonic() < deadline and process.poll() is None:
+            try:
+                private_request(path, "GET", RECOVERY_URL, origin=None)
+                return path
+            except OSError:
+                sleep(0.05)
+        self.fail(f"Recovery worker did not start (exit={process.poll()})")
+
+    @skipUnless(os.name == "posix", "Requires a Unix domain socket")
+    def test_private_socket_reset_changes_existing_password_and_revokes_sessions_atomically(self):
+        other = TestClient(app, base_url=ORIGIN)
+        self.assertEqual(self.login(self.client, self.initial).status_code, 200)
+        self.assertEqual(self.login(other, self.initial).status_code, 200)
+        self.bootstrap.unlink()
+        path = self.start_recovery()
+        self.assertEqual(path.stat().st_mode & 0o777, 0o660)
+        status, headers, response = private_request(path, "GET", RECOVERY_URL, origin=None)
+        self.assertEqual((status, headers["Cache-Control"], json.loads(response)), (200, "no-store", {"enabled": True}))
+        self.assertEqual(private_request(path, "GET", "/api/stacks", origin=None)[0], 404)
+
+        updated = secrets.token_urlsafe(24)
+        status, _, response = private_request(path, "POST", RESET_URL, {"new_password": updated}, origin="https://other.invalid")
+        self.assertEqual((status, json.loads(response)["detail"]["code"]), (403, "AUTH_ORIGIN_DENIED"))
+        oversized = secrets.token_urlsafe(120)
+        status, _, response = private_request(path, "POST", RESET_URL, {"new_password": oversized})
+        self.assertEqual((status, json.loads(response)["detail"]["code"]), (422, "AUTH_INVALID_INPUT"))
+        self.assertNotIn(oversized.encode(), response)
+
+        with psycopg.connect(self.dsn) as conn:
+            conn.execute("CREATE FUNCTION test_reject_revocation() RETURNS trigger LANGUAGE plpgsql AS "
+                         "$$ BEGIN RAISE EXCEPTION 'fixture'; END; $$")
+            conn.execute("CREATE TRIGGER test_reject_revocation BEFORE DELETE ON albatross_auth_session "
+                         "FOR EACH ROW EXECUTE FUNCTION test_reject_revocation()")
+        status, _, response = private_request(path, "POST", RESET_URL, {"new_password": updated})
+        self.assertEqual((status, json.loads(response)["detail"]["code"]), (503, "AUTH_UNAVAILABLE"))
+        self.assertEqual(self.client.get(f"{AUTH_URL}/session").status_code, 200)
+        self.assertEqual(other.get(f"{AUTH_URL}/session").status_code, 200)
+        self.assertEqual(self.login(TestClient(app, base_url=ORIGIN), updated).status_code, 401)
+        with psycopg.connect(self.dsn) as conn:
+            conn.execute("DROP TRIGGER test_reject_revocation ON albatross_auth_session")
+
+        status, headers, response = private_request(path, "POST", RESET_URL, {"new_password": updated})
+        self.assertEqual((status, response), (204, b""))
+        self.assertIn("Max-Age=0", headers["Set-Cookie"])
+        self.assertEqual(self.client.get(f"{AUTH_URL}/session").status_code, 401)
+        self.assertEqual(other.get(f"{AUTH_URL}/session").status_code, 401)
+        self.assertEqual(self.login(self.client, self.initial).status_code, 401)
+        self.assertEqual(self.login(self.client, updated).status_code, 200)
+
+    @skipUnless(os.name == "posix", "Requires a Unix domain socket")
+    def test_private_reset_rate_limit_does_not_block_normal_login(self):
+        path = self.start_recovery()
+        password = secrets.token_urlsafe(24)
+        for _ in range(5):
+            self.assertEqual(private_request(path, "POST", RESET_URL, {"new_password": password})[0], 204)
+        status, headers, response = private_request(path, "POST", RESET_URL, {"new_password": password})
+        self.assertEqual((status, json.loads(response)["detail"]["code"]), (429, "AUTH_RATE_LIMITED"))
+        self.assertGreater(int(headers["Retry-After"]), 0)
+        self.assertEqual(self.login(self.client, password).status_code, 200)
 
     def test_password_rotation_revokes_sessions_and_survives_restart(self):
         other = TestClient(app, base_url=ORIGIN)
