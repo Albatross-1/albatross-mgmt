@@ -32,6 +32,9 @@ compose() {
     fi
     if [ "${MGMT_TERRAFORM_ENABLED:-0}" = 1 ]; then
         set -- -f compose.terraform.yaml "$@"
+        if [ -n "${MGMT_TERRAFORM_CONFIGURATIONS_HOST:-}" ]; then
+            set -- -f compose.terraform-configurations.yaml "$@"
+        fi
     fi
     if team_aws_enabled; then
         set -- -f compose.team.yaml "$@"

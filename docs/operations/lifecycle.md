@@ -19,6 +19,21 @@
    MGMT_TERRAFORM_UBUNTU_HOST=/실제경로/terraform/ubuntu
    ```
 
+## 웹에서 별도 Terraform 구성 선택
+
+관리 VM에 Terraform 구성 폴더를 모아 둘 디렉터리를 만듭니다. `MGMT_TERRAFORM_CONFIGURATIONS_HOST`를 Compose 실행 환경에 설정하면 API는 해당 위치를 읽기 전용으로 받습니다.
+
+```sh
+mkdir -p "$HOME/albatross-terraform-configurations"
+export MGMT_TERRAFORM_CONFIGURATIONS_HOST="$HOME/albatross-terraform-configurations"
+```
+
+이 경로의 바로 아래에 프로젝트 폴더를 복사합니다. 예를 들어 `albatross-terraform-configurations/my-config/main.tf`를 추가하면 기존 스택의 **인프라 구성**에서 `my-config`를 선택할 수 있습니다. 파일을 추가할 때 관리 서버를 다시 시작할 필요는 없습니다. 처음 마운트를 설정할 때는 위 환경 변수와 기존 `MGMT_TERRAFORM_ENV`, `MGMT_ANSIBLE_ENV`를 전달해 Compose를 다시 실행합니다.
+
+- 폴더에는 해당 스택을 구성할 Terraform 루트 전체와 함께 쓰는 로컬 파일을 둡니다. 사용자는 관리 VM에서 이 디렉터리에 쓸 수 있는 운영자입니다. 신뢰하는 구성에 한해 추가하세요. `terraform.tfstate`, `.terraform`, 저장 Plan과 심볼릭 링크는 받지 않습니다. 스택의 등록 state를 사용하므로 구성에는 `backend` 및 `cloud` 블록을 두지 않습니다.
+- 구성은 선택한 스택의 리전, 프로젝트 태그와 AWS 계정에 맞춥니다. 해당 변수가 선언되어 있다면 실행기가 `aws_region`, `project`, `aws_account_id` 환경 기본값을 전달합니다. Terraform이 기존 리소스의 삭제, 교체, 가져오기 또는 상태 이동을 제안하면 구성 적용을 막습니다.
+- 실제 AWS Plan을 확인하고 `ready`에 한해 승인합니다. 변경이 없으면 콘솔에 `변경 없음`이 표시됩니다. 적용에 사용한 구성은 서버가 작업 폴더에 보관하므로 이후 인프라 삭제도 같은 구성과 state로 진행합니다. 실제 삭제 대상으로 나온 리소스가 있으면 기존 승인 단계가 표시됩니다.
+
 ## 호스트 워커와 SSM 연결
 
 1. VM에 AWS Session Manager 플러그인과 Python 3.12용 [관리 API 소스 및 의존성](../../api/)을 준비합니다. `/etc/albatross/ansible-web.env`에 그 소스·패키지를 찾을 `PYTHONPATH`, 현재 저장소 워커의 절대 경로인 `ALBATROSS_ANSIBLE_WORKER`, 워커 JSON의 절대 경로인 `ALBATROSS_ANSIBLE_CONFIG`를 설정합니다.

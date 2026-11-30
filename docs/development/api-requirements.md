@@ -63,6 +63,13 @@
 - 원본 조회는 등록한 루트와 하위 폴더의 `.tf`·`.tf.json` 원문과 루트 기준 상대경로를 제공한다. 루트 파일에만 `editable: true`를 반환하며 편집 기준 리비전과 초안 계획은 해당 파일을 기준으로 구성한다. 하위 파일만 있는 스택은 원문을 읽을 수 있다. 로컬 소스가 없을 때만 고정 원격과 운영자가 등록한 ref를 임시 디렉터리에서 조회한다. 숨김 디렉터리와 심볼릭 링크를 따라가지 않으며 운영 state, 실제 tfvars, SSH 키와 인증서 파일은 원본 목록 밖에 둔다.
 - 원문 초안은 별도 소켓 워커의 임시 루트에서 고정 제공자 미러, 합성 입력, 네트워크 격리 조건으로 실제 `terraform plan -refresh=false`를 실행한다. 화면은 현재 AWS와 비교하지 않는 계획임을 표시하고, Terraform stdout/stderr와 파일·줄 정보를 보존한다. 초안 계획은 승인 Apply에서 사용할 수 없으며 등록된 운영 루트는 기존 변수 계획 승인과 삭제 계약으로 관리한다.
 
+### 호스트 Terraform 구성 폴더와 재실행 결과
+
+- 선택된 등록 스택의 `GET /api/stacks/{stack_id}/terraform/configurations`는 기본 구성, 운영자가 지정한 로컬 디렉터리의 직접 하위 Terraform 폴더, 현재 적용에 사용한 구성 ID를 반환한다. 스택과 VPC 추가 등록은 포함하지 않는다.
+- `POST .../configuration-plans`는 `{configuration_id}`로 해당 스택의 현재 state와 AWS를 읽는 Plan을 만들고, `GET .../configuration-plans/{plan_id}`는 `planning`, `ready`, `no_changes`, `failed`와 공개용 주소·동작을 반환한다. `ready` 계획은 `POST .../configuration-plans/{plan_id}/confirm`에서 승인하며 같은 요청은 동일 실행을 반환한다.
+- 폴더, 적용 입력, state lineage·내용, 계획 바이너리와 만료 시각을 대조한다. 커스텀 소스는 전용 작업 디렉터리에 보관하며 스택의 등록 state와 공유 잠금을 사용한다. Apply에 삭제·교체·가져오기·리소스 이동을 허용하지 않는다. 선택된 구성의 결과가 반영된 뒤 삭제도 같은 구성과 state를 사용한다.
+- `no_changes`와 삭제 대상이 없는 Plan은 콘솔에 결과를 남긴다. Ansible은 실행 시각에 다시 관측해 이미 가동 또는 중지 상태이면 `already_running` 또는 `already_stopped`로 마치고 변경 명령을 보내지 않는다. 실행 중의 작업 충돌 차단과 실제 삭제 확인을 유지한다.
+
 ## Ansible 배포와 복원 진행
 
 ### 등록 스택의 Ansible 서비스 배포

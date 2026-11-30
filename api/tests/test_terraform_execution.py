@@ -139,7 +139,12 @@ class TerraformExecutionTests(TestCase):
             store.observe(stack, digest, "vpc-test", "stopped", "services_observed")
             store.record(claimed["run_id"], "deployment", "succeeded", "deployment_succeeded", finished="succeeded")
             self.assertEqual(self.confirm(plan_id)["status"], "succeeded")
-            self.assertFalse(self.client.get(self.route("execution")).json()["destroy_allowed"])
+            self.assertTrue(self.client.get(self.route("execution")).json()["destroy_allowed"])
+            empty = self.post("destroy-plans")
+            self.assertEqual(empty.status_code, 202, empty.text)
+            empty_id = empty.json()["plan_id"]
+            self.assertEqual(self.client.get(self.route(f"destroy-plans/{empty_id}")).json()["resources"], [])
+            self.assertEqual(self.post(f"destroy-plans/{empty_id}/confirm").status_code, 409)
 
     def enable_variables(self):
         for target in self.targets:

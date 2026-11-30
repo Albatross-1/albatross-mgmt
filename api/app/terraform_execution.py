@@ -20,6 +20,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .deployment_console import DashboardConsole, dashboard_console, relay_command
 from .stacks import StackConfig, StackId, selected_stack
+from .terraform_configurations import (
+    APPROVAL as CONFIGURATION_APPROVAL, DEFAULT, AppliedConfiguration, ConfigurationChoice, ConfigurationPlan,
+    SavedConfigurationPlan, catalogue, source_digest,
+)
 from .terraform_runs import ACTIVE, TerraformEvent, TerraformRunDetail, TerraformRunStore
 from .terraform_variables import (
     APPROVED_PLAN_EVIDENCE, DESIRED_COUNT, AppliedVariables, EditableVariable, EditableVariables,
@@ -148,6 +152,10 @@ class TerraformExecutor:
         self.variable_preview_path = self.runtime / "variable-preview.json"
         self.variable_plan_path = self.runtime / "variable.tfplan"
         self.applied_variables_path = self.runtime / "applied-variables.json"
+        self.configuration_preview = self.runtime / "configuration-preview.json"
+        self.configuration_plan = self.runtime / "configuration.tfplan"
+        self.applied_configuration_path = self.runtime / "applied-configuration.json"
+        self.plugin_cache = self.runtime / "configuration-plugin-cache"
         self.environment = {
             "PATH": os.defpath,
             "HOME": os.environ["HOME"],
@@ -218,9 +226,16 @@ class TerraformExecutor:
         return lock
 
     def command(self, lock: IO[bytes], *args: str, failure: str, timeout: int | None = 300,
-                console: DashboardConsole | None = None) -> bytes:
+                console: DashboardConsole | None = None, configuration: Path | None = None) -> bytes:
         command = (self.executable, *args)
-        options = {"cwd": self.root, "env": self.environment, "stdin": subprocess.DEVNULL,
+        environment = self.environment
+        if configuration is not None:
+            environment = {**environment, "TF_DATA_DIR": str(configuration / ".terraform"),
+                           "TF_PLUGIN_CACHE_DIR": str(self.plugin_cache),
+                           "TF_VAR_project": self.target.project, "TF_VAR_aws_region": self.target.region}
+            if self.target.aws_account_id:
+                environment["TF_VAR_aws_account_id"] = self.target.aws_account_id
+        options = {"cwd": configuration or self.root, "env": environment, "stdin": subprocess.DEVNULL,
                    "pass_fds": (lock.fileno(),), "timeout": timeout}
         try:
             if (console and args[0] in {"plan", "apply"}) or failure == "destroy_failed":
@@ -248,16 +263,21 @@ class TerraformExecutor:
         return result.stdout
 
     def plan(self, lock: IO[bytes], path: Path, operation: Operation, console: DashboardConsole | None = None,
-             *, values: VariableValues | None = None) -> dict:
+             *, values: VariableValues | None = None, configuration: Path | None = None) -> dict:
         flags = ("-destroy",) if operation == "destroy" else ()
+        state = self.state_option(configuration)
         variables = (f"-var={DESIRED_COUNT}={values.ingress_desired_count}",) if values else ()
-        self.command(lock, "plan", "-input=false", "-lock-timeout=0s", "-no-color", *flags, *variables, f"-out={path}",
-                     failure="plan_failed", console=console)
-        data = json.loads(self.command(lock, "show", "-json", str(path), failure="plan_failed"))
+        options = {"configuration": configuration} if configuration is not None else {}
+        self.command(lock, "plan", "-input=false", "-lock-timeout=0s", "-no-color", *flags, *state, *variables,
+                     f"-out={path}", failure="plan_failed", console=console, **options)
+        data = json.loads(self.command(lock, "show", "-json", str(path), failure="plan_failed", **options))
         if (data.get("format_version", "").split(".")[0] != "1" or data.get("complete") is not True
                 or data.get("errored") or data.get("action_invocations")):
             raise ExecutionError("plan_unsupported")
         return data
+
+    def state_option(self, configuration: Path | None) -> tuple[str, ...]:
+        return (f"-state={self.root / 'terraform.tfstate'}",) if configuration is not None else ()
 
     def inspect_plan(self, plan: dict, operation: Operation) -> list[str]:
         resources = []
@@ -307,22 +327,27 @@ class TerraformExecutor:
             try:
                 self.verify_account()
                 state_digest = self.verify_configuration()
-                plan = self.plan(lock, self.plan_path, "destroy")
+                active = self.applied_configuration()
+                options = self.configuration_options(self.active_configuration_root(active))
+                plan = self.plan(lock, self.plan_path, "destroy", **options)
                 resources = self.inspect_plan(plan, "destroy")
                 if self.verify_configuration() != state_digest:
                     raise ExecutionError("state_changed")
                 self.write_preview(Preview(plan_id=plan_id, status="ready", resources=resources,
                                            expires_at=datetime.now(UTC) + PLAN_TTL),
                                    state_digest=state_digest, plan_digest=file_digest(self.plan_path),
-                                   destroy_digest=self.destroy_digest(plan))
+                                   destroy_digest=self.destroy_digest(plan),
+                                   configuration_plan_id=str(active.plan_id) if active else None)
                 if not resources:
                     self.plan_path.unlink(missing_ok=True)
+                    if console := dashboard_console(self.target.stack_id, str(plan_id)):
+                        console.append("log", stream="stdout", text="삭제 대상 없음")
             except (ExecutionError, OSError, ValueError, KeyError, TypeError) as exc:
                 self.plan_path.unlink(missing_ok=True)
                 self.write_preview(Preview(plan_id=plan_id, status="failed", error=error_code(exc)))
 
     def require_variable_editor(self):
-        if not self.target.variable_editing_enabled:
+        if not self.target.variable_editing_enabled or self.active_configuration_root() is not None:
             raise ExecutionError("variable_editing_disabled")
 
     def applied_variables(self) -> AppliedVariables:
@@ -400,7 +425,8 @@ class TerraformExecutor:
         if az_priority is True or az_priority == "true":
             names.append(".terraform/az-priority.zip")
         if certificate_dir := variables.get("lab_certificate_directory", {}).get("value"):
-            names.extend(str(Path(certificate_dir) / f"{role}{suffix}") for role in ("alb", "vpn")
+            roles = ("alb", "vpn") if variables.get("client_vpn", {}).get("value", True) else ("alb",)
+            names.extend(str(Path(certificate_dir) / f"{role}{suffix}") for role in roles
                          for suffix in (".crt", ".key", "-ca.crt"))
         return {name: self.approval_artifact_digest(name) for name in names}
 
@@ -446,9 +472,176 @@ class TerraformExecutor:
         self.check_approval_artifacts(stored)
         return stored
 
-    def check_approval_artifacts(self, stored: SavedVariablePlan):
+    def check_approval_artifacts(self, stored: SavedVariablePlan | SavedConfigurationPlan):
         if any(self.approval_artifact_digest(name) != digest for name, digest in stored.artifacts.items()):
             raise ExecutionError("stale_plan")
+
+    def configuration_root(self, plan_id: UUID) -> Path:
+        return self.runtime / f"configuration-{plan_id}"
+
+    def applied_configuration(self) -> AppliedConfiguration | None:
+        try:
+            return AppliedConfiguration.model_validate_json(self.applied_configuration_path.read_bytes())
+        except FileNotFoundError:
+            return None
+
+    def active_configuration_root(self, active: AppliedConfiguration | None = None) -> Path | None:
+        active = active or self.applied_configuration()
+        if not active or active.configuration_id == DEFAULT:
+            return None
+        path = self.configuration_root(active.plan_id)
+        if path.is_symlink() or not path.is_dir() or path.resolve() != path:
+            raise ExecutionError("configuration_unavailable")
+        return path
+
+    @staticmethod
+    def configuration_options(path: Path | None) -> dict:
+        return {"configuration": path} if path is not None else {}
+
+    def configurations(self):
+        active = self.applied_configuration()
+        selected = active.configuration_id if active else DEFAULT
+        names = set(catalogue()) | ({selected} if selected != DEFAULT else set())
+        return {"active_configuration_id": selected, "configurations": [
+            ConfigurationChoice(id=DEFAULT, label="기본 구성"),
+            *(ConfigurationChoice(id=name, label=name) for name in sorted(names)),
+        ]}
+
+    def resolve_configuration(self, name: str) -> Path | None:
+        if name == DEFAULT:
+            return None
+        if path := catalogue().get(name):
+            return path
+        active = self.applied_configuration()
+        if active and active.configuration_id == name:
+            return self.active_configuration_root(active)
+        raise ExecutionError("configuration_not_found")
+
+    def stored_configuration_plan(self) -> SavedConfigurationPlan | None:
+        try:
+            return SavedConfigurationPlan.model_validate_json(self.configuration_preview.read_bytes())
+        except FileNotFoundError:
+            return None
+
+    def write_configuration_plan(self, stored: SavedConfigurationPlan):
+        write_runtime_json(self.configuration_preview, stored.model_dump(mode="json"))
+
+    def read_configuration_plan(self, plan_id: UUID) -> SavedConfigurationPlan:
+        stored = self.stored_configuration_plan()
+        if stored is None or stored.preview.plan_id != plan_id:
+            raise ExecutionError("plan_not_found")
+        if stored.preview.expires_at and stored.preview.expires_at <= datetime.now(UTC):
+            raise ExecutionError("plan_expired")
+        return stored
+
+    def discard_configuration_root(self, plan_id: UUID):
+        path = self.configuration_root(plan_id)
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+
+    def invalidate_configuration_plan(self):
+        stored = self.stored_configuration_plan()
+        self.configuration_preview.unlink(missing_ok=True)
+        self.configuration_plan.unlink(missing_ok=True)
+        active = self.applied_configuration()
+        if stored and (not active or stored.preview.plan_id != active.plan_id):
+            self.discard_configuration_root(stored.preview.plan_id)
+
+    def open_configuration_draft(self, name: str, plan_id: UUID) -> SavedConfigurationPlan:
+        self.resolve_configuration(name)
+        state = self.verified_state()
+        return SavedConfigurationPlan(
+            preview=ConfigurationPlan(plan_id=plan_id, configuration_id=name, status="planning"),
+            state=state, revision=self.variable_revision(state, self.applied_variables()),
+        )
+
+    def check_configuration_draft(self, stored: SavedConfigurationPlan, state: StateFingerprint):
+        if stored.state != state or stored.revision != self.variable_revision(state, self.applied_variables()):
+            raise ExecutionError("stale_plan")
+        try:
+            source = self.resolve_configuration(stored.preview.configuration_id)
+            digest = source_digest(source) if source else None
+        except (ExecutionError, OSError, ValueError):
+            raise ExecutionError("stale_plan") from None
+        if stored.source_digest != digest:
+            raise ExecutionError("stale_plan")
+
+    def prepare_configuration_plan(self, lock: IO[bytes], stored: SavedConfigurationPlan):
+        with lock:
+            plan_id = stored.preview.plan_id
+            name = stored.preview.configuration_id
+            console = dashboard_console(self.target.stack_id, str(plan_id))
+            if console:
+                console.append("run", status="running", exit_code=None)
+            succeeded = False
+            keep_snapshot = False
+            try:
+                self.verify_account()
+                source = self.resolve_configuration(name)
+                configuration = None
+                applied = self.applied_variables()
+                values = applied.values if source is None and applied.plan_id else None
+                if source is not None:
+                    configuration = self.configuration_root(plan_id)
+                    configuration.mkdir(mode=0o700)
+                    try:
+                        stored.source_digest = source_digest(source, configuration)
+                    except (OSError, ValueError):
+                        raise ExecutionError("configuration_unavailable") from None
+                    self.plugin_cache.mkdir(mode=0o700, exist_ok=True)
+                    if self.plugin_cache.is_symlink():
+                        raise ExecutionError("configuration_unavailable")
+                    self.command(lock, "init", "-backend=false", "-input=false", "-no-color",
+                                 failure="configuration_init_failed", configuration=configuration)
+                self.check_configuration_draft(stored, self.verified_state())
+                plan = self.plan(lock, self.configuration_plan, "apply", console, values=values,
+                                 **self.configuration_options(configuration))
+                self.inspect_plan(plan, "apply")
+                self.check_configuration_draft(stored, self.verified_state())
+                if plan.get("applyable") is False:
+                    if any(item["change"]["actions"] != ["no-op"] for item in plan.get("resource_changes", ())):
+                        raise ExecutionError("plan_unsupported")
+                    stored.preview = ConfigurationPlan(plan_id=plan_id, configuration_id=name, status="no_changes")
+                    if console:
+                        console.append("log", stream="stdout", text="변경 없음 · 추가 0 · 변경 0 · 삭제 0")
+                elif plan.get("applyable") is True:
+                    self.configuration_plan.chmod(0o600)
+                    stored.plan_digest = file_digest(self.configuration_plan)
+                    if configuration is None:
+                        stored.artifacts = self.approval_artifacts(plan)
+                    changes = [PlannedResourceChange(
+                        address=re.sub(r'\["(?:[^"\\]|\\.)*"\]', "[*]", item["address"]),
+                        actions=item["change"]["actions"],
+                    ) for item in plan.get("resource_changes", ()) if item["change"]["actions"] != ["no-op"]]
+                    stored.preview = ConfigurationPlan(plan_id=plan_id, configuration_id=name, status="ready",
+                                                       changes=changes, expires_at=datetime.now(UTC) + PLAN_TTL)
+                    keep_snapshot = True
+                else:
+                    raise ExecutionError("plan_unsupported")
+                succeeded = True
+            except (ExecutionError, OSError, ValueError, KeyError, TypeError) as exc:
+                failure = error_code(exc)
+                stored.preview = ConfigurationPlan(plan_id=plan_id, configuration_id=name, status="failed", error=failure)
+                if console:
+                    console.append("log", stream="stderr", text=f"Terraform Plan 실패 ({failure}).")
+            finally:
+                if not keep_snapshot:
+                    self.configuration_plan.unlink(missing_ok=True)
+                    self.discard_configuration_root(plan_id)
+                self.write_configuration_plan(stored)
+                if console:
+                    console.append("run", status="succeeded" if succeeded else "failed", exit_code=0 if succeeded else 1)
+
+    def verify_configuration_plan(self, plan_id: UUID, state: StateFingerprint) -> SavedConfigurationPlan:
+        stored = self.read_configuration_plan(plan_id)
+        if stored.preview.status != "ready" or not stored.preview.expires_at or not stored.plan_digest:
+            raise ExecutionError("plan_not_ready")
+        self.check_configuration_draft(stored, state)
+        if (self.configuration_plan.is_symlink() or not self.configuration_plan.is_file()
+                or file_digest(self.configuration_plan) != stored.plan_digest):
+            raise ExecutionError("stale_plan")
+        self.check_approval_artifacts(stored)
+        return stored
 
     @staticmethod
     def update(store: TerraformRunStore, run: TerraformRunDetail, step: str, status: str,
@@ -492,6 +685,18 @@ class TerraformExecutor:
                 self.write_variable_plan(stored)
             elif stored.preview.expires_at and stored.preview.expires_at <= datetime.now(UTC):
                 self.variable_plan_path.unlink(missing_ok=True)
+        if plan := self.stored_configuration_plan():
+            interrupted = plan.preview.status == "planning"
+            expired = plan.preview.expires_at and plan.preview.expires_at <= datetime.now(UTC)
+            if interrupted or expired:
+                self.configuration_plan.unlink(missing_ok=True)
+                active = self.applied_configuration()
+                if not active or active.plan_id != plan.preview.plan_id:
+                    self.discard_configuration_root(plan.preview.plan_id)
+            if interrupted:
+                plan.preview.status = "failed"
+                plan.preview.error = "execution_interrupted"
+                self.write_configuration_plan(plan)
 
     def has_pending_work(self, store: TerraformRunStore) -> bool:
         if any(run.source == SOURCE and run.status in ACTIVE for run in store.list(self.target.stack_id, 100)):
@@ -500,6 +705,10 @@ class TerraformExecutor:
             if stored.preview.status == "planning" or (stored.preview.expires_at
                     and stored.preview.expires_at <= datetime.now(UTC) and self.variable_plan_path.exists()):
                 return True
+        if plan := self.stored_configuration_plan():
+            if plan.preview.status == "planning" or (plan.preview.expires_at
+                    and plan.preview.expires_at <= datetime.now(UTC) and self.configuration_plan.exists()):
+                return True
         try:
             preview = Preview.model_validate_json(self.preview_path.read_bytes())
         except FileNotFoundError:
@@ -507,7 +716,7 @@ class TerraformExecutor:
         return preview.status == "planning"
 
     def execute(self, lock: IO[bytes], store: TerraformRunStore, run: TerraformRunDetail, operation: Operation,
-                approved_variables: bool = False):
+                approval: str | None = None):
         with lock, tempfile.TemporaryDirectory(dir=self.runtime) as directory:
             path = Path(directory) / "current.tfplan"
             console = dashboard_console(self.target.stack_id, str(run.run_id))
@@ -519,28 +728,43 @@ class TerraformExecutor:
                 self.verify_account()
                 state = self.verified_state()
                 approved_draft = None
+                approved_configuration = None
+                active = self.applied_configuration()
+                configuration = None
                 destroy_plan = None
-                if approved_variables:
+                if approval == CONFIGURATION_APPROVAL:
+                    approved_configuration = self.verify_configuration_plan(run.run_id, state)
+                    if approved_configuration.preview.configuration_id != DEFAULT:
+                        configuration = self.configuration_root(run.run_id)
+                    self.configuration_plan.rename(path)
+                    self.invalidate_variable_plan()
+                    self.invalidate_preview()
+                    run = self.update(store, run, "verify_plan", "running")
+                elif approval == APPROVED_PLAN_EVIDENCE:
                     approved_draft = self.verify_variable_plan(run.run_id, state)
                     self.variable_plan_path.rename(path)
                     self.invalidate_variable_plan()
                     self.invalidate_preview()
+                    self.invalidate_configuration_plan()
                     run = self.update(store, run, "verify_plan", "running")
                 elif operation == "apply":
-                    if self.target.variable_editing_enabled:
+                    if self.target.variable_editing_enabled or self.active_configuration_root(active) is not None:
                         raise ExecutionError("plan_approval_required")
                     self.invalidate_preview()
+                    self.invalidate_configuration_plan()
                     run = self.update(store, run, "plan", "running")
                     plan = self.plan(lock, path, operation, console)
                     self.inspect_plan(plan, operation)
                 else:
                     preview, approved = self.read_preview(run.run_id)
                     self.preview_path.unlink()
-                    if preview.status != "ready" or approved["state_digest"] != state.digest:
+                    if (preview.status != "ready" or approved["state_digest"] != state.digest
+                            or approved.get("configuration_plan_id") != (str(active.plan_id) if active else None)):
                         raise ExecutionError("stale_plan")
+                    configuration = self.active_configuration_root(active)
                     self.plan_path.rename(Path(directory) / "approved.tfplan")
                     run = self.update(store, run, "verify_plan", "running")
-                    fresh = self.plan(lock, path, operation, console)
+                    fresh = self.plan(lock, path, operation, console, **self.configuration_options(configuration))
                     path = Path(directory) / "approved.tfplan"
                     if self.inspect_plan(fresh, operation) != preview.resources or (
                         approved["destroy_digest"] != self.destroy_digest(fresh)
@@ -551,6 +775,7 @@ class TerraformExecutor:
                         raise ExecutionError("plan_expired")
                     destroy_plan = fresh
                     self.invalidate_variable_plan()
+                    self.invalidate_configuration_plan()
                 if self.verified_state() != state:
                     raise ExecutionError("state_changed")
                 run = self.update(store, run, operation, "running")
@@ -560,6 +785,22 @@ class TerraformExecutor:
                     self.check_approval_artifacts(approved_draft)
                     if approved_draft.preview.expires_at <= datetime.now(UTC):
                         raise ExecutionError("plan_expired")
+                if approved_configuration:
+                    self.check_configuration_draft(approved_configuration, self.verified_state())
+                    if approved_configuration.plan_digest != file_digest(path):
+                        raise ExecutionError("stale_plan")
+                    self.check_approval_artifacts(approved_configuration)
+                    if approved_configuration.preview.expires_at <= datetime.now(UTC):
+                        raise ExecutionError("plan_expired")
+                    if configuration is not None and (configuration.is_symlink() or not configuration.is_dir()):
+                        raise ExecutionError("stale_plan")
+                    # Retain the approved root even if apply writes only a partial state before failing.
+                    selected = AppliedConfiguration(plan_id=run.run_id,
+                                                    configuration_id=approved_configuration.preview.configuration_id)
+                    write_runtime_json(self.applied_configuration_path, selected.model_dump(mode="json"))
+                    self.configuration_preview.unlink(missing_ok=True)
+                    if active:
+                        self.discard_configuration_root(active.plan_id)
                 cleanup_count = 0
                 if destroy_plan is not None:
                     from .service_lifecycle import guard_terraform
@@ -567,9 +808,10 @@ class TerraformExecutor:
 
                     guard_terraform(self, destroy=True)
                     cleanup_count = queue_task_definitions(self, run.run_id, destroy_plan)
-                self.command(lock, "apply", "-input=false", "-lock-timeout=0s", "-no-color", str(path),
+                self.command(lock, "apply", "-input=false", "-lock-timeout=0s", "-no-color",
+                             *self.state_option(configuration), str(path),
                              failure="apply_failed" if operation == "apply" else "destroy_failed", timeout=None,
-                             console=console)
+                             console=console, **self.configuration_options(configuration))
                 if cleanup_count and console:
                     console.append("log", stream="stdout",
                                    text=f"ECS cleanup: {cleanup_count} task definition revision(s) queued for separate cleanup.")

@@ -1,5 +1,6 @@
 """Shared interlocks for registered Terraform and Ansible operations."""
 
+import json
 import os
 from datetime import UTC, datetime, timedelta
 from sqlite3 import Error as SQLiteError
@@ -37,7 +38,7 @@ def current_observation(store: DeploymentStore, stack_id: str, state_digest: str
     return None
 
 
-def guard_terraform(runner: TerraformExecutor, *, destroy: bool = False):
+def guard_terraform(runner: TerraformExecutor, *, destroy: bool = False, preview_only: bool = False):
     """Call under execution.lock, including immediately before a destroy."""
     stack_id = runner.target.stack_id
     store = service_store(stack_id)
@@ -49,6 +50,14 @@ def guard_terraform(runner: TerraformExecutor, *, destroy: bool = False):
         if destroy:
             observation = current_observation(store, stack_id, terraform_state(runner).digest)
             if not observation or observation["state"] == "unknown":
+                # A freshly destroyed state has no nodes left for the worker to observe.
+                # Permit the read-only preview; the actual destroy still needs a valid observation.
+                if preview_only:
+                    resources = json.loads((runner.root / "terraform.tfstate").read_bytes()).get("resources")
+                    if isinstance(resources, list) and all(
+                        isinstance(resource, dict) and resource.get("mode") == "data" for resource in resources
+                    ):
+                        return
                 raise ExecutionError("service_state_unavailable")
             if observation["state"] not in STOPPED:
                 raise ExecutionError("service_stop_required")

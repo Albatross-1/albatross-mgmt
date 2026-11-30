@@ -1,0 +1,44 @@
+import importlib.util
+import os
+import sys
+from contextlib import nullcontext
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase, skipUnless
+from unittest.mock import Mock
+from uuid import uuid4
+
+
+@skipUnless(sys.platform == "linux", "The Ansible host worker uses Linux file locking")
+class AnsibleNoChangeTest(TestCase):
+    def test_repeated_actions_observe_state_without_sending_change_commands(self):
+        path = Path(__file__).resolve().parents[2] / "deploy" / "scripts" / "ansible-web-worker.py"
+        spec = importlib.util.spec_from_file_location("ansible_web_worker", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        for action, observed, outcome in (("start", "running", "already_running"),
+                                          ("stop", "stopped", "already_stopped")):
+            with self.subTest(action=action), TemporaryDirectory() as folder:
+                worker = module.Worker.__new__(module.Worker)
+                stack = Mock()
+                stack.id = "amazon"
+                stack.reserve.return_value = nullcontext()
+                stack.state.return_value = b"state"
+                worker.stacks = {stack.id: stack}
+                worker.console = Path(folder).resolve()
+                worker.workspace = Mock()
+                worker.uid = f"{os.getuid()}:{os.getgid()}"
+                worker.revision = "a" * 64
+                worker.prepare = Mock(return_value=nullcontext((b"state", {}, "database")))
+                worker.inspect_services = Mock(return_value=(observed, True))
+                worker.prepare_release = Mock()
+                worker.verify_services = Mock()
+                worker.service = Mock()
+                run_id = str(uuid4())
+                worker.deploy({"run_id": run_id, "stack_id": stack.id, "source_kind": "release",
+                               "source_revision": worker.revision, "action": action, "vpc_id": "vpc-fixture"})
+                worker.inspect_services.assert_called_once()
+                worker.prepare_release.assert_not_called()
+                worker.service.assert_not_called()
+                self.assertEqual(worker.verify_services.call_count, int(action == "start"))
+                worker.workspace.record.assert_any_call(run_id, "deployment", "succeeded", outcome, finished="succeeded")

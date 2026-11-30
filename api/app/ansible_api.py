@@ -131,9 +131,6 @@ def deployments(stack_id: str):
     state = observation["state"] if observation else "unknown"
     code = observation["code"] if observation else "awaiting_observation"
     runs = store.deployments(stack_id)
-    latest = runs[0] if runs else None
-    retry_start = (state == "running" and latest and latest["action"] == "start"
-                   and latest["status"] == "failed" and latest["vpc_id"] == observation["vpc"])
     return {
         "stack_id": stack_id, "source_revision": revision, "runs": runs,
         "lifecycle": {
@@ -141,8 +138,8 @@ def deployments(stack_id: str):
             "code": "state_busy" if busy and not work else code,
             "observed_at": observation["observed_at"] if observation else None,
             "vpc_id": observation["vpc"] if observation else None,
-            "can_start": not (busy or work) and (state in {"not_deployed", "stopped", "partial"} or bool(retry_start)),
-            "can_stop": not (busy or work) and state in {"running", "partial"},
+            "can_start": not (busy or work) and state in READY,
+            "can_stop": not (busy or work) and state in READY,
         },
     }
 

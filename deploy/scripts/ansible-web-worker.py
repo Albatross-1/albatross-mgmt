@@ -591,10 +591,9 @@ class Worker:
             return "running", installed
         return "partial", installed
 
-    def start(self, run, stack, root, targets, db, record):
+    def start(self, run, stack, root, targets, db, record, *, installed):
         vpc = run["vpc_id"]
         ident = run["run_id"]
-        _, installed = self.inspect_services(run, stack, root, targets, db)
         if not installed:
             if targets[db][1] != "db":
                 raise Blocked("database_target_unavailable")
@@ -620,10 +619,13 @@ class Worker:
             if self.exec_playbook(run, stack, root, "deploy.yml", on_tick=follow_checkpoints) != 0:
                 raise Blocked("playbook_failed", failed_step or "deployment")
 
+        self.verify_services(run, stack, root, db, record, start=installed)
+
+    def verify_services(self, run, stack, root, db, record, *, start=False):
         for unit in SERVICE_STEPS:
             step = unit + "_verify"
             record(step, "running", "service_check")
-            if installed:
+            if start:
                 self.service(run, stack, root, unit, "start", db)
             if self.exec_playbook(run, stack, root, "/trusted/verify.yml", tag=unit) != 0:
                 raise Blocked("service_verification_failed")
@@ -653,6 +655,7 @@ class Worker:
 
         step = "source"
         failure = None
+        outcome = "deployment_succeeded"
 
         def checkpoint(event_step, status, code, **scope):
             nonlocal step
@@ -665,19 +668,32 @@ class Worker:
             with stack.reserve(wait=12), TemporaryDirectory(prefix="albatross-deploy-") as temporary:
                 root = Path(temporary)
                 with self.prepare(run, stack, root, checkpoint) as (state, targets, db):
-                    checkpoint("deployment", "running", "playbook_started")
+                    checkpoint("deployment", "running", "service_check")
+                    observed, installed = self.inspect_services(run, stack, root, targets, db)
                     if run["action"] == "stop":
-                        self.stop(run, stack, root, db, checkpoint)
-                        service_state = "stopped"
+                        if observed in {"stopped", "not_deployed"}:
+                            outcome = "already_stopped"
+                            service_state = observed
+                        else:
+                            self.stop(run, stack, root, db, checkpoint)
+                            service_state = "stopped"
                     else:
-                        with self.prepare_release(root):
-                            self.start(run, stack, root, targets, db, checkpoint)
+                        if observed == "running":
+                            self.verify_services(run, stack, root, db, checkpoint)
+                            outcome = "already_running"
+                        else:
+                            checkpoint("deployment", "running", "playbook_started")
+                            with self.prepare_release(root):
+                                self.start(run, stack, root, targets, db, checkpoint, installed=installed)
                         service_state = "running"
                     if stack.state() != state:
                         raise Blocked("terraform_state_changed")
                 self.workspace.observe(stack.id, hashlib.sha256(state).hexdigest(), run["vpc_id"],
                                        service_state, "services_observed")
-                record("deployment", "succeeded", "deployment_succeeded", finished="succeeded")
+                record("deployment", "succeeded", outcome, finished="succeeded")
+                if outcome != "deployment_succeeded":
+                    display = "이미 가동 중" if outcome == "already_running" else "이미 중지됨"
+                    spool.append("log", tool="ansible", run_id=ident, stream="stdout", text=f"{display} · 변경 없음")
         except Blocked as exc:
             step = exc.step or step
             failure = str(exc)
