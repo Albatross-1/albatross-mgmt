@@ -1,7 +1,7 @@
 import { Fragment, lazy, Suspense, useState } from 'react'
 import type { ReactNode } from 'react'
 import { AppShell, navigate, useRoute } from './AppShell'
-import { AwsLoginNotice } from './AwsLoginNotice'
+import { AwsLoginNotice, useAwsConnection } from './AwsLoginNotice'
 import { AwsPricingPanel } from './AwsPricingPanel'
 import type { AuditScope } from './auditApi'
 import type { AwsInventory } from './awsInventory'
@@ -18,25 +18,36 @@ const LiveReports = lazy(() => import('./LiveReports').then(({ LiveReports }) =>
 export default function ProdApp({ account }: { account: ReactNode }) {
   const { page } = useRoute('home')
   const directory = useStackDirectory()
+  const aws = useAwsConnection()
+  const awsNotice = <AwsLoginNotice page={page} connection={aws} />
   const renderSelector = (inventory?: AwsInventory) =>
     <StackSelector stacks={directory.stacks} active={directory.active?.stack_id} inventory={inventory} onSelect={directory.select} />
+  const views = <ManagementViews stack={directory.active} renderSelector={renderSelector}
+    awsAvailable={aws.available && !directory.loading} awsVersion={aws.version}
+    awsNotice={<>{awsNotice}{directory.error && <p role="alert" className="panel-body subtle">{directory.error}{' '}
+      <button type="button" className="btn btn-text ops-button" onClick={directory.refresh}>다시 불러오기</button></p>}</>} />
   return <AppShell page={page} environment="prod" account={account}>
-    {['home', 'costs', 'overview'].includes(page) && <AwsLoginNotice page={page} />}
     {page === 'home' ? <ManagementHome stacks={directory.stacks} directoryLoading={directory.loading} directoryError={directory.error}
+      awsNotice={awsNotice} awsAvailable={aws.available} awsVersion={aws.version}
       onSelectStack={(id) => { directory.select(id); navigate('overview') }} />
       : page === 'costs' ? <div className="page">
         <header className="page-heading"><h1 tabIndex={-1}>AWS 비용</h1></header>
+        {awsNotice}
         <AwsPricingPanel />
       </div>
+      : page === 'overview' ? views
       : directory.loading ? <p className="panel-body subtle" role="status">AWS 환경 목록을 불러오는 중입니다.</p>
       : directory.error ? <section className="card panel live-waiting" role="alert">
         <p>{directory.error}</p>
         <button type="button" className="btn btn-outline ops-button" onClick={directory.refresh}>다시 불러오기</button>
-      </section> : <ManagementViews stack={directory.active} renderSelector={renderSelector} />}
+      </section> : views}
   </AppShell>
 }
 
-function ManagementViews({ stack, renderSelector }: { stack?: ManagedStack; renderSelector: (inventory?: AwsInventory) => ReactNode }) {
+function ManagementViews({ stack, renderSelector, awsAvailable, awsVersion, awsNotice }: {
+  stack?: ManagedStack; renderSelector: (inventory?: AwsInventory) => ReactNode
+  awsAvailable: boolean; awsVersion: number; awsNotice: ReactNode
+}) {
   const { page, incidentReport, incidentId } = useRoute('home')
   const stackId = stack?.stack_id
   const [selection, setSelection] = useState<{ stackId?: string; audit?: { nodeId: string; scope: AuditScope }; reportNodeId?: string }>({ stackId })
@@ -60,7 +71,8 @@ function ManagementViews({ stack, renderSelector }: { stack?: ManagedStack; rend
   return (
     <>
       <div hidden={page !== 'overview'}>
-        <LiveOverview active={page === 'overview'} stack={stack} renderStackSelector={renderSelector} onAudit={openAudit} />
+        <LiveOverview active={page === 'overview'} stack={stack} renderStackSelector={renderSelector} onAudit={openAudit}
+          awsAvailable={awsAvailable} awsVersion={awsVersion} awsNotice={page === 'overview' ? awsNotice : null} />
       </div>
       <Fragment key={stackId ?? ''}>
         {page === 'audit' && <LiveAudit stackSelector={stackSelector} nodeId={selection.audit?.nodeId} initialScope={selection.audit?.scope} onReport={openReport} />}

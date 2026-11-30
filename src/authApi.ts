@@ -45,3 +45,18 @@ export function signOut() {
 export function changePassword(currentPassword: string, newPassword: string) {
   return submitAuth('password', { current_password: currentPassword, new_password: newPassword })
 }
+
+export async function passwordRecoveryEnabled(signal: AbortSignal) {
+  const response = await authRequest('password/recovery', { signal })
+  const result: { enabled?: boolean } | null = await response.json()
+  return result?.enabled === true
+}
+
+export async function resetPassword(newPassword: string) {
+  const response = await authRequest('password/reset', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ new_password: newPassword }),
+  })
+  if (response.status !== 204) throw new AuthError(response.status)
+}

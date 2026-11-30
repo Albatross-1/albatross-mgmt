@@ -1,5 +1,6 @@
 import { Activity, ArrowRight, ArrowUpRight, ChevronRight, CircleMinus, Cloud, TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import type { ReactNode } from 'react'
 import { AwsPricingPanel } from './AwsPricingPanel'
 import { fetchPublicHealth, healthServices } from './awsPublicData'
 import type { HealthService, PublicHealthEvent } from './awsPublicData'
@@ -27,8 +28,9 @@ function usePublicHealth() {
   return health
 }
 
-export function ManagementHome({ stacks, directoryLoading, directoryError, onSelectStack }: {
+export function ManagementHome({ stacks, directoryLoading, directoryError, onSelectStack, awsNotice, awsAvailable, awsVersion }: {
   stacks: ManagedStack[]; directoryLoading: boolean; directoryError?: string; onSelectStack: (id: string) => void
+  awsNotice: ReactNode; awsAvailable: boolean; awsVersion: number
 }) {
   const health = usePublicHealth()
 
@@ -62,7 +64,8 @@ export function ManagementHome({ stacks, directoryLoading, directoryError, onSel
       </section>
     </section>
 
-    <HomeAwsOverview />
+    {awsNotice}
+    {awsAvailable && <HomeAwsOverview key={awsVersion} />}
 
     <div className="home-public">
       <AwsPricingPanel />

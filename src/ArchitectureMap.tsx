@@ -174,8 +174,9 @@ export function ArchitectureMap({ inventory, traffic, backup, local = [], servic
     </div>
   }
 
-  return <section className="card panel flow-topology" aria-label="AWS 구성도">
-    <header className="panel-heading console-topology-heading"><h2>AWS 구성도</h2>
+  const title = inventory ? 'AWS 구성도' : 'VMware 상태'
+  return <section className="card panel flow-topology" aria-label={title}>
+    <header className="panel-heading console-topology-heading"><h2>{title}</h2>
       {controls && <div>{controls}</div>}
     </header>
     {links.length > 0 && <ul className="flow-map-key" aria-label="구성도 연결선">

@@ -1,6 +1,6 @@
 import { ArrowRight, CheckCircle2, Eye, EyeOff, Info, Pause, Play } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import type { FormEvent } from 'react'
+import type { FormEvent, ReactNode } from 'react'
 import silkVideo from './blue-silk.mp4'
 import silkPoster from './blue-silk.webp'
 
@@ -85,10 +85,11 @@ function LoginBackdrop({ backdrop, copy }: { backdrop: typeof silk; copy: typeof
   </>
 }
 
-export function LoginScreen({ look = 'silk', backdrop = silk, authenticate }: {
+export function LoginScreen({ look = 'silk', backdrop = silk, authenticate, renderRecovery }: {
   look?: LoginLook
   backdrop?: typeof silk
   authenticate?: (username: string, password: string) => Promise<void>
+  renderRecovery?: (onReset: () => void) => ReactNode
 }) {
   const copy = look === 'original' ? korean : english
   const identifier = useRef<HTMLInputElement>(null)
@@ -98,6 +99,7 @@ export function LoginScreen({ look = 'silk', backdrop = silk, authenticate }: {
   const [previewed, setPreviewed] = useState(false)
   const [pending, setPending] = useState(false)
   const [authError, setAuthError] = useState('')
+  const [resetComplete, setResetComplete] = useState(false)
   const VisibilityIcon = passwordVisible ? EyeOff : Eye
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -120,6 +122,7 @@ export function LoginScreen({ look = 'silk', backdrop = silk, authenticate }: {
 
     setError(undefined)
     setAuthError('')
+    setResetComplete(false)
     if (!authenticate) {
       passwordField.value = ''
       setPasswordVisible(false)
@@ -200,6 +203,16 @@ export function LoginScreen({ look = 'silk', backdrop = silk, authenticate }: {
             <span>{pending ? 'Signing in…' : copy.heading}</span><ArrowRight size={19} aria-hidden="true" />
           </button>
         </form>
+
+        {renderRecovery?.(() => {
+          if (password.current) password.current.value = ''
+          setPasswordVisible(false)
+          setError(undefined)
+          setAuthError('')
+          setResetComplete(true)
+          identifier.current?.focus()
+        })}
+        {resetComplete && <p className="account-notice" role="status" lang="ko">비밀번호를 바꿨습니다. 새 비밀번호로 로그인하세요.</p>}
 
         {!authenticate && <p className="login-preview-note" role="status" data-tested={previewed}>
           {previewed ? <CheckCircle2 size={16} aria-hidden="true" /> : <Info size={16} aria-hidden="true" />}

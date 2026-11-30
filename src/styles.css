@@ -172,7 +172,6 @@ code { color: inherit; overflow-wrap: anywhere; }
   align-items: center;
   flex-wrap: wrap;
   gap: 12px;
-  margin-top: 20px;
   padding: 12px 16px;
   color: var(--ink);
   background: var(--blue-bg);
@@ -181,6 +180,17 @@ code { color: inherit; overflow-wrap: anywhere; }
 }
 
 .aws-login-notice p { flex: 1 1 240px; margin: 0; }
+.aws-login-notice > svg { flex: none; color: var(--blue); }
+.aws-login-notice p span { color: var(--muted); }
+.aws-login-dialog-state { display: flex; gap: 8px; align-items: center; min-height: 26px; }
+.aws-login-dialog-state svg { flex: none; color: var(--blue); }
+.aws-login-dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .aws-login-spinner { animation: aws-login-spin .85s linear infinite; }
+}
+
+@keyframes aws-login-spin { to { transform: rotate(360deg); } }
 
 .page {
   display: grid;

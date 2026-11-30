@@ -82,3 +82,10 @@
 .account-error { color: #a1292d; }
 .account-notice { color: var(--good); }
 .account-dialog footer { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 16px; }
+
+.password-recovery-trigger {
+  justify-self: end;
+  margin-block-start: 8px;
+  padding-inline: 8px;
+  color: var(--blue-ink, var(--ink));
+}

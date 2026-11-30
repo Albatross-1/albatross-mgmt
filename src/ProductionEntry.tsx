@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { AccountControl } from './AccountControl'
 import { AuthError, getSession, signIn, signOut } from './authApi'
 import type { Session } from './authApi'
+import { PasswordRecovery } from './PasswordRecovery'
 import { LoginScreen } from './login-preview/LoginScreen'
 import './login-preview/login.css'
 import './auth.css'
@@ -121,7 +122,8 @@ export default function ProductionEntry() {
       </> : <p role="status">Checking your session…</p>}
     </main>
   }
-  if (!session) return <div key="sign-in" ref={login}><LoginScreen authenticate={authenticate} /></div>
+  if (!session) return <div key="sign-in" ref={login}><LoginScreen authenticate={authenticate}
+    renderRecovery={(onReset) => <PasswordRecovery onReset={onReset} />} /></div>
 
   return <div key="dashboard" className={entering ? 'auth-dashboard-enter' : undefined} ref={dashboard} tabIndex={-1}>
     <Suspense fallback={<p className="panel-body subtle" role="status" lang="en">Opening the dashboard…</p>}>
