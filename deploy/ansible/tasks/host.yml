@@ -85,6 +85,7 @@
         - name: Register the AWS CLI directory with SELinux
           ansible.builtin.command:
             argv: [semanage, fcontext, -a, -t, container_file_t, "{{ team_tools_cache | regex_escape }}/aws/dist(/.*)?"]
+          changed_when: true
           when: "'container_file_t:' not in team_aws_label.stdout"
 
         - name: Apply SELinux file contexts to the AWS CLI
