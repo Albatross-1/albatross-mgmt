@@ -139,7 +139,7 @@ def prepare_stack(stack, inputs: dict) -> dict:
     return {
         "stack_id": stack.stack_id, "project": stack.project, "region": stack.region, "root": str(root),
         "lineage": lineage, "configuration_sha256": configuration_digest(root),
-        "aws_account_id": inputs["aws_account_id"],
+        "aws_account_id": inputs["aws_account_id"], "variable_editing_enabled": True,
     }
 
 
@@ -157,10 +157,16 @@ def prepare_targets(account: str) -> dict[str, str]:
             continue
         current = next((item for item in targets if item["stack_id"] == stack.stack_id), None)
         if current:
-            results[stack.stack_id] = (
-                "ready" if (current["aws_account_id"], current["project"], current["region"])
-                == (account, stack.project, stack.region) else "different_scope"
-            )
+            if (current["aws_account_id"], current["project"], current["region"]) != (
+                account, stack.project, stack.region
+            ):
+                results[stack.stack_id] = "different_scope"
+                continue
+            if current["root"] == str(ROOT / stack.stack_id) and "variable_editing_enabled" not in current:
+                # Targets from the first team installer predate the dashboard plan and approval setting.
+                current["variable_editing_enabled"] = True
+                write_json(REGISTRY, targets)
+            results[stack.stack_id] = "ready"
             continue
         try:
             inputs = stack_inputs(session, stack, account)
