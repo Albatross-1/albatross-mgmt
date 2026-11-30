@@ -2,20 +2,11 @@
 
 처음 설치할 때는 [README의 Ansible 설치](team-install.md)를 사용합니다. 아래에는 수동 설치와 운영 절차가 있습니다.
 
-지원 환경은 인터넷과 sudo를 사용할 수 있는 x86-64 Ubuntu 24.04, Rocky Linux 8, Rocky Linux 9입니다. FE와 FastAPI는 조직 GHCR에서 받습니다. PostgreSQL 스키마는 승인된 `mgmt-db` 체크아웃에서 적용하고, Ansible Core는 FastAPI와 같은 이미지에서 실행합니다.
-
-## 최초 설치
-
-[README](team-install.md)의 팀원 설치를 사용합니다.
+지원 환경은 인터넷과 sudo를 사용할 수 있는 x86-64 Ubuntu 24.04, Rocky Linux 8, Rocky Linux 9입니다. FE와 FastAPI 이미지는 조직 GHCR에서 받습니다. PostgreSQL에는 이 저장소의 `db/sql/`을 적용하고 Ansible Core는 FastAPI와 같은 이미지에서 실행합니다.
 
 ## 운영 이미지 선택과 배포
 
-팀 설치 플레이북은 [팀 릴리스의 이미지 다이제스트](../../deploy/images.team.env)를 읽습니다. 배포할 다이제스트를 이미 정해 두었다면 수동으로 `.env.images`에 적고 아래 절차를 사용합니다. `init`이 처음 만든 `.env.images`에는 이전 `v0.1.0-rc.1`에 해당하는 예시 다이제스트가 들어 있습니다.
-
-```dotenv
-MGMT_FE_IMAGE=ghcr.io/albatross-1/mgmt-fe:v0.1.0-rc.1
-MGMT_API_IMAGE=ghcr.io/albatross-1/mgmt-fastapi:v0.1.0-rc.1
-```
+팀 설치 플레이북과 수동 `init`은 [팀 릴리스의 이미지 다이제스트](../../deploy/images.team.env)를 읽습니다. 다른 조합을 검증하거나 배포하려면 별도의 `.env.images`에 사용할 다이제스트를 지정합니다.
 
 본인 GitHub 계정에 두 패키지의 읽기 권한이 있어야 합니다. GHCR은 `read:packages` 권한이 있는 개인용 classic PAT를 사용하며, 조직 SSO가 필요하면 토큰을 해당 조직에 승인합니다. Git 체크아웃 인증과 GHCR 인증은 각각 설정합니다. [GitHub Container Registry 인증](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry)
 
@@ -45,7 +36,7 @@ sh scripts/team-compose.sh exec -T prometheus wget -qO- http://127.0.0.1:9090/-/
 sh scripts/team-compose.sh run --rm --no-deps worker ansible localhost -i localhost, -c local -m ansible.builtin.ping
 ```
 
-CCE 점검과 운영 플레이북을 사용하려면 팀에서 승인한 `mgmt-ansible` 체크아웃을 준비해 `.env`의 `MGMT_AUDIT_REPO_DIR`과 `MGMT_AUDIT_REVISION`을 설정합니다. 복구용 체크아웃을 별도로 둘 때는 `MGMT_ANSIBLE_DIR`을 지정합니다. 기타 운영 설정은 [인벤토리와 권한](management.md#인벤토리와-권한)을 따릅니다. Terraform의 출력으로 생성된 변수도 적용하려면 `MGMT_TERRAFORM_ENV=ops/inventory/terraform.env sh scripts/team-compose.sh deploy`를 사용합니다. 초기 설치 때는 AWS 인벤토리와 등록 키 없이도 관리 스택과 Ansible 로컬 실행을 확인할 수 있습니다. 조직의 `mgmt-ansible`과 `mgmt-terraform` 원격이 비어 있는 경우 팀이 별도로 승인한 소스를 사용합니다.
+서비스 배포와 복구 플레이북은 [Ansible 디렉터리](../../ansible/README.md)에 있습니다. CCE 점검을 쓰는 팀은 승인한 점검 체크아웃과 리비전을 `.env`의 `MGMT_AUDIT_REPO_DIR`과 `MGMT_AUDIT_REVISION`에 설정합니다. Terraform에서 내보낸 변수는 `MGMT_TERRAFORM_ENV=ops/inventory/terraform.env sh scripts/team-compose.sh deploy`로 적용합니다. 초기 설치에서는 AWS 인벤토리와 등록 키 없이도 관리 스택과 Ansible 로컬 실행을 확인할 수 있습니다. [인벤토리와 권한](management.md#인벤토리와-권한)
 
 ## 업데이트와 이전 이미지 선택
 
@@ -73,7 +64,7 @@ sh scripts/team-compose.sh deploy
 
 ### 검증된 GHCR 릴리스로 기동
 
-Terraform 대시보드 운영 릴리스에서 `compose.vmware-entry.yaml`을 `mgmt-docker/`와 `terraform.env`가 있는 상위 디렉터리에 `compose.yaml`로 설치합니다. 그 디렉터리에서 실행하면 Compose가 GHCR의 `mgmt-compose-release:verified`를 읽고, 그 안의 FE·FastAPI 다이제스트를 함께 사용합니다. 앱 이미지는 `up`마다 확인하며, 프로젝트 이름 `albatross-mgmt`와 기존 PostgreSQL·Prometheus·Grafana 볼륨을 재사용합니다. VM의 GHCR 인증 계정에는 릴리스 패키지와 두 이미지의 읽기 권한이 있어야 합니다.
+`deploy/compose.vmware-entry.yaml`을 `albatross-mgmt/`와 `terraform.env`가 있는 상위 디렉터리에 `compose.yaml`로 복사합니다. 그 디렉터리에서 실행하면 Compose가 GHCR의 `mgmt-compose-release:verified`에서 FE·FastAPI 다이제스트를 읽습니다. Compose는 `up`마다 이미지를 확인하고 기존 `albatross-mgmt` 프로젝트의 PostgreSQL·Prometheus·Grafana 볼륨을 재사용합니다. VM의 GHCR 계정에는 릴리스 패키지와 두 이미지의 읽기 권한이 있어야 합니다.
 
 ```sh
 sudo /usr/local/bin/docker compose up -d --wait
@@ -82,10 +73,10 @@ sudo /usr/local/bin/docker compose up -d --wait
 새 FE·FastAPI 조합을 운영과 같은 구성에서 검증한 뒤, 패키지 게시 권한이 있는 운영자가 두 다이제스트를 하나의 릴리스로 등록합니다. FE만 바뀌면 그 FE와 함께 검증한 FastAPI 다이제스트를 전달합니다.
 
 ```sh
-MGMT_DOCKER_SUDO=1 sh mgmt-docker/scripts/publish-verified-release.sh "$FE_DIGEST" "$FASTAPI_DIGEST"
+MGMT_DOCKER_SUDO=1 sh albatross-mgmt/deploy/scripts/publish-verified-release.sh "$FE_DIGEST" "$FASTAPI_DIGEST"
 ```
 
-직전 검증 다이제스트 두 개를 다시 게시하면 다음 `up`에서 그 조합을 사용합니다. GHCR을 조회할 수 없는 경우에는 릴리스의 `team-prod.sh`와 `mgmt-docker/.env.images`에 보관한 고정 참조를 사용하며, 필요한 이미지는 VM에 적재되어 있어야 합니다.
+직전 검증 다이제스트 두 개를 다시 게시하면 다음 `up`에서 그 조합을 사용합니다. GHCR을 조회할 수 없는 경우에는 `albatross-mgmt/deploy/.env.images`에 보관한 고정 참조와 VM에 적재된 이미지를 사용합니다.
 
 Windows에서 VM 게이트웨이에 접근할 때는 VM의 `MGMT_HTTP_BIND=127.0.0.1`과 기존 포트(예시 `18082`)를 유지합니다. 브라우저 주소에 맞춰 `MGMT_HTTP_ORIGIN=http://127.0.0.1:8080`을 설정합니다. Windows에서 기존 OpenSSH 호스트로 연결할 수 있는 계정으로 예약 작업을 등록합니다.
 

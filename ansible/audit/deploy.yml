@@ -19,8 +19,8 @@
       ansible.builtin.stat:
         path: "{{ item }}"
       loop:
-        - "{{ web_build_dir | default(playbook_dir ~ '/../example-fe/dist') }}/index.html"
-        - "{{ api_source_dir | default(playbook_dir ~ '/../example-be') }}/uv.lock"
+        - "{{ web_build_dir | default(playbook_dir ~ '/../../../example-fe/dist') }}/index.html"
+        - "{{ api_source_dir | default(playbook_dir ~ '/../../../example-be') }}/uv.lock"
         - "{{ api_uv_binary }}"
         - "{{ telegraf_binary }}"
       register: artifact
@@ -43,13 +43,13 @@
 - name: Initialize the application schema and deploy the API
   ansible.builtin.import_playbook: deploy-api.yml
   vars:
-    api_source_dir: "{{ playbook_dir }}/../example-be"
+    api_source_dir: "{{ playbook_dir }}/../../../example-be"
     api_prepare_database: true
 
 - name: Deploy the Web entry point after the API is ready
   ansible.builtin.import_playbook: deploy-web.yml
   vars:
-    web_build_dir: "{{ playbook_dir }}/../example-fe/dist"
+    web_build_dir: "{{ playbook_dir }}/../../../example-fe/dist"
 
 - name: Prepare the optional AZ A fallback proxy after both services are ready
   ansible.builtin.import_playbook: deploy-priority-proxy.yml

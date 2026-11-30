@@ -98,12 +98,14 @@ class TerraformSourceAPITests(TestCase):
                     return b"ref-hash\n"
                 case "ls-tree":
                     self.assertIn("-r", command)
+                    self.assertEqual(command[-2:], ("--", "terraform/amazon/"))
                     rows = [
-                        b"100644 blob root  2\tmain.tf",
-                        b"100644 blob module  2\tmodules/db/main.tf.json",
-                        b"120000 blob link  10\tmodules/symlink.tf",
-                        b"160000 commit submodule -\tmodules/child.tf",
-                        b"100644 blob secret  2\t.terraform/provider.tf",
+                        b"100644 blob root  2\tterraform/amazon/main.tf",
+                        b"100644 blob module  2\tterraform/amazon/modules/db/main.tf.json",
+                        b"120000 blob link  10\tterraform/amazon/modules/symlink.tf",
+                        b"160000 commit submodule -\tterraform/amazon/modules/child.tf",
+                        b"100644 blob secret  2\tterraform/amazon/.terraform/provider.tf",
+                        b"100644 blob other  2\tterraform/ubuntu/main.tf",
                     ]
                     return b"\0".join(rows) + b"\0"
                 case "cat-file":
@@ -113,7 +115,7 @@ class TerraformSourceAPITests(TestCase):
                     return b""
 
         with patch("app.terraform_source_api.git_operation", side_effect=git_response):
-            files, error = remote_files("refs/heads/main")
+            files, error = remote_files("refs/heads/main", "amazon")
         self.assertIsNone(error)
         self.assertEqual([(item.path, item.editable) for item in files], [
             ("main.tf", True), ("modules/db/main.tf.json", False),
@@ -128,7 +130,7 @@ class TerraformSourceAPITests(TestCase):
             (runner.root / "main.tf").unlink()
             (runner.root / "variables.tf.json").unlink()
             self.assertEqual(read_source(runner).files[0].path, "remote.tf")
-            remote.assert_called_once_with("refs/heads/main")
+            remote.assert_called_once_with("refs/heads/main", "amazon")
 
     def test_plan_hands_off_edits_and_preserves_originals_and_stack_scope(self):
         isolate_management_endpoint(self)

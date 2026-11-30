@@ -14,7 +14,7 @@ services:
       - ./ansible/files/team_setup.py:/srv/mgmt/app/team_setup.py:ro,z
       - ./ansible/files/team_terraform.py:/srv/mgmt/app/team_terraform.py:ro,z
       - "${MGMT_OPS_DIR:-./ops}/terraform:/srv/team-terraform:rw,z"
-      - "${MGMT_OPS_DIR:-./ops}/sources/mgmt-terraform-private:/opt/albatross/team-terraform-source:ro,z"
+      - ../terraform:/opt/albatross/team-terraform-source:ro,z
       - "${MGMT_OPS_DIR:-./ops}/ssh/team-terraform.pub:/opt/albatross/team-terraform.pub:ro,z"
       - type: bind
         source: "${MGMT_TEAM_AWS_CLI_HOST:?Use the team install playbook}"

@@ -7,7 +7,7 @@
   "ops": "/srv/albatross/ops",
   "console_dir": "/srv/albatross/terraform-runs/deployment-console",
   "workspace_state": "/srv/albatross/ansible-workspace",
-  "ansible_source": "/srv/albatross/mgmt-ansible-private/deployment",
+  "ansible_source": "/srv/albatross-mgmt/ansible/deployment",
   "source_revision": "<deployment-release-sha256>",
   "artifacts": "/srv/albatross/artifacts",
   "web_build": "/srv/albatross/artifacts/example-fe/dist",

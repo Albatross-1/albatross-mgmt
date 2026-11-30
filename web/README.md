@@ -48,7 +48,7 @@ node --test tests/*.test.mjs
 
 ## 화면이 안 열리거나 비어 있을 때
 
-- 데모 주소가 열리지 않으면 `mgmt-docker`에서 `MGMT_ENV=dev docker compose ps --all`로 실행 상태를 봅니다. API는 [상태 확인 주소](http://127.0.0.1:8080/api/health)에서 `"status":"ok"`와 `"environment":"dev"`를 반환합니다.
+- 데모 주소가 열리지 않으면 `deploy/`에서 `MGMT_ENV=dev docker compose ps --all`로 실행 상태를 봅니다. API는 [상태 확인 주소](http://127.0.0.1:8080/api/health)에서 `"status":"ok"`와 `"environment":"dev"`를 반환합니다.
 - API는 정상인데 예시 데이터가 안 보이면 `MGMT_ENV=dev docker compose logs schema`로 데모 DB 초기화가 끝났는지 확인하세요.
 - 새 VMware에서 운영 화면을 실행하려면 [팀 설치 가이드](../docs/operations/team-install.md)와 [FastAPI 설정](../api/README.md)을 참고합니다.
 

@@ -31,7 +31,7 @@ flowchart LR
     end
 ```
 
-`example-be`가 사용하는 업무용 PostgreSQL은 [mgmt-ansible](https://github.com/Albatross-1/mgmt-ansible)의 배포·백업·복구 흐름에서 운영합니다. 관리 API는 복구 EC2의 앱 조회가 성공하면 사고의 마지막 이벤트를 저장합니다.
+`example-be`가 사용하는 업무용 PostgreSQL은 [Ansible](../../ansible/README.md)의 배포·백업·복구 흐름에서 운영합니다. 관리 API는 복구 EC2의 앱 조회가 성공하면 사고의 마지막 이벤트를 저장합니다.
 
 ## 물리 ERD
 
@@ -124,7 +124,7 @@ erDiagram
 - 같은 등록과 스크립트 버전으로 범위를 재점검하면 해당 범위의 판정만 갱신하고 다른 범위의 기존 점검 시각을 보존합니다. 재점검이 완료되면 이전 완료 결과는 같은 트랜잭션에서 교체됩니다. 실패한 실행 정보는 `error`에 기록됩니다.
 - WEB-16 변경 계획은 원본 현재 점검 결과에 연결합니다. 적용을 등록하면 계획이 사용 처리되고, 재점검 결과가 저장되면 원본 결과와 계획이 함께 정리됩니다.
 
-[운영 초기화와 저장 구현](https://github.com/Albatross-1/mgmt-fastapi/blob/9b36b0756435b6bb25d868aae2b504bf4c9cc821/app/audit_store.py) · [관측·결과 데이터 모델](https://github.com/Albatross-1/mgmt-fastapi/blob/9b36b0756435b6bb25d868aae2b504bf4c9cc821/app/audit_models.py)
+[운영 초기화와 저장 구현](../../api/app/audit_store.py) · [관측·결과 데이터 모델](../../api/app/audit_models.py)
 
 ## 데모 기준 데이터
 

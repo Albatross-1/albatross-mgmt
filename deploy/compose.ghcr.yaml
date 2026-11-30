@@ -64,7 +64,7 @@ services:
       - ${MGMT_OPS_DIR:-./ops}/aws:/run/aws:ro,z
       - ${MGMT_OPS_DIR:-./ops}/ssh:/run/audit-auth:ro,z
       - ${MGMT_OPS_DIR:-./ops}/recovery:/run/recovery:ro,z
-      - ${MGMT_ANSIBLE_DIR:-${MGMT_AUDIT_REPO_DIR:-./ops/ansible}}:/srv/mgmt-ansible:ro,z
+      - ${MGMT_ANSIBLE_DIR:-../ansible/audit}:/srv/mgmt-ansible:ro,z
 
   monitoring-config:
     <<: *api-image

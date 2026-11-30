@@ -486,7 +486,7 @@ class DatabaseCutoverTests(TestCase):
     @skipUnless(INCIDENT_DSN, "Set ALBATROSS_INCIDENT_TEST_DSN to an isolated PostgreSQL database")
     def test_prod_incident_records_recovery_and_requires_fresh_app_proof(self):
         store = IncidentStore(INCIDENT_DSN)
-        store.initialize(Path(__file__).resolve().parents[2] / "mgmt-db" / "sql")
+        store.initialize(Path(__file__).resolve().parents[2] / "db" / "sql")
         project = f"incident-test-{uuid4().hex}"
         self.config.backup_project = project
         self.source["Tags"][0]["Value"] = project

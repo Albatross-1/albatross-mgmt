@@ -7,7 +7,8 @@
     - versions.yml
   vars:
     team_root: "{{ (playbook_dir ~ '/..') | realpath }}"
-    team_db_sql: "{{ (team_root ~ '/../db/sql') | realpath }}"
+    team_checkout: "{{ (team_root ~ '/..') | realpath }}"
+    team_db_sql: "{{ team_checkout }}/db/sql"
     team_images_file: "{{ team_root }}/images.team.env"
     team_operator: "{{ ansible_facts.user_id }}"
     team_home: "{{ ansible_facts.env.HOME }}"
@@ -31,20 +32,25 @@
           - team_amazon_project != team_ubuntu_project
         fail_msg: Run as the normal operator on an Ubuntu 24.04 or Rocky 8/9 x86-64 VM.
 
-    - name: Verify the bundled management database schema
+    - name: Verify the bundled database and deployment files
       ansible.builtin.stat:
-        path: "{{ team_db_sql }}/{{ item }}"
+        path: "{{ team_checkout }}/{{ item }}"
       loop:
-        - 00_audit_schema.sql
-        - 01_incident_schema.sql
-      register: team_schema_files
-      failed_when: not team_schema_files.stat.isreg | default(false)
+        - db/sql/00_audit_schema.sql
+        - db/sql/01_incident_schema.sql
+        - terraform/amazon/.terraform.lock.hcl
+        - terraform/ubuntu/.terraform.lock.hcl
+        - ansible/deployment/deploy.yml
+        - ansible/audit/recover-db.yml
+        - ansible/management/configure-ssm-paths.yml
+      register: team_bundled_files
+      failed_when: not (team_bundled_files.stat.isreg | default(false))
 
     - name: Prepare management VM
       ansible.builtin.import_tasks: tasks/host.yml
       tags: [bootstrap]
 
-    - name: Prepare repository checkouts and Compose settings
+    - name: Prepare management state and Compose settings
       ansible.builtin.import_tasks: tasks/setup.yml
 
     - name: Prepare AWS connection settings without signing in

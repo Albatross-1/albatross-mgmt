@@ -17,8 +17,8 @@ docker_cli() {
 }
 
 registry=ghcr.io/albatross-1
-frontend="$registry/mgmt-fe@$1"
-api="$registry/mgmt-fastapi@$2"
+frontend="$registry/albatross-mgmt-web@$1"
+api="$registry/albatross-mgmt-api@$2"
 channel="$registry/mgmt-compose-release:verified"
 
 docker_cli buildx imagetools inspect "$frontend" >/dev/null

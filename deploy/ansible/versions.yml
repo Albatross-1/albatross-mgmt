@@ -27,8 +27,3 @@ team_artifacts:
     url: "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-{{ team_aws_version }}.zip"
     file: "awscli-{{ team_aws_version }}.zip"
     sha256: ff2631c32c5db291b099600f404bc493454ec66c125ff4604625da90480c1f47
-team_sources:
-  - repo: mgmt-terraform-private
-    revision: a3117f2171b934eafaec81278dcb87179d4ee76c
-  - repo: mgmt-ansible-private
-    revision: e4ca4deeb6d7958a72b7cc69c0c443d237ca6475

@@ -28,7 +28,7 @@ if sys.platform == "linux":
 
 
 router = APIRouter(prefix="/api/stacks/{stack_id}/terraform/source", dependencies=[Depends(no_cache)])
-APPROVED_REMOTE = "https://github.com/Albatross-1/mgmt-terraform.git"
+APPROVED_REMOTE = "https://github.com/Albatross-1/albatross-mgmt.git"
 PLAN_TTL = timedelta(minutes=15)
 SOCKET_ENV = "MGMT_TERRAFORM_SOURCE_SOCKET"
 GIT_TOKEN_ENV = "MGMT_TERRAFORM_SOURCE_GIT_TOKEN_FILE"
@@ -202,7 +202,8 @@ def git_operation(directory: Path, *arguments: str) -> bytes:
                           timeout=10, check=True).stdout
 
 
-def remote_files(ref: str) -> tuple[list[SourceFile], str | None]:
+def remote_files(ref: str, stack_id: str) -> tuple[list[SourceFile], str | None]:
+    prefix = f"terraform/{stack_id}/"
     with TemporaryDirectory(prefix="terraform-source-git-") as scratch:
         directory = Path(scratch)
         try:
@@ -218,14 +219,17 @@ def remote_files(ref: str) -> tuple[list[SourceFile], str | None]:
             if git_operation(directory, "rev-parse", "FETCH_HEAD").decode("ascii").strip() != refs[ref]:
                 return [], "source_ref_changed"
             tree = SourceTree()
-            entries = git_operation(directory, "ls-tree", "-r", "-l", "-z", "--full-tree", "FETCH_HEAD").split(b"\0")
+            entries = git_operation(directory, "ls-tree", "-r", "-l", "-z", "--full-tree", "FETCH_HEAD", "--", prefix).split(b"\0")
             if len(entries) > MAX_TREE_ENTRIES + 1:
                 raise ValueError("Terraform remote source tree has too many entries")
             for entry in entries:
                 if not entry:
                     continue
                 header, encoded_name = entry.split(b"\t", 1)
-                name = encoded_name.decode("utf-8", errors="surrogateescape")
+                path = encoded_name.decode("utf-8", errors="surrogateescape")
+                if not path.startswith(prefix):
+                    continue
+                name = path.removeprefix(prefix)
                 if not source_path(name):
                     continue
                 mode, kind, object_id, size = header.decode("ascii").split()
@@ -249,7 +253,7 @@ def read_source(runner: TerraformExecutor) -> TerraformSource:
             ref = runner.target.source_git_ref
             if not ref:
                 return TerraformSource(status="empty", error="source_remote_unconfigured")
-            files, error = remote_files(ref)
+            files, error = remote_files(ref, runner.target.stack_id)
             if not files:
                 status = "unavailable" if error in {"source_remote_unavailable", "source_ref_changed"} else "empty"
                 return TerraformSource(status=status, error=error)

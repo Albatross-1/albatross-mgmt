@@ -119,7 +119,7 @@ case "${1:-}" in
         sh init.sh
         mkdir -p ops/ansible ops/inventory/ansible-progress
         if [ ! -e .env.images ]; then
-            cp images.env.example .env.images
+            cp images.team.env .env.images
         fi
         ;;
     deploy)

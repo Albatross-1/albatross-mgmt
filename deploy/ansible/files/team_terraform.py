@@ -26,6 +26,8 @@ PROFILES = {
     "ubuntu": (91, "ubuntu", "/aws/service/canonical/ubuntu/server/noble/stable/current/amd64/hvm/ebs-gp3/ami-id"),
 }
 AWS_CONFIG = Config(connect_timeout=5, read_timeout=10, retries={"total_max_attempts": 2})
+STACK_TEMPLATE_SUFFIXES = (".tf", ".tf.json", ".tftpl")
+STACK_TEMPLATE_FILES = {".terraform.lock.hcl", "az_priority.py"}
 
 
 def enabled() -> bool:
@@ -106,6 +108,16 @@ def stack_inputs(session, stack, account: str) -> dict | None:
     }
 
 
+def ignore_local_files(directory: str, names: list[str]) -> set[str]:
+    ignored = set()
+    for name in names:
+        path = Path(directory) / name
+        template = not name.startswith(".") and (path.is_dir() or name.endswith(STACK_TEMPLATE_SUFFIXES))
+        if path.is_symlink() or not (template or name in STACK_TEMPLATE_FILES):
+            ignored.add(name)
+    return ignored
+
+
 def prepare_stack(stack, inputs: dict) -> dict:
     root = ROOT / stack.stack_id
     if root.exists() or root.is_symlink():
@@ -120,7 +132,7 @@ def prepare_stack(stack, inputs: dict) -> dict:
     else:
         with tempfile.TemporaryDirectory(dir=ROOT) as staging:
             work = Path(staging) / stack.stack_id
-            shutil.copytree(SOURCE / stack.stack_id, work)
+            shutil.copytree(SOURCE / stack.stack_id, work, ignore=ignore_local_files)
             write_json(work / "terraform.tfvars.json", inputs)
             subprocess.run(
                 ["terraform", "init", "-backend=false", "-input=false", "-no-color", "-lockfile=readonly"],

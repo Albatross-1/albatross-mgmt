@@ -1,0 +1,79 @@
+name: Verify team installation
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/verify-install.yml'
+      - 'ansible/**'
+      - 'db/**'
+      - 'deploy/**'
+      - 'terraform/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  install:
+    if: github.repository == 'Albatross-1/albatross-mgmt'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'ansible-core>=2.19,<2.20'
+      - name: Install from one checkout
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ansible-playbook -i localhost, deploy/ansible/install.yml --tags bootstrap
+          printf '%s' "$GHCR_TOKEN" | sudo -H "$(command -v docker)" login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          ansible-playbook -i localhost, deploy/ansible/install.yml -e team_personal_recovery=true
+      - name: Verify the console and bundled sources
+        run: |
+          curl -fsS http://127.0.0.1:8080/ > /dev/null
+          curl -fsS http://127.0.0.1:8080/api/health | jq -e '.status == "ok"'
+          curl -fsS http://127.0.0.1:8080/api/auth/password/recovery | jq -e '.enabled == true'
+          test ! -d deploy/ops/sources
+          MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh exec -T api sh -eu -c '
+            test -f /opt/albatross/team-terraform-source/amazon/network.tf
+            test -f /opt/albatross/team-terraform-source/ubuntu/network.tf
+          '
+          grep -Fxq "MGMT_ANSIBLE_DIR=$PWD/ansible/audit" deploy/.env
+          ansible-playbook -i localhost, --syntax-check ansible/deployment/deploy.yml
+          ansible-playbook -i localhost, --syntax-check ansible/management/configure-ssm-paths.yml
+      - name: Sign in and confirm both stacks are registered
+        run: |
+          python - <<'PY'
+          import json
+          from http.cookiejar import CookieJar
+          from pathlib import Path
+          from urllib.request import HTTPCookieProcessor, Request, build_opener
+
+          origin = "http://127.0.0.1:8080"
+          opener = build_opener(HTTPCookieProcessor(CookieJar()))
+          password = Path("deploy/ops/secrets/console-auth/initial-password").read_text().strip()
+          request = Request(origin + "/api/auth/login", data=json.dumps({
+              "username": "albatross", "password": password,
+          }).encode(), headers={"Origin": origin, "Content-Type": "application/json"})
+          with opener.open(request, timeout=15) as response:
+              assert json.load(response)["username"] == "albatross"
+          with opener.open(origin + "/api/team-setup/aws", timeout=15) as response:
+              assert json.load(response)["connected"] is False
+          with opener.open(origin + "/api/stacks", timeout=15) as response:
+              stacks = json.load(response)["stacks"]
+              assert {stack["stack_id"] for stack in stacks} == {"amazon", "ubuntu"}
+          PY
+      - name: Validate both Terraform stacks
+        run: |
+          for stack in amazon ubuntu; do
+            export TF_DATA_DIR="$RUNNER_TEMP/terraform-$stack"
+            terraform -chdir="terraform/$stack" init -backend=false -input=false -lockfile=readonly
+            terraform -chdir="terraform/$stack" validate
+          done

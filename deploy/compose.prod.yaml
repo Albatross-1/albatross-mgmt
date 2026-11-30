@@ -19,7 +19,7 @@ services:
     volumes:
       - ${MGMT_OPS_DIR:-./ops}/secrets/console-auth:/run/secrets/console-auth:ro,z
       - &console-metrics-token ${MGMT_OPS_DIR:-./ops}/secrets/console-metrics-token:/run/secrets/console-metrics-token:ro,z
-      - ${MGMT_AUDIT_REPO_DIR:-../mgmt-ansible}:/srv/audit-checkout
+      - ${MGMT_AUDIT_REPO_DIR:-./ops/ansible}:/srv/audit-checkout
       - ${MGMT_OPS_DIR:-./ops}/inventory:/etc/albatross:ro
       - ${MGMT_OPS_DIR:-./ops}/aws:/run/aws:ro
       - ${MGMT_OPS_DIR:-./ops}/git:/run/git-auth:ro

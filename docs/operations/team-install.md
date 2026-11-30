@@ -31,7 +31,7 @@ sudo -H "$(command -v docker)" login ghcr.io
 ansible-playbook -K deploy/ansible/install.yml -e team_personal_recovery=true
 ```
 
-플레이북은 이 저장소의 DB SQL, 고정된 Terraform·Ansible 소스와 [팀 이미지 목록](../../deploy/images.team.env)의 이미지로 관리 서버를 시작합니다.
+설치에 필요한 [DB 스키마](../../db/sql/), [Terraform](../../terraform/)과 [Ansible](../../ansible/)은 같은 저장소에 있습니다. 플레이북은 [팀 이미지 목록](../../deploy/images.team.env)에 있는 이미지를 받아 관리 서버를 시작합니다.
 
 ### 2. 관리 웹 접속
 

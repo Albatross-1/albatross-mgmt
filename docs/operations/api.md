@@ -130,7 +130,7 @@ python -m app.auth_recovery --socket /run/albatross-recovery/password.sock
 
 ### Terraform 원본 편집과 격리 계획
 
-`GET /api/stacks/{stack_id}/terraform/source`는 운영자 세션으로 등록된 루트와 하위 폴더의 `.tf`, `.tf.json` 파일을 읽습니다. 응답은 `{status, revision, files:[{path,content,editable}], preview_enabled, error}`입니다. `path`는 `/`로 구분한 루트 기준 상대경로입니다. 루트 파일은 `editable: true`, 하위 파일은 `editable: false`이며 숨김 디렉터리나 심볼릭 링크를 따라가지 않습니다. 하위 파일만 있는 응답은 `ready`이며 `revision: null`, `preview_enabled: false`입니다. 로컬 소스가 없으면 등록 항목의 선택적 `source_git_ref`(예: `refs/heads/main`)로 고정 `Albatross-1/mgmt-terraform` HTTPS 원격을 임시 디렉터리에서 읽습니다. 원격 인증이 필요하면 API에만 읽기 전용 저장소 토큰 파일을 마운트하고 `MGMT_TERRAFORM_SOURCE_GIT_TOKEN_FILE`에 절대 경로를 둡니다. 구성되지 않은 원격, 빈 원격이나 없는 ref, 원격 접근 실패에 각각 오류 코드를 반환합니다.
+`GET /api/stacks/{stack_id}/terraform/source`는 운영자 세션으로 등록된 루트와 하위 폴더의 `.tf`, `.tf.json` 파일을 읽습니다. 응답은 `{status, revision, files:[{path,content,editable}], preview_enabled, error}`입니다. `path`는 `/`로 구분한 루트 기준 상대경로입니다. 루트 파일은 `editable: true`, 하위 파일은 `editable: false`이며 숨김 디렉터리나 심볼릭 링크를 따라가지 않습니다. 하위 파일만 있는 응답은 `ready`이며 `revision: null`, `preview_enabled: false`입니다. 로컬 소스가 없으면 등록 항목의 선택적 `source_git_ref`(예: `refs/heads/main`)에서 `albatross-mgmt`의 `terraform/<stack_id>/`를 읽습니다. 원격 인증이 필요하면 API에만 읽기 전용 저장소 토큰 파일을 마운트하고 `MGMT_TERRAFORM_SOURCE_GIT_TOKEN_FILE`에 절대 경로를 둡니다. 구성되지 않은 원격, 빈 소스나 없는 ref, 원격 접근 실패에 각각 오류 코드를 반환합니다.
 
 - `POST .../terraform/source/plans`는 `{revision,files:[{path,content}]}`에 등록된 루트 파일만 받습니다. 수정한 파일을 원본의 나머지 루트 파일과 합쳐 계획합니다. 리비전은 루트 파일을 기준으로 계산합니다. 운영자 세션, 동일 출처, `X-Albatross-Terraform: 1` 헤더가 필요합니다.
 - `GET .../terraform/source/plans/{plan_id}`는 최신 초안 계획의 `planning`, `ready`, `failed`, `stdout`, `stderr`, `diagnostics`, `expires_at`, `mode: isolated_preview`를 반환합니다. 진단에는 Terraform이 제공한 파일, 줄 및 열을 표시합니다. 초안이 바뀐 원본을 기준으로 작성됐거나 다른 초안 계획이 실행 중이면 `409`입니다. 해당 스택의 최신 계획은 15분간 조회할 수 있습니다. 만료된 최신 계획은 `410`, 다른 스택 또는 이미 교체된 계획은 `404`입니다.
@@ -152,9 +152,9 @@ MGMT 호스트에서 원래 Terraform·Ansible 명령을 실행할 때도 같은
 
 ```sh
 # 예시. CONSOLE_DIR에는 API가 읽는 볼륨의 호스트 경로를 지정합니다.
-python3 /path/to/mgmt-fastapi/app/deployment_console.py --directory "$CONSOLE_DIR" --stack-id rocky \
+python3 /path/to/albatross-mgmt/api/app/deployment_console.py --directory "$CONSOLE_DIR" --stack-id rocky \
   --tool terraform -- plan -out=lab.tfplan
-python3 /path/to/mgmt-fastapi/app/deployment_console.py --directory "$CONSOLE_DIR" --stack-id rocky \
+python3 /path/to/albatross-mgmt/api/app/deployment_console.py --directory "$CONSOLE_DIR" --stack-id rocky \
   --tool ansible --ansible-playbooks-dir "$PWD" -- \
   -i /path/to/inventory/deployment.json deploy.yml --ask-vault-pass -e @/path/to/workloads.vault.yml
 ```
@@ -167,7 +167,7 @@ python3 /path/to/mgmt-fastapi/app/deployment_console.py --directory "$CONSOLE_DI
 
 ### 데모
 
-`mgmt-docker`의 dev Compose가 데모 스키마와 시드를 적용합니다. 이 API만 로컬에서 실행한다면 `.env`에 `MGMT_ENV=dev`와 데모 DB의 `MGMT_DB_DSN`을 지정한 뒤 `uv run --env-file .env python -m app.demo_data ../db/sql`로 초기화합니다. API 단독 실행에는 [이 저장소의 SQL](../../db/sql/)을 사용합니다. [Compose 안내](management.md#데모-실행)
+`deploy/`의 dev Compose가 데모 스키마와 시드를 적용합니다. 이 API만 로컬에서 실행한다면 `.env`에 `MGMT_ENV=dev`와 데모 DB의 `MGMT_DB_DSN`을 지정한 뒤 `uv run --env-file .env python -m app.demo_data ../db/sql`로 초기화합니다. API 단독 실행에는 [이 저장소의 SQL](../../db/sql/)을 사용합니다. [Compose 안내](management.md#데모-실행)
 
 | 메서드 | 경로 | 반환 내용 |
 | --- | --- | --- |
@@ -266,7 +266,7 @@ API 경로는 `GET /api/inventory/aws`이며 `GET /api/health`에서 백엔드 �
 
 ### 복구 노드로 사설 DNS 전환
 
-Linux MGMT의 `app.db_recovery`는 백업 선택, 복구 EC2의 PostgreSQL 준비와 복원, 확인서 검증, 사설 DNS 전환을 실행합니다. 운영 EC2가 중지 또는 종료된 상태에서 `mgmt-fastapi` 디렉터리에서 실행합니다. 복원 직후 운영 EC2의 상태를 다시 확인합니다. `sync-terraform.py`로 받은 인벤토리와 처음 배포에 사용한 Vault를 지정합니다. 새 복구 EC2에서 패키지를 설치하려면 배포와 같은 HTTPS 송신 경로가 필요합니다.
+Linux MGMT의 `app.db_recovery`는 백업 선택, 복구 EC2의 PostgreSQL 준비와 복원, 확인서 검증, 사설 DNS 전환을 실행합니다. 운영 EC2가 중지 또는 종료된 상태에서 `api/` 디렉터리에서 실행합니다. 복원 직후 운영 EC2의 상태를 다시 확인합니다. `sync-terraform.py`로 받은 인벤토리와 처음 배포에 사용한 Vault를 지정합니다. 새 복구 EC2에서 패키지를 설치하려면 배포와 같은 HTTPS 송신 경로가 필요합니다.
 
 종료된 운영 EC2가 조회 목록에서 사라졌다면 최초 배포의 `database-recovery.json`에 저장된 VPC와 운영 DB의 AZ를 사용합니다. 복구 대상이 같은 VPC의 다른 AZ에 있고, 운영 DB의 기존 프라이빗 IP가 그 VPC의 어떤 네트워크 인터페이스에도 할당되어 있지 않아야 합니다. 이 경우 `ec2:DescribeNetworkInterfaces` 조회 권한이 추가로 필요합니다.
 
@@ -365,7 +365,7 @@ uv run python -m unittest discover -s tests -v
 
 ```dotenv
 MGMT_DB_DSN=postgresql://USER:PASSWORD@DB_HOST/DATABASE
-MGMT_AUDIT_REPO=/path/to/local/mgmt-ansible
+MGMT_AUDIT_REPO=/path/to/approved/audit-checkout
 MGMT_AUDIT_REVISION=APPROVED_40_CHARACTER_GIT_COMMIT
 MGMT_AUDIT_NODES=/path/to/audit-nodes.json
 MGMT_AUDIT_KNOWN_HOSTS=/path/to/known_hosts
@@ -395,7 +395,7 @@ AWS 결과의 식별자는 Terraform에서 받은 EC2 인스턴스 ID입니다. 
 
 `scap`은 선택 사항입니다. 대상 OS에 맞는 데이터스트림에서 `oscap info`로 프로파일을 확인합니다. 점검 화면에서는 서버별 자동 선택 또는 Unix, Web, DB 중 하나를 지정할 수 있습니다. 등록된 점검 스크립트를 갱신한 뒤 승인한 Git 커밋을 `MGMT_AUDIT_REVISION`에 지정합니다.
 
-워커는 고정 커밋의 플레이북과 체크 파일을 가져옵니다. Ansible이 OS·서비스 확인, 스크립트 전송, 점검, 결과 수집 단계에 진입하면 작업의 `progress`를 갱신합니다. 결과에는 등록 IP와 항목별 판정 근거 및 조치 안내가 저장됩니다. 항목별 스크립트 형식은 로컬 mgmt-ansible 체크아웃의 README에서 확인합니다.
+워커는 고정 커밋의 플레이북과 체크 파일을 가져옵니다. Ansible이 OS·서비스 확인, 스크립트 전송, 점검, 결과 수집 단계에 진입하면 작업의 `progress`를 갱신합니다. 결과에는 등록 IP와 항목별 판정 근거 및 조치 안내가 저장됩니다. 항목별 스크립트 형식은 [Ansible 점검 문서](../../ansible/audit/README.md)에서 확인합니다.
 
 관리 DB는 서버별 최신 완료 결과 한 건을 유지합니다. 전체 점검은 전체 결과를 갱신하고, 서비스별 점검은 같은 등록과 점검 커밋에서 해당 범위의 판정만 교체합니다. 항목마다 점검 시각을 기록합니다. 최근 실행이 실패하면 화면에서 실패와 마지막 완료 결과를 함께 확인할 수 있습니다. 감사 서비스 자동 조치는 저장된 현재 결과의 취약 판정과 등록된 권한을 확인한 뒤 감사 서비스가 포함된 범위를 다시 점검합니다.
 

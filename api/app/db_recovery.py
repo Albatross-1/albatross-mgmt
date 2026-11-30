@@ -239,7 +239,7 @@ def run_restore(
             ]),
         }
 
-    checkout = playbook_dir or Path(__file__).resolve().parents[2] / "mgmt-ansible"
+    checkout = playbook_dir or Path(__file__).resolve().parents[2] / "ansible" / "audit"
     extra = {**host, **config.model_dump(mode="json", exclude_none=True), "db_backup_id": backup,
              "albatross_node_id": target, "ansible_connection": "ssh"}
     if networks := enrolled.get("vars", {}).get("db_app_networks"):

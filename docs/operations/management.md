@@ -66,10 +66,10 @@ MGMT_ENV=prod docker compose up -d --build --wait
 
 ## Terraform에서 배포로 연결
 
-MGMT에서 먼저 Terraform과 같은 AWS 프로필·리전·프로젝트를 설정하고 관리 화면을 실행합니다. 프로젝트 VPC 생성 전에는 운영 화면에 **Terraform 인프라 생성 대기**가 표시됩니다. **배포 관측**을 켜면 5초 간격으로 AWS를 조회하며 VPC, 서브넷, EC2와 서비스 상태가 관측된 시각을 표시합니다. Terraform 계획을 적용한 뒤 Linux MGMT의 `mgmt-docker`에서 운영 설정을 가져옵니다.
+관리 VM에서 Terraform과 같은 AWS 프로필·리전·프로젝트를 설정하고 관리 화면을 실행합니다. 프로젝트 VPC 생성 전에는 운영 화면에 **Terraform 인프라 생성 대기**가 표시됩니다. **배포 관측**을 켜면 5초 간격으로 AWS를 조회하며 VPC, 서브넷, EC2와 서비스 상태가 관측된 시각을 표시합니다. Terraform 계획을 적용한 뒤 저장소의 `deploy/`에서 실제 작업 디렉터리를 지정합니다. 아래는 Amazon Linux 스택의 예입니다.
 
 ```sh
-python3.12 sync-terraform.py --enroll-ssh
+python3.12 sync-terraform.py --terraform-dir ./ops/terraform/amazon --enroll-ssh
 docker compose --env-file .env --env-file ops/inventory/terraform.env up -d --wait
 ```
 
@@ -79,7 +79,7 @@ docker compose --env-file .env --env-file ops/inventory/terraform.env up -d --wa
 
 `--enroll-ssh`는 같은 AWS CLI v2 프로파일로 EC2 ID, VPC, 프라이빗 IP와 프로젝트·역할 태그를 확인합니다. 새 인스턴스의 부팅 콘솔에서 공개 호스트 키와 SHA-256 지문을 맞춰 본 뒤, 실제 EC2 ID 별칭으로 `ops/inventory/ssh-known-hosts`에 추가합니다. 관리 프로파일에는 `ec2:DescribeInstances`와 `ec2:GetConsoleOutput` 읽기 권한이 필요합니다. [AWS의 호스트 지문 확인 절차](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/connection-prereqs-general.html)
 
-SSM 배포 워커는 AWS에서 검증한 EC2의 공개 호스트 키를 읽습니다. 수동 인벤토리에서는 신뢰할 수 있는 경로로 확인한 호스트 키를 같은 파일에 EC2 ID 별칭으로 등록합니다. 관리 VM의 `albatross-ssm-paths` 서비스는 등록된 EC2의 SSH와 Telegraf 포트를 SSM으로 전달합니다. Prometheus, 로그 수집기와 DB 복구는 기존 인벤토리의 사설 IP를 사용하며 SSH 연결은 등록한 키를 검증합니다. 관리 VM에서 [SSM 경로 설치 플레이북](https://github.com/Albatross-1/mgmt-ansible-private/blob/main/management/configure-ssm-paths.yml)을 실행합니다.
+SSM 배포 워커는 AWS에서 검증한 EC2의 공개 호스트 키를 읽습니다. 수동 인벤토리에서는 신뢰할 수 있는 경로로 확인한 호스트 키를 같은 파일에 EC2 ID 별칭으로 등록합니다. 관리 VM의 `albatross-ssm-paths` 서비스는 등록된 EC2의 SSH와 Telegraf 포트를 SSM으로 전달합니다. Prometheus, 로그 수집기와 DB 복구는 기존 인벤토리의 사설 IP를 사용하며 SSH 연결은 등록한 키를 검증합니다. 관리 VM에서 [SSM 경로 설치 플레이북](../../ansible/management/configure-ssm-paths.yml)을 실행합니다.
 
 ### Terraform 실행 기록
 

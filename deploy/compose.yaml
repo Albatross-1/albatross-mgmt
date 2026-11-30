@@ -112,7 +112,7 @@ services:
       MGMT_AUDIT_SSH_KEY: ${MGMT_AUDIT_SSH_KEY:-/run/audit-auth/node_key}
       MGMT_STACKS_FILE: ${MGMT_STACKS_FILE:-}
     volumes:
-      - ${MGMT_AUDIT_REPO_DIR:-../mgmt-ansible}:/srv/audit-checkout:ro
+      - ${MGMT_AUDIT_REPO_DIR:-./ops/ansible}:/srv/audit-checkout:ro
       - ${MGMT_OPS_DIR:-./ops}/inventory:/etc/albatross:ro
       - ${MGMT_OPS_DIR:-./ops}/ssh:/run/audit-auth:ro
     secrets: [db_password]
@@ -159,7 +159,7 @@ services:
       - ${MGMT_OPS_DIR:-./ops}/aws:/run/aws:ro
       - ${MGMT_OPS_DIR:-./ops}/ssh:/run/audit-auth:ro
       - ${MGMT_OPS_DIR:-./ops}/recovery:/run/recovery:ro
-      - ../mgmt-ansible:/srv/mgmt-ansible:ro
+      - ${MGMT_ANSIBLE_DIR:-../ansible/audit}:/srv/mgmt-ansible:ro
     secrets: [db_password]
     depends_on:
       schema:

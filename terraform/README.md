@@ -1,11 +1,11 @@
-# Albatross Terraform 작업본
+# Albatross Terraform 스택
 
-운영 VMware에서 사용한 Terraform 소스입니다. `amazon/`은 Amazon Linux 2023, `ubuntu/`는 Ubuntu 24.04용입니다. 각 폴더는 별도의 Terraform 작업 경로입니다.
+Albatross가 AWS 인프라를 구성할 때 사용하는 Terraform 소스입니다. `amazon/`은 Amazon Linux 2023용이고 `ubuntu/`는 Ubuntu 24.04용입니다. 관리 웹에서 스택을 처음 구성하면 설치기가 이 소스를 바탕으로 `deploy/ops/terraform/`에 스택별 작업 디렉터리를 준비합니다.
 
 Terraform 1.17.2에서 구성을 확인하려면 아래처럼 실행합니다. Ubuntu를 확인할 때는 `amazon`을 `ubuntu`로 바꿉니다.
 
 ```sh
-terraform -chdir=amazon init
+terraform -chdir=amazon init -backend=false -lockfile=readonly
 terraform -chdir=amazon validate
 ```
 

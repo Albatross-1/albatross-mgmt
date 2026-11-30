@@ -71,14 +71,14 @@ ansible-playbook -i 'target,' --syntax-check audit.yml recheck.yml remediate-kis
 
 ### 첫 배포
 
-`mgmt-docker/sync-terraform.py`가 생성한 배포 인벤토리를 사용합니다. Linux MGMT의 VPN, 검증한 SSH 호스트 키, 배포 키와 대상 아키텍처용 Linux `uv`·Telegraf 바이너리를 준비합니다. 기본 예시 경로는 같은 상위 디렉터리의 `example-fe`, `example-be`입니다.
+`deploy/sync-terraform.py`가 생성한 배포 인벤토리를 사용합니다. 관리 VM에서 대상 서버에 연결할 경로와 검증한 SSH 호스트 키, 배포 키, 대상 아키텍처용 Linux `uv`·Telegraf 바이너리를 준비합니다. 아래 예시에서는 `example-fe`, `example-be`를 `albatross-mgmt` 옆에 내려받았다고 가정합니다. 명령은 `ansible/audit/`에서 실행합니다.
 
 ```sh
-(cd ../example-fe && npm ci && VITE_API_URL= npm run build)
+(cd ../../../example-fe && npm ci && VITE_API_URL= npm run build)
 ansible-vault create /path/to/workloads.vault.yml
 # 배포에 사용하는 Terraform 상태와 MGMT 인벤토리의 경로를 지정합니다.
-terraform_dir=../mgmt-terraform
-inventory_dir=../mgmt-docker/ops/inventory
+terraform_dir=../../deploy/ops/terraform/amazon
+inventory_dir=../../deploy/ops/inventory
 export ALBATROSS_PROGRESS_DIR="$inventory_dir/ansible-progress"
 export ALBATROSS_PROGRESS_VPC_ID="$(terraform -chdir="$terraform_dir" output -raw vpc_id)"
 export ALBATROSS_PROGRESS_INVENTORY_SET="$(terraform -chdir="$terraform_dir" output -json management_env | python3 -c 'import json, sys; print(json.load(sys.stdin)["MGMT_AWS_PROJECT"])')"
@@ -127,7 +127,7 @@ ansible-playbook -i deployment.json restore-db.yml --limit RECOVERY_EC2_ID \
 
 앱 DB 변수는 `db_app_name`, `db_app_role`, `db_app_password`입니다. 백업 작업이 출력한 `backup_id`를 복구에 사용합니다. 복구 작업은 체크섬을 비교하고 새 DB에 트랜잭션으로 복원한 뒤, 같은 앱 계정으로 접속해 데이터 읽기를 확인합니다. 검증이 끝나면 S3에 확인서를 올립니다. 같은 백업을 재실행하면 기존에 복구한 DB의 동일한 식별값과 접속을 확인합니다.
 
-Linux MGMT의 `app.db_recovery --latest --apply`는 최근 완료 백업을 선택하고 `recover-db.yml`을 통해 지정된 복구 EC2에 PostgreSQL 준비와 복원을 실행합니다. 검증이 끝나면 사설 DNS를 전환합니다. [관리 API 복구 명령](../mgmt-fastapi/README.md#복구-노드로-사설-dns-전환)
+Linux MGMT의 `app.db_recovery --latest --apply`는 최근 완료 백업을 선택하고 `recover-db.yml`을 통해 지정된 복구 EC2에 PostgreSQL 준비와 복원을 실행합니다. 검증이 끝나면 사설 DNS를 전환합니다. [관리 API 복구 명령](../../docs/operations/api.md#복구-노드로-사설-dns-전환)
 
 Compose의 `db-recovery`는 복원 작업의 Ansible 단계를 같은 공유 디렉터리에 사고 ID와 함께 기록합니다. 수동 복원이 시작되는 순간부터 화면에서 대상 EC2를 표시하려면 배포 절차의 진행 기록 환경을 설정하고, 실제 EC2 ID를 두 위치에 같은 값으로 지정합니다.
 

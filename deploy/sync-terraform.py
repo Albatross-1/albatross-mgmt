@@ -149,7 +149,7 @@ def sync(terraform: Path, ops: Path, *, enroll_ssh: bool = False, aws_profile: s
 def main() -> None:
     root = Path(__file__).resolve().parent
     parser = argparse.ArgumentParser(description="Sync applied Terraform outputs into the MGMT inventory directory")
-    parser.add_argument("--terraform-dir", type=Path, default=root.parent / "mgmt-terraform")
+    parser.add_argument("--terraform-dir", type=Path, required=True, help="Applied Terraform stack directory")
     parser.add_argument("--ops-dir", type=Path, default=root / "ops")
     parser.add_argument("--enroll-ssh", action="store_true", help="Enroll first-boot EC2 SSH host keys from AWS console output")
     parser.add_argument("--aws-profile", help="Use this AWS profile for Terraform and host key enrollment")

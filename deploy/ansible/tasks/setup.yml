@@ -54,7 +54,6 @@
     - recovery
     - secrets
     - secrets/console-auth
-    - sources
     - ssh
     - terraform
     - terraform/runs
@@ -86,38 +85,6 @@
     force: false
     mode: '0644'
   when: not ansible_check_mode
-
-- name: Check pinned dependency paths
-  ansible.builtin.stat:
-    path: "{{ team_ops }}/sources/{{ item.repo }}"
-  loop: "{{ team_sources }}"
-  loop_control:
-    label: "{{ item.repo }}"
-  register: team_source_paths
-
-- name: Check existing dependency revisions
-  ansible.builtin.command:
-    argv: [git, -C, "{{ item.stat.path }}", rev-parse, HEAD]
-  loop: "{{ team_source_paths.results }}"
-  loop_control:
-    label: "{{ item.item.repo }}"
-  register: team_existing_revision
-  changed_when: false
-  when: item.stat.exists
-  failed_when: team_existing_revision.rc != 0 or team_existing_revision.stdout != item.item.revision
-
-- name: Fetch the pinned public dependencies on new installations
-  ansible.builtin.git:
-    repo: "https://github.com/Albatross-1/{{ item.item.repo }}.git"
-    dest: "{{ team_ops }}/sources/{{ item.item.repo }}"
-    version: "{{ item.item.revision }}"
-    update: false
-  environment:
-    GIT_TERMINAL_PROMPT: '0'
-  loop: "{{ team_source_paths.results }}"
-  loop_control:
-    label: "{{ item.item.repo }}"
-  when: not item.stat.exists
 
 - name: Preserve or generate installation secrets
   ansible.builtin.copy:
@@ -178,7 +145,7 @@
     - { key: MGMT_STACKS_FILE, value: /etc/albatross/stacks.json }
     - { key: MGMT_DB_SQL_DIR, value: "{{ team_db_sql }}" }
     - { key: MGMT_PERSONAL_RECOVERY, value: "{{ '1' if team_recovery_enabled else '0' }}" }
-    - { key: MGMT_ANSIBLE_DIR, value: "{{ team_ops }}/sources/mgmt-ansible-private" }
+    - { key: MGMT_ANSIBLE_DIR, value: "{{ team_checkout }}/ansible/audit" }
     - { key: MGMT_TEAM_AWS_CLI_HOST, value: "{{ team_tools_cache }}/aws/dist" }
     - { key: AWS_REGION, value: "{{ team_effective_region }}" }
     - { key: MGMT_AUDIT_REPO_DIR, value: "{{ team_ops }}/ansible" }

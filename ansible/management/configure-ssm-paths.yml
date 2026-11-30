@@ -8,7 +8,8 @@
     ssm_runtime: /opt/albatross-ssm-paths
     stack_names: [amazon, ubuntu]
     terraform_parent: /home/user1/albatross-class-2az
-    controller_registry: /home/user1/albatross-compose-live/mgmt-docker/ops/inventory/stacks.json
+    controller_registry: "{{ (playbook_dir ~ '/../../deploy/ops/inventory/stacks.json') | realpath }}"
+    ssm_source_dir: "{{ (playbook_dir ~ '/../../deploy/scripts') | realpath }}"
   handlers:
     - name: Restart registered SSM paths
       ansible.builtin.systemd_service:
