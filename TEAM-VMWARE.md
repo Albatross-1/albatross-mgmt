@@ -95,6 +95,25 @@ Windows에서 VM 게이트웨이에 접근할 때는 VM의 `MGMT_HTTP_BIND=127.0
 
 `Albatross MGMT SSH Tunnel` 작업은 Windows 로그인 후 포워딩을 시작하고, SSH가 끊기면 다시 연결합니다. 터널이 연결되면 `http://127.0.0.1:8080/`, `/api/health`, `/api/stacks`를 확인합니다.
 
+### 개인 Linux VM의 웹 비밀번호 복구
+
+신뢰하는 한 운영자만 쓰는 VM에서 복구를 지원하는 FE·API 이미지로 전환한 뒤 명시적으로 활성화합니다. 기존 `.env`의 `MGMT_HTTP_PORT`는 게스트의 원래 포트로 유지하고, `MGMT_AUTH_ORIGIN`은 브라우저가 실제로 여는 루프백 주소와 포트로 설정합니다. 예를 들어 Windows `127.0.0.1:18086`이 게스트 `127.0.0.1:8080`으로 연결되면 인증 주소는 `http://127.0.0.1:18086`입니다.
+
+```sh
+MGMT_PERSONAL_RECOVERY=1 sh scripts/team-compose.sh deploy
+```
+
+호스트의 루프백 프록시가 기존 게스트 포트를 쓰고, 일반 게이트웨이는 호스트 루프백의 `MGMT_PERSONAL_BACKEND_PORT`(기본 `18087`)에서만 게시됩니다. 그 포트는 VM에서 비어 있어야 합니다. 복구 GET과 POST만 전용 Unix 소켓에 연결합니다. 기본 설치, 공유 게이트웨이, 브리지에서 접근하는 일반 게이트웨이와 API에는 복구 경로가 없습니다. 기존 AWS CLI 마운트와 관리 DB 볼륨은 그대로 사용합니다.
+
+자동 포워딩을 포함해 VM과 Windows의 로컬 프로세스가 신뢰 경계에 속하고, 외부 프록시가 개인 루프백 포트를 재게시하지 않는 구성을 전제로 합니다. 점검 시 개인 포워딩에서는 복구 GET이 `200`이고, 일반 게이트웨이와 API의 복구 GET·POST는 `404`이며, LAN 주소는 복구 포트에 연결할 수 없어야 합니다.
+
+기본 구성으로 돌아갈 때는 개인 프록시와 소켓 서비스를 먼저 정지해 기존 게스트 포트를 돌려줍니다.
+
+```sh
+MGMT_PERSONAL_RECOVERY=1 sh scripts/team-compose.sh stop personal-recovery-ingress personal-recovery
+sh scripts/team-compose.sh deploy
+```
+
 ## Terraform 실행 연결
 
 실제 환경에서 쓰는 Amazon Linux 2023과 Ubuntu 24.04의 Terraform 루트를 각각 준비합니다. 두 루트에는 설치한 Linux 공급자, 입력 파일과 서로 다른 lineage의 기본 로컬 `terraform.tfstate`가 있어야 합니다. 실행기는 같은 Compose의 읽기 전용 AWS 프로필을 사용합니다. 검토한 AWS 구성에 리전, 프로젝트 태그와 `allowed_account_ids`를 고정합니다.

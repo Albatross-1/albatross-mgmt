@@ -19,6 +19,9 @@ team_aws_enabled() {
 
 compose() {
     export MGMT_ENV=prod
+    if [ "${MGMT_PERSONAL_RECOVERY:-0}" = 1 ]; then
+        set -- -f compose.personal-recovery.yaml "$@"
+    fi
     if [ "${MGMT_TERRAFORM_ENABLED:-0}" = 1 ]; then
         set -- -f compose.terraform.yaml "$@"
     fi

@@ -1,0 +1,57 @@
+worker_processes 1;
+error_log /dev/stderr warn;
+pid /tmp/nginx.pid;
+
+events {}
+
+http {
+    access_log off;
+    client_body_temp_path /tmp/client-body;
+    proxy_temp_path /tmp/proxy;
+    fastcgi_temp_path /tmp/fastcgi;
+    uwsgi_temp_path /tmp/uwsgi;
+    scgi_temp_path /tmp/scgi;
+
+    map $http_upgrade $upgrade_connection {
+        default upgrade;
+        '' '';
+    }
+
+    server {
+        listen 127.0.0.1:${MGMT_RECOVERY_PORT};
+        server_tokens off;
+        if ($remote_addr != 127.0.0.1) { return 404; }
+
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $upgrade_connection;
+        proxy_buffering off;
+        proxy_read_timeout 130s;
+
+        location = /api/auth/password/recovery {
+            client_max_body_size 4k;
+            proxy_intercept_errors on;
+            error_page 502 504 = @recovery_unavailable;
+            proxy_pass http://unix:/run/albatross-recovery/password.sock:/api/auth/password/recovery;
+        }
+
+        location = /api/auth/password/reset {
+            client_max_body_size 4k;
+            proxy_next_upstream off;
+            proxy_intercept_errors on;
+            error_page 502 504 = @recovery_unavailable;
+            proxy_pass http://unix:/run/albatross-recovery/password.sock:/api/auth/password/reset;
+        }
+
+        location @recovery_unavailable {
+            default_type application/json;
+            add_header Cache-Control "no-store" always;
+            return 503 '{"detail":{"code":"AUTH_UNAVAILABLE","message":"비밀번호 복구에 연결하지 못했습니다."}}';
+        }
+
+        location / {
+            proxy_pass http://127.0.0.1:${MGMT_RECOVERY_BACKEND_PORT};
+        }
+    }
+}
