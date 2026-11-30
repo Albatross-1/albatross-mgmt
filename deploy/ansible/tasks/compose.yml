@@ -42,11 +42,14 @@
 
     - name: Inspect the existing management project containers
       ansible.builtin.command:
-        argv: ["{{ team_docker_cli }}", inspect, "{{ item }}"]
+        argv: ["{{ team_docker_cli }}", inspect, --format, "{{ team_database_inspect_format }}", "{{ item }}"]
       loop: "{{ team_existing_databases.stdout_lines }}"
       register: team_existing_mounts
       changed_when: false
       no_log: true
+      vars:
+        team_database_inspect_format: >-
+          {% raw %}{"mounts":{{json .Mounts}},"compose_files":{{json (index .Config.Labels "com.docker.compose.project.config_files")}}}{% endraw %}
 
     - name: Require that existing containers belong to this installation
       ansible.builtin.assert:
@@ -57,20 +60,20 @@
           This Compose project belongs to another directory or uses a separate operations configuration.
           Use the existing deployment configuration or choose another project name for a separate installation.
       vars:
-        inspected: "{{ item.stdout | from_json | first }}"
+        inspected: "{{ item.stdout | from_json }}"
         team_allowed_compose_files:
           - compose.yaml
           - compose.ghcr.yaml
           - compose.team.yaml
           - compose.personal-recovery.yaml
-        existing_mount: "{{ inspected.Mounts | selectattr('Destination', 'equalto', '/run/secrets/db_password')
+        existing_mount: "{{ inspected.mounts | selectattr('Destination', 'equalto', '/run/secrets/db_password')
                              | first | default({}) }}"
-        old_files: "{{ (inspected.Config.Labels['com.docker.compose.project.config_files'] | default('')).split(',') }}"
+        old_files: "{{ (inspected.compose_files | default('', true)).split(',') }}"
       loop: "{{ team_existing_mounts.results }}"
       loop_control:
         label: "{{ item.item }}"
 
-    - name: Pull pinned public management images
+    - name: Pull the selected management images
       ansible.builtin.command:
         argv: "{{ team_compose + ['pull', '--policy', 'missing'] }}"
         chdir: "{{ team_root }}"
