@@ -1,0 +1,42 @@
+---
+- name: Install the Albatross management console
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  vars_files:
+    - versions.yml
+  vars:
+    team_root: "{{ (playbook_dir ~ '/..') | realpath }}"
+    team_operator: "{{ ansible_facts.user_id }}"
+    team_home: "{{ ansible_facts.env.HOME }}"
+    team_aws_region: ap-northeast-2
+    team_amazon_project: albatross-amazon
+    team_ubuntu_project: albatross-ubuntu
+
+  tasks:
+    - name: Check installer prerequisites
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.user_uid | int != 0
+          - ansible_facts.architecture == 'x86_64'
+          - (ansible_facts.distribution == 'Ubuntu' and ansible_facts.distribution_version == '24.04') or
+            (ansible_facts.distribution == 'Rocky' and ansible_facts.distribution_major_version in ['8', '9'])
+          - team_root is match('^/[a-zA-Z0-9_./-]+$')
+          - team_home is match('^/[a-zA-Z0-9_./-]+$')
+          - team_aws_region is match('^[a-z][a-z0-9-]+$')
+          - team_amazon_project is match('^[a-z][a-z0-9-]{1,22}$')
+          - team_ubuntu_project is match('^[a-z][a-z0-9-]{1,22}$')
+          - team_amazon_project != team_ubuntu_project
+        fail_msg: Run as the normal operator on an Ubuntu 24.04 or Rocky 8/9 x86-64 VM.
+
+    - name: Prepare management VM
+      ansible.builtin.import_tasks: tasks/host.yml
+
+    - name: Prepare repository checkouts and Compose settings
+      ansible.builtin.import_tasks: tasks/setup.yml
+
+    - name: Prepare AWS connection settings without signing in
+      ansible.builtin.import_tasks: tasks/aws.yml
+
+    - name: Deploy the pinned images and verify web service health
+      ansible.builtin.import_tasks: tasks/compose.yml

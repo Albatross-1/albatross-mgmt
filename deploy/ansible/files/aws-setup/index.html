@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Albatross AWS 연결</title>
+  <link rel="stylesheet" href="./setup.css">
+  <script type="module" src="./setup.js"></script>
+</head>
+<body>
+  <main>
+    <p class="brand">Albatross</p>
+    <h1>AWS 연결</h1>
+    <p id="status" role="status" aria-live="polite">연결 상태를 확인하고 있습니다.</p>
+    <p><a id="back" href="/">관리 화면으로 돌아가기</a></p>
+    <button id="start" type="button" hidden>AWS 로그인 시작</button>
+    <button id="prepare" type="button" hidden>Terraform 실행 대상 준비</button>
+  </main>
+</body>
+</html>

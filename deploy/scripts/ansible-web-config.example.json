@@ -1,0 +1,59 @@
+{
+  "controller_user": "albatross",
+  "controller_home": "/home/albatross",
+  "docker": "/usr/local/bin/docker",
+  "container_uid": "1000:1000",
+  "ansible_image": "sha256:<local-image-id>",
+  "ops": "/srv/albatross/ops",
+  "console_dir": "/srv/albatross/terraform-runs/deployment-console",
+  "workspace_state": "/srv/albatross/ansible-workspace",
+  "ansible_source": "/srv/albatross/mgmt-ansible-private/deployment",
+  "source_revision": "<deployment-release-sha256>",
+  "artifacts": "/srv/albatross/artifacts",
+  "web_build": "/srv/albatross/artifacts/example-fe/dist",
+  "api_source": "/srv/albatross/artifacts/example-be",
+  "stacks": {
+    "amazon": {
+      "project": "albatross-amazon",
+      "region": "ap-northeast-2",
+      "aws_account_id": "<registered-account-id>",
+      "lineage": "<registered-state-lineage>",
+      "terraform_root": "/srv/albatross/terraform/amazon",
+      "execution_lock": "/srv/albatross/terraform-runs/<registered-state-lineage>/execution.lock",
+      "vpn_device": "alb-amazon",
+      "vpc_cidr": "10.90.0.0/16",
+      "distribution": "Amazon",
+      "release": "2023",
+      "ssh_key": "/srv/albatross/ops/ssh/amazon/key",
+      "vault": "/srv/albatross/ops/recovery/amazon/workloads.vault.yml",
+      "vault_password": "/srv/albatross/ops/recovery/amazon/vault-password",
+      "aws_config": "/home/albatross/.aws/config",
+      "aws_credentials": "/home/albatross/.aws/credentials",
+      "aws_profile": "default",
+      "management_transport": "ssm"
+    },
+    "ubuntu": {
+      "project": "albatross-ubuntu",
+      "region": "ap-northeast-2",
+      "aws_account_id": "<registered-account-id>",
+      "lineage": "<registered-state-lineage>",
+      "terraform_root": "/srv/albatross/terraform/ubuntu",
+      "execution_lock": "/srv/albatross/terraform-runs/<registered-state-lineage>/execution.lock",
+      "vpn_device": "alb-ubuntu",
+      "vpc_cidr": "10.91.0.0/16",
+      "distribution": "Ubuntu",
+      "release": "24.04",
+      "ssh_key": "/srv/albatross/ops/ssh/ubuntu/key",
+      "vault": "/srv/albatross/ops/recovery/ubuntu/workloads.vault.yml",
+      "vault_password": "/srv/albatross/ops/recovery/ubuntu/vault-password",
+      "aws_config": "/home/albatross/.aws/config",
+      "aws_credentials": "/home/albatross/.aws/credentials",
+      "aws_profile": "default",
+      "management_transport": "ssm"
+    }
+  },
+  "github_releases": {
+    "enabled": true,
+    "token_file": "/etc/albatross/github-release-token"
+  }
+}

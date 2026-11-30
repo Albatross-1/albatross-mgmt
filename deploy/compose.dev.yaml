@@ -1,0 +1,19 @@
+services:
+  postgres:
+    volumes:
+      - demo-database:/var/lib/postgresql
+
+  schema:
+    command: [python, -m, app.demo_data, /run/mgmt-sql]
+    environment:
+      MGMT_ENV: dev
+
+  api: {}
+
+  live: &disabled
+    scale: 0
+
+  prometheus: *disabled
+
+  db-recovery:
+    scale: 0

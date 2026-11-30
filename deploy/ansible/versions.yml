@@ -1,0 +1,36 @@
+---
+team_docker_version: 29.10.1
+team_compose_version: 5.8.1
+team_terraform_version: 1.17.2
+team_gh_version: 2.106.0
+team_aws_version: 2.42.1
+team_docker_home: /usr/local/libexec/albatross-docker
+team_tools_cache: "/var/cache/albatross-install/{{ team_aws_version }}"
+team_artifacts:
+  docker:
+    url: "https://download.docker.com/linux/static/stable/x86_64/docker-{{ team_docker_version }}.tgz"
+    file: "docker-{{ team_docker_version }}.tgz"
+    sha256: 061642059fa7f2ed9b2f04a327a951cff4249585cf04b2661c2a6539197c9962
+  compose:
+    url: "https://github.com/docker/compose/releases/download/v{{ team_compose_version }}/docker-compose-linux-x86_64"
+    file: "docker-compose-{{ team_compose_version }}"
+    sha256: cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359
+  terraform:
+    url: "https://releases.hashicorp.com/terraform/{{ team_terraform_version }}/terraform_{{ team_terraform_version }}_linux_amd64.zip"
+    file: "terraform-{{ team_terraform_version }}.zip"
+    sha256: e6f16b2f0b137ee5729caa8c4e79a3bae4ee261acd198a1fcfa8584a6296605b
+  github:
+    url: "https://github.com/cli/cli/releases/download/v{{ team_gh_version }}/gh_{{ team_gh_version }}_linux_amd64.tar.gz"
+    file: "gh-{{ team_gh_version }}.tar.gz"
+    sha256: a476449fa9625413c54a3734eded62e9e480e49f421ff08e7f3b3879c059a033
+  aws:
+    url: "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-{{ team_aws_version }}.zip"
+    file: "awscli-{{ team_aws_version }}.zip"
+    sha256: ff2631c32c5db291b099600f404bc493454ec66c125ff4604625da90480c1f47
+team_sources:
+  - repo: mgmt-db
+    revision: 57163bf1b571075ec9ce6da68495e24a3f6d32c0
+  - repo: mgmt-terraform-private
+    revision: a3117f2171b934eafaec81278dcb87179d4ee76c
+  - repo: mgmt-ansible-private
+    revision: e4ca4deeb6d7958a72b7cc69c0c443d237ca6475

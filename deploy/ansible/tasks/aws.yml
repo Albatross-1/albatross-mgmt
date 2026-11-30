@@ -1,0 +1,16 @@
+---
+- name: Configure the API to read the AWS CLI session on demand
+  ansible.builtin.blockinfile:
+    path: "{{ team_ops }}/aws/config"
+    create: true
+    mode: '0600'
+    marker: "# {mark} ANSIBLE ALBATROSS TEAM AWS"
+    block: |
+      [profile albatross-team]
+      region = {{ team_effective_region }}
+      credential_process = {{ team_aws_credential_command }}
+  vars:
+    team_aws_credential_command: >-
+      /usr/bin/env HOME=/run/aws/login-home AWS_CONFIG_FILE=/run/aws/login-home/config
+      AWS_SHARED_CREDENTIALS_FILE=/run/aws/login-home/credentials AWS_CLI_AUTO_PROMPT=off AWS_EC2_METADATA_DISABLED=true
+      /opt/albatross/aws-cli/aws configure export-credentials --profile albatross --format process --no-cli-pager

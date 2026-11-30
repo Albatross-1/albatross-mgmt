@@ -1,0 +1,25 @@
+[
+  {
+    "match": { "__name__": "cpu_usage_active", "cpu": "cpu-total" },
+    "name": "CPU 사용률",
+    "unit": "%",
+    "panel": "trend"
+  },
+  {
+    "match": { "__name__": "mem_used_percent" },
+    "name": "메모리 사용률",
+    "unit": "%",
+    "panel": "usage"
+  },
+  {
+    "match": { "__name__": "disk_used_percent", "path": "/" },
+    "name": "루트 디스크 사용률",
+    "unit": "%"
+  },
+  {
+    "match": { "__name__": "net_bytes_recv" },
+    "name": "누적 네트워크 수신량",
+    "unit": "B",
+    "panel": "samples"
+  }
+]

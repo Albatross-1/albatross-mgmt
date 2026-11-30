@@ -1,0 +1,33 @@
+# Only the Ansible team installation uses the local AWS connection page.
+services:
+  api:
+    command: [python, -m, uvicorn, "app.team_setup:app", --host, 0.0.0.0, --port, "8001"]
+    environment:
+      AWS_PROFILE: albatross-team
+      MGMT_TEAM_AWS_ACCOUNT_ID: "${MGMT_TEAM_AWS_ACCOUNT_ID:-}"
+      MGMT_TEAM_AWS_SIGNIN_REGION: "${MGMT_TEAM_AWS_SIGNIN_REGION:-us-east-1}"
+      MGMT_TEAM_EDGE_IPV4_CIDRS: "${MGMT_TEAM_EDGE_IPV4_CIDRS:-}"
+      MGMT_TERRAFORM_ORIGIN: "${MGMT_AUTH_ORIGIN:-${MGMT_HTTP_ORIGIN:-http://127.0.0.1:8080}}"
+      MGMT_TERRAFORM_TARGETS_FILE: /srv/team-terraform/targets.json
+      MGMT_TERRAFORM_RUN_DIR: /srv/team-terraform/runs
+    volumes:
+      - ./ansible/files/team_setup.py:/srv/mgmt/app/team_setup.py:ro,z
+      - ./ansible/files/team_terraform.py:/srv/mgmt/app/team_terraform.py:ro,z
+      - "${MGMT_OPS_DIR:-./ops}/terraform:/srv/team-terraform:rw,z"
+      - "${MGMT_OPS_DIR:-./ops}/sources/mgmt-terraform-private:/opt/albatross/team-terraform-source:ro,z"
+      - "${MGMT_OPS_DIR:-./ops}/ssh/team-terraform.pub:/opt/albatross/team-terraform.pub:ro,z"
+      - type: bind
+        source: "${MGMT_TEAM_AWS_CLI_HOST:?Use the team install playbook}"
+        target: /opt/albatross/aws-cli
+        read_only: true
+        bind:
+          create_host_path: false
+          selinux: z
+      - "${MGMT_OPS_DIR:-./ops}/aws:/run/aws:rw,z"
+  gateway:
+    entrypoint: ["/bin/sh", "/opt/albatross/team-gateway.sh"]
+    command: ["nginx", "-g", "daemon off;"]
+    volumes:
+      - ./ansible/files/team-gateway.sh:/opt/albatross/team-gateway.sh:ro,z
+      - ./ansible/files/aws-callback.conf:/etc/nginx/team-aws-callback.conf:ro,z
+      - ./ansible/files/aws-setup:/usr/share/nginx/html/setup/aws:ro,z

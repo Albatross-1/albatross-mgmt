@@ -1,0 +1,178 @@
+---
+- name: Seed the Compose environment for a new VM
+  ansible.builtin.copy:
+    src: "{{ team_root }}/.env.example"
+    dest: "{{ team_root }}/.env"
+    remote_src: true
+    force: false
+    mode: '0600'
+  register: team_env_seed
+
+- name: Read the local Compose settings
+  ansible.builtin.slurp:
+    src: "{{ team_root }}/.env"
+  register: team_env_file
+  no_log: true
+
+- name: Resolve the existing operations directory and AWS inventory scope
+  ansible.builtin.set_fact:
+    team_ops_value: "{{ (team_env_file.content | b64decode | regex_findall('(?m)^MGMT_OPS_DIR=(.+)$')
+      | last | default('./ops')) | trim }}"
+    team_effective_region: "{{ (team_env_file.content | b64decode | regex_findall('(?m)^AWS_REGION=([a-z0-9-]+)$')
+      | last | default(team_aws_region)) }}"
+    team_existing_project: "{{ (team_env_file.content | b64decode | regex_findall('(?m)^MGMT_AWS_PROJECT=([a-z0-9-]+)$')
+      | last | default('')) }}"
+  no_log: true
+
+- name: Resolve the operations directory on disk
+  ansible.builtin.set_fact:
+    team_ops: "{{ (team_ops_value if team_ops_value.startswith('/') else team_root ~ '/' ~ team_ops_value) | realpath }}"
+
+- name: Check the operations directory shape
+  ansible.builtin.assert:
+    that: team_ops is match('^/[a-zA-Z0-9_./-]+$')
+    fail_msg: The existing MGMT_OPS_DIR must be an absolute or repository-relative path without spaces.
+
+- name: Create private installation directories
+  ansible.builtin.file:
+    path: "{{ team_ops }}/{{ item }}"
+    state: directory
+    mode: '0700'
+  loop:
+    - ''
+    - ansible
+    - aws
+    - git
+    - inventory
+    - inventory/ansible-progress
+    - recovery
+    - secrets
+    - secrets/console-auth
+    - sources
+    - ssh
+    - terraform
+    - terraform/runs
+
+- name: Preserve or seed the team Terraform target registry
+  ansible.builtin.copy:
+    content: "[]\n"
+    dest: "{{ team_ops }}/terraform/targets.json"
+    force: false
+    mode: '0600'
+
+- name: Generate this VM's workload SSH key
+  ansible.builtin.command:
+    argv: [ssh-keygen, -q, -t, ed25519, -N, '', -f, "{{ team_ops }}/ssh/team-terraform"]
+    creates: "{{ team_ops }}/ssh/team-terraform"
+  no_log: true
+
+- name: Recover the workload public key if needed
+  ansible.builtin.command:
+    argv: [ssh-keygen, -y, -f, "{{ team_ops }}/ssh/team-terraform"]
+  register: team_workload_public_key
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Preserve or install the workload public key
+  ansible.builtin.copy:
+    content: "{{ team_workload_public_key.stdout }}\n"
+    dest: "{{ team_ops }}/ssh/team-terraform.pub"
+    force: false
+    mode: '0644'
+  when: not ansible_check_mode
+
+- name: Check pinned dependency paths
+  ansible.builtin.stat:
+    path: "{{ team_ops }}/sources/{{ item.repo }}"
+  loop: "{{ team_sources }}"
+  loop_control:
+    label: "{{ item.repo }}"
+  register: team_source_paths
+
+- name: Check existing dependency revisions
+  ansible.builtin.command:
+    argv: [git, -C, "{{ item.stat.path }}", rev-parse, HEAD]
+  loop: "{{ team_source_paths.results }}"
+  loop_control:
+    label: "{{ item.item.repo }}"
+  register: team_existing_revision
+  changed_when: false
+  when: item.stat.exists
+  failed_when: team_existing_revision.rc != 0 or team_existing_revision.stdout != item.item.revision
+
+- name: Fetch the pinned public dependencies on new installations
+  ansible.builtin.git:
+    repo: "https://github.com/Albatross-1/{{ item.item.repo }}.git"
+    dest: "{{ team_ops }}/sources/{{ item.item.repo }}"
+    version: "{{ item.item.revision }}"
+    update: false
+  environment:
+    GIT_TERMINAL_PROMPT: '0'
+  loop: "{{ team_source_paths.results }}"
+  loop_control:
+    label: "{{ item.item.repo }}"
+  when: not item.stat.exists
+
+- name: Preserve or generate installation secrets
+  ansible.builtin.copy:
+    content: "{{ lookup('ansible.builtin.password', '/dev/null', chars=['ascii_letters', 'digits'], length=32) }}"
+    dest: "{{ team_ops }}/secrets/{{ item.file }}"
+    force: false
+    mode: "{{ item.mode }}"
+  loop:
+    - { file: db_password, mode: '0444' }
+    - { file: grafana_password, mode: '0444' }
+    - { file: console-auth/initial-password, mode: '0600' }
+    - { file: console-metrics-token, mode: '0444' }
+  no_log: true
+
+- name: Preserve or seed inventory files
+  ansible.builtin.copy:
+    content: "{{ item.content }}"
+    dest: "{{ team_ops }}/inventory/{{ item.file }}"
+    force: false
+    mode: '0600'
+  loop:
+    - { file: audit-aws.json, content: "{}\n" }
+    - { file: vmware.json, content: "{}\n" }
+    - { file: ssh-known-hosts, content: "" }
+
+- name: Preserve or register Amazon Linux and Ubuntu inventory scopes
+  ansible.builtin.copy:
+    content: "{{ {'default_stack_id': ('ubuntu' if team_existing_project.endswith('ubuntu') else 'amazon'),
+                  'stacks': team_default_stacks} | to_nice_json }}\n"
+    dest: "{{ team_ops }}/inventory/stacks.json"
+    force: false
+    mode: '0600'
+  vars:
+    team_default_stacks:
+      - stack_id: amazon
+        display_name: Amazon Linux 2023
+        os: amazon-linux
+        project: "{{ team_existing_project if team_existing_project and not team_existing_project.endswith('ubuntu')
+                     and team_existing_project != team_ubuntu_project else team_amazon_project }}"
+        region: "{{ team_effective_region }}"
+      - stack_id: ubuntu
+        display_name: Ubuntu 24.04
+        os: ubuntu
+        project: "{{ team_existing_project if team_existing_project.endswith('ubuntu') and
+                     team_existing_project != team_amazon_project else team_ubuntu_project }}"
+        region: "{{ team_effective_region }}"
+
+- name: Write installation settings for the registered Compose project
+  ansible.builtin.lineinfile:
+    path: "{{ team_root }}/.env"
+    regexp: "^{{ item.key }}="
+    line: "{{ item.key }}={{ item.value }}"
+    mode: '0600'
+  loop:
+    - { key: MGMT_OPS_DIR, value: "{{ team_ops }}" }
+    - { key: MGMT_UID, value: "{{ ansible_facts.user_uid }}" }
+    - { key: MGMT_GID, value: "{{ ansible_facts.user_gid }}" }
+    - { key: MGMT_STACKS_FILE, value: /etc/albatross/stacks.json }
+    - { key: MGMT_DB_SQL_DIR, value: "{{ team_ops }}/sources/mgmt-db/sql" }
+    - { key: MGMT_ANSIBLE_DIR, value: "{{ team_ops }}/sources/mgmt-ansible-private" }
+    - { key: MGMT_TEAM_AWS_CLI_HOST, value: "{{ team_tools_cache }}/aws/dist" }
+    - { key: AWS_REGION, value: "{{ team_effective_region }}" }
+    - { key: MGMT_AUDIT_REPO_DIR, value: "{{ team_ops }}/ansible" }
+  when: item.key != 'MGMT_AUDIT_REPO_DIR' or team_env_seed.changed

@@ -1,0 +1,20 @@
+[Unit]
+Description=Albatross Docker Engine
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=notify
+Environment=PATH={{ team_docker_home }}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
+ExecStart={{ team_docker_home }}/dockerd{{ ' --selinux-enabled' if ansible_facts.distribution == 'Rocky' else '' }}
+Delegate=yes
+KillMode=process
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=infinity
+TasksMax=infinity
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,16 @@
+[Unit]
+Description=Albatross Ansible service deployment
+After=network-online.target albatross-docker.service docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/albatross/ansible-web.env
+Environment=GH_CONFIG_DIR=/root/.config/gh
+ExecStart=/usr/bin/python3.12 ${ALBATROSS_ANSIBLE_WORKER} ${ALBATROSS_ANSIBLE_CONFIG}
+Restart=on-failure
+RestartSec=3
+UMask=0007
+
+[Install]
+WantedBy=multi-user.target

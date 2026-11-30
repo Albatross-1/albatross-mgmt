@@ -1,0 +1,263 @@
+x-management-build: &management-build
+  build:
+    context: ../mgmt-fastapi
+    args:
+      MGMT_UID: ${MGMT_UID:-1000}
+      MGMT_GID: ${MGMT_GID:-1000}
+
+x-live-service: &live-service
+  extends:
+    file: compose.${MGMT_ENV:-prod}.yaml
+    service: live
+
+x-database-env: &database-env
+  MGMT_DB_HOST: postgres
+  MGMT_DB_NAME: ${MGMT_DB_NAME:-albatross}
+  MGMT_DB_USER: ${MGMT_DB_USER:-albatross}
+  MGMT_DB_PASSWORD_FILE: /run/secrets/db_password
+
+x-audit-env: &audit-env
+  MGMT_AUDIT_REPO: /srv/audit-checkout
+  MGMT_AUDIT_REVISION: ${MGMT_AUDIT_REVISION:-}
+  MGMT_AUDIT_NODES: ${MGMT_AUDIT_NODES_FILE:-/etc/albatross/audit-aws.json}
+  MGMT_AUDIT_VMWARE_NODES: /etc/albatross/vmware.json
+  MGMT_AUDIT_KNOWN_HOSTS: /etc/albatross/ssh-known-hosts
+
+x-aws-env: &aws-env
+  AWS_REGION: ${AWS_REGION:-}
+  AWS_PROFILE: ${AWS_PROFILE:-default}
+  AWS_CONFIG_FILE: /run/aws/config
+  AWS_SHARED_CREDENTIALS_FILE: /run/aws/credentials
+  AWS_EC2_METADATA_DISABLED: ${AWS_EC2_METADATA_DISABLED:-true}
+
+services:
+  postgres:
+    extends:
+      file: compose.${MGMT_ENV:-prod}.yaml
+      service: postgres
+    image: postgres:18.6
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${MGMT_DB_NAME:-albatross}
+      POSTGRES_USER: ${MGMT_DB_USER:-albatross}
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_password]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  schema:
+    <<: *management-build
+    image: albatross/management-api:schema
+    extends:
+      file: compose.${MGMT_ENV:-prod}.yaml
+      service: schema
+    environment:
+      <<: *database-env
+    volumes:
+      - type: bind
+        source: ${MGMT_DB_SQL_DIR:-../mgmt-db/sql}
+        target: /run/mgmt-sql
+        read_only: true
+        bind:
+          create_host_path: false
+    secrets: [db_password]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    <<: *management-build
+    image: albatross/management-api:local
+    extends:
+      file: compose.${MGMT_ENV:-prod}.yaml
+      service: api
+    restart: unless-stopped
+    environment:
+      <<: [*database-env, *audit-env, *aws-env]
+      MGMT_ENV: ${MGMT_ENV:-prod}
+      MGMT_AWS_PROJECT: ${MGMT_AWS_PROJECT:-}
+      MGMT_ALB_PROBE_ORIGIN: ${MGMT_ALB_PROBE_ORIGIN:-}
+      MGMT_ALB_PROBE_NAME: ${MGMT_ALB_PROBE_NAME:-}
+      MGMT_ALB_PROBE_PATHS: ${MGMT_ALB_PROBE_PATHS:-}
+      MGMT_DB_RECOVERY_STATUS_FILE: /etc/albatross/database-recovery-status.json
+      MGMT_ANSIBLE_PROGRESS_DIR: /etc/albatross/ansible-progress
+      MGMT_PROMETHEUS_URL: http://prometheus:9090
+      MGMT_PROMETHEUS_NODE_LABEL: instance_id
+      MGMT_PROMETHEUS_PROJECT_LABEL: project
+      MGMT_METRICS_DISPLAY_FILE: /run/monitoring/metrics-display.json
+      MGMT_PROMETHEUS_HEALTH_METRIC: albatross_service_health
+      MGMT_PROMETHEUS_SERVICE_LABEL: service
+      GIT_SSH_COMMAND: ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -o UserKnownHostsFile=/run/git-auth/known_hosts -i /run/git-auth/deploy_key
+    secrets: [db_password]
+    depends_on:
+      schema:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, python, -c, 'from urllib.request import urlopen; urlopen("http://127.0.0.1:8001/api/health", timeout=2).close()']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  worker:
+    <<: [*management-build, *live-service]
+    image: albatross/management-api:worker
+    command: [python, -m, app.audit_worker]
+    restart: unless-stopped
+    environment:
+      <<: [*database-env, *audit-env]
+      MGMT_AUDIT_SSH_KEY: ${MGMT_AUDIT_SSH_KEY:-/run/audit-auth/node_key}
+      MGMT_STACKS_FILE: ${MGMT_STACKS_FILE:-}
+    volumes:
+      - ${MGMT_AUDIT_REPO_DIR:-../mgmt-ansible}:/srv/audit-checkout:ro
+      - ${MGMT_OPS_DIR:-./ops}/inventory:/etc/albatross:ro
+      - ${MGMT_OPS_DIR:-./ops}/ssh:/run/audit-auth:ro
+    secrets: [db_password]
+    depends_on:
+      schema:
+        condition: service_completed_successfully
+
+  db-recovery:
+    <<: *management-build
+    image: albatross/management-api:db-recovery
+    extends:
+      file: compose.${MGMT_ENV:-prod}.yaml
+      service: db-recovery
+    command:
+      - python
+      - -m
+      - app.db_recovery
+      - --config
+      - ${MGMT_RECOVERY_INVENTORY_DIR:-/etc/albatross}/database-recovery.json
+      - --inventory
+      - ${MGMT_RECOVERY_INVENTORY_DIR:-/etc/albatross}/deployment.json
+      - --variables
+      - /run/recovery/workloads.vault.yml
+      - --vault-password-file
+      - /run/recovery/vault-password
+      - --playbook-dir
+      - /srv/mgmt-ansible
+      - --ssh-key
+      - /run/audit-auth/node_key
+      - --known-hosts
+      - ${MGMT_RECOVERY_INVENTORY_DIR:-/etc/albatross}/ssh-known-hosts
+      - --latest
+      - --watch
+      - --apply
+    restart: "no"
+    environment:
+      <<: [*aws-env, *database-env]
+      MGMT_ENV: ${MGMT_ENV:-prod}
+      MGMT_DR_RTO_SECONDS: ${MGMT_DR_RTO_SECONDS:-}
+      MGMT_DR_RPO_SECONDS: ${MGMT_DR_RPO_SECONDS:-}
+      MGMT_ANSIBLE_PROGRESS_DIR: /etc/albatross/ansible-progress
+    volumes:
+      - ${MGMT_OPS_DIR:-./ops}/inventory:/etc/albatross
+      - ${MGMT_OPS_DIR:-./ops}/aws:/run/aws:ro
+      - ${MGMT_OPS_DIR:-./ops}/ssh:/run/audit-auth:ro
+      - ${MGMT_OPS_DIR:-./ops}/recovery:/run/recovery:ro
+      - ../mgmt-ansible:/srv/mgmt-ansible:ro
+    secrets: [db_password]
+    depends_on:
+      schema:
+        condition: service_completed_successfully
+
+  monitoring-config:
+    <<: [*management-build, *live-service]
+    image: albatross/management-api:monitoring-config
+    user: "0:0"
+    command: [python, /monitoring/render.py]
+    environment:
+      PYTHONPATH: /srv/mgmt
+      MGMT_ENV: ${MGMT_ENV:-prod}
+      AWS_REGION: ${AWS_REGION:-}
+      MGMT_AWS_PROJECT: ${MGMT_AWS_PROJECT:-}
+      MGMT_STACKS_FILE: ${MGMT_STACKS_FILE:-}
+      MGMT_UID: ${MGMT_UID:-1000}
+      MGMT_GID: ${MGMT_GID:-1000}
+    volumes:
+      - ./monitoring:/monitoring:ro
+      - ${MGMT_OPS_DIR:-./ops}/inventory:/etc/albatross:ro
+      - prometheus-config:/generated
+      - prometheus-data:/prometheus
+    restart: "no"
+
+  prometheus:
+    extends:
+      file: compose.${MGMT_ENV:-prod}.yaml
+      service: prometheus
+    image: prom/prometheus:v3.16.0
+    user: "${MGMT_UID:-1000}:${MGMT_GID:-1000}"
+    command:
+      - --config.file=/generated/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+    restart: unless-stopped
+    environment:
+      <<: *aws-env
+    volumes:
+      - prometheus-config:/generated:ro
+      - prometheus-data:/prometheus
+      - ${MGMT_OPS_DIR:-./ops}/aws:/run/aws:ro
+    depends_on:
+      monitoring-config:
+        condition: service_completed_successfully
+        restart: true
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:9090/-/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  grafana:
+    <<: *live-service
+    image: grafana/grafana:13.3.2
+    restart: unless-stopped
+    environment:
+      GF_SERVER_ROOT_URL: ${MGMT_HTTP_ORIGIN:-http://127.0.0.1:8080}/grafana/
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_password
+    secrets: [grafana_password]
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./monitoring/grafana:/etc/grafana/provisioning:ro
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:3000/grafana/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  gateway:
+    build:
+      context: ../mgmt-fe
+      args:
+        MGMT_ENV: ${MGMT_ENV:-prod}
+    restart: unless-stopped
+    ports:
+      - "${MGMT_HTTP_BIND:-127.0.0.1}:${MGMT_HTTP_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1/"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  database:
+  demo-database:
+  prometheus-config:
+  prometheus-data:
+  grafana-data:
+
+secrets:
+  db_password:
+    file: ${MGMT_OPS_DIR:-./ops}/secrets/db_password
+  grafana_password:
+    file: ${MGMT_OPS_DIR:-./ops}/secrets/grafana_password

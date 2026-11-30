@@ -1,0 +1,57 @@
+---
+- name: Control or observe installed example services
+  hosts: "{{ lifecycle_hosts }}"
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Read systemd unit load state
+      ansible.builtin.command:
+        argv: [systemctl, show, --value, --property=LoadState, "{{ lifecycle_unit }}.service"]
+      register: unit_load
+      changed_when: false
+      failed_when: unit_load.stdout not in ['loaded', 'not-found']
+
+    - name: Change the state of the installed unit
+      ansible.builtin.systemd_service:
+        name: "{{ lifecycle_unit }}"
+        state: "{{ 'started' if lifecycle_action == 'start' else 'stopped' }}"
+      when: lifecycle_action != 'observe' and unit_load.stdout == 'loaded'
+
+    - name: Read the actual systemd unit state
+      ansible.builtin.command:
+        argv: [systemctl, show, --value, --property=ActiveState, "{{ lifecycle_unit }}.service"]
+      register: unit_state
+      changed_when: false
+      failed_when: unit_state.stdout | length == 0
+
+    - name: Check whether the service is listening
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: "{{ lifecycle_port }}"
+        state: "{{ 'stopped' if lifecycle_action == 'stop' else 'started' }}"
+        timeout: "{{ 2 if lifecycle_action == 'observe' else 30 }}"
+      register: listener
+      failed_when: >-
+        lifecycle_action != 'observe' and (listener.state | default('unknown')
+        != ('stopped' if lifecycle_action == 'stop' else 'started'))
+
+    - name: Confirm the requested systemd state
+      ansible.builtin.assert:
+        that:
+          - >-
+            (lifecycle_action == 'start' and unit_state.stdout == 'active') or
+            (lifecycle_action == 'stop' and unit_state.stdout in ['inactive', 'failed'])
+      when: lifecycle_action != 'observe'
+
+    - name: Write verified service state for the controller
+      vars:
+        ansible_remote_tmp: /tmp/ansible-local-task
+      ansible.builtin.copy:
+        dest: "/runtime/progress/{{ lifecycle_unit }}-{{ inventory_hostname }}.json"
+        mode: "0600"
+        content: "{{ {'installed': unit_load.stdout == 'loaded', 'unit': unit_state.stdout,
+                      'listening': listener.state | default('') == 'started'} | to_json }}"
+      delegate_to: localhost
+      become: false
+      when: lifecycle_action == 'observe'
