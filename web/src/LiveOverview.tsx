@@ -288,6 +288,9 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
   const [cache, setCache] = useState<{ version: number; value: InventoryState }>()
   const state = awsAvailable && cache?.version === awsVersion ? cache.value : emptyInventory
   const [applyPending, setApplyPending] = useState(false)
+  const [terraformBusy, setTerraformBusy] = useState(false)
+  const [serviceBusy, setServiceBusy] = useState(false)
+  const [consoleRequest, setConsoleRequest] = useState(0)
 
   const terraform = useTerraformRun(stackId, active && awsAvailable)
   const expected = useExpectedTopology(stackId, active && awsAvailable, terraform.run)
@@ -412,7 +415,9 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
       {awsAvailable && (stack || inventory && (!inventory.vpc || watching)) && <TerraformProgress inventory={inventory} traffic={traffic.snapshot} run={terraform.run} expected={expected}
         disconnected={terraform.error} requesting={applyPending} inventoryError={Boolean(error)} trafficError={Boolean(traffic.error)}
         controls={stack && <TerraformSourceControl key={stack.stack_id} stack={stack} active={active} />}
-        actions={stack && <TerraformActions stack={stack} active={active} run={terraform.run} onRun={terraform.track} onApplyPending={setApplyPending} />} />}
+        actions={stack && <TerraformActions stack={stack} active={active} run={terraform.run} serviceBusy={serviceBusy}
+          onRun={terraform.track} onApplyPending={setApplyPending} onBusyChange={setTerraformBusy}
+          onViewConsole={() => setConsoleRequest((previous) => previous + 1)} />} />}
       {inventory?.vpc && !requiresWatch && !needsProvisioningWatch(inventory) && <InventorySummary
         localCount={vmware.nodes.length}
         health={inventory.instances.map((node) => statusFor(node, false))}
@@ -442,8 +447,9 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
         </OverviewWorkbench>
       )}
       <div className="console-observation-grid">
-        {stackId && <InfrastructureConsole key={stackId} stackId={stackId} active={active} />}
-        {awsAvailable && stack && <AnsibleDeployment key={stack.stack_id} stackId={stack.stack_id} active={active} />}
+        {stackId && <InfrastructureConsole key={stackId} stackId={stackId} active={active} openRequest={consoleRequest} />}
+        {awsAvailable && stack && <AnsibleDeployment key={stack.stack_id} stackId={stack.stack_id} active={active}
+          terraformBusy={terraformBusy || terraformActive || applyPending} onBusyChange={setServiceBusy} />}
         {awsAvailable && !stackId && watching && <ProvisioningPanel key={inventory?.vpc?.id} inventory={inventory} services={serviceHealth.servicesByNode} healthAt={serviceHealth.collectedAt} />}
         {inventory?.vpc && <ServiceDeployPanel state={operationRuns} />}
         <RecoveryPanel status={recovery} watch={recoveryQuery.watch} error={recoveryQuery.error ?? recoveryQuery.watchError}

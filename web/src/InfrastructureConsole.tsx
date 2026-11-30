@@ -50,7 +50,9 @@ function ConsoleRows({ entries }: { entries: ConsoleEntry[] }) {
   </ol>
 }
 
-export function InfrastructureConsole({ stackId, active }: { stackId: string; active: boolean }) {
+export function InfrastructureConsole({ stackId, active, openRequest = 0 }: {
+  stackId: string; active: boolean; openRequest?: number
+}) {
   const panelId = useId()
   const [expanded, setExpanded] = useState(false)
   const [entries, setEntries] = useState<ConsoleEntry[]>([])
@@ -58,7 +60,18 @@ export function InfrastructureConsole({ stackId, active }: { stackId: string; ac
   const [following, setFollowing] = useState(true)
   const [cleared, setCleared] = useState<{ lastEntryId: number; height: number }>()
   const log = useRef<HTMLDivElement>(null)
+  const toggle = useRef<HTMLButtonElement>(null)
   const lastId = useRef(0)
+  const lastOpenRequest = useRef(0)
+
+  useEffect(() => {
+    if (!active || lastOpenRequest.current === openRequest) return
+    lastOpenRequest.current = openRequest
+    setExpanded(true)
+    setFollowing(true)
+    const frame = window.requestAnimationFrame(() => toggle.current?.focus())
+    return () => window.cancelAnimationFrame(frame)
+  }, [active, openRequest])
 
   useEffect(() => {
     if (!active || !expanded) return
@@ -126,7 +139,7 @@ export function InfrastructureConsole({ stackId, active }: { stackId: string; ac
 
   return <section className="card panel infrastructure-console" aria-labelledby="infrastructure-console-title">
     <header className="panel-heading infrastructure-console-heading">
-      <h2 id="infrastructure-console-title"><button className="infrastructure-console-toggle" type="button"
+      <h2 id="infrastructure-console-title"><button ref={toggle} className="infrastructure-console-toggle" type="button"
         aria-expanded={expanded} aria-controls={panelId} onClick={() => {
           if (!expanded) setConnection('connecting')
           setExpanded(!expanded)

@@ -40,7 +40,9 @@ function message(error: unknown) {
   return error instanceof ApiError ? error.message : 'Ansible 실행기와 연결하지 못했습니다.'
 }
 
-export function AnsibleDeployment({ stackId, active }: { stackId: string; active: boolean }) {
+export function AnsibleDeployment({ stackId, active, terraformBusy, onBusyChange }: {
+  stackId: string; active: boolean; terraformBusy: boolean; onBusyChange: (busy: boolean) => void
+}) {
   const base = '/api/stacks/' + encodeURIComponent(stackId) + '/ansible/deployments'
   const storage = 'albatross-ansible-release-deployment:' + stackId
   const title = useId()
@@ -53,6 +55,15 @@ export function AnsibleDeployment({ stackId, active }: { stackId: string; active
   const [notice, setNotice] = useState('')
   const [loadError, setLoadError] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const run = runs[0]
+  const working = run?.status === 'queued' || run?.status === 'running'
+  const ownBusy = submitting || working
+  const disabled = !active || loadError !== '' || !release || ownBusy || terraformBusy
+
+  useEffect(() => {
+    onBusyChange(active && ownBusy)
+    return () => onBusyChange(false)
+  }, [active, ownBusy, onBusyChange])
 
   useEffect(() => {
     if (!active) return
@@ -86,7 +97,7 @@ export function AnsibleDeployment({ stackId, active }: { stackId: string; active
   }
 
   async function deploy(action: Action) {
-    if (!release || submitRequest.current) return
+    if (disabled || submitRequest.current || !(action === 'start' ? lifecycle?.can_start : lifecycle?.can_stop)) return
     const controller = new AbortController()
     submitRequest.current = controller
     const actionStorage = storage + ':' + action
@@ -121,9 +132,6 @@ export function AnsibleDeployment({ stackId, active }: { stackId: string; active
     }
   }
 
-  const run = runs[0]
-  const working = run?.status === 'queued' || run?.status === 'running'
-  const disabled = loadError !== '' || !release || submitting || working
   const state = working ? (run.action === 'stop' ? 'stopping' : 'starting') : lifecycle?.state
   const reason = !working && lifecycle && stageDetails[lifecycle.code]
   return <section className="card panel ansible-deployment" aria-labelledby={title}>

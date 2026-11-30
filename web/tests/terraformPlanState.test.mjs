@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { canApprovePlan, planInput } from '../src/terraformPlanState.ts'
+import { activeConfiguration, canApprovePlan, configurationChangeCounts, matchesConfigurationPlan, planInput } from '../src/terraformPlanState.ts'
 
 const variables = [{ name: 'ingress_desired_count', label: 'HAProxy 태스크 수', type: 'integer', value: 2, minimum: 2, maximum: 4 }]
 
@@ -22,4 +22,26 @@ test('approval requires a ready, unexpired plan and supports approved settings w
   for (const update of [{ status: 'planning' }, { status: 'failed' }, { expires_at: undefined }, { expires_at: 'invalid' }]) {
     assert.equal(canApprovePlan({ ...ready, ...update }, now), false)
   }
+})
+
+test('the configuration selector uses the server selection and only accepts a catalog with one default', () => {
+  const standard = { id: 'default', label: '기본 구성' }
+  const custom = { id: 'custom', label: '커스텀 구성' }
+  assert.equal(activeConfiguration({ configurations: [standard, custom], active_configuration_id: 'custom' }), 'custom')
+  assert.equal(activeConfiguration({ configurations: [standard], active_configuration_id: 'retired' }), 'default')
+  assert.equal(activeConfiguration({ configurations: [custom], active_configuration_id: 'custom' }), undefined)
+  assert.equal(activeConfiguration({ configurations: [standard, standard], active_configuration_id: 'default' }), undefined)
+})
+
+test('configuration Plans belong to the selected source and a confirmed no-op cannot be applied', () => {
+  const now = Date.parse('2026-11-29T03:05:00Z') - 1
+  const ready = { plan_id: 'preview', status: 'ready', configuration_id: 'custom', expires_at: '2026-11-29T03:05:00Z',
+    changes: [{ address: 'aws_instance.web', actions: ['delete', 'create'] }, { address: 'aws_instance.api', actions: ['update'] }] }
+  assert.equal(matchesConfigurationPlan(ready, 'custom'), true)
+  assert.equal(matchesConfigurationPlan(ready, 'default'), false)
+  assert.equal(configurationChangeCounts(ready.changes), '추가 1 · 변경 1 · 삭제 1')
+  assert.equal(matchesConfigurationPlan({ ...ready, status: 'no_changes' }, 'custom'), false)
+  const noChange = { ...ready, status: 'no_changes', changes: [] }
+  assert.equal(matchesConfigurationPlan(noChange, 'custom'), true)
+  assert.equal(canApprovePlan(noChange, now), false)
 })

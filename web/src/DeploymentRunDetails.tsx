@@ -63,6 +63,8 @@ export const stageDetails: Record<string, string> = {
   start_verification_failed: '서비스 가동 상태 또는 리스닝 포트를 확인하지 못했습니다.',
   stop_verification_failed: '서비스 유닛의 중지 또는 포트 종료를 확인하지 못했습니다.',
   stop_verified: '서비스가 중지됐고 해당 포트가 닫혔습니다.',
+  already_running: '이미 가동 중 · 변경 없음',
+  already_stopped: '이미 중지됨 · 변경 없음',
 }
 
 const actionLabel = { start: '가동', stop: '중지' }
@@ -161,6 +163,8 @@ export function DeploymentRuns({ runs, registeredRevision }: { runs: Deployment[
   </div>
 
   const stages = latestStages(latest.events)
+  const noChangeCode = latest.action === 'start' ? 'already_running' : 'already_stopped'
+  const noChange = latest.status === 'succeeded' && latest.events.some(({ code, status }) => code === noChangeCode && status !== 'failed')
   const failures = stages.filter(({ status }) => status === 'failed')
   const failedStage = failures.find(({ code }) => code === 'ansible_failed')
     ?? failures.filter(({ step }) => step !== 'deployment').at(-1) ?? failures.at(-1)
@@ -171,7 +175,7 @@ export function DeploymentRuns({ runs, registeredRevision }: { runs: Deployment[
         <span><ResourceMark status={runMarks[latest.status]} /><strong>최근 {actionLabel[latest.action] ?? '가동'}</strong></span>
         <RunTime at={latest.created_at} />
       </div>
-      <RunPhases run={latest} stages={stages} />
+      {noChange ? <p role="status">{stageDetails[noChangeCode]}</p> : <RunPhases run={latest} stages={stages} />}
       {latest.status === 'failed' && <div className="deployment-failure">
         <strong>{failedStage ? `${stageLabels[failedStage.step] ?? '배포'} 단계에서 멈췄습니다.` : '서비스 작업을 완료하지 못했습니다.'}</strong>
         <p>{stageDetails[failedStage?.code ?? ''] ?? '인프라 실행 콘솔에서 로그를 확인하세요.'}</p>

@@ -303,6 +303,17 @@ html:has(.console-overview) { scrollbar-gutter: stable; }
 .console-plan-variables label { font-weight: 650; overflow-wrap: anywhere; }
 .console-plan-variables input { width: 100%; min-height: 42px; padding: 6px 9px; border: 1px solid var(--line); border-radius: 7px; }
 .console-plan-variables small { color: var(--muted); grid-column: 1 / -1; }
+.console-plan-configuration { display: grid; gap: 6px; margin: 12px 0; }
+.console-plan-configuration label { font-weight: 650; }
+.console-plan-configuration select {
+  width: 100%;
+  min-height: 42px;
+  padding: 6px 9px;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
 .console-plan-changes li { padding-block: 5px; }
 .console-plan-changes li > span { display: block; font-size: .84rem; color: var(--muted); }
 .console-source-dialog {

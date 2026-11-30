@@ -9,6 +9,14 @@ export type TerraformPlan = {
   error?: string | null
 }
 
+type Configuration = { id: string; label: string }
+export type TerraformConfigurations = { configurations: Configuration[]; active_configuration_id: string }
+export type TerraformConfigurationPlan = Omit<TerraformPlan, 'status'> & {
+  configuration_id: string
+  status: TerraformPlan['status'] | 'no_changes'
+}
+type ReviewedPlan = TerraformPlan | TerraformConfigurationPlan
+
 export const terraformChangeLabels: Record<string, string> = {
   create: '생성', update: '수정', delete: '삭제', read: '조회', 'no-op': '변경 없음',
 }
@@ -25,14 +33,41 @@ export function planInput(variables: TerraformVariable[], draft: Record<string, 
   return Object.fromEntries(pairs)
 }
 
-export function planDeadline(plan?: TerraformPlan) {
+export function planDeadline(plan?: ReviewedPlan) {
   return plan?.expires_at ? Date.parse(plan.expires_at) : NaN
 }
 
-export function hasPlanChanges(plan: TerraformPlan) {
+export function hasPlanChanges(plan: Pick<TerraformPlan, 'changes'>) {
   return plan.changes.some(({ actions }) => actions.some((action) => action !== 'no-op'))
 }
 
-export function canApprovePlan(plan: TerraformPlan | undefined, now: number) {
+export function canApprovePlan(plan: ReviewedPlan | undefined, now: number) {
   return Boolean(plan && plan.status === 'ready' && planDeadline(plan) > now)
+}
+
+export function activeConfiguration(catalog: TerraformConfigurations) {
+  if (!Array.isArray(catalog.configurations) || !catalog.configurations.every((option) =>
+    typeof option?.id === 'string' && option.id && typeof option.label === 'string' && option.label)
+    || new Set(catalog.configurations.map(({ id }) => id)).size !== catalog.configurations.length
+    || !catalog.configurations.some(({ id }) => id === 'default')) return undefined
+  return catalog.configurations.find(({ id }) => id === catalog.active_configuration_id)?.id ?? 'default'
+}
+
+export function matchesConfigurationPlan(plan: TerraformConfigurationPlan, configurationId: string) {
+  return Boolean(plan.plan_id && typeof plan.plan_id === 'string' && plan.configuration_id === configurationId
+    && ['planning', 'ready', 'no_changes', 'failed'].includes(plan.status)
+    && Array.isArray(plan.changes) && plan.changes.every((change) => typeof change?.address === 'string'
+      && Array.isArray(change.actions) && change.actions.every((action) => typeof action === 'string'))
+    && (plan.status !== 'no_changes' || !plan.changes.some(({ actions }) =>
+      actions.some((action) => action === 'create' || action === 'update' || action === 'delete'))))
+}
+
+export function configurationChangeCounts(changes: TerraformPlanChange[]) {
+  const counts = { create: 0, update: 0, delete: 0 }
+  for (const { actions } of changes) {
+    if (actions.includes('create')) counts.create++
+    if (actions.includes('update')) counts.update++
+    if (actions.includes('delete')) counts.delete++
+  }
+  return `추가 ${counts.create} · 변경 ${counts.update} · 삭제 ${counts.delete}`
 }
