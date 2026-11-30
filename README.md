@@ -35,6 +35,8 @@ AWS 로그인은 브라우저의 `http://127.0.0.1` 관리 주소를 콜백에 �
 
 기존 기본 설치 VM은 `git pull --ff-only` 후 같은 플레이북을 실행합니다. 관리 DB와 초기 비밀번호 파일을 재사용합니다. 기본 인벤토리는 서울의 `albatross-amazon`과 `albatross-ubuntu`를 조회합니다.
 
-새 AWS 실습 스택의 Terraform 실행 대상은 AWS 로그인 후 준비됩니다. 운영 현황에서 Amazon Linux 또는 Ubuntu를 선택하고 **인프라 구성**을 누르면 연결한 AWS 계정에서 프로비저닝을 시작합니다. 스택당 EC2 5대, NAT 게이트웨이와 ALB 등을 사용하므로 AWS 요금이 발생할 수 있습니다. 허용할 ALB 클라이언트 IP가 있으면 첫 연결 전에 VM의 `.env`에 `MGMT_TEAM_EDGE_IPV4_CIDRS`를 쉼표로 구분하여 지정합니다. 기본값은 문서 예제 주소만 허용합니다.
+새 AWS 실습 스택의 Terraform 실행 대상은 AWS 로그인 후 준비됩니다. 운영 현황에서 Amazon Linux 또는 Ubuntu를 선택한 뒤 **인프라 구성 → 계획 확인 → 승인하고 적용** 순서로 진행합니다. 계획을 승인하면 연결한 AWS 계정에서 프로비저닝을 시작하고, 같은 화면에서 실행 기록과 AWS 구성도를 확인할 수 있습니다. 스택당 EC2 5대, NAT 게이트웨이와 ALB 등을 사용하므로 AWS 요금이 발생할 수 있습니다. 허용할 ALB 클라이언트 IP가 있으면 첫 연결 전에 VM의 `.env`에 `MGMT_TEAM_EDGE_IPV4_CIDRS`를 쉼표로 구분하여 지정합니다. 기본값은 문서 예제 주소만 허용합니다.
+
+업데이트 전에 실행 대상을 준비한 VM에서 **인프라 구성**이 비활성화돼 있으면 [AWS 연결 화면](http://127.0.0.1:8080/setup/aws/)에서 **Terraform 실행 대상 준비**를 누르고 운영 현황을 다시 엽니다.
 
 기존 AWS 환경의 Terraform state 등록과 **서비스 가동·중지**에 필요한 워커 설정은 [실습 스택 등록](TEAM-LIFECYCLE.md)을 참고합니다.
