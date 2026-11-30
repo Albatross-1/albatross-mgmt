@@ -26,7 +26,7 @@ Ubuntu 24.04 또는 Rocky Linux 8/9 x86-64 VM에서 Git, `sudo`, 팀 저장소�
 
 ## 관리 서버 다시 실행
 
-`install.sh`가 끝나면 관리 서버가 이미 실행 중입니다. VM을 다시 켠 뒤 관리 서버를 올리거나 상태를 확인하려면 `mgmt-docker` 폴더에서 실행합니다. AWS 실습 스택을 연결했다면 새 터미널에서 [실습 스택 등록](TEAM-LIFECYCLE.md#호스트-워커와-ssm-연결)의 `export` 세 줄을 먼저 실행하세요.
+`install.sh`가 끝나면 관리 서버가 이미 실행 중입니다. 기본 설치를 다시 올리려면 VM의 `mgmt-docker` 폴더에서 실행합니다.
 
 ```sh
 sh scripts/team-compose.sh deploy
@@ -35,5 +35,11 @@ curl -fsS http://127.0.0.1:8080/api/health
 ```
 
 `deploy`는 설치 때 저장한 설정과 이미지를 사용합니다. Docker 권한 오류가 나면 VM에 SSH로 다시 접속한 뒤 실행하세요. 이미지를 새로 받아야 하는데 GHCR 인증 오류가 나면 `sh scripts/team-compose.sh deploy-interactive`로 본인의 토큰을 다시 입력하세요.
+
+AWS 실습 스택을 연결한 VM에서는 [실습 스택 등록](TEAM-LIFECYCLE.md#호스트-워커와-ssm-연결)의 기동 명령을 사용합니다. `ops/terraform-team.env`와 `ops/ansible-team.env`는 실습 등록 중에 직접 만드는 파일입니다. 기본 설치 중에 실습용 환경 변수를 이미 설정했다면 아래 명령으로 지운 뒤 기본 기동 명령을 실행합니다.
+
+```sh
+unset MGMT_TERRAFORM_ENABLED MGMT_TERRAFORM_ENV MGMT_ANSIBLE_ENV
+```
 
 AWS 실습의 **인프라 구성 → 서비스 가동 → 서비스 중지 → 인프라 삭제**까지 사용하려면 [실습 스택 등록](TEAM-LIFECYCLE.md)을 이어서 진행하세요.

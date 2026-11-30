@@ -2,6 +2,8 @@
 
 [첫 설치](README.md)로 띄운 관리 서버에 팀에서 승인한 AWS 실습 스택을 연결합니다. 계정을 공유하는 경우 각 사람이 사용할 프로젝트 태그와 네트워크 범위를 먼저 정합니다.
 
+`install.sh`는 기본 관리 서버를 올립니다. 이 문서에서 `ops/terraform-team.env`와 `ops/ansible-team.env`를 직접 만든 뒤 마지막 기동 명령을 실행하세요. Compose가 `couldn't find env file`을 표시하면 오류에 나온 파일을 해당 단계에서 먼저 준비합니다.
+
 ## Terraform 연결
 
 1. 설치된 [Terraform 소스](https://github.com/Albatross-1/mgmt-terraform-private/blob/a3117f2171b934eafaec81278dcb87179d4ee76c/README.md)의 `amazon/`·`ubuntu/`에 본인 계정에 맞춘 입력 파일과 별도 state를 준비합니다. `enable_ssm_management = true`, `client_vpn = null`을 사용합니다.
@@ -42,8 +44,7 @@
    export MGMT_TERRAFORM_ENABLED=1
    export MGMT_TERRAFORM_ENV=ops/terraform-team.env
    export MGMT_ANSIBLE_ENV=ops/ansible-team.env
-   sh scripts/team-compose.sh config -q
-   sh scripts/team-compose.sh deploy
+   sh scripts/team-compose.sh config -q && sh scripts/team-compose.sh deploy
    ```
 
 브라우저에서 스택·프로젝트·리전을 확인한 뒤 실습합니다. EC2가 모두 SSM에 연결되고 서비스 상태가 확인되면 서비스 가동 버튼이 열립니다. 삭제 확인 창에는 해당 스택과 삭제 예정 리소스가 표시됩니다.
