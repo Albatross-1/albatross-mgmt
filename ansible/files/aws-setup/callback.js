@@ -27,7 +27,9 @@ try {
     location.replace(destination);
   }
 } catch (failure) {
-  status.textContent = failure.message;
+  status.textContent = back.hidden
+    ? failure.message
+    : "AWS에 연결했습니다. Terraform 준비 상태는 AWS 연결 화면에서 다시 확인할 수 있습니다.";
   retry.href = "/setup/aws/?" + new URLSearchParams({ return: destination });
   retry.hidden = false;
 }

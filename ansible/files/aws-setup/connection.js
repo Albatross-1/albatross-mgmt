@@ -8,8 +8,12 @@ export async function request(path = "", payload) {
     ...options, cache: "no-store", referrerPolicy: "same-origin",
   });
   if (response.status === 401) throw new Error("관리 화면에 다시 로그인한 뒤 AWS를 연결하세요.");
-  const data = await response.json();
-  if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "AWS 연결에 실패했습니다.");
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) {
+    const detail = data?.detail;
+    const message = typeof detail === "string" ? detail : detail?.message;
+    throw Object.assign(new Error(message || "AWS 연결에 실패했습니다."), { status: response.status });
+  }
   return data;
 }
 
@@ -21,9 +25,17 @@ export async function prepareTerraform(status, selectedStack) {
   let result = await request("/prepare", {});
   if (!result.enabled) return "";
   status.textContent = "이 AWS 계정의 Terraform 실행 대상을 준비하고 있습니다.";
+  let failedChecks = 0;
   while (result.running) {
     await new Promise((resolve) => window.setTimeout(resolve, 2500));
-    result = await request("/prepare");
+    try {
+      result = await request("/prepare");
+      failedChecks = 0;
+    } catch (error) {
+      const retryable = error instanceof TypeError || [502, 503, 504].includes(error.status);
+      failedChecks += 1;
+      if (!retryable || failedChecks >= 3) throw error;
+    }
   }
   const labels = { amazon: "Amazon Linux", ubuntu: "Ubuntu", setup: "Terraform" };
   return Object.entries(result.stacks).filter(([stack, state]) =>
