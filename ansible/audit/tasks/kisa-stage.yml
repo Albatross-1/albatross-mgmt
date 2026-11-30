@@ -1,0 +1,17 @@
+---
+- name: Create a private location for the assessment files
+  ansible.builtin.tempfile:
+    state: directory
+    prefix: albatross-kisa-
+  check_mode: false
+  register: kisa_stage
+  changed_when: false
+
+- name: Copy the selected assessment files
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/files/{{ item }}"
+    dest: "{{ kisa_stage.path }}/{{ item }}"
+    mode: "0600"
+  loop: "{{ kisa_files }}"
+  check_mode: false
+  changed_when: false

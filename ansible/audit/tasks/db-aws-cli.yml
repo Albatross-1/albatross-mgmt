@@ -1,0 +1,74 @@
+---
+- name: Look for an AWS CLI usable by PostgreSQL
+  ansible.builtin.command:
+    argv: [/usr/sbin/runuser, -u, postgres, --, aws, --version]
+  register: db_aws_cli
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Install the AWS CLI from the official Linux archive
+  when: db_aws_cli.rc != 0 and not ansible_check_mode
+  vars:
+    db_aws_version: "2.42.3"
+    db_aws_checksums:
+      x86_64: 09a4a71458061ce4e6e8c1ddbeb5d128c219ef7c9906b7b92c3b542944c025c8
+      aarch64: 7c512283f5293c6fb0832ad648198993185889b22ea8b19bcd04c153dabc8643
+  block:
+    - name: Identify the target CPU architecture
+      ansible.builtin.command:
+        argv: [uname, -m]
+      register: db_aws_arch
+      changed_when: false
+
+    - name: Confirm an official package exists for this architecture
+      ansible.builtin.assert:
+        that: db_aws_arch.stdout in db_aws_checksums
+        fail_msg: "Install an AWS CLI compatible with this DB host architecture before enabling backups."
+
+    - name: Install the archive extraction tool
+      ansible.builtin.package:
+        name: unzip
+        state: present
+
+    - name: Create the AWS CLI installer directory
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: albatross-aws-cli-
+      register: db_aws_installer
+
+    - name: Fetch the verified AWS CLI archive
+      ansible.builtin.get_url:
+        url: "https://awscli.amazonaws.com/awscli-exe-linux-{{ db_aws_arch.stdout }}-{{ db_aws_version }}.zip"
+        dest: "{{ db_aws_installer.path }}/awscli.zip"
+        checksum: "sha256:{{ db_aws_checksums[db_aws_arch.stdout] }}"
+        mode: "0600"
+        timeout: 90
+
+    - name: Extract the AWS CLI installer
+      ansible.builtin.unarchive:
+        src: "{{ db_aws_installer.path }}/awscli.zip"
+        dest: "{{ db_aws_installer.path }}"
+        remote_src: true
+
+    - name: Install the client and expose the aws command
+      ansible.builtin.command:
+        argv:
+          - "{{ db_aws_installer.path }}/aws/install"
+          - --install-dir
+          - /usr/local/aws-cli
+          - --bin-dir
+          - /usr/local/bin
+          - --update
+
+    - name: Confirm PostgreSQL can run the installed AWS CLI
+      ansible.builtin.command:
+        argv: [/usr/sbin/runuser, -u, postgres, --, aws, --version]
+      changed_when: false
+
+  always:
+    - name: Remove only the temporary installer directory
+      ansible.builtin.file:
+        path: "{{ db_aws_installer.path }}"
+        state: absent
+      when: db_aws_installer.path is defined

@@ -1,0 +1,56 @@
+---
+- name: Review or apply a single KISA control on a selected host
+  hosts: all
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Require one inventory host and one assessed control
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | length == 1
+          - kisa_control | default('') is match('^(U|WEB|D)-[0-9]{2}$')
+        fail_msg: "인벤토리에서 --limit으로 호스트 한 대를 선택하고 kisa_control을 지정하세요."
+
+    - name: Run the selected control
+      block:
+        - name: Stage the assessment and corrective scripts in private
+          ansible.builtin.include_tasks: tasks/kisa-stage.yml
+          vars:
+            kisa_files: [audit_node.py, kisa_controls.py, kisa_controls.json, remediate_kisa.py]
+
+        - name: Inspect or correct the selected configuration and read the result
+          ansible.builtin.command:
+            argv: >-
+              {{ ['/usr/bin/python3', kisa_stage.path ~ '/remediate_kisa.py', kisa_control]
+                 + (['--apply'] if (kisa_apply | default(false) | bool) and not ansible_check_mode else [])
+                 + (['--expected-plan', kisa_expected_plan] if kisa_expected_plan is defined else []) }}
+          check_mode: false
+          register: kisa_result
+          no_log: "{{ albatross_change_path is defined }}"
+          failed_when: kisa_result.rc != 0 and (albatross_change_path is not defined or kisa_result.rc != 2)
+          changed_when: kisa_result.rc == 0 and (kisa_result.stdout | from_json).changed
+
+        - name: Save the structured result for the management worker
+          ansible.builtin.copy:
+            dest: "{{ albatross_change_path }}"
+            content: "{{ kisa_result.stdout | from_json | to_json }}"
+            mode: '0600'
+          delegate_to: localhost
+          become: false
+          check_mode: false
+          no_log: true
+          when: albatross_change_path is defined
+
+        - name: Show the before and after observations
+          ansible.builtin.debug:
+            msg: "{{ kisa_result.stdout | from_json }}"
+          when: albatross_change_path is not defined
+      always:
+        - name: Remove the staged scripts
+          ansible.builtin.file:
+            path: "{{ kisa_stage.path }}"
+            state: absent
+          check_mode: false
+          changed_when: false
+          when: kisa_stage.path is defined

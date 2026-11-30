@@ -1,0 +1,6 @@
+---
+packages:
+  - postgresql
+  - postgresql-client
+service: postgresql
+socket_dir: /var/run/postgresql

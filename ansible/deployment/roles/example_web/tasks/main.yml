@@ -1,0 +1,66 @@
+---
+- name: 배포에 필요한 입력값 확인
+  ansible.builtin.assert:
+    that:
+      - albatross_node_id is match('^i-[a-f0-9]+$')
+      - github_release_socket is defined or web_github_release is defined or (web_build_dir | default('')) is match('^/')
+      - ansible_facts.os_family in ["Debian", "RedHat"]
+
+- name: 빌드 결과에 index.html이 포함됐는지 확인
+  ansible.builtin.stat:
+    path: "{{ web_build_dir }}/index.html"
+  delegate_to: localhost
+  become: false
+  register: web_build
+  failed_when: not web_build.stat.exists
+  when: web_github_release is not defined and github_release_socket is not defined
+
+- name: Nginx 설치
+  ansible.builtin.package:
+    name: "{{ nginx_package }}"
+    state: present
+
+- name: 사이트 파일 설치
+  ansible.builtin.copy:
+    src: "{{ web_build_dir }}/"
+    dest: /var/www/albatross/
+    mode: "u=rwX,g=rX,o=rX"
+  when: web_github_release is not defined and github_release_socket is not defined
+
+- name: GitHub에서 빌드한 사이트 설치
+  ansible.builtin.include_tasks: install-github-release.yml
+  vars:
+    web_github_download: "{{ web_github_response.json | default(web_github_release) }}"
+  when: web_github_release is defined or github_release_socket is defined
+
+- name: 사이트와 상태 확인 응답 설정
+  ansible.builtin.template:
+    src: nginx-web.conf.j2
+    dest: "{{ nginx_config_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+    validate: "/usr/sbin/nginx -t -c %s"
+  notify: Reload nginx
+
+- name: Nginx를 시작하고 부팅 시 자동 실행 등록
+  ansible.builtin.systemd_service:
+    name: "{{ nginx_service }}"
+    enabled: true
+    state: started
+
+- name: 상태 확인 응답 설정 적용
+  ansible.builtin.meta: flush_handlers
+
+- name: Web 준비 상태와 인스턴스 식별값 확인
+  vars:
+    albatross_progress_checkpoint: true
+  ansible.builtin.uri:
+    url: http://127.0.0.1/healthz
+    status_code: 200
+    use_proxy: false
+  register: readiness
+  failed_when: >
+    readiness.status | default(-1) != 200
+    or readiness.x_albatross_node | default('') != (albatross_node_id | hash('sha256'))[:24]

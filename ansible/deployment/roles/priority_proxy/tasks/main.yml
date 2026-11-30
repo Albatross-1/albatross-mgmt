@@ -1,0 +1,61 @@
+---
+- name: 사설 프록시 엔드포인트 검증
+  ansible.builtin.assert:
+    that:
+      - ansible_host is match('^[0-9]+(?:\.[0-9]+){3}$')
+      - albatross_priority_proxy.bind_port | int == 8180
+      - albatross_priority_proxy.port | int in [80, 8000]
+      - albatross_priority_proxy.path in ['/healthz', '/api/v1/utils/db-readiness/']
+      - albatross_priority_proxy.primary | length > 0
+      - albatross_priority_proxy.standby | length > 0
+      - ansible_host in albatross_priority_proxy.primary
+      - albatross_priority_proxy.primary | intersect(albatross_priority_proxy.standby) | length == 0
+      - (albatross_priority_proxy.primary + albatross_priority_proxy.standby) | reject('match', '^[0-9]+(?:\.[0-9]+){3}$') | list | length == 0
+
+- name: 배포판 저장소에서 HAProxy 설치
+  ansible.builtin.package:
+    name: haproxy
+    state: present
+
+- name: HAProxy 설정을 검증하고 설치
+  ansible.builtin.template:
+    src: haproxy.cfg.j2
+    dest: /etc/haproxy/albatross-priority.cfg
+    owner: root
+    group: haproxy
+    mode: '0640'
+    validate: /usr/sbin/haproxy -c -f %s
+  notify: Restart the Albatross priority proxy
+  when: not ansible_check_mode
+
+- name: 프록시 전용 systemd 유닛 설치
+  ansible.builtin.template:
+    src: albatross-priority-proxy.service.j2
+    dest: /etc/systemd/system/albatross-priority-proxy.service
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Restart the Albatross priority proxy
+
+- name: 부팅 시 프록시 전용 서비스 자동 시작 설정
+  ansible.builtin.systemd_service:
+    name: albatross-priority-proxy.service
+    daemon_reload: true
+    enabled: true
+    state: started
+  when: not ansible_check_mode
+
+- name: 검증에 앞서 준비한 프록시 설정 적용
+  ansible.builtin.meta: flush_handlers
+
+- name: 기본 프록시 포트를 통한 응답 확인
+  # checkov:skip=CKV2_ANSIBLE_1: Same-host private probe. Public HTTPS terminates at ALB.
+  ansible.builtin.uri:
+    url: "http://{{ ansible_host }}:{{ albatross_priority_proxy.bind_port }}{{ albatross_priority_proxy.path }}"
+    status_code: 200
+    use_proxy: false
+  register: priority_proxy_probe
+  until: priority_proxy_probe.status | default(0) == 200
+  retries: 5
+  delay: 1
+  when: not ansible_check_mode

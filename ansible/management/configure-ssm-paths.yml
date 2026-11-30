@@ -1,0 +1,194 @@
+---
+- name: Manage the Albatross controller SSM routes
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: true
+  vars:
+    ssm_runtime: /opt/albatross-ssm-paths
+    stack_names: [amazon, ubuntu]
+    terraform_parent: /home/user1/albatross-class-2az
+    controller_registry: /home/user1/albatross-compose-live/mgmt-docker/ops/inventory/stacks.json
+  handlers:
+    - name: Restart registered SSM paths
+      ansible.builtin.systemd_service:
+        name: albatross-ssm-paths.service
+        daemon_reload: true
+        state: restarted
+        enabled: true
+  tasks:
+    - name: SSM 전용 경로 서비스 설치
+      tags: install
+      block:
+        - name: 설치 디렉터리 준비
+          ansible.builtin.file:
+            path: "{{ ssm_runtime }}"
+            state: directory
+            owner: root
+            group: root
+            mode: "0750"
+
+        - name: Git에서 검증한 경로 관리자 설치
+          ansible.builtin.copy:
+            src: "{{ ssm_source_dir }}/{{ item }}"
+            dest: "{{ ssm_runtime }}/{{ item }}"
+            owner: root
+            group: root
+            mode: "0644"
+          loop: [ssm-private-paths.py, ssm-transport.py]
+          notify: Restart registered SSM paths
+
+        - name: 관리 VM의 Docker 네트워크에 SSM 서비스 등록
+          ansible.builtin.copy:
+            dest: /etc/systemd/system/albatross-ssm-paths.service
+            owner: root
+            group: root
+            mode: "0644"
+            content: |
+              [Unit]
+              Description=Albatross registered SSM private paths
+              After=network-online.target albatross-docker.service albatross-ansible-web.service
+              Wants=network-online.target
+
+              [Service]
+              Type=simple
+              EnvironmentFile=/etc/albatross/ansible-web.env
+              Environment="PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+              RuntimeDirectory=albatross-ssm-paths
+              RuntimeDirectoryMode=0700
+              ExecStart=/usr/bin/python3.12 {{ ssm_runtime }}/ssm-private-paths.py \
+                --worker ${ALBATROSS_ANSIBLE_WORKER} --config ${ALBATROSS_ANSIBLE_CONFIG} \
+                --runtime /run/albatross-ssm-paths --publish-inventory
+              UMask=0077
+              TimeoutStopSec=90
+              Restart=on-failure
+              RestartSec=4
+
+              [Install]
+              WantedBy=multi-user.target
+          notify: Restart registered SSM paths
+
+        - name: 스택별 DB 복구 Vault를 연결하는 Compose 설정 설치
+          ansible.builtin.copy:
+            dest: "/etc/albatross/db-recovery-{{ item }}.yaml"
+            owner: root
+            group: root
+            mode: "0644"
+            content: |
+              services:
+                db-recovery:
+                  volumes:
+                    - {{ controller_registry | dirname | dirname }}/recovery/{{ item }}:/run/recovery:ro,z
+          loop: "{{ stack_names }}"
+
+      rescue:
+        - name: 설치 실패 단계 표시
+          ansible.builtin.fail:
+            msg: "SSM 경로 설치 중 {{ ansible_failed_task.name }} 작업이 실패했습니다."
+
+    - name: 설치 변경 반영
+      ansible.builtin.meta: flush_handlers
+      tags: install
+
+    - name: SSM 전용 경로 서비스 가동 확인
+      ansible.builtin.systemd_service:
+        name: albatross-ssm-paths.service
+        state: started
+        enabled: true
+      tags: install
+
+    - name: SSM 전용 라우팅 테이블 준비 확인
+      ansible.builtin.command:
+        argv: [nft, list, table, ip, albatross_ssm]
+      when: not ansible_check_mode
+      changed_when: false
+      register: ssm_routes_ready
+      until: ssm_routes_ready.rc == 0
+      retries: 8
+      delay: 2
+      tags: [install, retire_vpn]
+
+    - name: 운영 Terraform과 OpenVPN 설정 전환
+      tags: [never, retire_vpn]
+      block:
+        - name: 운영 AWS Terraform 상태 읽기
+          ansible.builtin.slurp:
+            src: "{{ terraform_parent }}/{{ item }}/terraform.tfstate"
+          loop: "{{ stack_names }}"
+          register: managed_state
+          no_log: true
+
+        - name: 운영 AWS 자원이 비어 있을 때 다음 구성 기본값만 변경
+          ansible.builtin.assert:
+            that: (item.content | b64decode | from_json).resources | length == 0
+          loop: "{{ managed_state.results }}"
+          no_log: true
+
+        - name: 운영 Terraform 변수 읽기
+          ansible.builtin.slurp:
+            src: "{{ terraform_parent }}/{{ item }}/terraform.tfvars.json"
+          loop: "{{ stack_names }}"
+          register: terraform_settings
+          no_log: true
+
+        - name: SSM 관리 권한을 활성화하고 Client VPN 생성 중지
+          ansible.builtin.copy:
+            dest: "{{ item.source }}"
+            content: "{{ (item.content | b64decode | from_json) | combine({'client_vpn': none, 'enable_ssm_management': true}) | to_nice_json }}"
+            owner: user1
+            mode: "0600"
+            backup: true
+          loop: "{{ terraform_settings.results }}"
+          no_log: true
+
+        - name: 운영 화면의 스택 등록 읽기
+          ansible.builtin.slurp:
+            src: "{{ controller_registry }}"
+          register: registered_stacks
+
+        - name: 스택별 DB 복구 감시 파일 경로 연결
+          ansible.builtin.copy:
+            dest: "{{ controller_registry }}"
+            owner: user1
+            mode: "0600"
+            backup: true
+            content: |
+              {% set current = registered_stacks.content | b64decode | from_json %}
+              {% set entries = [] %}
+              {% for stack in current.stacks %}
+              {% set report = 'class-' ~ stack.stack_id ~ '/database-recovery-status.json' %}
+              {% set _ = entries.append(stack | combine({'recovery_status_file': report})
+                 if stack.stack_id in stack_names else stack) %}
+              {% endfor %}
+              {{ current | combine({'stacks': entries}) | to_nice_json }}
+
+        - name: 해당 스택의 OpenVPN 자동 시작과 재접속 중지
+          ansible.builtin.systemd_service:
+            name: "openvpn-client@albatross-{{ item }}.service"
+            state: stopped
+            enabled: false
+          loop: "{{ stack_names }}"
+
+      rescue:
+        - name: 기존 Terraform 입력 복원
+          ansible.builtin.copy:
+            dest: "{{ item.source }}"
+            content: "{{ item.content | b64decode }}"
+            owner: user1
+            mode: "0600"
+          loop: "{{ terraform_settings.results | default([]) }}"
+          when: item.content is defined
+          no_log: true
+
+        - name: 기존 복구 경로 설정 복원
+          ansible.builtin.copy:
+            dest: "{{ controller_registry }}"
+            content: "{{ registered_stacks.content | b64decode }}"
+            owner: user1
+            mode: "0600"
+          when: registered_stacks.content is defined
+          no_log: true
+
+        - name: 운영 전환 실패 단계 표시
+          ansible.builtin.fail:
+            msg: "이전 Terraform·복구 설정을 유지했습니다. {{ ansible_failed_task.name }} 작업이 실패했습니다."

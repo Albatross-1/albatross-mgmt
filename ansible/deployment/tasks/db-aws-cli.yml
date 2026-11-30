@@ -1,0 +1,74 @@
+---
+- name: PostgreSQL 계정이 사용할 AWS CLI 찾기
+  ansible.builtin.command:
+    argv: [/usr/sbin/runuser, -u, postgres, --, aws, --version]
+  register: db_aws_cli
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: 공식 Linux 배포 파일에서 AWS CLI 설치
+  when: db_aws_cli.rc != 0 and not ansible_check_mode
+  vars:
+    db_aws_version: "2.42.3"
+    db_aws_checksums:
+      x86_64: 09a4a71458061ce4e6e8c1ddbeb5d128c219ef7c9906b7b92c3b542944c025c8
+      aarch64: 7c512283f5293c6fb0832ad648198993185889b22ea8b19bcd04c153dabc8643
+  block:
+    - name: 대상 CPU 아키텍처 확인
+      ansible.builtin.command:
+        argv: [uname, -m]
+      register: db_aws_arch
+      changed_when: false
+
+    - name: 이 아키텍처의 공식 패키지가 있는지 확인
+      ansible.builtin.assert:
+        that: db_aws_arch.stdout in db_aws_checksums
+        fail_msg: "Install an AWS CLI compatible with this DB host architecture before enabling backups."
+
+    - name: 압축 해제 도구 설치
+      ansible.builtin.package:
+        name: unzip
+        state: present
+
+    - name: AWS CLI 설치용 디렉터리 생성
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: albatross-aws-cli-
+      register: db_aws_installer
+
+    - name: 검증된 AWS CLI 배포 파일 내려받기
+      ansible.builtin.get_url:
+        url: "https://awscli.amazonaws.com/awscli-exe-linux-{{ db_aws_arch.stdout }}-{{ db_aws_version }}.zip"
+        dest: "{{ db_aws_installer.path }}/awscli.zip"
+        checksum: "sha256:{{ db_aws_checksums[db_aws_arch.stdout] }}"
+        mode: "0600"
+        timeout: 90
+
+    - name: AWS CLI 설치 파일 압축 해제
+      ansible.builtin.unarchive:
+        src: "{{ db_aws_installer.path }}/awscli.zip"
+        dest: "{{ db_aws_installer.path }}"
+        remote_src: true
+
+    - name: 클라이언트를 설치하고 aws 명령 등록
+      ansible.builtin.command:
+        argv:
+          - "{{ db_aws_installer.path }}/aws/install"
+          - --install-dir
+          - /usr/local/aws-cli
+          - --bin-dir
+          - /usr/local/bin
+          - --update
+
+    - name: PostgreSQL 계정으로 설치된 AWS CLI 실행 확인
+      ansible.builtin.command:
+        argv: [/usr/sbin/runuser, -u, postgres, --, aws, --version]
+      changed_when: false
+
+  always:
+    - name: 임시 설치 디렉터리만 삭제
+      ansible.builtin.file:
+        path: "{{ db_aws_installer.path }}"
+        state: absent
+      when: db_aws_installer.path is defined

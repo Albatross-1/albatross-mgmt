@@ -1,0 +1,9 @@
+---
+- name: PostgreSQL 설치 및 시작
+  ansible.builtin.import_tasks: install.yml
+
+- name: PostgreSQL 접속과 인증 설정
+  ansible.builtin.import_tasks: configure.yml
+
+- name: 애플리케이션 계정과 데이터베이스 준비
+  ansible.builtin.import_tasks: application.yml

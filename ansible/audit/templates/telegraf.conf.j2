@@ -1,0 +1,28 @@
+[agent]
+  interval = "5s"
+  flush_interval = "2s"
+  omit_hostname = true
+
+[[inputs.cpu]]
+  percpu = false
+  totalcpu = true
+  report_active = true
+
+[[inputs.mem]]
+
+[[inputs.disk]]
+  ignore_fs = ["tmpfs", "devtmpfs", "overlay", "squashfs"]
+
+[[inputs.net]]
+
+{% if configured_checks | length %}
+[[inputs.exec]]
+  commands = [["/usr/bin/env", "python3", "/usr/local/bin/albatross-service-health.py", "/etc/albatross/telegraf-services.json"]]
+  data_format = "influx"
+  timeout = "7s"
+{% endif %}
+
+[[outputs.prometheus_client]]
+  listen = "{{ telegraf_bind_ip | default(ansible_host) }}:9273"
+  metric_version = 1
+  expiration_interval = "15s"

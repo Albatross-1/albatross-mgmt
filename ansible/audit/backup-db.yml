@@ -1,0 +1,103 @@
+---
+- name: Take a logical backup of the enrolled primary PostgreSQL
+  hosts: db
+  gather_facts: false
+  become: true
+  vars:
+    albatross_progress_step: initial_backup
+  pre_tasks:
+    - name: Confirm the S3 destination for this database
+      ansible.builtin.assert:
+        that:
+          - backup_bucket is defined and backup_bucket | length > 0
+          - backup_region is defined and backup_region | length > 0
+          - backup_project is defined and backup_project | length > 0
+
+    - name: Ensure the PostgreSQL account can run the AWS CLI
+      ansible.builtin.include_tasks: tasks/db-aws-cli.yml
+
+  tasks:
+    - name: Install the recovery tool
+      ansible.builtin.copy:
+        src: files/postgres_recovery.py
+        dest: /usr/local/bin/albatross-postgres-recovery.py
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Export the application database and upload its manifest
+      ansible.builtin.command:
+        argv:
+          - /usr/sbin/runuser
+          - -u
+          - postgres
+          - --
+          - /usr/bin/python3
+          - /usr/local/bin/albatross-postgres-recovery.py
+          - backup
+          - --bucket
+          - "{{ backup_bucket }}"
+          - --region
+          - "{{ backup_region }}"
+          - --project
+          - "{{ backup_project }}"
+          - --instance-id
+          - "{{ albatross_node_id }}"
+          - --database
+          - "{{ db_app_name }}"
+      environment:
+        PGHOST: "{{ db_socket_dir | default('/var/run/postgresql') }}"
+        PGUSER: postgres
+      register: backup
+
+    - name: Show the completed backup metadata
+      vars:
+        albatross_progress_checkpoint: true
+      ansible.builtin.debug:
+        msg: "{{ backup.stdout | from_json }}"
+
+    - name: Schedule daily backups on the primary
+      when: db_backup_daily | default(false) | bool
+      block:
+        - name: Install the logical backup service
+          ansible.builtin.copy:
+            dest: /etc/systemd/system/albatross-db-backup.service
+            owner: root
+            group: root
+            mode: "0644"
+            content: |
+              [Unit]
+              Description=Back up the primary Albatross PostgreSQL database
+              After=network-online.target postgresql.service
+              Wants=network-online.target
+              [Service]
+              Type=oneshot
+              User=postgres
+              Environment="PGHOST={{ db_socket_dir | default('/var/run/postgresql') }}"
+              Environment=PGUSER=postgres
+              ExecStart=/usr/bin/python3 /usr/local/bin/albatross-postgres-recovery.py backup \
+                --bucket {{ backup_bucket }} --region {{ backup_region }} \
+                --project {{ backup_project }} --instance-id {{ albatross_node_id }} \
+                --database {{ db_app_name }}
+
+        - name: Install the backup timer for 03:00 Seoul time
+          ansible.builtin.copy:
+            dest: /etc/systemd/system/albatross-db-backup.timer
+            owner: root
+            group: root
+            mode: "0644"
+            content: |
+              [Unit]
+              Description=Run the Albatross logical database backup daily
+              [Timer]
+              OnCalendar=*-*-* 03:00:00 Asia/Seoul
+              Persistent=true
+              [Install]
+              WantedBy=timers.target
+
+        - name: Enable and start the backup timer
+          ansible.builtin.systemd_service:
+            name: albatross-db-backup.timer
+            daemon_reload: true
+            enabled: true
+            state: started

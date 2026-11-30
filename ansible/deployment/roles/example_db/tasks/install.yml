@@ -1,0 +1,42 @@
+---
+- name: 배포에 필요한 입력값 확인
+  ansible.builtin.assert:
+    that:
+      - db_app_name is match('^[a-z_][a-z0-9_]{0,62}$')
+      - db_app_role is match('^[a-z_][a-z0-9_]{0,62}$')
+      - db_app_role != "postgres"
+      - db_app_networks | length > 0
+      - ansible_facts.os_family in ["Debian", "RedHat"]
+
+- name: 배포판의 PostgreSQL 변수 읽기
+  ansible.builtin.include_vars:
+    file: "{{ lookup('ansible.builtin.first_found', db_os_vars) }}"
+    name: db_os
+  vars:
+    db_os_vars:
+      files:
+        - "{{ ansible_facts.distribution }}.yml"
+        - "{{ ansible_facts.os_family }}.yml"
+      paths:
+        - "{{ role_path }}/vars"
+
+- name: 배포판의 PostgreSQL 서버와 도구 설치
+  ansible.builtin.package:
+    name: "{{ db_os.packages }}"
+    state: present
+
+- name: 백업이 활성화된 PostgreSQL 호스트의 S3 접근 준비
+  ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/db-aws-cli.yml"
+  when: backup_bucket | default('') | length > 0
+
+- name: 수동 초기화가 필요한 PostgreSQL 클러스터 준비
+  ansible.builtin.command:
+    argv: "{{ db_os.init_command }}"
+    creates: "{{ db_os.initialized_file }}"
+  when: db_os.init_command is defined
+
+- name: PostgreSQL 시작
+  ansible.builtin.systemd_service:
+    name: "{{ db_os.service }}"
+    state: started
+    enabled: true

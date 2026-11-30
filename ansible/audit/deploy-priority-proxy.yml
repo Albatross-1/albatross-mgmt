@@ -1,0 +1,11 @@
+---
+- name: Deploy the private AZ A upstream proxy
+  hosts: web:api
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Configure the proxy on enrolled AZ A hosts
+      ansible.builtin.include_role:
+        name: priority_proxy
+      when: albatross_priority_proxy is defined

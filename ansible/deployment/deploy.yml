@@ -1,0 +1,62 @@
+---
+- name: Check the staged application before deploying
+  hosts: localhost
+  gather_facts: false
+  any_errors_fatal: true
+  vars:
+    albatross_progress_step: preflight
+  tasks:
+    - name: 필수 Web 및 API와 기본 DB 인벤토리 그룹 확인
+      ansible.builtin.assert:
+        that:
+          - groups.get('web', []) | length > 0
+          - groups.get('api', []) | length > 0
+          - groups.get('db', []) | length == 1
+
+    - name: 관리 노드의 빌드 결과와 Linux 실행 파일 확인
+      vars:
+        albatross_progress_checkpoint: true
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: >-
+        {{
+          [api_uv_binary, telegraf_binary]
+          + ([] if web_github_release is defined or github_release_socket is defined
+            else [(web_build_dir | default(playbook_dir ~ '/../example-fe/dist')) ~ '/index.html'])
+          + ([] if api_github_release is defined or github_release_socket is defined
+            else [(api_source_dir | default(playbook_dir ~ '/../example-be')) ~ '/uv.lock'])
+        }}
+      register: artifact
+      failed_when: not (artifact.stat.isreg | default(false))
+
+- name: Wait for the instances and prepare package repositories
+  ansible.builtin.import_playbook: prepare-hosts.yml
+
+- name: Start observing workloads before service deployment
+  ansible.builtin.import_playbook: deploy-observability.yml
+
+- name: Prepare OpenSCAP on nodes with a registered profile
+  ansible.builtin.import_playbook: deploy-scap.yml
+
+- name: Deploy PostgreSQL first
+  ansible.builtin.import_playbook: deploy-db.yml
+  vars:
+    db_deploy_hosts: db
+
+- name: Initialize the application schema and deploy the API
+  ansible.builtin.import_playbook: deploy-api.yml
+  vars:
+    api_source_dir: "{{ playbook_dir }}/../example-be"
+    api_prepare_database: true
+
+- name: Deploy the Web entry point after the API is ready
+  ansible.builtin.import_playbook: deploy-web.yml
+  vars:
+    web_build_dir: "{{ playbook_dir }}/../example-fe/dist"
+
+- name: Prepare the optional AZ A fallback proxy after both services are ready
+  ansible.builtin.import_playbook: deploy-priority-proxy.yml
+
+- name: Store a baseline backup once the deployed API can read its schema
+  ansible.builtin.import_playbook: backup-db.yml
+  when: backup_bucket | default('') | length > 0

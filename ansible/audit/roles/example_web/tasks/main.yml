@@ -1,0 +1,58 @@
+---
+- name: Confirm deployment inputs
+  ansible.builtin.assert:
+    that:
+      - albatross_node_id is match('^i-[a-f0-9]+$')
+      - web_build_dir is match('^/')
+      - ansible_facts.os_family in ["Debian", "RedHat"]
+
+- name: Verify the build includes index.html
+  ansible.builtin.stat:
+    path: "{{ web_build_dir }}/index.html"
+  delegate_to: localhost
+  become: false
+  register: web_build
+  failed_when: not web_build.stat.exists
+
+- name: Install Nginx
+  ansible.builtin.package:
+    name: nginx
+    state: present
+
+- name: Install the site files
+  ansible.builtin.copy:
+    src: "{{ web_build_dir }}/"
+    dest: /var/www/albatross/
+    mode: "u=rwX,g=rX,o=rX"
+
+- name: Configure the site and health response
+  ansible.builtin.template:
+    src: nginx-web.conf.j2
+    dest: /etc/nginx/nginx.conf
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+    validate: "/usr/sbin/nginx -t -c %s"
+  notify: Reload nginx
+
+- name: Start and enable Nginx
+  ansible.builtin.systemd_service:
+    name: nginx
+    enabled: true
+    state: started
+
+- name: Activate the configured health response
+  ansible.builtin.meta: flush_handlers
+
+- name: Verify Web readiness and instance identity
+  vars:
+    albatross_progress_checkpoint: true
+  ansible.builtin.uri:
+    url: http://127.0.0.1/healthz
+    status_code: 200
+    use_proxy: false
+  register: readiness
+  failed_when: >
+    readiness.status | default(-1) != 200
+    or readiness.x_albatross_node | default('') != (albatross_node_id | hash('sha256'))[:24]

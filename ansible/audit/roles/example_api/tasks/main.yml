@@ -1,0 +1,145 @@
+---
+- name: Confirm deployment inputs
+  ansible.builtin.assert:
+    that:
+      - albatross_node_id is match('^i-[a-f0-9]+$')
+      - api_source_dir is match('^/')
+      - api_uv_binary is match('^/')
+      - api_env_file is not defined or api_env_file is match('^/')
+
+- name: Create the API service account
+  ansible.builtin.user:
+    name: albatross-api
+    system: true
+    home: /var/lib/albatross-api
+    create_home: true
+    shell: /usr/sbin/nologin
+
+- name: Create the API application directory
+  ansible.builtin.file:
+    path: /opt/albatross-api
+    state: directory
+    owner: albatross-api
+    mode: "0755"
+
+- name: Create the service configuration directory
+  ansible.builtin.file:
+    path: /etc/albatross
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Copy the supplied Linux uv binary
+  ansible.builtin.copy:
+    src: "{{ api_uv_binary }}"
+    dest: /usr/local/bin/albatross-uv
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Copy the locked example API project
+  ansible.builtin.copy:
+    src: "{{ api_source_dir }}/{{ item }}"
+    dest: "/opt/albatross-api/{{ item }}"
+    owner: albatross-api
+    mode: "u=rwX,g=rX,o=rX"
+  loop:
+    - pyproject.toml
+    - uv.lock
+    - alembic.ini
+    - app/
+  notify: Restart FastAPI
+
+- name: Sync the pinned Python packages
+  ansible.builtin.command:
+    argv: ["/usr/sbin/runuser", "-u", "albatross-api", "--", "/usr/local/bin/albatross-uv", "sync", "--locked", "--no-dev"]
+    chdir: /opt/albatross-api
+  environment:
+    UV_NO_PROGRESS: "1"
+  changed_when: false
+
+- name: Install the runtime environment
+  ansible.builtin.copy:
+    src: "{{ api_env_file }}"
+    dest: /etc/albatross/example-api.env
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  when: api_env_file is defined
+  notify: Restart FastAPI
+
+- name: Render the database connection and application settings from inventory and Vault
+  ansible.builtin.template:
+    src: example-api.env.j2
+    dest: /etc/albatross/example-api.env
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  when: api_env_file is not defined
+  notify: Restart FastAPI
+
+- name: Initialize the schema on one API host before activating the fleet
+  when:
+    - api_prepare_database | default(false) | bool
+    - inventory_hostname == ansible_play_hosts_all[0]
+  block:
+    - name: Install the one-shot schema preparation unit
+      ansible.builtin.template:
+        src: fastapi-prepare-db.service.j2
+        dest: /etc/systemd/system/fastapi-prepare-db.service
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Run migrations and create the initial administrator
+      ansible.builtin.systemd_service:
+        name: fastapi-prepare-db.service
+        daemon_reload: true
+        state: started
+
+- name: Install the systemd service
+  ansible.builtin.template:
+    src: fastapi.service.j2
+    dest: /etc/systemd/system/fastapi.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart FastAPI
+
+- name: Activate the installed API service
+  ansible.builtin.systemd_service:
+    name: fastapi.service
+    daemon_reload: true
+    enabled: true
+    state: started
+
+- name: Apply pending API configuration changes
+  ansible.builtin.meta: flush_handlers
+
+- name: Verify API readiness and instance identity
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8000/api/v1/utils/health-check/
+    status_code: 200
+    use_proxy: false
+  register: readiness
+  until: >
+    readiness.status | default(-1) == 200
+    and readiness.x_albatross_node | default('') == (albatross_node_id | hash('sha256'))[:24]
+  retries: 10
+  delay: 2
+
+- name: Verify the API can query the application database
+  vars:
+    albatross_progress_checkpoint: true
+  ansible.builtin.uri:
+    url: http://127.0.0.1:8000/api/v1/utils/db-readiness/
+    status_code: 200
+    use_proxy: false
+  when: api_prepare_database | default(false) | bool
+  register: database_ready
+  until: database_ready.status | default(-1) == 200 and database_ready.x_albatross_database | default('') is match('^[0-9a-f]{24}$')
+  retries: 5
+  delay: 2

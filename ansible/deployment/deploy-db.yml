@@ -1,0 +1,10 @@
+---
+- name: Prepare PostgreSQL on the enrolled database hosts
+  hosts: "{{ db_deploy_hosts | default('db:db_restore') }}"
+  serial: 1
+  become: true
+  any_errors_fatal: true
+  vars:
+    albatross_progress_step: postgresql
+  roles:
+    - example_db

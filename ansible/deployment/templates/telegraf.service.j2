@@ -1,0 +1,14 @@
+[Unit]
+Description=Albatross Telegraf metrics
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=albatross-telegraf
+ExecStart=/usr/local/bin/albatross-telegraf --config /etc/albatross/telegraf.conf
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

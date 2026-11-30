@@ -1,0 +1,68 @@
+---
+- name: Wait for SSH on the enrolled AWS nodes
+  hosts: "{{ albatross_prepare_hosts | default('web:api:db:db_restore') }}"
+  gather_facts: false
+  any_errors_fatal: true
+  vars:
+    albatross_progress_step: prepare_hosts
+  tasks:
+    - name: Wait for Ansible to connect with the registered SSH identity
+      vars:
+        albatross_progress_checkpoint: true
+      ansible.builtin.wait_for_connection:
+        timeout: 90
+
+    - name: Locate cloud-init on the instance
+      ansible.builtin.stat:
+        path: /usr/bin/cloud-init
+      register: cloud_init
+
+    - name: Wait for the instance's first boot configuration
+      ansible.builtin.command:
+        argv: [timeout, '120', /usr/bin/cloud-init, status, --wait]
+      become: true
+      when: cloud_init.stat.exists
+      register: first_boot
+      changed_when: false
+      failed_when: first_boot.rc not in [0, 2]
+
+- name: Refresh the package index on Ubuntu and Debian hosts before installation
+  hosts: "{{ albatross_prepare_hosts | default('web:api:db:db_restore') }}"
+  become: true
+  any_errors_fatal: true
+  vars:
+    albatross_progress_step: prepare_hosts
+  tasks:
+    - name: Prepare Ubuntu's signed repositories for HTTPS egress
+      when: ansible_facts.distribution == 'Ubuntu'
+      block:
+        - name: Find Ubuntu APT source files
+          ansible.builtin.find:
+            paths: /etc/apt/sources.list.d
+            patterns: ['*.list', '*.sources']
+          register: apt_sources
+
+        - name: Find the legacy source file
+          ansible.builtin.stat:
+            path: /etc/apt/sources.list
+          register: legacy_sources
+
+        - name: Use HTTPS for the official archive and security pockets
+          ansible.builtin.replace:
+            path: "{{ item }}"
+            regexp: 'http://(?=(?:security\.ubuntu\.com/ubuntu|ports\.ubuntu\.com/ubuntu-ports)(?:/|\s|$))'
+            replace: 'https://'
+          loop: "{{ (apt_sources.files | map(attribute='path') | list) + (['/etc/apt/sources.list'] if legacy_sources.stat.exists else []) }}"
+
+        - name: Use the official HTTPS mirror for default Ubuntu archive URLs
+          ansible.builtin.replace:
+            path: "{{ item }}"
+            regexp: 'http://(?:[a-zA-Z0-9-]+\.)*archive\.ubuntu\.com/ubuntu(?=/|\s|$)'
+            replace: 'https://archive.ubuntu.com/ubuntu'
+          loop: "{{ (apt_sources.files | map(attribute='path') | list) + (['/etc/apt/sources.list'] if legacy_sources.stat.exists else []) }}"
+
+    - name: Update the package cache from configured mirrors
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      when: ansible_facts.os_family == 'Debian'

@@ -1,0 +1,73 @@
+---
+# 인벤토리의 복구 EC2에서 백업 한 건을 복원하고 앱 계정으로 조회를 검증한다.
+- name: Restore a verified application backup on the enrolled recovery PostgreSQL
+  hosts: db_restore
+  serial: 1
+  gather_facts: false
+  become: true
+  vars:
+    # 진행 콜백에서 이 플레이의 작업을 관리 화면의 백업 복원 단계로 기록한다.
+    albatross_progress_step: restore
+  pre_tasks:
+    # 복구 도구가 EC2의 IAM 역할로 S3 백업을 읽을 수 있게 AWS CLI를 준비한다.
+    - name: Ensure the PostgreSQL account can run the AWS CLI
+      ansible.builtin.include_tasks: tasks/db-aws-cli.yml
+
+  tasks:
+    # 실제 복원 로직은 이 Python 도구가 복구 EC2에서 수행한다.
+    - name: Install the recovery tool
+      ansible.builtin.copy:
+        src: files/postgres_recovery.py
+        dest: /usr/local/bin/albatross-postgres-recovery.py
+        owner: root
+        group: root
+        mode: "0644"
+
+    # S3 매니페스트와 덤프의 해시를 확인하고, 임시 DB에 pg_restore를 실행한다.
+    # 앱 계정 조회가 통과하면 S3에 복원 확인서를 남긴다.
+    - name: Restore or verify the selected backup
+      vars:
+        # 이 작업이 성공하면 콜백에 백업 복원 단계의 검증 근거가 남는다.
+        albatross_progress_checkpoint: true
+        # 검증 전용 모드에서는 기존 복원 표식과 앱 조회를 확인한다.
+        verify_only: "{{ db_verify_only | default(false) | bool }}"
+        # 백업 ID와 원본·복구 EC2 ID를 전달해 대상과 백업의 일치 여부를 검사한다.
+        restore_args:
+          - /usr/sbin/runuser
+          - -u
+          - postgres
+          - --
+          - /usr/bin/python3
+          - /usr/local/bin/albatross-postgres-recovery.py
+          - restore
+          - --bucket
+          - "{{ backup_bucket }}"
+          - --region
+          - "{{ backup_region }}"
+          - --project
+          - "{{ backup_project }}"
+          - --instance-id
+          - "{{ albatross_node_id }}"
+          - --database
+          - "{{ db_app_name }}"
+          - --role
+          - "{{ db_app_role }}"
+          - --backup-id
+          - "{{ db_backup_id }}"
+          - --source-id
+          - "{{ primary_id }}"
+      ansible.builtin.command:
+        argv: "{{ restore_args + (['--verify-only'] if verify_only else []) }}"
+      environment:
+        PGHOST: "{{ db_socket_dir | default('/var/run/postgresql') }}"
+        PGUSER: postgres
+        # 앱 계정의 실제 로그인 검증에 쓰는 Vault 변수를 환경변수로 전달한다.
+        ALBATROSS_DB_PASSWORD: "{{ db_app_password }}"
+      register: restore
+      no_log: true
+      changed_when: not verify_only
+
+    # 복원 확인에 필요한 백업 ID, EC2 ID, 해시 등의 결과 메타데이터를 출력한다.
+    - name: Show the verified restore metadata
+      ansible.builtin.debug:
+        msg: "{{ restore.stdout | from_json }}"

@@ -1,0 +1,10 @@
+---
+- name: Deploy the built React site on the enrolled Web instances
+  hosts: web
+  vars:
+    albatross_progress_step: nginx
+  serial: 1
+  become: true
+  any_errors_fatal: true
+  roles:
+    - example_web

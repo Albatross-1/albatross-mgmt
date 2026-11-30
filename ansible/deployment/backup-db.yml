@@ -1,0 +1,103 @@
+---
+- name: Take a logical backup of the enrolled primary PostgreSQL
+  hosts: db
+  gather_facts: false
+  become: true
+  vars:
+    albatross_progress_step: initial_backup
+  pre_tasks:
+    - name: 데이터베이스 백업 대상 S3 경로 확인
+      ansible.builtin.assert:
+        that:
+          - backup_bucket is defined and backup_bucket | length > 0
+          - backup_region is defined and backup_region | length > 0
+          - backup_project is defined and backup_project | length > 0
+
+    - name: PostgreSQL 계정의 AWS CLI 실행 환경 확인
+      ansible.builtin.include_tasks: tasks/db-aws-cli.yml
+
+  tasks:
+    - name: 데이터베이스 복구 도구 설치
+      ansible.builtin.copy:
+        src: files/postgres_recovery.py
+        dest: /usr/local/bin/albatross-postgres-recovery.py
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: 애플리케이션 데이터베이스를 내보내고 백업 매니페스트 업로드
+      ansible.builtin.command:
+        argv:
+          - /usr/sbin/runuser
+          - -u
+          - postgres
+          - --
+          - /usr/bin/python3
+          - /usr/local/bin/albatross-postgres-recovery.py
+          - backup
+          - --bucket
+          - "{{ backup_bucket }}"
+          - --region
+          - "{{ backup_region }}"
+          - --project
+          - "{{ backup_project }}"
+          - --instance-id
+          - "{{ albatross_node_id }}"
+          - --database
+          - "{{ db_app_name }}"
+      environment:
+        PGHOST: "{{ db_socket_dir | default('/var/run/postgresql') }}"
+        PGUSER: postgres
+      register: backup
+
+    - name: 완료된 백업의 메타데이터 표시
+      vars:
+        albatross_progress_checkpoint: true
+      ansible.builtin.debug:
+        msg: "{{ backup.stdout | from_json }}"
+
+    - name: 기본 PostgreSQL 서버에 일일 백업 예약
+      when: db_backup_daily | default(false) | bool
+      block:
+        - name: 논리 백업 서비스 설치
+          ansible.builtin.copy:
+            dest: /etc/systemd/system/albatross-db-backup.service
+            owner: root
+            group: root
+            mode: "0644"
+            content: |
+              [Unit]
+              Description=Back up the primary Albatross PostgreSQL database
+              After=network-online.target postgresql.service
+              Wants=network-online.target
+              [Service]
+              Type=oneshot
+              User=postgres
+              Environment="PGHOST={{ db_socket_dir | default('/var/run/postgresql') }}"
+              Environment=PGUSER=postgres
+              ExecStart=/usr/bin/python3 /usr/local/bin/albatross-postgres-recovery.py backup \
+                --bucket {{ backup_bucket }} --region {{ backup_region }} \
+                --project {{ backup_project }} --instance-id {{ albatross_node_id }} \
+                --database {{ db_app_name }}
+
+        - name: 서울 시간 오전 3시에 실행할 백업 타이머 설치
+          ansible.builtin.copy:
+            dest: /etc/systemd/system/albatross-db-backup.timer
+            owner: root
+            group: root
+            mode: "0644"
+            content: |
+              [Unit]
+              Description=Run the Albatross logical database backup daily
+              [Timer]
+              OnCalendar=*-*-* 03:00:00 Asia/Seoul
+              Persistent=true
+              [Install]
+              WantedBy=timers.target
+
+        - name: 백업 타이머를 시작하고 부팅 시 자동 실행 등록
+          ansible.builtin.systemd_service:
+            name: albatross-db-backup.timer
+            daemon_reload: true
+            enabled: true
+            state: started

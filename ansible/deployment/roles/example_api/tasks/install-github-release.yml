@@ -1,0 +1,64 @@
+---
+- name: 관리 워커에 FastAPI 소스 다운로드 링크 요청
+  ansible.builtin.uri:
+    url: "http://localhost/api"
+    unix_socket: "{{ github_release_socket }}"
+    return_content: true
+    use_proxy: false
+    timeout: 40
+  delegate_to: localhost
+  become: false
+  no_log: true
+  register: api_github_response
+  when: github_release_socket is defined
+
+- name: GitHub FastAPI 소스 아카이브 설정 검증
+  ansible.builtin.assert:
+    that:
+      - api_github_download is mapping
+      - (api_github_download.url | default('')) is match('^https://(release-assets|objects)\.githubusercontent\.com/')
+      - (api_github_download.sha256 | default('')) is match('^[a-f0-9]{64}$')
+  no_log: true
+
+- name: 검증한 GitHub FastAPI 소스 아카이브 설치
+  block:
+    - name: 다운로드 임시 디렉터리 준비
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: albatross-api-release-
+      register: api_release_stage
+
+    - name: EC2에서 GitHub FastAPI 소스 다운로드 및 SHA-256 검증
+      ansible.builtin.get_url:
+        url: "{{ api_github_download.url }}"
+        dest: "{{ api_release_stage.path }}/release.tar.gz"
+        checksum: "sha256:{{ api_github_download.sha256 }}"
+        use_proxy: false
+        timeout: 60
+        mode: "0600"
+      no_log: true
+      register: api_release_download
+      until: api_release_download is succeeded
+      retries: 2
+      delay: 2
+
+    - name: 검증한 FastAPI 소스 아카이브 압축 해제
+      ansible.builtin.unarchive:
+        src: "{{ api_release_stage.path }}/release.tar.gz"
+        dest: /opt/albatross-api
+        remote_src: true
+        owner: albatross-api
+        group: albatross-api
+      notify: Restart FastAPI
+
+    - name: 설치한 FastAPI 소스 필수 파일 검증
+      ansible.builtin.stat:
+        path: /opt/albatross-api/uv.lock
+      register: api_release_installed
+      failed_when: not (api_release_installed.stat.isreg | default(false))
+  always:
+    - name: 다운로드 임시 디렉터리 정리
+      ansible.builtin.file:
+        path: "{{ api_release_stage.path }}"
+        state: absent
+      when: api_release_stage.path is defined

@@ -1,0 +1,137 @@
+---
+- name: Confirm deployment inputs
+  ansible.builtin.assert:
+    that:
+      - db_app_name is match('^[a-z_][a-z0-9_]{0,62}$')
+      - db_app_role is match('^[a-z_][a-z0-9_]{0,62}$')
+      - db_app_role != "postgres"
+      - db_app_networks | length > 0
+      - ansible_facts.os_family in ["Debian", "RedHat"]
+
+- name: Install native PostgreSQL server and tools
+  ansible.builtin.package:
+    name: "{{ db_packages[ansible_facts.distribution] | default(db_packages[ansible_facts.os_family]) }}"
+    state: present
+  vars:
+    db_packages:
+      Amazon: [postgresql15, postgresql15-server, postgresql15-contrib]
+      Debian: [postgresql, postgresql-client]
+      RedHat: [postgresql, postgresql-server]
+
+- name: Prepare S3 access on the PostgreSQL hosts with backups enabled
+  ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/db-aws-cli.yml"
+  when: backup_bucket | default('') | length > 0
+
+- name: Initialize the PostgreSQL cluster on RedHat-family hosts
+  ansible.builtin.command:
+    argv: ["/usr/bin/postgresql-setup", "--initdb"]
+    creates: /var/lib/pgsql/data/PG_VERSION
+  when: ansible_facts.os_family == "RedHat"
+
+- name: Start PostgreSQL
+  ansible.builtin.systemd_service:
+    name: postgresql
+    state: started
+    enabled: true
+
+- name: Read the PostgreSQL default password storage method
+  ansible.builtin.command:
+    argv: ["/usr/sbin/runuser", "-u", "postgres", "--", "psql", "-X", "-w", "-qAt", "-d", "postgres", "-c", "SHOW password_encryption"]
+  environment:
+    PGHOST: "{{ db_socket_dir | default('/var/run/postgresql') }}"
+  register: password_encryption
+  changed_when: false
+
+- name: Apply SCRAM for new PostgreSQL passwords
+  when: password_encryption.stdout != "scram-sha-256"
+  block:
+    - name: Set and reload the PostgreSQL password default
+      ansible.builtin.command:
+        argv:
+          - /usr/sbin/runuser
+          - -u
+          - postgres
+          - --
+          - psql
+          - -XwqAt
+          - --set=ON_ERROR_STOP=1
+          - --dbname=postgres
+          - -c
+          - ALTER SYSTEM SET password_encryption TO 'scram-sha-256'
+          - -c
+          - SELECT pg_reload_conf()
+      environment:
+        PGHOST: "{{ db_socket_dir | default('/var/run/postgresql') }}"
+      register: password_default_reload
+      failed_when: password_default_reload.rc != 0 or password_default_reload.stdout != 't'
+
+    - name: Confirm the reloaded PostgreSQL password default
+      ansible.builtin.command:
+        argv: ["/usr/sbin/runuser", "-u", "postgres", "--", "psql", "-X", "-w", "-qAt", "-d", "postgres", "-c", "SHOW password_encryption"]
+      environment:
+        PGHOST: "{{ db_socket_dir | default('/var/run/postgresql') }}"
+      register: reloaded_password_encryption
+      until: reloaded_password_encryption.stdout == "scram-sha-256"
+      retries: 5
+      delay: 1
+      changed_when: false
+
+- name: Find the running cluster authentication file
+  ansible.builtin.command:
+    argv: ["/usr/sbin/runuser", "-u", "postgres", "--", "psql", "-X", "-w", "-qAt", "-d", "postgres", "-c", "SHOW hba_file"]
+  environment:
+    PGHOST: "{{ db_socket_dir | default('/var/run/postgresql') }}"
+  register: authentication_file
+  changed_when: false
+
+- name: Allow the application role from its private subnets
+  ansible.builtin.blockinfile:
+    path: "{{ authentication_file.stdout }}"
+    insertbefore: BOF
+    marker: "# {mark} ALBATROSS APPLICATION ACCESS"
+    block: |
+      host {{ db_app_name }} {{ db_app_role }} 127.0.0.1/32 scram-sha-256
+      {% for cidr in db_app_networks %}
+      host {{ db_app_name }} {{ db_app_role }} {{ cidr }} scram-sha-256
+      {% endfor %}
+  notify: Restart PostgreSQL
+
+- name: Read the cluster listen addresses
+  ansible.builtin.command:
+    argv: ["/usr/sbin/runuser", "-u", "postgres", "--", "psql", "-X", "-w", "-qAt", "-d", "postgres", "-c", "SHOW listen_addresses"]
+  environment:
+    PGHOST: "{{ db_socket_dir | default('/var/run/postgresql') }}"
+  register: listen_addresses
+  changed_when: false
+
+- name: Listen on the private instance interface
+  ansible.builtin.command:
+    argv: ["/usr/sbin/runuser", "-u", "postgres", "--", "psql", "-X", "-w", "--set=ON_ERROR_STOP=1", "-d", "postgres", "-c", "ALTER SYSTEM SET listen_addresses TO '*'"]
+  environment:
+    PGHOST: "{{ db_socket_dir | default('/var/run/postgresql') }}"
+  when: listen_addresses.stdout != "*"
+  notify: Restart PostgreSQL
+
+- name: Install the recovery tool
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/files/postgres_recovery.py"
+    dest: /usr/local/bin/albatross-postgres-recovery.py
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Prepare the application role and initialize only the primary database
+  vars:
+    albatross_progress_checkpoint: true
+  ansible.builtin.command:
+    argv: >-
+      {{ ['/usr/sbin/runuser', '-u', 'postgres', '--', '/usr/bin/python3', '/usr/local/bin/albatross-postgres-recovery.py',
+          'initialize', '--instance-id', albatross_node_id, '--database', db_app_name, '--role', db_app_role]
+         + (['--create-database'] if 'db' in group_names else []) }}
+  environment:
+    PGHOST: "{{ db_socket_dir | default('/var/run/postgresql') }}"
+    PGUSER: postgres
+    ALBATROSS_DB_PASSWORD: "{{ db_app_password }}"
+  register: initialized
+  changed_when: (initialized.stdout | from_json).role_created or (initialized.stdout | from_json).database_created
+  no_log: true

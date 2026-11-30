@@ -1,0 +1,9 @@
+---
+packages:
+  - postgresql15
+  - postgresql15-server
+  - postgresql15-contrib
+service: postgresql
+socket_dir: /var/run/postgresql
+init_command: [/usr/bin/postgresql-setup, --initdb]
+initialized_file: /var/lib/pgsql/data/PG_VERSION

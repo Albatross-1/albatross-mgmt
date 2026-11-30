@@ -1,0 +1,4 @@
+---
+nginx_package: nginx
+nginx_service: nginx
+nginx_config_path: /etc/nginx/nginx.conf

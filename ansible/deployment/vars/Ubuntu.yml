@@ -1,0 +1,6 @@
+---
+apt_sources_dir: /etc/apt/sources.list.d
+apt_sources_file: /etc/apt/sources.list
+apt_security_pattern: 'http://(?=(?:security\.ubuntu\.com/ubuntu|ports\.ubuntu\.com/ubuntu-ports)(?:/|\s|$))'
+apt_archive_pattern: 'http://(?:[a-zA-Z0-9-]+\.)*archive\.ubuntu\.com/ubuntu(?=/|\s|$)'
+apt_archive_mirror: https://archive.ubuntu.com/ubuntu

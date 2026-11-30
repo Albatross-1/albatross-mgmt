@@ -1,0 +1,99 @@
+---
+- name: Install workload and host metrics on the enrolled nodes
+  hosts: web:api:db:db_restore:vmware
+  serial: 2
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  vars:
+    albatross_progress_step: telegraf
+    role_checks:
+      web: [{service: Nginx, kind: http, port: 80, path: /healthz}]
+      api: [{service: FastAPI, kind: http, port: 8000, path: /api/v1/utils/health-check/}]
+      db: [{service: PostgreSQL, kind: postgres, port: 5432}]
+      db_restore: [{service: PostgreSQL, kind: postgres, port: 5432, installed_unit: postgresql.service}]
+    configured_checks: "{{ telegraf_checks | default(group_names | intersect(role_checks.keys() | list) | map('extract', role_checks) | flatten) }}"
+  tasks:
+    - name: Create the metrics service user
+      ansible.builtin.user:
+        name: albatross-telegraf
+        system: true
+        create_home: false
+        shell: /usr/sbin/nologin
+
+    - name: Create the metrics configuration directory
+      ansible.builtin.file:
+        path: /etc/albatross
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install the supplied Telegraf binary
+      ansible.builtin.copy:
+        src: "{{ telegraf_binary }}"
+        dest: /usr/local/bin/albatross-telegraf
+        owner: root
+        group: root
+        mode: "0755"
+      notify: Restart metrics collector
+
+    - name: Install the local service checks
+      ansible.builtin.copy:
+        src: files/service_health.py
+        dest: /usr/local/bin/albatross-service-health.py
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart metrics collector
+
+    - name: Write the configured health targets
+      ansible.builtin.copy:
+        content: "{{ configured_checks | to_nice_json }}"
+        dest: /etc/albatross/telegraf-services.json
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart metrics collector
+
+    - name: Configure Telegraf and its service
+      ansible.builtin.template:
+        src: "{{ item.template }}"
+        dest: "{{ item.path }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - {template: telegraf.conf.j2, path: /etc/albatross/telegraf.conf}
+        - {template: telegraf.service.j2, path: /etc/systemd/system/albatross-telegraf.service}
+      notify: Restart metrics collector
+
+    - name: Enable and start the enrolled metrics agent
+      ansible.builtin.systemd_service:
+        name: albatross-telegraf.service
+        daemon_reload: true
+        enabled: true
+        state: started
+
+    - name: Activate pending collector changes
+      ansible.builtin.meta: flush_handlers
+
+    - name: Verify the metrics endpoint
+      vars:
+        albatross_progress_checkpoint: true
+      ansible.builtin.uri:
+        url: "http://{{ telegraf_bind_ip | default(ansible_host) }}:9273/metrics"
+        use_proxy: false
+        status_code: 200
+        return_content: true
+      register: metrics
+      until: metrics.status | default(-1) == 200 and 'cpu_usage' in metrics.content | default('')
+      retries: 10
+      delay: 2
+
+  handlers:
+    - name: Restart metrics collector
+      ansible.builtin.systemd_service:
+        name: albatross-telegraf.service
+        daemon_reload: true
+        state: restarted
