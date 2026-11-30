@@ -8,7 +8,10 @@ import { postTerraform as post, readTerraform as read } from './terraformActionA
 import { TerraformPlanControl } from './TerraformPlanControl'
 import type { TerraformRun } from './terraformProgressState'
 
-type Execution = { enabled: boolean; busy: boolean; variable_editing_enabled?: boolean; message?: string }
+type Execution = {
+  enabled: boolean; busy: boolean; variable_editing_enabled?: boolean; message?: string
+  destroy_allowed?: boolean; destroy_message?: string
+}
 type Preview = {
   plan_id: string
   status: 'planning' | 'ready' | 'failed'
@@ -29,6 +32,10 @@ export const executionErrors: Record<string, string> = {
   plan_failed: 'Terraform 계획을 만들지 못했습니다.',
   apply_failed: 'Terraform 구성을 완료하지 못했습니다. 실행 기록과 현재 상태를 확인하세요.',
   destroy_failed: 'Terraform 삭제를 완료하지 못했습니다. 실행 기록과 현재 상태를 확인하세요.',
+  backup_bucket_not_empty: '백업 또는 버전이 들어 있는 S3 버킷의 삭제가 AWS에서 거부됐습니다.',
+  service_busy: '서비스 가동 또는 중지가 진행 중입니다.',
+  service_stop_required: '서비스를 중지하고 확인한 뒤 인프라를 삭제하세요.',
+  service_state_unavailable: '서비스 중지 상태를 확인한 뒤 인프라를 삭제할 수 있습니다.',
   execution_interrupted: '실행기가 중단되었습니다. 현재 상태를 확인한 뒤 다시 시도하세요.',
   runner_error: 'Terraform 실행기 설정을 확인하세요.',
 }
@@ -72,7 +79,7 @@ export function TerraformActions({ stack, active, run, onRun, onApplyPending }: 
     }
     void update()
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [active, root, runActive, open])
+  }, [active, root, runActive])
 
   useEffect(() => {
     const element = dialog.current
@@ -129,7 +136,8 @@ export function TerraformActions({ stack, active, run, onRun, onApplyPending }: 
   }
 
   function confirm() {
-    if (!planId || expired || preview?.status !== 'ready' || !preview.resources.length) return
+    if (!planId || expired || preview?.status !== 'ready' || !preview.resources.length
+      || statusError || execution?.busy || execution?.destroy_allowed !== true) return
     void act(async () => {
       onRun(await post<TerraformRun>(root + '/destroy-plans/' + planId + '/confirm', {}))
       setOpen(false)
@@ -137,6 +145,7 @@ export function TerraformActions({ stack, active, run, onRun, onApplyPending }: 
   }
 
   const disabled = !execution?.enabled || execution.busy || runActive || pending || statusError
+  const deleteDisabled = disabled || execution?.destroy_allowed !== true
   const canConfirm = preview?.status === 'ready' && Boolean(preview.resources.length) && !expired
   const confirming = pending && previewStatus === 'ready'
   const planError = expired ? executionErrors.plan_expired : previewError || (previewStatus === 'failed'
@@ -153,8 +162,9 @@ export function TerraformActions({ stack, active, run, onRun, onApplyPending }: 
       <TerraformPlanControl key={stack.stack_id} root={root} stack={stack} active={active}
         enabled={!disabled && execution?.variable_editing_enabled === true}
         onRun={onRun} onApplyPending={onApplyPending} />
-      <button ref={deleteButton} type="button" className="btn btn-danger ops-button" onClick={prepare} disabled={disabled}>인프라 삭제</button>
+      <button ref={deleteButton} type="button" className="btn btn-danger ops-button" onClick={prepare} disabled={deleteDisabled}>인프라 삭제</button>
       {availability && <ResourceMark status={availability} />}
+      {!availability && execution?.destroy_message && <span className="subtle">{execution.destroy_message}</span>}
     </div>
     <span className="visually-hidden" role="status">{availability?.label}</span>
     <dialog ref={dialog} className="console-terraform-dialog" aria-labelledby="terraform-destroy-title"
@@ -183,7 +193,7 @@ export function TerraformActions({ stack, active, run, onRun, onApplyPending }: 
       </div>
       <div className="inventory-actions">
         <button type="button" className="btn btn-outline ops-button" autoFocus disabled={confirming} onClick={() => setOpen(false)}>닫기</button>
-        {canConfirm && <button type="button" className="btn btn-danger ops-button" disabled={pending} onClick={confirm}>삭제 실행</button>}
+        {canConfirm && <button type="button" className="btn btn-danger ops-button" disabled={deleteDisabled} onClick={confirm}>삭제 실행</button>}
       </div>
     </dialog>
   </div>

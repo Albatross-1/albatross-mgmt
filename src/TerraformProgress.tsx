@@ -164,7 +164,9 @@ export function TerraformProgress({ inventory, traffic, run, expected, disconnec
       <span className="visually-hidden" role="status">{summary?.label}</span>
       {actions}
       {demo && <span className="console-command"><Command size={16} aria-hidden="true" /><code>terraform apply -auto-approve</code></span>}
-      {runError && <p role="alert">{runError}</p>}
+      {runError && <p role="alert">{runError}
+        {lastEvent?.evidence === 'backup_bucket_not_empty' && lastEvent.aws_id && <> <code>{lastEvent.aws_id}</code></>}
+      </p>}
       {progressing && operation !== 'destroy' ? <>
         <div className="console-progress-line">
           <progress aria-label="인프라 배포 단계" aria-valuetext={`전체 ${applicable}단계 중 ${finished}단계 확인`} value={finished} max={applicable || stages.length} />
