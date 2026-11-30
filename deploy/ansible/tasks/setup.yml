@@ -22,7 +22,13 @@
       | last | default(team_aws_region)) }}"
     team_existing_project: "{{ (team_env_file.content | b64decode | regex_findall('(?m)^MGMT_AWS_PROJECT=([a-z0-9-]+)$')
       | last | default('')) }}"
+    team_existing_recovery: "{{ (team_env_file.content | b64decode | regex_findall('(?m)^MGMT_PERSONAL_RECOVERY=([01])$')
+      | last | default('0')) }}"
   no_log: true
+
+- name: Resolve whether to install the personal loopback recovery ingress
+  ansible.builtin.set_fact:
+    team_recovery_enabled: "{{ team_personal_recovery | default(team_existing_recovery) | bool }}"
 
 - name: Resolve the operations directory on disk
   ansible.builtin.set_fact:
@@ -171,6 +177,7 @@
     - { key: MGMT_GID, value: "{{ ansible_facts.user_gid }}" }
     - { key: MGMT_STACKS_FILE, value: /etc/albatross/stacks.json }
     - { key: MGMT_DB_SQL_DIR, value: "{{ team_db_sql }}" }
+    - { key: MGMT_PERSONAL_RECOVERY, value: "{{ '1' if team_recovery_enabled else '0' }}" }
     - { key: MGMT_ANSIBLE_DIR, value: "{{ team_ops }}/sources/mgmt-ansible-private" }
     - { key: MGMT_TEAM_AWS_CLI_HOST, value: "{{ team_tools_cache }}/aws/dist" }
     - { key: AWS_REGION, value: "{{ team_effective_region }}" }

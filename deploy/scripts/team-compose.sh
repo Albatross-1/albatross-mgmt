@@ -17,9 +17,17 @@ team_aws_enabled() {
     grep -q '^MGMT_TEAM_AWS_CLI_HOST=/' .env 2>/dev/null
 }
 
+personal_recovery_enabled() {
+    case "${MGMT_PERSONAL_RECOVERY:-}" in
+        1) return 0 ;;
+        0) return 1 ;;
+    esac
+    grep -q '^MGMT_PERSONAL_RECOVERY=1$' .env 2>/dev/null
+}
+
 compose() {
     export MGMT_ENV=prod
-    if [ "${MGMT_PERSONAL_RECOVERY:-0}" = 1 ]; then
+    if personal_recovery_enabled; then
         set -- -f compose.personal-recovery.yaml "$@"
     fi
     if [ "${MGMT_TERRAFORM_ENABLED:-0}" = 1 ]; then

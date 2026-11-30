@@ -3,8 +3,10 @@
   become: true
   when: not ansible_check_mode
   vars:
-    team_compose: ["{{ team_docker_cli }}", compose, --env-file, .env, --env-file, "{{ team_images_file }}",
-                   -f, compose.yaml, -f, compose.ghcr.yaml, -f, compose.team.yaml]
+    team_compose: >-
+      {{ [team_docker_cli, 'compose', '--env-file', '.env', '--env-file', team_images_file,
+          '-f', 'compose.yaml', '-f', 'compose.ghcr.yaml', '-f', 'compose.team.yaml']
+         + (['-f', 'compose.personal-recovery.yaml'] if team_recovery_enabled else []) }}
   block:
     - name: Render the team Compose project
       ansible.builtin.command:
@@ -50,12 +52,17 @@
       ansible.builtin.assert:
         that:
           - existing_mount.Source | default("") == team_database_mount_path
-          - (old_files | map('basename') | difference(['compose.yaml', 'compose.ghcr.yaml', 'compose.team.yaml'])) | length == 0
+          - (old_files | map('basename') | difference(team_allowed_compose_files)) | length == 0
         fail_msg: >-
           This Compose project belongs to another directory or uses a separate operations configuration.
           Use the existing deployment configuration or choose another project name for a separate installation.
       vars:
         inspected: "{{ item.stdout | from_json | first }}"
+        team_allowed_compose_files:
+          - compose.yaml
+          - compose.ghcr.yaml
+          - compose.team.yaml
+          - compose.personal-recovery.yaml
         existing_mount: "{{ inspected.Mounts | selectattr('Destination', 'equalto', '/run/secrets/db_password')
                              | first | default({}) }}"
         old_files: "{{ (inspected.Config.Labels['com.docker.compose.project.config_files'] | default('')).split(',') }}"
