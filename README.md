@@ -29,7 +29,7 @@ ansible-playbook -K ansible/install.yml
    cat ops/secrets/console-auth/initial-password && printf '\n'
    ```
 
-3. [AWS 연결 화면](http://127.0.0.1:8080/setup/aws/)에서 **AWS 로그인 시작**을 누릅니다. AWS 화면에서 본인 계정으로 로그인하고, 표시된 일회용 코드로 연결을 마칩니다. 세션이 만료되면 같은 화면에서 다시 로그인합니다.
+3. 홈·운영 현황·AWS 비용에서 **AWS 로그인**을 누릅니다. AWS에서 받은 일회용 코드를 [AWS 연결 화면](http://127.0.0.1:8080/setup/aws/)에 넣고 **연결 완료**를 누릅니다. 세션이 만료되면 **AWS 로그인**이 다시 표시됩니다.
 
 기존 기본 설치 VM은 `git pull --ff-only` 후 같은 플레이북을 실행합니다. 관리 DB와 초기 비밀번호 파일을 재사용합니다. 기본 인벤토리는 서울의 `albatross-amazon`과 `albatross-ubuntu`를 조회합니다.
 
