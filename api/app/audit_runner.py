@@ -1,0 +1,354 @@
+import io
+import json
+import os
+import re
+import shlex
+import signal
+import subprocess
+import tarfile
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from pydantic import TypeAdapter
+
+from .audit_models import AuditProgress, AuditRun, CceCheck, NodeId, NodeSettings, Observation, Revision, Web16Change
+from .stacks import StackConfig, load_stack_registry
+
+PLAYBOOK_FILES = ("audit.yml", "recheck.yml", "files/audit_node.py")
+KISA_FILES = ("tasks/kisa-stage.yml", "files/kisa_controls.py", "files/kisa_controls.json")
+CCE_FILES = ("files/cce_checks.py", "tasks/cce-progress.yml")
+SCRIPT_GROUPS = {"linux": ("unix", "U"), "nginx": ("web", "WEB"), "postgresql": ("db", "D")}
+WEB16_PLAYBOOK = "remediate-kisa.yml"
+WEB16_SCRIPT = "files/remediate_kisa.py"
+
+
+class AuditUnavailable(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class AuditSettings:
+    revision: str
+    repo: Path
+    nodes: dict[str, NodeSettings]
+    known_hosts: Path
+    private_key: Path | None
+
+    def git(self, *args, timeout: int = 10) -> bytes:
+        try:
+            proc = subprocess.run(
+                ["git", "-c", f"safe.directory={self.repo}", "-C", str(self.repo), *args],
+                capture_output=True,
+                stdin=subprocess.DEVNULL,
+                timeout=timeout,
+                env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+                check=True,
+            )
+        except (OSError, subprocess.SubprocessError):
+            raise AuditUnavailable("설정한 Git 저장소 또는 고정 커밋을 확인하세요.") from None
+        return proc.stdout
+
+    def audit_files(self) -> tuple[str, ...]:
+        present = []
+        for path in KISA_FILES:
+            try:
+                self.git("cat-file", "-e", f"{self.revision}:{path}")
+                present.append(path)
+            except AuditUnavailable:
+                continue
+        if present and len(present) != len(KISA_FILES):
+            raise AuditUnavailable("고정 커밋의 KISA 점검 파일 세트가 불완전합니다.")
+        return PLAYBOOK_FILES + tuple(present)
+
+    def scan_checks(self) -> list[CceCheck] | None:
+        required = (*PLAYBOOK_FILES, *KISA_FILES, *CCE_FILES)
+        listing = self.git("ls-tree", "-rz", self.revision, "--", *required, "files/checks")
+        paths = set()
+        for entry in listing.split(b"\0"):
+            metadata, _, path = entry.partition(b"\t")
+            if metadata.startswith((b"100644 blob ", b"100755 blob ")):
+                paths.add(path)
+        if CCE_FILES[0].encode() not in paths:
+            return None
+        if any(path.encode() not in paths for path in required):
+            raise AuditUnavailable("고정 커밋에 필요한 CCE 플레이북 또는 분류 파일이 없습니다.")
+
+        checks = []
+        seen = set()
+        try:
+            catalog = json.loads(self.git("show", f"{self.revision}:files/kisa_controls.json"))
+            for entry in catalog:
+                scope = entry["scope"]
+                if scope not in SCRIPT_GROUPS or entry["method"] != "automatic":
+                    continue
+                code = entry["id"]
+                directory, prefix = SCRIPT_GROUPS[scope]
+                script = None
+                if isinstance(code, str) and re.fullmatch(fr"{prefix}-[0-9]{{2}}", code):
+                    expected = f"files/checks/{directory}/{code}.sh"
+                    script = expected if expected.encode() in paths else None
+                elif scope != "linux" or code != "linux.auditd.service":
+                    raise ValueError
+                if script is None and entry.get("built_in") is not True:
+                    continue
+                if code in seen:
+                    raise ValueError
+                seen.add(code)
+                checks.append(CceCheck(code=code, scope=scope, title=entry["title"], script=script))
+        except (ValueError, TypeError, KeyError):
+            raise AuditUnavailable("고정 커밋의 자동 점검 목록 형식을 확인하세요.") from None
+        if not checks:
+            raise AuditUnavailable("고정 커밋에 Unix·Web·DB 자동 점검 항목이 없습니다.")
+        return checks
+
+    def catalog_ready(self) -> bool:
+        try:
+            return self.scan_checks() is not None
+        except AuditUnavailable:
+            return False
+
+    def web16_ready(self) -> bool:
+        try:
+            self.web16_files()
+        except AuditUnavailable:
+            return False
+        return True
+
+    def web16_files(self) -> tuple[str, ...]:
+        files = self.audit_files()
+        if not all(path in files for path in KISA_FILES) or (
+            b"albatross_change_path" not in self.git("show", f"{self.revision}:{WEB16_PLAYBOOK}")
+            or b"--expected-plan" not in self.git("show", f"{self.revision}:{WEB16_SCRIPT}")
+        ):
+            raise AuditUnavailable("고정 커밋에 WEB-16 계획 및 조치 파일이 필요합니다.")
+        return (*files, WEB16_PLAYBOOK, WEB16_SCRIPT)
+
+    def sync(self):
+        try:
+            self.git("cat-file", "-e", f"{self.revision}^{{commit}}")
+        except AuditUnavailable:
+            self.git("fetch", "--no-tags", "origin", self.revision, timeout=45)
+        if self.scan_checks() is None:
+            raise AuditUnavailable("Unix·Web·DB 점검 플레이북이 포함된 Git 커밋을 지정하세요.")
+
+
+def vmware_nodes() -> dict[str, NodeSettings]:
+    registry = os.getenv("MGMT_AUDIT_VMWARE_NODES")
+    if not registry:
+        return {}
+    try:
+        return TypeAdapter(dict[NodeId, NodeSettings]).validate_json(Path(registry).read_bytes())
+    except (OSError, ValueError, TypeError):
+        raise AuditUnavailable("VMware 노드 인벤토리 파일을 확인하세요.") from None
+
+
+def audit_nodes(stack: StackConfig | None) -> dict[str, NodeSettings]:
+    node_registry = TypeAdapter(dict[NodeId, NodeSettings])
+    registry = load_stack_registry()
+    seen = set()
+    if registry is None:
+        if stack is not None and not stack.legacy:
+            raise AuditUnavailable("스택 등록이 변경되었습니다. 점검 대상을 다시 조회하세요.")
+        location = os.getenv("MGMT_AUDIT_NODES")
+        if not location:
+            raise AuditUnavailable("점검 대상 인벤토리를 설정하세요.")
+        nodes = node_registry.validate_json(Path(location).read_bytes())
+    else:
+        if stack is not None and not any((entry.stack_id, entry.project, entry.region) == (stack.stack_id, stack.project, stack.region)
+                                         for entry in registry.stacks):
+            raise AuditUnavailable("스택 등록이 변경되었습니다. 점검 대상을 다시 조회하세요.")
+        nodes = {}
+        for registered in registry.stacks:
+            if registered.audit_nodes_file is None:
+                continue
+            try:
+                current = node_registry.validate_json(registered.audit_nodes_file.read_bytes())
+            except FileNotFoundError:
+                continue
+            if seen.intersection(current):
+                raise ValueError("Duplicate node identity in stack registry")
+            seen.update(current)
+            if stack is None or registered.stack_id == stack.stack_id:
+                nodes.update(current)
+
+    local_nodes = vmware_nodes()
+    if (seen if registry else nodes.keys()) & local_nodes.keys():
+        raise ValueError("Duplicate AWS and VMware node identity")
+    if stack is None or stack.includes_vmware:
+        nodes.update(local_nodes)
+    return nodes
+
+
+def load_settings(stack: StackConfig | None = None) -> AuditSettings:
+    required = {
+        name: os.getenv(name)
+        for name in ("MGMT_AUDIT_REVISION", "MGMT_AUDIT_REPO", "MGMT_AUDIT_KNOWN_HOSTS")
+    }
+    if not all(required.values()):
+        raise AuditUnavailable("점검 저장소, 고정 커밋, 대상 인벤토리와 SSH 호스트 키를 설정하세요.")
+    try:
+        revision = TypeAdapter(Revision).validate_python(required["MGMT_AUDIT_REVISION"])
+        repo = Path(required["MGMT_AUDIT_REPO"]).resolve(strict=True)
+        nodes = audit_nodes(stack)
+        known_hosts = Path(required["MGMT_AUDIT_KNOWN_HOSTS"]).resolve(strict=True)
+        private_key_value = os.getenv("MGMT_AUDIT_SSH_KEY")
+        private_key = Path(private_key_value).resolve(strict=True) if private_key_value else None
+        if not repo.is_dir() or not known_hosts.is_file() or (private_key is not None and not private_key.is_file()):
+            raise ValueError
+    except (OSError, ValueError, TypeError):
+        raise AuditUnavailable("CCE 대상 인벤토리 또는 SSH 설정 파일을 확인하세요.") from None
+    return AuditSettings(revision, repo, nodes, known_hosts, private_key)
+
+
+def write_inventory(path: Path, run: AuditRun, node: NodeSettings, settings: AuditSettings, variables: dict | None = None):
+    ssh_args = [
+        "-o", "StrictHostKeyChecking=yes",
+        "-o", f"UserKnownHostsFile={settings.known_hosts}",
+        "-o", f"HostKeyAlias={run.node_id}",
+        "-o", "BatchMode=yes",
+        "-o", "PreferredAuthentications=publickey",
+        "-o", "ForwardAgent=no",
+    ]
+    if settings.private_key:
+        identity = path.parent / "identity"
+        identity.write_bytes(settings.private_key.read_bytes())
+        identity.chmod(0o600)
+        ssh_args.extend(["-i", str(identity), "-o", "IdentitiesOnly=yes"])
+
+    payload = {"all": {"hosts": {"target": {
+        "ansible_connection": "ssh",
+        "ansible_host": str(node.address),
+        "ansible_user": node.ssh_user,
+        "ansible_port": node.ssh_port,
+        "ansible_ssh_common_args": shlex.join(ssh_args),
+        "albatross_report_path": str(path.parent / "report.json"),
+        "albatross_audit_scope": run.audit_scope,
+        "albatross_scap": node.scap.model_dump() if node.scap else {},
+        **(variables or {}),
+    }}}}
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def run_playbook(
+    run: AuditRun, node: NodeSettings, settings: AuditSettings, playbook: str, timeout: int,
+    *, expected_plan: str | None = None, on_progress: Callable[[AuditProgress], None] | None = None,
+) -> bytes:
+    if os.name != "posix":
+        raise AuditUnavailable("Ansible 점검 워커는 Linux MGMT에서 실행하세요.")
+    if run.revision != settings.revision or not re.fullmatch(r"[0-9a-f]{40}", run.revision):
+        raise AuditUnavailable("점검 커밋이 변경되었습니다. 현재 버전으로 다시 요청하세요.")
+
+    with TemporaryDirectory(prefix="albatross-audit-") as directory:
+        root = Path(directory)
+        web16 = playbook == WEB16_PLAYBOOK
+        files_to_archive = settings.web16_files() if web16 else settings.audit_files()
+        checks = None if web16 else settings.scan_checks()
+        scripts = [check.model_dump() for check in checks or [] if check.script]
+        if checks is not None:
+            files_to_archive = (*files_to_archive, *CCE_FILES, *(script["script"] for script in scripts))
+        archive = settings.git("archive", "--format=tar", run.revision, *files_to_archive)
+        with tarfile.open(fileobj=io.BytesIO(archive)) as files:
+            files.extractall(root, filter="data")
+        inventory = root / "inventory.yml"
+        result_file = root / "report.json"
+        progress_file = root / "progress.json"
+        variables = None
+        if web16:
+            result_file = root / "web16.json"
+            variables = {"albatross_change_path": str(result_file), "kisa_control": "WEB-16"}
+            if expected_plan is not None:
+                variables.update(kisa_apply=True, kisa_expected_plan=expected_plan)
+        elif checks is not None:
+            variables = {"albatross_cce_scripts": scripts, "albatross_cce_codes": [check.code for check in checks],
+                         "albatross_progress_path": str(progress_file)}
+        write_inventory(inventory, run, node, settings, variables)
+        config = root / "ansible.cfg"
+        config.write_text(
+            "[defaults]\nhost_key_checking = True\ninterpreter_python = auto_silent\n"
+            "[ssh_connection]\nssh_args = -o ControlMaster=no\n",
+            encoding="utf-8",
+        )
+        env = {
+            key: value for key, value in os.environ.items()
+            if not key.startswith("ANSIBLE_") and key != "MGMT_DB_DSN"
+        }
+        env["ANSIBLE_CONFIG"] = str(config)
+        try:
+            with subprocess.Popen(
+                ["ansible-playbook", "-i", str(inventory), str(root / playbook)],
+                cwd=root, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            ) as proc:
+                try:
+                    status = wait_for_playbook(proc, timeout, progress_file, on_progress if checks is not None else None)
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    raise AuditUnavailable("Ansible 작업 시간이 초과되었습니다. 대상 상태를 확인하세요.") from None
+            if status:
+                raise AuditUnavailable("Ansible 작업에 실패했습니다. SSH 호스트 키, 연결과 sudo 권한을 확인하세요.")
+            return result_file.read_bytes()
+        except (OSError, ValueError):
+            raise AuditUnavailable("점검 워커 실행 환경 또는 결과 파일을 확인하세요.") from None
+
+
+def wait_for_playbook(proc, timeout, progress_file, on_progress):
+    if on_progress is None:
+        return proc.wait(timeout=timeout)
+    deadline = time.monotonic() + timeout
+    previous = None
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired("ansible-playbook", timeout)
+        try:
+            status = proc.wait(timeout=min(remaining, 0.45))
+        except subprocess.TimeoutExpired:
+            status = None
+        try:
+            progress = AuditProgress.model_validate_json(progress_file.read_bytes())
+        except (OSError, ValueError):
+            progress = None
+        if progress is not None and progress != previous:
+            on_progress(progress)
+            previous = progress
+        if status is not None:
+            return status
+
+
+def collect_report(
+    run: AuditRun, node: NodeSettings, settings: AuditSettings, *, on_progress: Callable[[AuditProgress], None] | None = None,
+) -> Observation:
+    auditd = run.kind == "repair" and run.web16_plan_id is None
+    playbook = "recheck.yml" if auditd else "audit.yml"
+    evidence = run_playbook(run, node, settings, playbook, 420 if auditd else 240, on_progress=on_progress)
+    try:
+        report = Observation.model_validate_json(evidence)
+    except ValueError:
+        raise AuditUnavailable("점검 워커 실행 환경 또는 결과 파일을 확인하세요.") from None
+    if report.audit_scope != run.audit_scope:
+        raise AuditUnavailable("고정된 점검 스크립트가 선택한 점검 범위의 결과를 반환하지 않았습니다.")
+    return report.model_copy(update={"address": node.address})
+
+
+def collect_web16_change(
+    run: AuditRun, node: NodeSettings, settings: AuditSettings, *, expected_plan: str | None = None,
+) -> Web16Change:
+    evidence = run_playbook(run, node, settings, WEB16_PLAYBOOK, 180, expected_plan=expected_plan)
+    try:
+        data = json.loads(evidence)
+        if isinstance(data, dict) and data.get("control") == "WEB-16" and isinstance(data.get("error"), str):
+            raise AuditUnavailable(data["error"][:1024])
+        change = Web16Change.model_validate(data)
+    except ValueError:
+        raise AuditUnavailable("WEB-16 조치 스크립트의 결과 형식을 확인하세요.") from None
+    if expected_plan is None and not change.changed:
+        return change
+    if expected_plan == change.plan_hash and change.changed and change.after and change.after.status == "pass":
+        return change
+    raise AuditUnavailable("WEB-16 변경과 서비스 검증 결과를 확인하지 못했습니다.")

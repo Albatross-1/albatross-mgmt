@@ -1,0 +1,43 @@
+# Albatross 관리 API
+
+Albatross 관리 화면에 AWS 리소스, Prometheus 지표, Ansible 배포·점검과 장애 복구 기록을 제공하는 FastAPI 서버입니다.
+
+관리 화면까지 띄우려면 [팀원용 VMware 가이드](https://github.com/Albatross-1/mgmt-docker/blob/main/TEAM-VMWARE.md)를 따라 하세요. API만 확인하려면 아래 명령으로 시작하세요.
+
+## API만 실행하기
+
+Git과 Python 3.12 이상, `uv`를 준비하세요. 비공개 저장소를 내려받으려면 본인 GitHub 계정에 읽기 권한이 있어야 합니다. Linux나 WSL 터미널에서 실행하세요. 이미 `.env`가 있다면 복사 명령은 건너뛰세요.
+
+```bash
+git clone https://github.com/Albatross-1/mgmt-fastapi.git
+cd mgmt-fastapi
+uv sync --locked
+cp .env.example .env
+uv run --env-file .env uvicorn app.main:app --host 127.0.0.1 --port 8001
+```
+
+다른 터미널에서 API가 응답하는지 확인합니다.
+
+```bash
+curl -fsS http://127.0.0.1:8001/api/health
+```
+
+`{"status":"ok","environment":"dev"}`가 나오면 API가 실행 중입니다. 데모 데이터까지 보려면 관리 PostgreSQL에 데모 SQL을 적용하세요. [데모 DB 설정](docs/operations.md#데모)
+
+## 어느 계정이 필요한가요?
+
+| 인증 | 사용처 |
+| --- | --- |
+| 운영 콘솔 로그인 | VMware의 관리 화면에 로그인할 때 씁니다. SSH 포워딩을 연결한 PC에서는 [운영 화면](http://127.0.0.1:8080)을 엽니다. |
+| AWS 프로필 | 운영 API는 관리 서버의 AWS 프로필이나 IAM 역할로 AWS 리소스를 조회합니다. |
+| GitHub 인증 | 본인 계정으로 비공개 소스를 내려받거나 GHCR 이미지를 받을 때 각각 저장소 또는 패키지 읽기 권한이 필요합니다. |
+
+`dev` API 기동과 헬스체크에는 AWS 프로필과 운영 콘솔 계정은 필요하지 않습니다. 토큰, 비밀번호, 실제 `.env` 파일을 Git에 올리지 마세요.
+
+## 실행이 막히면
+
+- 헬스체크가 응답하지 않으면 Uvicorn이 실행 중인지 확인합니다. `8001` 포트가 사용 중이라면 먼저 어떤 프로세스가 포트를 쓰는지 확인하세요.
+- 헬스체크가 `503`이면 `.env`의 `MGMT_ENV=dev` 설정을 확인하세요. 운영 API가 `401`이면 관리 화면에서 먼저 로그인하세요.
+- 헬스체크는 정상인데 데모 데이터가 없으면 `MGMT_DB_DSN`에 설정된 PostgreSQL에 데모 SQL을 적용했는지 확인하세요. [데모 DB 설정](docs/operations.md#데모)
+
+운영 설정과 점검·복구 명령은 [운영 가이드](docs/operations.md)에 있습니다. API 응답과 동작 조건은 [PRD](prd.md)에서 확인하세요.
