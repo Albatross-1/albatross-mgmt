@@ -1,6 +1,7 @@
 import { Fragment, lazy, Suspense, useState } from 'react'
 import type { ReactNode } from 'react'
 import { AppShell, navigate, useRoute } from './AppShell'
+import { AwsLoginNotice } from './AwsLoginNotice'
 import { AwsPricingPanel } from './AwsPricingPanel'
 import type { AuditScope } from './auditApi'
 import type { AwsInventory } from './awsInventory'
@@ -20,6 +21,7 @@ export default function ProdApp({ account }: { account: ReactNode }) {
   const renderSelector = (inventory?: AwsInventory) =>
     <StackSelector stacks={directory.stacks} active={directory.active?.stack_id} inventory={inventory} onSelect={directory.select} />
   return <AppShell page={page} environment="prod" account={account}>
+    {['home', 'costs', 'overview'].includes(page) && <AwsLoginNotice page={page} />}
     {page === 'home' ? <ManagementHome stacks={directory.stacks} directoryLoading={directory.loading} directoryError={directory.error}
       onSelectStack={(id) => { directory.select(id); navigate('overview') }} />
       : page === 'costs' ? <div className="page">
