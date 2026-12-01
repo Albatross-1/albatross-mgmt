@@ -108,7 +108,9 @@ sh scripts/team-compose.sh deploy
 
 후보 커밋에 `v1.2.3-rc.1` 같은 태그를 푸시하면 [이미지 발행 워크플로](../../.github/workflows/publish-images.yml)가 웹과 API 이미지를 각각 빌드합니다. 후보 검증을 마치면 정식 태그 `v1.2.3`을 푸시하고, 같은 버전의 이미지 두 개가 GHCR에 올라온 뒤 GitHub Release를 `Latest`로 공개합니다.
 
-[팀 이미지 갱신 워크플로](../../.github/workflows/promote-team-images.yml)는 정식 릴리스의 두 다이제스트로 설치를 검증합니다. 검증이 끝나면 API, 웹 순서로 `latest`를 갱신합니다. 두 태그가 갱신되는 동안 기존 웹도 새 API와 동작하도록 API 계약을 유지합니다. 실행 요약에 적용한 다이제스트가 남습니다.
+[팀 이미지 갱신 워크플로](../../.github/workflows/promote-team-images.yml)는 정식 릴리스의 두 이미지 다이제스트를 확인한 뒤 API, 웹 순서로 `latest`를 갱신합니다. 두 태그가 갱신되는 동안 기존 웹도 새 API와 동작하도록 API 계약을 유지합니다. 실행 요약에 적용한 다이제스트가 남습니다.
+
+전체 설치 검증이 필요할 때는 GitHub Actions에서 **Verify team installation**을 수동으로 실행합니다.
 
 워크플로를 추가하기 전에 만든 태그를 팀에 배포하려면 정식 릴리스로 공개한 뒤 기본 브랜치에서 **Promote team images**를 수동으로 실행합니다.
 
