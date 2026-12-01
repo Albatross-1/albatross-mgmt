@@ -1,0 +1,26 @@
+#!/bin/bash
+# 서버를 처음 만들 때 한 번 실행됩니다. 기록: /var/log/albatross-monitoring-setup.log
+set -euo pipefail
+exec > >(tee -a /var/log/albatross-monitoring-setup.log) 2>&1
+retry() { for i in $(seq 1 30); do "$@" && return 0; echo "재시도 $i: $*"; sleep 10; done; echo "[실패] $*"; return 1; }
+
+retry dnf install -y docker
+
+# 별도 EBS를 /data에 연결합니다. 이미 파일 시스템이 있으면 포맷하지 않습니다.
+for i in $(seq 1 60); do [ -b /dev/sdf ] && break; sleep 5; done
+[ -b /dev/sdf ] || { echo "[실패] 데이터 디스크(/dev/sdf)가 없어요"; exit 1; }
+blkid /dev/sdf >/dev/null || mkfs.xfs /dev/sdf
+mkdir -p /data
+UUID=$(blkid -s UUID -o value /dev/sdf)
+grep -q "$UUID" /etc/fstab || echo "UUID=$UUID /data xfs defaults,nofail 0 2" >> /etc/fstab
+mountpoint -q /data || mount /data
+mkdir -p /data/prometheus /data/alertmanager
+chown 65534:65534 /data/prometheus /data/alertmanager
+chmod 0755 /etc/albatross-mon
+
+systemctl enable --now docker
+retry docker pull ${prometheus_image}
+retry docker pull ${alertmanager_image}
+systemctl daemon-reload
+systemctl enable --now albatross-recovery alertmanager prometheus
+echo "[완료] 모니터링 서비스 시작"
