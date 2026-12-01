@@ -78,6 +78,7 @@ ansible-playbook -K deploy/ansible/install.yml -e team_build_checkout_api=true
 ```
 
 - Terraform은 `terraform/amazon/` 또는 `terraform/ubuntu/`에서 수정합니다. **인프라 구성 → Git 작업 트리 → 계획 확인**을 선택하면 커밋하지 않은 `.tf` 수정과 추가도 Plan에 반영됩니다. 실행 계정의 입력과 state는 `deploy/ops/terraform/`의 등록된 디렉터리에서 읽습니다.
+- 별도 구성을 선택하려면 같은 체크아웃에 `terraform/newtf/main.tf`처럼 폴더를 추가합니다. **인프라 구성** 창을 다시 열면 `newtf`가 선택지에 나타납니다. [구성 폴더와 실행 범위](lifecycle.md#웹에서-별도-terraform-구성-선택)
 - Ansible은 같은 체크아웃의 `ansible/deployment/`에서 수정합니다. 첫 사용 때 [호스트 워커 설정](lifecycle.md#개인-팀-vm의-git-작업-트리-사용)이 필요합니다. 이미 연결한 VM은 설치 갱신 후 호스트 워커를 `sudo systemctl restart albatross-ansible-web`으로 갱신합니다.
 - 개인 테스트 스택에서 **서비스 가동**으로 현재 소스를 실행합니다. 서비스가 이미 가동 중이면 변경 없음으로 끝납니다. 기존 테스트 서비스에 수정한 플레이북을 다시 적용할 때는 **서비스 중지 → 서비스 가동** 순서로 실행합니다.
 

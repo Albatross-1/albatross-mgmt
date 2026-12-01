@@ -21,14 +21,16 @@
 
 ## 웹에서 별도 Terraform 구성 선택
 
-관리 VM에 Terraform 구성 폴더를 모아 둘 디렉터리를 만듭니다. `MGMT_TERRAFORM_CONFIGURATIONS_HOST`를 Compose 실행 환경에 설정하면 API는 해당 위치를 읽기 전용으로 받습니다.
+팀 Compose는 관리 VM의 `albatross-mgmt/terraform/`을 API에 읽기 전용으로 마운트합니다. `terraform/newtf/main.tf`처럼 이 경로 바로 아래에 프로젝트 폴더를 두고 **인프라 구성** 창을 다시 열면 `newtf`가 선택지에 나타납니다. 폴더 안에는 `.tf` 또는 `.tf.json`이 하나 이상 있어야 합니다. 폴더를 추가할 때 컨테이너 재시작은 필요 없습니다. 기존 Amazon·Ubuntu 스택의 등록 입력으로 Plan을 만들려면 **Git 작업 트리**를 선택합니다.
+
+별도 디렉터리를 구성 목록으로 쓰는 배포에서는 `compose.terraform-configurations.yaml`을 추가합니다. `MGMT_TERRAFORM_CONFIGURATIONS_HOST`를 Compose 실행 환경에 설정하면 API는 해당 위치를 읽기 전용으로 받습니다.
 
 ```sh
 mkdir -p "$HOME/albatross-terraform-configurations"
 export MGMT_TERRAFORM_CONFIGURATIONS_HOST="$HOME/albatross-terraform-configurations"
 ```
 
-이 경로의 바로 아래에 프로젝트 폴더를 복사합니다. 예를 들어 `albatross-terraform-configurations/my-config/main.tf`를 추가하면 기존 스택의 **인프라 구성**에서 `my-config`를 선택할 수 있습니다. 파일을 추가할 때 관리 서버를 다시 시작할 필요는 없습니다. 처음 마운트를 설정할 때는 위 환경 변수와 기존 `MGMT_TERRAFORM_ENV`, `MGMT_ANSIBLE_ENV`를 전달해 Compose를 다시 실행합니다.
+별도 디렉터리를 처음 연결할 때는 위 환경 변수와 기존 `MGMT_TERRAFORM_ENV`, `MGMT_ANSIBLE_ENV`를 전달해 Compose를 다시 실행합니다.
 
 - 폴더에는 해당 스택을 구성할 Terraform 루트 전체와 함께 쓰는 로컬 파일을 둡니다. 사용자는 관리 VM에서 이 디렉터리에 쓸 수 있는 운영자입니다. 신뢰하는 구성에 한해 추가하세요. `terraform.tfstate`, `.terraform`, 저장 Plan과 심볼릭 링크는 받지 않습니다. 스택의 등록 state를 사용하므로 구성에는 `backend` 및 `cloud` 블록을 두지 않습니다.
 - 구성은 선택한 스택의 리전, 프로젝트 태그와 AWS 계정에 맞춥니다. 해당 변수가 선언되어 있다면 실행기가 `aws_region`, `project`, `aws_account_id` 환경 기본값을 전달합니다. Terraform이 기존 리소스의 삭제, 교체, 가져오기 또는 상태 이동을 제안하면 구성 적용을 막습니다.

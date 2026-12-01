@@ -27,9 +27,13 @@ jobs:
           curl -fsS http://127.0.0.1:8080/api/health | jq -e '.status == "ok"'
           curl -fsS http://127.0.0.1:8080/api/auth/password/recovery | jq -e '.enabled == true'
           test ! -d deploy/ops/sources
-          MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh exec -T api sh -eu -c '
+          fixture="catalogue-test-$GITHUB_RUN_ID"
+          mkdir "terraform/$fixture"
+          printf '%s\n' 'resource "terraform_data" "test" {}' > "terraform/$fixture/main.tf"
+          MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh exec -T -e "CATALOGUE_TEST_CONFIGURATION=$fixture" api sh -eu -c '
             test -f /opt/albatross/team-terraform-source/amazon/network.tf
             test -f /opt/albatross/team-terraform-source/ubuntu/network.tf
+            python -c "import os; from app.terraform_configurations import catalogue; assert os.environ[\"CATALOGUE_TEST_CONFIGURATION\"] in catalogue()"
           '
           grep -Fxq "MGMT_ANSIBLE_DIR=$PWD/ansible/audit" deploy/.env
           ansible-playbook -i localhost, --syntax-check ansible/deployment/deploy.yml

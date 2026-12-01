@@ -11,11 +11,18 @@ services:
       MGMT_TERRAFORM_TARGETS_FILE: /srv/team-terraform/targets.json
       MGMT_TERRAFORM_RUN_DIR: /srv/team-terraform/runs
       MGMT_TERRAFORM_WORKTREE_DIR: /opt/albatross/team-terraform-source
+      MGMT_TERRAFORM_CONFIGURATIONS_DIR: /opt/albatross/team-terraform-source
     volumes:
       - ./ansible/files/team_setup.py:/srv/mgmt/app/team_setup.py:ro,z
       - ./ansible/files/team_terraform.py:/srv/mgmt/app/team_terraform.py:ro,z
       - "${MGMT_OPS_DIR:-./ops}/terraform:/srv/team-terraform:rw,z"
-      - ../terraform:/opt/albatross/team-terraform-source:ro,z
+      - type: bind
+        source: ../terraform
+        target: /opt/albatross/team-terraform-source
+        read_only: true
+        bind:
+          create_host_path: false
+          selinux: z
       - "${MGMT_OPS_DIR:-./ops}/ssh/team-terraform.pub:/opt/albatross/team-terraform.pub:ro,z"
       - type: bind
         source: "${MGMT_TEAM_AWS_CLI_HOST:?Use the team install playbook}"
