@@ -93,3 +93,4 @@ jobs:
             digest=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$latest" | jq -er .digest)
             [[ "$digest" == "${image##*@}" ]]
             printf 'Published `%s` from `%s` as `%s`\n' "$latest" "$VERSION" "$image" >> "$GITHUB_STEP_SUMMARY"
+          done
