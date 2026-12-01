@@ -42,3 +42,30 @@ class AnsibleNoChangeTest(TestCase):
                 worker.service.assert_not_called()
                 self.assertEqual(worker.verify_services.call_count, int(action == "start"))
                 worker.workspace.record.assert_any_call(run_id, "deployment", "succeeded", outcome, finished="succeeded")
+
+    def test_checkout_start_uses_frozen_sources_on_already_installed_stopped_stack(self):
+        path = Path(__file__).resolve().parents[2] / "deploy" / "scripts" / "ansible-web-worker.py"
+        spec = importlib.util.spec_from_file_location("ansible_web_worker", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with TemporaryDirectory() as folder:
+            worker = module.Worker.__new__(module.Worker)
+            stack = Mock()
+            stack.id = "amazon"
+            stack.reserve.return_value = nullcontext()
+            stack.state.return_value = b"state"
+            worker.stacks = {stack.id: stack}
+            worker.console = Path(folder).resolve()
+            worker.workspace = Mock()
+            worker.uid = f"{os.getuid()}:{os.getgid()}"
+            worker.worktree = True
+            worker.prepare = Mock(return_value=nullcontext((b"state", {}, "database")))
+            worker.inspect_services = Mock(return_value=("stopped", True))
+            worker.prepare_release = Mock(return_value=nullcontext())
+            worker.start = Mock()
+            files = {"deploy.yml": "# fixed source"}
+            worker.deploy({"run_id": str(uuid4()), "stack_id": stack.id, "source_kind": "worktree",
+                           "source_revision": module.digest(files), "source_files": files,
+                           "action": "start", "vpc_id": "vpc-fixture"})
+            worker.start.assert_called_once()
+            self.assertFalse(worker.start.call_args.kwargs["installed"])

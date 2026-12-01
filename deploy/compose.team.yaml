@@ -10,6 +10,7 @@ services:
       MGMT_TERRAFORM_ORIGIN: "${MGMT_AUTH_ORIGIN:-${MGMT_HTTP_ORIGIN:-http://127.0.0.1:8080}}"
       MGMT_TERRAFORM_TARGETS_FILE: /srv/team-terraform/targets.json
       MGMT_TERRAFORM_RUN_DIR: /srv/team-terraform/runs
+      MGMT_TERRAFORM_WORKTREE_DIR: /opt/albatross/team-terraform-source
     volumes:
       - ./ansible/files/team_setup.py:/srv/mgmt/app/team_setup.py:ro,z
       - ./ansible/files/team_terraform.py:/srv/mgmt/app/team_terraform.py:ro,z

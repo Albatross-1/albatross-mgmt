@@ -7,7 +7,8 @@ from pathlib import Path
 from uuid import uuid4
 
 from app.ansible_workflow import (
-    PLAYBOOKS, ROLE_NAMES, SUPPORT_FILES, DeploymentStore, WorkflowError, deployment_source, digest, pinned_source,
+    PLAYBOOKS, ROLE_NAMES, SUPPORT_FILES, DeploymentStore, WorkflowError, checkout_source, deployment_source,
+    digest, pinned_source,
 )
 
 
@@ -75,3 +76,26 @@ class DeploymentStoreTests(unittest.TestCase):
         values.write_text("packages: [postgresql]\n", encoding="utf-8")
         with self.assertRaisesRegex(WorkflowError, "source_changed"):
             pinned_source(self.path, revision)
+
+    def test_uncommitted_checkout_files_are_frozen_for_the_queued_worker(self):
+        root = self.path.resolve()
+        (root / "deploy.yml").write_text("# current checkout\n", encoding="utf-8")
+        role = root / "roles/monitoring/tasks/main.yml"
+        role.parent.mkdir(parents=True)
+        role.write_text("# first edit\n", encoding="utf-8")
+        (root / "inventory.yml").write_text("exclude this", encoding="utf-8")
+        store = DeploymentStore(root)
+        source = checkout_source(root)
+        self.assertNotIn("inventory.yml", source)
+        key = str(uuid4())
+        result = store.submit("amazon", key, digest(source), None, source_files=source)
+        self.assertNotIn("source_files", result)
+        role.write_text("# later edit\n", encoding="utf-8")
+        edited = checkout_source(root)
+        self.assertNotEqual(digest(source), digest(edited))
+        self.assertEqual(store.submit("amazon", key, digest(edited), None, source_files=edited), result)
+        claimed = store.claim_deployment("amazon")
+        self.assertEqual(claimed["source_files"]["roles/monitoring/tasks/main.yml"], "# first edit\n")
+        store.record(result["run_id"], "deployment", "succeeded", "verified", finished="succeeded")
+        with store.transaction() as connection:
+            self.assertIsNone(connection.execute("SELECT source_files FROM deployments").fetchone()[0])

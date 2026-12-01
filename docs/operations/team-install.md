@@ -68,6 +68,19 @@ ansible-playbook -K deploy/ansible/install.yml
 
 운영자용 구성과 배포 절차는 [운영 설정](management.md)을 참고합니다.
 
+## 같은 Git 체크아웃에서 수정하고 웹에서 시험하기
+
+팀원 VM에서 진행 중인 작업을 마친 뒤 기존 `albatross-mgmt` 체크아웃의 루트에서 실행합니다. 이 옵션은 VM에서 현재 체크아웃의 API 이미지를 빌드하고 기존 Docker Compose와 관리 데이터를 그대로 사용합니다.
+
+```sh
+git pull --ff-only
+ansible-playbook -K deploy/ansible/install.yml -e team_build_checkout_api=true
+```
+
+- Terraform은 `terraform/amazon/` 또는 `terraform/ubuntu/`에서 수정합니다. **인프라 구성 → Git 작업 트리 → 계획 확인**을 선택하면 커밋하지 않은 `.tf` 수정과 추가도 Plan에 반영됩니다. 실행 계정의 입력과 state는 `deploy/ops/terraform/`의 등록된 디렉터리에서 읽습니다.
+- Ansible은 같은 체크아웃의 `ansible/deployment/`에서 수정합니다. 첫 사용 때 [호스트 워커 설정](lifecycle.md#개인-팀-vm의-git-작업-트리-사용)이 필요합니다. 이미 연결한 VM은 설치 갱신 후 호스트 워커를 `sudo systemctl restart albatross-ansible-web`으로 갱신합니다.
+- 개인 테스트 스택에서 **서비스 가동**으로 현재 소스를 실행합니다. 서비스가 이미 가동 중이면 변경 없음으로 끝납니다. 기존 테스트 서비스에 수정한 플레이북을 다시 적용할 때는 **서비스 중지 → 서비스 가동** 순서로 실행합니다.
+
 ## AWS 인벤토리가 비어 있을 때
 
 인증 오류가 뜨면 관리 웹에서 **AWS 로그인**을 다시 누릅니다. 조회에 성공했는데 목록이 비어 있으면 AWS 계정과 리전, VPC의 `Project` 태그가 선택한 스택과 맞는지 확인합니다.

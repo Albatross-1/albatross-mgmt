@@ -42,6 +42,16 @@ class ConfigurationFilesTests(TestCase):
                 with self.assertRaisesRegex(ValueError, "registered local state"):
                     source_digest(root, root / "checkout")
 
+    def test_windows_checkout_line_endings_are_validated_without_rewriting_source(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            source = root / "source"
+            source.mkdir()
+            original = b'locals {\r\n  workspace_test = true\r\n}\r\n'
+            (source / "main.tf").write_bytes(original)
+            source_digest(source, root / "plan", worktree=True)
+            self.assertEqual((root / "plan" / "main.tf").read_bytes(), original)
+
 
 class History:
     def __init__(self):
@@ -85,9 +95,9 @@ class ConfigurationRunsTests(TestCase):
                                                 "MGMT_ANSIBLE_WEB_STACKS": ""}))
         self.enterContext(patch.object(api, "runner_and_store", return_value=(self.runner, self.store)))
 
-    def prepare(self):
+    def prepare(self, configuration_id="custom"):
         tasks = BackgroundTasks()
-        request = ConfigurationPlanRequest(configuration_id="custom")
+        request = ConfigurationPlanRequest(configuration_id=configuration_id)
         preview = api.prepare_configuration_plan("amazon", request, tasks)
         asyncio.run(tasks())
         return api.configuration_plan("amazon", preview.plan_id)
@@ -134,6 +144,37 @@ class ConfigurationRunsTests(TestCase):
             self.confirm(plan.plan_id)
         self.assertEqual(failure.exception.detail["code"], "stale_plan")
         self.assertEqual(json.loads(self.state.read_text())["resources"], [])
+
+    def test_registered_state_and_inputs_are_used_with_uncommitted_checkout(self):
+        registered = self.runner.root / "terraform.tfvars.json"
+        registered.write_text('{"payload": "registered"}')
+        self.runner.target = self.runner.target.model_copy(
+            update={"configuration_sha256": configuration_digest(self.runner.root)})
+        checkout = self.source.parent.parent / "checkout"
+        worktree = checkout / "amazon"
+        worktree.mkdir(parents=True)
+        (worktree / "main.tf").write_text('variable "payload" { type = string }\n')
+        (worktree / "added.tf").write_text('resource "terraform_data" "new" { input = var.payload }\n')
+        (worktree / "terraform.tfvars.json").write_text('{"payload": "checkout"}')
+        original = self.state.read_bytes()
+        with patch.dict(os.environ, MGMT_TERRAFORM_WORKTREE_DIR=str(checkout)):
+            self.assertEqual(self.runner.configurations()["active_configuration_id"], "worktree")
+            invalidated = self.prepare("worktree")
+            self.assertEqual(invalidated.status, "ready", invalidated.error)
+            (worktree / "added.tf").write_text('resource "terraform_data" "added" { input = var.payload }\n')
+            with self.assertRaises(HTTPException) as failure:
+                self.confirm(invalidated.plan_id)
+            self.assertEqual(failure.exception.detail["code"], "stale_plan")
+            plan = self.prepare("worktree")
+            self.assertEqual(plan.status, "ready", plan.error)
+            self.assertEqual([item.address for item in plan.changes], ["terraform_data.added"])
+            self.assertEqual(self.state.read_bytes(), original)
+            outcome = self.confirm(plan.plan_id)
+            self.assertEqual(outcome.status, "succeeded", outcome.events[-1].evidence)
+        state = json.loads(self.state.read_bytes())
+        self.assertEqual(state["lineage"], str(self.runner.target.lineage))
+        self.assertEqual(state["resources"][0]["instances"][0]["attributes"]["input"]["value"], "registered")
+        self.assertFalse((worktree / "terraform.tfstate").exists())
 
     def test_only_plans_using_the_legacy_archive_require_the_generated_zip(self):
         self.assertEqual(self.runner.approval_artifacts({"variables": {"enable_az_priority": {"value": True}}}), {})

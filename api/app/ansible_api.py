@@ -1,5 +1,6 @@
 import os
 import sqlite3
+from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -9,7 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict
 
-from .ansible_workflow import REVISION, WorkflowError
+from .ansible_workflow import REVISION, WorkflowError, checkout_source, digest
 from .service_lifecycle import READY, current_observation, service_store, terraform_state
 from .stacks import selected_stack
 from .terraform_api import no_cache
@@ -25,6 +26,7 @@ ERRORS = {
     "service_not_ready": (409, "Terraform 구성과 등록된 배포 대상의 준비 상태를 확인한 뒤 시도하세요."),
     "origin_denied": (403, "등록된 관리 화면에서 요청하세요."),
     "invalid_request": (422, "Ansible 요청의 형식을 확인하세요."),
+    "source_unavailable": (503, "VM의 Ansible 작업 트리 또는 deploy.yml을 읽을 수 없습니다."),
 }
 
 
@@ -68,15 +70,26 @@ def same_origin(request: Request):
 def workflow(stack_id: str):
     stack = selected_stack(stack_id)
     revision = os.getenv("MGMT_ANSIBLE_DEPLOY_REVISION", "")
-    if not REVISION.fullmatch(revision) or not stack or stack.legacy or os.getenv("MGMT_ENV") != "prod":
+    directory = os.getenv("MGMT_ANSIBLE_WORKTREE_DIR")
+    if (not directory and not REVISION.fullmatch(revision)) or not stack or stack.legacy or os.getenv("MGMT_ENV") != "prod":
         raise failure("workflow_disabled")
     try:
         store = service_store(stack_id)
         if store:
-            return store, revision
+            return store, revision, directory
     except ExecutionError:
         raise failure("workflow_disabled") from None
     raise failure("workflow_disabled")
+
+
+def current_source(directory, revision):
+    if not directory:
+        return revision, None
+    try:
+        files = checkout_source(Path(directory))
+    except (OSError, ValueError):
+        raise failure("source_unavailable") from None
+    return digest(files), files
 
 
 class Deployment(BaseModel):
@@ -87,7 +100,7 @@ class Deployment(BaseModel):
 
 @router.post("/deployments", status_code=202, dependencies=[Depends(same_origin)])
 def deploy(stack_id: str, body: Deployment, request_id: Annotated[UUID, Header(alias="Idempotency-Key")]):
-    store, revision = workflow(stack_id)
+    store, revision, directory = workflow(stack_id)
     request_key = str(request_id)
     retry_of = str(body.retry_of) if body.retry_of else None
     try:
@@ -103,7 +116,12 @@ def deploy(stack_id: str, body: Deployment, request_id: Annotated[UUID, Header(a
             observation = current_observation(store, stack_id, state.digest)
             if not observation or observation["state"] not in READY:
                 raise WorkflowError("service_not_ready")
-            return store.submit(stack_id, request_key, revision, retry_of, body.action, state.digest)
+            if directory and body.action == "stop":
+                # Stopping uses the host worker's installed lifecycle playbook.
+                revision, files = digest({}), {}
+            else:
+                revision, files = current_source(directory, revision)
+            return store.submit(stack_id, request_key, revision, retry_of, body.action, state.digest, source_files=files)
     except WorkflowError as exc:
         raise failure(exc.code) from None
     except ExecutionError as exc:
@@ -114,7 +132,12 @@ def deploy(stack_id: str, body: Deployment, request_id: Annotated[UUID, Header(a
 
 @router.get("/deployments")
 def deployments(stack_id: str):
-    store, revision = workflow(stack_id)
+    store, revision, directory = workflow(stack_id)
+    try:
+        revision, _ = current_source(directory, revision)
+    except HTTPException:
+        # Keep the last observation and the ability to stop while a checkout is being edited.
+        revision = ""
     work = store.active(stack_id)
     observation = None
     busy = False
@@ -130,15 +153,19 @@ def deployments(stack_id: str):
         pass
     state = observation["state"] if observation else "unknown"
     code = observation["code"] if observation else "awaiting_observation"
+    if busy and not work:
+        code = "state_busy"
+    elif not revision:
+        code = "source_unavailable"
     runs = store.deployments(stack_id)
     return {
         "stack_id": stack_id, "source_revision": revision, "runs": runs,
         "lifecycle": {
             "state": ("starting" if work["action"] == "start" else "stopping") if work else state,
-            "code": "state_busy" if busy and not work else code,
+            "code": code,
             "observed_at": observation["observed_at"] if observation else None,
             "vpc_id": observation["vpc"] if observation else None,
-            "can_start": not (busy or work) and state in READY,
+            "can_start": bool(revision) and not (busy or work) and state in READY,
             "can_stop": not (busy or work) and state in READY,
         },
     }
@@ -146,7 +173,7 @@ def deployments(stack_id: str):
 
 @router.get("/deployments/{run_id}")
 def deployment(stack_id: str, run_id: UUID):
-    store, _ = workflow(stack_id)
+    store, _, _ = workflow(stack_id)
     try:
         return store.deployments(stack_id, str(run_id))
     except WorkflowError as exc:

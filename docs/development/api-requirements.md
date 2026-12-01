@@ -69,6 +69,8 @@
 - `POST .../configuration-plans`는 `{configuration_id}`로 해당 스택의 현재 state와 AWS를 읽는 Plan을 만들고, `GET .../configuration-plans/{plan_id}`는 `planning`, `ready`, `no_changes`, `failed`와 공개용 주소·동작을 반환한다. `ready` 계획은 `POST .../configuration-plans/{plan_id}/confirm`에서 승인하며 같은 요청은 동일 실행을 반환한다.
 - 폴더, 적용 입력, state lineage·내용, 계획 바이너리와 만료 시각을 대조한다. 커스텀 소스는 전용 작업 디렉터리에 보관하며 스택의 등록 state와 공유 잠금을 사용한다. Apply에 삭제·교체·가져오기·리소스 이동을 허용하지 않는다. 선택된 구성의 결과가 반영된 뒤 삭제도 같은 구성과 state를 사용한다.
 - `no_changes`와 삭제 대상이 없는 Plan은 콘솔에 결과를 남긴다. Ansible은 실행 시각에 다시 관측해 이미 가동 또는 중지 상태이면 `already_running` 또는 `already_stopped`로 마치고 변경 명령을 보내지 않는다. 실행 중의 작업 충돌 차단과 실제 삭제 확인을 유지한다.
+- 팀 Compose의 `worktree` 구성은 읽기 전용으로 마운트된 현재 Git 체크아웃에서 선택 스택의 소스를 스냅샷으로 만든다. 등록된 VM의 변수·state를 사용하며, 저장 Plan 승인 전 소스와 state 변경을 검사한다.
+- 개인 VM에서 Ansible 작업 트리를 명시적으로 켜면 같은 배포 엔드포인트가 요청할 때의 소스를 실행 기록에 고정한다. 호스트 워커는 일치하는 스냅샷으로 가동하고, 주기 점검은 설치된 커밋의 프로브를 사용한다. 고정 지문을 사용하는 기존 배포는 기존 흐름을 유지한다.
 
 ## Ansible 배포와 복원 진행
 

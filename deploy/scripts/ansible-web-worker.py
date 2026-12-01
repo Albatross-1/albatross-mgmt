@@ -18,7 +18,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from uuid import uuid4
 
-from app.ansible_workflow import DeploymentStore, WorkflowError, pinned_source
+from app.ansible_workflow import DeploymentStore, WorkflowError, digest, pinned_source
 from app.deployment_console import ConsoleSpool, spool_path
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -360,7 +360,18 @@ class Worker:
         workspace_id = hashlib.sha256(str(Path(config["workspace_state"]).resolve()).encode()).hexdigest()
         self.container_scope = f"io.albatross.ansible-workspace={workspace_id}"
         self.source = Path(config["ansible_source"])
-        self.revision = config["source_revision"]
+        self.worktree = config.get("worktree") is True
+        self.revision = config.get("source_revision", "")
+        if self.worktree:
+            checkout = self.source.resolve(strict=True).parent.parent
+            if self.source != checkout / "ansible/deployment":
+                raise ValueError("The Ansible worktree must be inside the team checkout")
+            git = ("git", "-c", f"safe.directory={checkout}", "-C", str(checkout))
+            commit = command((*git, "rev-parse", "--verify", "HEAD^{commit}")).decode().strip()
+            self.probes = {
+                name: command((*git, "show", f"{commit}:ansible/deployment/{name}")).decode()
+                for name in ("verify-example-deployment.yml", "callback_plugins/albatross_progress.py")
+            }
         self.sync = load_source("terraform_sync", SCRIPTS.parent / "sync-terraform.py")
         self.enrollment = load_source("ssh_enrollment", SCRIPTS.parent / "ssh_enrollment.py")
         self.ssm = load_source("ssm_transport", SCRIPTS / "ssm-transport.py")
@@ -410,6 +421,7 @@ class Worker:
 
     def exec_playbook(self, run, stack, root, dispatch, tag=None, on_tick=None, variables=None):
         snapshot = root / "source"
+        probes = root / "probes" if (root / "probes").is_dir() else snapshot
         recovery = Path(stack.config["vault"])
         password = Path(stack.config["vault_password"])
         artifacts = Path(self.config["artifacts"])
@@ -420,8 +432,8 @@ class Worker:
             (inventory, "/runtime/deployment.json"), (root / "known-hosts", "/runtime/known-hosts"),
             (stack.config["ssh_key"], "/credentials/ssh"), (recovery, "/credentials/vars"),
             (password, "/credentials/password"), (root / "progress", "/runtime/progress", True),
-            (snapshot / "callback_plugins", "/trusted/callback_plugins"),
-            (snapshot / "verify-example-deployment.yml", "/trusted/verify.yml"),
+            (probes / "callback_plugins", "/trusted/callback_plugins"),
+            (probes / "verify-example-deployment.yml", "/trusted/verify.yml"),
             (SCRIPTS / "example-service-lifecycle.yml", "/trusted/lifecycle.yml"),
             (artifacts / "uv", "/assets/uv"), (artifacts / "telegraf", "/assets/telegraf"),
         ]
@@ -485,10 +497,14 @@ class Worker:
     @contextmanager
     def prepare(self, run, stack, root, record):
         record("source", "running", "source_check")
-        try:
-            files = pinned_source(self.source, self.revision)
-        except WorkflowError as exc:
-            raise Blocked(exc.code) from None
+        if self.worktree:
+            materialize(root / "probes", self.probes)
+            files = run.get("source_files") or self.probes
+        else:
+            try:
+                files = pinned_source(self.source, self.revision)
+            except WorkflowError as exc:
+                raise Blocked(exc.code) from None
         materialize(root / "source", files)
         progress = root / "progress"
         progress.mkdir()
@@ -663,7 +679,14 @@ class Worker:
             record(event_step, status, code, **scope)
 
         try:
-            if run["source_kind"] != "release" or run["source_revision"] != self.revision:
+            worktree = getattr(self, "worktree", False)
+            if worktree:
+                files = run.get("source_files")
+                verified = (run["source_kind"] == "worktree" and isinstance(files, dict)
+                            and digest(files) == run["source_revision"])
+            else:
+                verified = run["source_kind"] == "release" and run["source_revision"] == self.revision
+            if not verified:
                 raise Blocked("source_changed")
             with stack.reserve(wait=12), TemporaryDirectory(prefix="albatross-deploy-") as temporary:
                 root = Path(temporary)
@@ -684,7 +707,7 @@ class Worker:
                         else:
                             checkpoint("deployment", "running", "playbook_started")
                             with self.prepare_release(root):
-                                self.start(run, stack, root, targets, db, checkpoint, installed=installed)
+                                self.start(run, stack, root, targets, db, checkpoint, installed=installed and not worktree)
                         service_state = "running"
                     if stack.state() != state:
                         raise Blocked("terraform_state_changed")

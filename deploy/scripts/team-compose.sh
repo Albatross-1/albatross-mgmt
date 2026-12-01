@@ -42,8 +42,15 @@ compose() {
     if [ -n "${MGMT_TERRAFORM_ENV:-}" ]; then
         set -- --env-file "$MGMT_TERRAFORM_ENV" "$@"
     fi
-    if [ -n "${MGMT_ANSIBLE_ENV:-}" ]; then
-        set -- --env-file "$MGMT_ANSIBLE_ENV" -f compose.ansible.yaml "$@"
+    ansible_env=${MGMT_ANSIBLE_ENV:-}
+    if [ -z "$ansible_env" ] && [ -f .env ]; then
+        team_ops=$(sed -n 's/^MGMT_OPS_DIR=//p' .env | tail -n 1)
+        if [ -f "${team_ops:-./ops}/ansible-team.env" ]; then
+            ansible_env="${team_ops:-./ops}/ansible-team.env"
+        fi
+    fi
+    if [ -n "$ansible_env" ]; then
+        set -- --env-file "$ansible_env" -f compose.ansible.yaml "$@"
     fi
     docker_cli compose --env-file .env --env-file "${MGMT_IMAGE_ENV_FILE:-.env.images}" \
         -f compose.yaml -f compose.ghcr.yaml "$@"

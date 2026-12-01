@@ -21,8 +21,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from .deployment_console import DashboardConsole, dashboard_console, relay_command
 from .stacks import StackConfig, StackId, selected_stack
 from .terraform_configurations import (
-    APPROVAL as CONFIGURATION_APPROVAL, DEFAULT, AppliedConfiguration, ConfigurationChoice, ConfigurationPlan,
-    SavedConfigurationPlan, catalogue, source_digest,
+    APPROVAL as CONFIGURATION_APPROVAL, DEFAULT, WORKTREE, AppliedConfiguration, ConfigurationChoice, ConfigurationPlan,
+    SavedConfigurationPlan, catalogue, has_root_files, source_digest,
 )
 from .terraform_runs import ACTIVE, TerraformEvent, TerraformRunDetail, TerraformRunStore
 from .terraform_variables import (
@@ -501,22 +501,61 @@ class TerraformExecutor:
 
     def configurations(self):
         active = self.applied_configuration()
-        selected = active.configuration_id if active else DEFAULT
+        worktree = bool(os.getenv("MGMT_TERRAFORM_WORKTREE_DIR"))
+        selected = active.configuration_id if active else WORKTREE if worktree else DEFAULT
         names = set(catalogue()) | ({selected} if selected != DEFAULT else set())
+        choices = [ConfigurationChoice(id=DEFAULT, label="기본 구성")]
+        if worktree:
+            choices.insert(0, ConfigurationChoice(id=WORKTREE, label="Git 작업 트리"))
+            names.discard(WORKTREE)
         return {"active_configuration_id": selected, "configurations": [
-            ConfigurationChoice(id=DEFAULT, label="기본 구성"),
+            *choices,
             *(ConfigurationChoice(id=name, label=name) for name in sorted(names)),
         ]}
 
     def resolve_configuration(self, name: str) -> Path | None:
         if name == DEFAULT:
             return None
+        if name == WORKTREE and (directory := os.getenv("MGMT_TERRAFORM_WORKTREE_DIR")):
+            source = Path(directory) / self.target.stack_id
+            if not source.is_absolute() or source.resolve() != source or not source.is_dir() or not has_root_files(source):
+                raise ExecutionError("configuration_unavailable")
+            return source
         if path := catalogue().get(name):
             return path
         active = self.applied_configuration()
         if active and active.configuration_id == name:
             return self.active_configuration_root(active)
         raise ExecutionError("configuration_not_found")
+
+    def checkout_inputs(self, destination: Path) -> dict[str, str]:
+        files = {
+            p.name for p in self.root.iterdir() if p.name.endswith((".tfvars", ".tfvars.json"))
+        }
+        # The team installer writes this registered input file. Keep local PEM inputs with the snapshot.
+        inputs = self.root / "terraform.tfvars.json"
+        values = json.loads(inputs.read_bytes()) if inputs.is_file() else {}
+        if directory := values.get("lab_certificate_directory"):
+            roles = ["alb", "vpn"] if values.get("client_vpn") else ["alb"]
+            files.update(str(Path(directory) / f"{role}{suffix}") for role in roles
+                         for suffix in (".crt", ".key", "-ca.crt"))
+        artifacts = {}
+        for name in sorted(files):
+            relative = Path(name)
+            if relative.is_absolute() or ".." in relative.parts:
+                raise ExecutionError("configuration_unavailable")
+            source = self.root / relative
+            if source.resolve(strict=True) != source or not source.is_file():
+                raise ExecutionError("configuration_unavailable")
+            target = destination / relative
+            if target.exists() or target.is_symlink():
+                raise ExecutionError("configuration_unavailable")
+            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            data = source.read_bytes()
+            target.write_bytes(data)
+            target.chmod(0o600)
+            artifacts[name] = hashlib.sha256(data).hexdigest()
+        return artifacts
 
     def stored_configuration_plan(self) -> SavedConfigurationPlan | None:
         try:
@@ -561,7 +600,9 @@ class TerraformExecutor:
             raise ExecutionError("stale_plan")
         try:
             source = self.resolve_configuration(stored.preview.configuration_id)
-            digest = source_digest(source) if source else None
+            worktree = (stored.preview.configuration_id == WORKTREE
+                        and bool(os.getenv("MGMT_TERRAFORM_WORKTREE_DIR")))
+            digest = source_digest(source, worktree=worktree) if source else None
         except (ExecutionError, OSError, ValueError):
             raise ExecutionError("stale_plan") from None
         if stored.source_digest != digest:
@@ -581,12 +622,15 @@ class TerraformExecutor:
                 source = self.resolve_configuration(name)
                 configuration = None
                 applied = self.applied_variables()
-                values = applied.values if source is None and applied.plan_id else None
+                worktree = name == WORKTREE and bool(os.getenv("MGMT_TERRAFORM_WORKTREE_DIR"))
+                values = applied.values if (source is None or worktree) and applied.plan_id else None
                 if source is not None:
                     configuration = self.configuration_root(plan_id)
                     configuration.mkdir(mode=0o700)
                     try:
-                        stored.source_digest = source_digest(source, configuration)
+                        stored.source_digest = source_digest(source, configuration, worktree=worktree)
+                        if worktree:
+                            stored.artifacts = self.checkout_inputs(configuration)
                     except (OSError, ValueError):
                         raise ExecutionError("configuration_unavailable") from None
                     self.plugin_cache.mkdir(mode=0o700, exist_ok=True)
@@ -599,6 +643,7 @@ class TerraformExecutor:
                                  **self.configuration_options(configuration))
                 self.inspect_plan(plan, "apply")
                 self.check_configuration_draft(stored, self.verified_state())
+                self.check_approval_artifacts(stored)
                 if plan.get("applyable") is False:
                     if any(item["change"]["actions"] != ["no-op"] for item in plan.get("resource_changes", ())):
                         raise ExecutionError("plan_unsupported")

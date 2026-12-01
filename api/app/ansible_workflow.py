@@ -24,6 +24,8 @@ REVISION = re.compile(r"[0-9a-f]{64}")
 PUBLIC_PATH = re.compile(r"[a-zA-Z0-9_./-]{1,180}")
 PRIVATE_PART = re.compile(r"(?:^|[./_-])(?:secrets?|vault|private|credentials|inventory|known_hosts|id_rsa|id_ed25519)(?:[./_-]|$)", re.I)
 SECRET = re.compile(r"-----BEGIN [^\n]{0,40}PRIVATE KEY-----|\$ANSIBLE_VAULT;|<\s*(?:key|tls-auth|tls-crypt)\s*>", re.I)
+CHECKOUT_DIRECTORIES = {"roles", "tasks", "templates", "files", "vars", "callback_plugins"}
+CHECKOUT_SUFFIXES = {".yml", ".yaml", ".j2", ".py", ".sh", ".json", ".conf", ".sql", ".service", ".timer"}
 
 
 class WorkflowError(ValueError):
@@ -73,6 +75,36 @@ def pinned_source(root: Path, revision: str) -> dict[str, str]:
     return files
 
 
+def checkout_source(root: Path) -> dict[str, str]:
+    """Take an operator workspace snapshot without inventory or credential files."""
+    if not root.is_absolute() or root.resolve(strict=True) != root:
+        raise WorkflowError("source_unavailable")
+    paths = list(root.glob("*.yml")) + list(root.glob("*.yaml"))
+    for folder in CHECKOUT_DIRECTORIES:
+        paths.extend((root / folder).rglob("*"))
+    files = {}
+    size = 0
+    for path in sorted(paths):
+        name = path.relative_to(root).as_posix()
+        if (path.suffix not in CHECKOUT_SUFFIXES or PRIVATE_PART.search(name)
+                or any(part.startswith(".") for part in path.relative_to(root).parts)):
+            continue
+        if not PUBLIC_PATH.fullmatch(name) or path.resolve() != path or not path.is_file():
+            raise WorkflowError("source_unavailable")
+        with path.open("rb") as reader:
+            data = reader.read(256 * 1024 + 1)
+        size += len(data)
+        if len(data) > 256 * 1024 or size > 4 * 1024 * 1024 or len(files) >= 512:
+            raise WorkflowError("source_unavailable")
+        content = data.decode("utf-8")
+        if SECRET.search(content):
+            raise WorkflowError("source_unavailable")
+        files[name] = content
+    if "deploy.yml" not in files:
+        raise WorkflowError("source_unavailable")
+    return files
+
+
 class DeploymentStore:
     def __init__(self, directory):
         self.path = Path(directory) / "workspace.sqlite3"
@@ -90,6 +122,8 @@ class DeploymentStore:
                 connection.execute("ALTER TABLE deployments ADD COLUMN action TEXT NOT NULL DEFAULT 'start'")
             if "state_digest" not in columns:
                 connection.execute("ALTER TABLE deployments ADD COLUMN state_digest TEXT")
+            if "source_files" not in columns:
+                connection.execute("ALTER TABLE deployments ADD COLUMN source_files TEXT")
             connection.execute("""CREATE TABLE IF NOT EXISTS service_observations (
                 stack TEXT PRIMARY KEY, state_digest TEXT NOT NULL, observed_at TEXT NOT NULL,
                 vpc TEXT, state TEXT NOT NULL, code TEXT NOT NULL
@@ -142,7 +176,7 @@ class DeploymentStore:
                 observed_at=excluded.observed_at, vpc=excluded.vpc, state=excluded.state, code=excluded.code""",
                                (stack, state_digest, now(), vpc, state, code))
 
-    def submit(self, stack, request, revision, retry_of, action="start", state_digest=None):
+    def submit(self, stack, request, revision, retry_of, action="start", state_digest=None, *, source_files=None):
         with self.transaction(write=True) as connection:
             row = connection.execute("SELECT * FROM deployments WHERE stack=? AND request=?", (stack, request)).fetchone()
             if row:
@@ -160,10 +194,12 @@ class DeploymentStore:
                 raise WorkflowError("deployment_busy")
             timestamp = now()
             ident = str(uuid4())
+            source_kind = "worktree" if source_files is not None else "release"
             connection.execute("""INSERT INTO deployments
-                (id, stack, request, revision, retry_of, status, started, updated, source_kind, action, state_digest)
-                VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, 'release', ?, ?)""",
-                (ident, stack, request, revision, retry_of, timestamp, timestamp, action, state_digest))
+                (id, stack, request, revision, retry_of, status, started, updated, source_kind, action, state_digest, source_files)
+                VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)""",
+                (ident, stack, request, revision, retry_of, timestamp, timestamp, source_kind, action,
+                 state_digest, encode(source_files) if source_files is not None else None))
             connection.execute("DELETE FROM service_observations WHERE stack=?", (stack,))
             row = connection.execute("SELECT * FROM deployments WHERE id=?", (ident,)).fetchone()
         return self.response(row)
@@ -185,7 +221,10 @@ class DeploymentStore:
                 return None
             connection.execute("UPDATE deployments SET status='running', updated=? WHERE id=?", (now(), row["id"]))
             claimed = connection.execute("SELECT * FROM deployments WHERE id=?", (row["id"],)).fetchone()
-            return {**self.response(claimed), "state_digest": claimed["state_digest"]}
+            run = {**self.response(claimed), "state_digest": claimed["state_digest"]}
+            if claimed["source_files"] is not None:
+                run["source_files"] = json.loads(claimed["source_files"])
+            return run
 
     def record(self, ident, step, status, code, *, vpc=None, vpn=None, finished=None):
         with self.transaction(write=True) as connection:
@@ -196,8 +235,9 @@ class DeploymentStore:
             observed = now()
             events.append({"seq": len(events) + 1, "step": step, "status": status, "code": code, "observed_at": observed})
             connection.execute(
-                """UPDATE deployments SET events=?, updated=?, status=?, vpc=coalesce(?,vpc), vpn=coalesce(?,vpn)
-                   WHERE id=?""", (encode(events), observed, finished or "running", vpc, vpn, ident))
+                """UPDATE deployments SET events=?, updated=?, status=?, vpc=coalesce(?,vpc), vpn=coalesce(?,vpn),
+                   source_files=CASE WHEN ? IS NULL THEN source_files END WHERE id=?""",
+                (encode(events), observed, finished or "running", vpc, vpn, finished, ident))
 
     def interrupted(self):
         with self.transaction() as connection:

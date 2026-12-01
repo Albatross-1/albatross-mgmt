@@ -1,11 +1,47 @@
 ---
+- name: Check whether the deployment worker workspace is configured
+  ansible.builtin.stat:
+    path: "{{ team_ops }}/ansible-team.env"
+  register: team_ansible_environment
+
+- name: Choose the images for this team installation
+  ansible.builtin.set_fact:
+    team_install_images_file: >-
+      {{ team_ops ~ '/checkout-images.env' if team_build_checkout_api | default(false) | bool else team_images_file }}
+
+- name: Build the management API from the local checkout
+  become: true
+  when:
+    - not ansible_check_mode
+    - team_build_checkout_api | default(false) | bool
+  block:
+    - name: Build the team checkout API image
+      ansible.builtin.command:
+        argv: ["{{ team_docker_cli }}", build, --tag, "albatross/management-api:team-checkout", "{{ team_checkout }}/api"]
+      changed_when: true
+
+    - name: Write the local image selection for the API and worker
+      ansible.builtin.copy:
+        content: |
+          {% for line in lookup('ansible.builtin.file', team_images_file).splitlines()
+             if not (line is match('^MGMT_(API|WORKER)_IMAGE=')) %}
+          {{ line }}
+          {% endfor %}
+          MGMT_API_IMAGE=albatross/management-api:team-checkout
+          MGMT_WORKER_IMAGE=albatross/management-api:team-checkout
+        dest: "{{ team_install_images_file }}"
+        mode: '0600'
+        owner: "{{ team_operator }}"
+
 - name: Install team management containers
   become: true
   when: not ansible_check_mode
   vars:
     team_compose: >-
-      {{ [team_docker_cli, 'compose', '--env-file', '.env', '--env-file', team_images_file,
+      {{ [team_docker_cli, 'compose', '--env-file', '.env', '--env-file', team_install_images_file,
           '-f', 'compose.yaml', '-f', 'compose.ghcr.yaml', '-f', 'compose.team.yaml']
+         + (['--env-file', team_ops ~ '/ansible-team.env', '-f', 'compose.ansible.yaml']
+            if team_ansible_environment.stat.isreg | default(false) else [])
          + (['-f', 'compose.personal-recovery.yaml'] if team_recovery_enabled else []) }}
   block:
     - name: Render the team Compose project
@@ -66,6 +102,8 @@
           - compose.ghcr.yaml
           - compose.team.yaml
           - compose.personal-recovery.yaml
+          - compose.ansible.yaml
+          - compose.terraform-configurations.yaml
         existing_mount: "{{ inspected.mounts | selectattr('Destination', 'equalto', '/run/secrets/db_password')
                              | first | default({}) }}"
         old_files: "{{ (inspected.compose_files | default('', true)).split(',') }}"
@@ -95,7 +133,7 @@
 
 - name: Save the image manifest for later Compose operations
   ansible.builtin.copy:
-    src: "{{ team_images_file }}"
+    src: "{{ team_install_images_file }}"
     dest: "{{ team_root }}/.env.images"
     remote_src: true
     mode: '0600'

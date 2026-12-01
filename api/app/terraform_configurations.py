@@ -17,6 +17,7 @@ from .terraform_variables import PlannedResourceChange, SHA256_PATTERN, StateFin
 
 
 DEFAULT = "default"
+WORKTREE = "worktree"
 APPROVAL = "approved_configuration_plan"
 CONFIGURATION_ID = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
 ROOT_FILES = (".tf", ".tf.json")
@@ -82,14 +83,14 @@ def catalogue() -> dict[str, Path]:
 def validate_backend(name: str, content: bytes):
     if not name.endswith(ROOT_FILES):
         return
-    parsed = json.loads(content) if name.endswith(".json") else hcl2.loads(content.decode())
+    parsed = json.loads(content) if name.endswith(".json") else hcl2.loads(content.decode().replace("\r\n", "\n"))
     blocks = parsed.get("terraform", [])
     for block in blocks if isinstance(blocks, list) else [blocks]:
         if "backend" in block or "cloud" in block:
             raise ValueError("The stack uses its registered local state")
 
 
-def source_digest(source: Path, destination: Path | None = None) -> str:
+def source_digest(source: Path, destination: Path | None = None, *, worktree: bool = False) -> str:
     """Copy the source without state, installed dependencies, or external links."""
     if source.resolve(strict=True) != source or not has_root_files(source):
         raise ValueError("Invalid Terraform root")
@@ -100,12 +101,17 @@ def source_digest(source: Path, destination: Path | None = None) -> str:
         raise error
 
     for directory, folders, files in os.walk(source, followlinks=False, onerror=failed):
-        folders[:] = sorted(name for name in folders if name not in {".git", ".terraform", "terraform.tfstate.d"})
+        excluded = {".git", ".terraform", "terraform.tfstate.d"}
+        if worktree:
+            excluded.add(".pki")
+        folders[:] = sorted(name for name in folders if name not in excluded)
         for name in folders:
             if (Path(directory) / name).is_symlink():
                 raise ValueError("Symbolic link in Terraform root")
         for name in sorted(files):
             if name == ".git" or ".tfstate" in name or name.endswith((".tfplan", ".tfplan.json")):
+                continue
+            if worktree and name.endswith((".tfvars", ".tfvars.json")):
                 continue
             path = Path(directory) / name
             relative = path.relative_to(source).as_posix()

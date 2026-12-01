@@ -68,6 +68,22 @@ export MGMT_TERRAFORM_CONFIGURATIONS_HOST="$HOME/albatross-terraform-configurati
 
 브라우저에서 스택·프로젝트·리전을 확인한 뒤 실습합니다. EC2가 모두 SSM에 연결되고 서비스 상태가 확인되면 서비스 가동 버튼이 열립니다. 삭제 확인 창에는 해당 스택과 삭제 예정 리소스가 표시됩니다.
 
+### 개인 팀 VM의 Git 작업 트리 사용
+
+[팀 VM 갱신](team-install.md#같은-git-체크아웃에서-수정하고-웹에서-시험하기) 옵션과 함께 사용합니다. Terraform의 **Git 작업 트리** 선택은 VM의 `albatross-mgmt/terraform/`을 읽습니다. 앱 변수를 바꿀 때는 VM의 등록 입력을 사용하고, 계정 입력과 state는 VM의 운영 디렉터리에 둡니다. 웹 Plan의 승인은 편집 내용 또는 state가 바뀌면 다시 생성합니다.
+
+Ansible은 위의 호스트 워커 준비를 한 뒤 워커 JSON에서 `ansible_source`를 해당 VM의 `albatross-mgmt/ansible/deployment/` 절대경로로 지정하고 `"worktree": true`를 추가합니다. 기존 스택의 SSM, SSH 키, Vault, 테스트 인벤토리와 공유 디렉터리는 같은 값을 유지합니다.
+
+VM의 `deploy/ops/ansible-team.env`에는 다음 값을 설정합니다. `MGMT_OPS_DIR`을 바꾼 설치는 해당 디렉터리에 둡니다. 설치기는 이 파일이 있을 때 Ansible Compose 설정을 포함합니다.
+
+```dotenv
+MGMT_ANSIBLE_WEB_STACKS=amazon,ubuntu
+MGMT_ANSIBLE_WORKTREE_DIR=/opt/albatross/team-ansible-source
+MGMT_ANSIBLE_WEB_STATE_HOST=/실제경로/ansible-workspace
+```
+
+`MGMT_ANSIBLE_WEB_STATE_HOST`는 워커 JSON의 `workspace_state`와 같은 호스트 경로를 사용합니다. 가동 요청의 소스는 요청 시점에 고정되며, 워커가 주기적으로 실행하는 상태 확인은 설치된 Git 커밋의 점검 코드로 수행합니다. 개인 VM에서 파일을 고친 뒤에는 Compose나 워커를 재시작하지 않고 새 가동 요청을 할 수 있습니다. 배포를 고정 지문으로 운영하는 환경은 기존 `MGMT_ANSIBLE_DEPLOY_REVISION` 설정을 사용합니다.
+
 ## 실습 서비스 상태 확인
 
 예시 서비스는 관리 서버 설치가 끝난 뒤 **서비스 가동**으로 배포합니다. 배포 후 ALB의 웹·API 대상과 Prometheus의 Telegraf 대상 상태를 확인합니다.
