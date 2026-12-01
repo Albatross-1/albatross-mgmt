@@ -11,6 +11,14 @@ from uuid import uuid4
 
 @skipUnless(sys.platform == "linux", "The Ansible host worker uses Linux file locking")
 class AnsibleNoChangeTest(TestCase):
+    def test_host_worker_loads_deployment_helpers_without_extra_pythonpath(self):
+        deploy = Path(__file__).resolve().parents[2] / "deploy"
+        spec = importlib.util.spec_from_file_location("ansible_web_worker", deploy / "scripts/ansible-web-worker.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        synchronizer = module.load_source("terraform_sync", deploy / "sync-terraform.py")
+        self.assertTrue(callable(synchronizer.deployment_files))
+
     def test_repeated_actions_observe_state_without_sending_change_commands(self):
         path = Path(__file__).resolve().parents[2] / "deploy" / "scripts" / "ansible-web-worker.py"
         spec = importlib.util.spec_from_file_location("ansible_web_worker", path)
