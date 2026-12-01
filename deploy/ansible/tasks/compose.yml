@@ -1,5 +1,5 @@
 ---
-- name: Install pinned management containers
+- name: Install team management containers
   become: true
   when: not ansible_check_mode
   vars:

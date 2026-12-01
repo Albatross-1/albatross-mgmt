@@ -6,7 +6,7 @@
 
 ## 운영 이미지 선택과 배포
 
-팀 설치 플레이북과 수동 `init`은 [팀 릴리스의 이미지 다이제스트](../../deploy/images.team.env)를 읽습니다. 다른 조합을 검증하거나 배포하려면 별도의 `.env.images`에 사용할 다이제스트를 지정합니다.
+팀 설치 플레이북과 수동 `init`은 [팀 이미지 목록](../../deploy/images.team.env)에서 공개 GHCR의 `latest`를 읽습니다. 운영자가 특정 조합을 검증하거나 배포할 때는 `.env.images`에 다이제스트를 지정하고 수동 배포 절차를 사용합니다.
 
 공개 관리 이미지는 로그인 없이 받습니다. 비공개 운영 패키지를 쓰는 환경은 `read:packages` 권한이 있는 GitHub 클래식 토큰으로 인증합니다. 조직이 SSO를 사용하면 토큰도 승인합니다. [GitHub Container Registry 인증](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry)
 
@@ -40,7 +40,7 @@ sh scripts/team-compose.sh run --rm --no-deps worker ansible localhost -i localh
 
 ## 업데이트와 이전 이미지 선택
 
-1. 현재 `.env.images`의 두 이미지 참조와 대응하는 DB SQL 리비전을 기록합니다. 스키마 변경이 있는 릴리스는 적용 전에 DB를 백업하고 이전 앱과 스키마의 호환성을 확인합니다.
+1. 현재 배포에 쓰인 웹·API의 다이제스트와 DB SQL 리비전을 기록합니다. 정식 배포에서 `latest`에 지정한 다이제스트는 `Promote team images` 실행 요약에서 확인합니다. 스키마가 바뀌면 적용 전에 DB를 백업하고 이전 앱과 호환되는지 확인합니다.
 2. `.env.images`에 새 태그 또는 다이제스트를 적고 `sh scripts/team-compose.sh deploy`로 갱신합니다. 위 헬스체크를 반복합니다.
 3. 이전 버전으로 돌아갈 때는 기록한 호환 태그 또는 다이제스트를 다시 적고 같은 명령으로 기동합니다. 이미지 선택으로 PostgreSQL의 스키마나 레코드가 이전 상태로 돌아가지는 않습니다.
 
@@ -106,7 +106,11 @@ sh scripts/team-compose.sh deploy
 
 ## 조직 릴리스 발행
 
-통합 저장소의 후보 커밋에 `v1.2.3-rc.1` 같은 태그를 푸시합니다. [이미지 발행 워크플로](../../.github/workflows/publish-images.yml)는 체크가 통과하면 해당 커밋의 `web/`과 `api/`에서 `linux/amd64` 이미지를 만들어 조직 GHCR에 발행합니다. Actions 실행 요약에서 다이제스트를 확인하고 새 Rocky에서 검증한 조합을 [팀 이미지 목록](../../deploy/images.team.env)에 기록합니다. 팀 설치 검증은 로그인 없이 두 이미지를 받습니다. [GHCR 패키지 권한](https://docs.github.com/en/packages/learn-github-packages/configuring-a-packages-access-control-and-visibility)
+후보 커밋에 `v1.2.3-rc.1` 같은 태그를 푸시하면 [이미지 발행 워크플로](../../.github/workflows/publish-images.yml)가 웹과 API 이미지를 각각 빌드합니다. 후보 검증을 마치면 정식 태그 `v1.2.3`을 푸시하고, 같은 버전의 이미지 두 개가 GHCR에 올라온 뒤 GitHub Release를 `Latest`로 공개합니다.
+
+[팀 이미지 갱신 워크플로](../../.github/workflows/promote-team-images.yml)는 정식 릴리스의 두 다이제스트로 설치를 검증합니다. 검증이 끝나면 API, 웹 순서로 `latest`를 갱신합니다. 두 태그가 갱신되는 동안 기존 웹도 새 API와 동작하도록 API 계약을 유지합니다. 실행 요약에 적용한 다이제스트가 남습니다.
+
+워크플로를 추가하기 전에 만든 태그를 팀에 배포하려면 정식 릴리스로 공개한 뒤 기본 브랜치에서 **Promote team images**를 수동으로 실행합니다.
 
 ## 버전 기준
 

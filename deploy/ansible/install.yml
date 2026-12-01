@@ -56,5 +56,5 @@
     - name: Prepare AWS connection settings without signing in
       ansible.builtin.import_tasks: tasks/aws.yml
 
-    - name: Deploy the pinned images and verify web service health
+    - name: Deploy the team images and verify web service health
       ansible.builtin.import_tasks: tasks/compose.yml
