@@ -1,0 +1,14 @@
+[Unit]
+Description=Albatross EC2 exporter and recovery
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Environment=PROJECT=${project} REGION=${region}
+ExecStart=/usr/bin/python3 /opt/albatross/recovery.py
+Restart=always
+RestartSec=5
+DynamicUser=true
+
+[Install]
+WantedBy=multi-user.target
