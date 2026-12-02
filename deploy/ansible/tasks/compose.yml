@@ -135,7 +135,7 @@
 
     - name: Remove the retired monitoring containers from this project
       ansible.builtin.command:
-        argv: [sh, "{{ team_root }}/scripts/remove-local-monitoring.sh", "{{ team_docker_cli }}", "{{ team_compose_project }}"]
+        argv: [sh, "{{ team_root }}/scripts/remove-local-monitoring.sh", "{{ team_compose_project }}", "{{ team_docker_cli }}"]
       register: team_retired_monitoring
       changed_when: team_retired_monitoring.stdout | length > 0
 

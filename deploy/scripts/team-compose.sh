@@ -152,10 +152,14 @@ case "${1:-}" in
         compose up --detach --no-build --pull never --wait --wait-timeout 180
         project=$(compose config --format json | jq -er '.name')
         if [ "${MGMT_DOCKER_SUDO:-0}" = 1 ]; then
-            sudo -n sh scripts/remove-local-monitoring.sh "$(command -v docker)" "$project"
+            set -- sudo -n "$(command -v docker)"
+            if [ -n "${DOCKER_CONFIG:-}" ]; then
+                set -- "$@" --config "$DOCKER_CONFIG"
+            fi
         else
-            sh scripts/remove-local-monitoring.sh "$(command -v docker)" "$project"
+            set -- docker
         fi
+        sh scripts/remove-local-monitoring.sh "$project" "$@"
         ;;
     access|pull-interactive|deploy-interactive)
         if [ "$(id -u)" -eq 0 ] || [ ! -f .env ] || [ ! -f .env.images ]; then

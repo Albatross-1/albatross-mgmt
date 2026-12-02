@@ -1,16 +1,16 @@
 #!/bin/sh
 set -eu
 
-docker_cli=$1
-project=${2:?Set the existing Compose project}
+project=${1:?Set the existing Compose project}
+shift
 
 for service in grafana prometheus monitoring-config; do
-    containers=$("$docker_cli" container ls --all --quiet \
+    containers=$("$@" container ls --all --quiet \
         --filter "label=com.docker.compose.project=$project" \
         --filter "label=com.docker.compose.service=$service")
     for container in $containers; do
-        "$docker_cli" container stop --time 30 "$container" >/dev/null
-        "$docker_cli" container rm "$container" >/dev/null
+        "$@" container stop --time 30 "$container" >/dev/null
+        "$@" container rm "$container" >/dev/null
         printf 'Removed retired local monitoring container %s (%s).\n' "$container" "$service"
     done
 done
