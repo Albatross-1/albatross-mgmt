@@ -92,7 +92,7 @@ MGMT_ANSIBLE_WEB_STATE_HOST=/실제경로/ansible-workspace
 
 - FastAPI 초기화가 실패하면 API 노드의 `fastapi-prepare-db` 로그에서 DB 연결과 Vault의 초기 관리자 이메일을 확인합니다.
 - Nginx `/healthz`가 `503`이면 웹 루트의 `index.html`과 Nginx 계정의 파일·상위 디렉터리 읽기 권한을 확인합니다.
-- Prometheus 수집이 시간 초과되면 Telegraf가 실행 중인지, 관리 VM에서 대상의 TCP `9273` 포트에 닿는지 확인합니다.
+- Prometheus 수집이 시간 초과되면 Telegraf가 실행 중인지, 같은 AZ의 Prometheus에서 대상 TCP `9273`에 닿는지 확인합니다.
 
 인프라를 삭제할 때는 서비스가 중지될 때까지 기다린 뒤 Terraform 실행 기록과 삭제 계획을 확인합니다. 일부만 삭제됐으면 같은 AWS 계정과 기존 Terraform state에서 새 삭제 계획을 확인합니다. [운영 설정](management.md#인벤토리와-권한)
 

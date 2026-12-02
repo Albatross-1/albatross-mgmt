@@ -82,6 +82,26 @@
   color: var(--blue-dark);
 }
 .home-public { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.home-host { min-width: 0; padding: clamp(14px, 2vw, 22px); }
+.home-host-heading, .home-host-heading > div { display: flex; align-items: center; gap: 6px 9px; flex-wrap: wrap; }
+.home-host-heading { justify-content: space-between; margin-bottom: 12px; }
+.home-host-heading h2 { margin: 0; font-size: 1.05rem; font-weight: 700; }
+.home-host-heading svg, .home-host-readings dt svg { color: var(--blue-dark); flex: none; }
+.home-host-time { color: var(--muted); font-size: .78rem; font-variant-numeric: tabular-nums; }
+.home-host-time > span { display: inline-flex; align-items: center; gap: 5px; }
+.home-host-time .status-mark { width: 20px; height: 20px; }
+.home-host-readings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.home-host-readings > div {
+  padding: 10px 12px; border: 1px solid var(--light-line); border-radius: 8px; background: var(--surface-soft);
+}
+.home-host-readings dt { display: flex; align-items: center; gap: 6px; font-size: .8rem; }
+.home-host-readings dd { margin: 3px 0 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.home-host-readings dd strong { font-size: clamp(.95rem, 2vw, 1.28rem); font-weight: 720; }
+.home-host-readings dd small { color: var(--muted); }
+.home-host-readings meter { display: block; width: 100%; height: 8px; margin-block-start: 4px; accent-color: var(--blue); }
+.home-host-readings meter::-webkit-meter-bar { background: var(--raised); border: 0; }
+.home-host-readings meter::-webkit-meter-optimum-value { background: var(--blue); }
+.home-host-readings meter::-moz-meter-bar { background: var(--blue); }
 .home-account { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
 .home-account-card { display: grid; align-content: start; gap: 12px; min-width: 0; padding: clamp(15px, 2vw, 22px); }
 .home-account-card .home-public-heading { padding-block-end: 0; }

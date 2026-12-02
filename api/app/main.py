@@ -7,6 +7,7 @@ import re
 import sqlite3
 from collections import Counter
 from contextlib import asynccontextmanager, contextmanager, suppress
+from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
 from time import monotonic
@@ -37,19 +38,23 @@ from .auth import (
 )
 from .aws_free_tier import router as free_tier_router
 from .aws_resource_summary import ResourceSummary, region_summary, resource_regions
+from .az_monitoring import AzMonitoring
 from .database_backup import DatabaseBackup, read_database_backup
 from .database_settings import database_dsn
 from .demo_data import DemoDataUnavailable, read_demo_data
 from .deployment_console import MAX_CURSOR, ConsoleSpool, console_directory, spool_path
 from .example_web import example_path, read_example_page
 from .incidents import Incident, IncidentCce, IncidentDetail, IncidentStore, Scope
-from .inventory import AwsInventory, MultipleProjectVpcs, find_project_vpc, query_inventory
+from .inventory import AwsInventory, Instance, MultipleProjectVpcs, find_project_vpc, instances_in_vpc, query_inventory
+from .loki_logs import NodeLogs, read_node_logs
+from .management_host import ManagementHostMetrics, ManagementHostSampler
 from .metrics import MetricsSnapshot, ServiceSnapshot, node_metrics, read_metric_display, service_observations
 from .operations import OperationRuns, read_operation_runs
+from .prometheus_ssm import PrometheusRoutes, indexed_stacks
 from .recovery_status import WATCH_FILENAME, RecoveryStatus, RecoveryWatch, read_recovery_status, read_recovery_watch
 from .service_logs import router as service_logs_router
 from .stacks import (
-    ExpectedTopology, StackConfig, StackConfigError, StackList, StackSelection, StackSummary, legacy_stack,
+    ExpectedTopology, StackConfig, StackConfigError, StackId, StackList, StackSelection, StackSummary, legacy_stack,
     load_stack_registry, selected_stack,
 )
 from .terraform_runs import TerraformRunDetail, TerraformRunStore, TerraformRuns
@@ -62,6 +67,7 @@ from .traffic import Edge, TrafficSnapshot, discover_edges, example_edge, snapsh
 from .vmware import ScrapeTarget, VmwareInventory, inventory_from, scrape_targets
 
 logger = logging.getLogger(__name__)
+management_host_sampler = ManagementHostSampler()
 
 
 @asynccontextmanager
@@ -179,6 +185,12 @@ def traffic_state(region: str, project: str, slot: int, origin: str, paths: str,
 @app.get("/api/health")
 def health():
     return {"status": "ok", "environment": mode()}
+
+
+@app.get("/api/metrics/management-host", response_model=ManagementHostMetrics)
+def management_host_metrics(response: Response) -> ManagementHostMetrics:
+    response.headers["Cache-Control"] = "no-store"
+    return management_host_sampler.sample(os.getenv("MGMT_HOST_PROC_DIR", ""))
 
 
 @app.get("/api/aws/resources/summary", response_model=ResourceSummary)
@@ -336,33 +348,87 @@ def valid_label(value: str) -> bool:
     return not value.startswith("__") and bool(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value))
 
 
-def prometheus_scope(stack: StackConfig | None = None) -> tuple[str, str, str, str]:
-    url = os.getenv("MGMT_PROMETHEUS_URL", "").strip()
+def prometheus_labels(stack: StackConfig | None) -> tuple[str, str, str]:
     node_label = os.getenv("MGMT_PROMETHEUS_NODE_LABEL", "").strip()
     project_label = os.getenv("MGMT_PROMETHEUS_PROJECT_LABEL", "").strip()
     project = stack.project if stack else os.getenv("MGMT_AWS_PROJECT", "")
+    if not project.strip() or not valid_label(node_label) or not valid_label(project_label) or node_label == project_label:
+        raise error(503, "METRICS_CONFIG_MISSING", "Prometheus 노드·프로젝트 라벨을 설정하세요.")
+    return node_label, project_label, project
+
+
+def prometheus_scope(stack: StackConfig | None = None) -> tuple[str, str, str, str]:
+    url = os.getenv("MGMT_PROMETHEUS_URL", "").strip()
     try:
         endpoint = urlsplit(url)
     except ValueError:
         raise error(503, "METRICS_CONFIG_MISSING", "Prometheus 주소와 노드·프로젝트 라벨을 설정하세요.") from None
-    valid_labels = valid_label(node_label) and valid_label(project_label)
-    if endpoint.scheme not in {"http", "https"} or not endpoint.netloc or not project.strip() or not valid_labels or node_label == project_label:
+    if endpoint.scheme not in {"http", "https"} or not endpoint.netloc:
         raise error(503, "METRICS_CONFIG_MISSING", "Prometheus 주소와 노드·프로젝트 라벨을 설정하세요.")
-    return url, node_label, project_label, project
+    return url, *prometheus_labels(stack)
+
+
+@lru_cache(maxsize=16)
+def monitoring_inventory(client, project: str, refresh_slot: int) -> tuple[str | None, list[Instance]]:
+    vpc = find_project_vpc(client, project)
+    if vpc is None:
+        return None, []
+    return vpc.id, instances_in_vpc(client, vpc.id)
+
+
+def scoped_az_monitoring(directory: str, stack: StackConfig | None) -> tuple[AzMonitoring | None, list[Instance]]:
+    if stack is None or stack.legacy:
+        raise error(503, "METRICS_CONFIG_MISSING", "AZ 지표를 조회할 등록 스택이 필요합니다.")
+    node_label, project_label, project = prometheus_labels(stack)
+    if {node_label, project_label} & {"az", "job"}:
+        raise error(503, "METRICS_CONFIG_MISSING", "AZ 지표의 노드·프로젝트 라벨이 수집기 라벨과 중복됩니다.")
+    with aws_read_errors("관리 백엔드의 IAM 역할에 EC2 인벤토리 조회 권한이 필요합니다.", "지표 대상 인벤토리"):
+        vpc_id, nodes = monitoring_inventory(ec2_client(stack.region), project, int(monotonic()) // 5)
+    if vpc_id is None:
+        return None, []
+    path = Path(directory)
+    routes = PrometheusRoutes(path, stack.stack_id, stack.region, vpc_id, indexed_stacks(path))
+    return AzMonitoring(routes, node_label, project_label, project), nodes
+
+
+@app.get("/api/stacks/{stack_id}/nodes/{node_id}/logs", response_model=NodeLogs)
+def aws_node_logs(stack_id: StackId, node_id: str, response: Response) -> NodeLogs:
+    if mode() != "prod":
+        raise error(404, "SERVICE_LOGS_DISABLED", "운영 로그는 운영 환경에서 제공됩니다.")
+    stack = selected_stack(stack_id)
+    if stack is None or stack.legacy:
+        raise error(404, "STACK_NOT_FOUND", "등록된 스택을 찾을 수 없습니다.")
+    directory = os.getenv("MGMT_PROMETHEUS_SSM_DIR", "").strip()
+    if not directory:
+        raise error(503, "LOKI_CONFIG_MISSING", "운영 로그의 AZ 연결이 설정되지 않았습니다.")
+    response.headers["Cache-Control"] = "no-store"
+    monitor, nodes = scoped_az_monitoring(directory, stack)
+    node = next((item for item in nodes if item.id == node_id), None)
+    if monitor is None or node is None:
+        raise error(404, "LOG_NODE_NOT_FOUND", "선택한 스택의 AWS 인벤토리에서 서버를 찾을 수 없습니다.")
+    return read_node_logs(monitor, node, nodes)
 
 
 @app.get("/api/metrics/nodes/{node_id}", response_model=MetricsSnapshot)
 def metrics(node_id: str, response: Response, stack: StackSelection) -> MetricsSnapshot:
     if mode() != "prod":
         raise error(409, "METRICS_DISABLED", "운영 지표 API는 prod 환경에서 연결됩니다.")
-    url, node_label, project_label, project = prometheus_scope(stack)
-
     try:
         display = read_metric_display(os.getenv("MGMT_METRICS_DISPLAY_FILE", ""))
     except (OSError, ValueError) as exc:
         logger.warning("Metric display file ignored due to %s", type(exc).__name__)
         display = ()
 
+    response.headers["Cache-Control"] = "no-store"
+    directory = os.getenv("MGMT_PROMETHEUS_SSM_DIR", "").strip()
+    if directory:
+        monitor, nodes = scoped_az_monitoring(directory, stack)
+        node = next((item for item in nodes if item.id == node_id), None)
+        if monitor is None or node is None:
+            raise error(404, "METRICS_NODE_NOT_FOUND", "선택한 스택의 AWS 인벤토리에서 서버를 찾을 수 없습니다.")
+        return monitor.node(node, display, stack.network_interface_pattern)
+
+    url, node_label, project_label, project = prometheus_scope(stack)
     try:
         snapshot = node_metrics(url, node_label, node_id, project_label, project, display,
                                 interface_pattern=stack.network_interface_pattern if stack else "eth.*|en.*")
@@ -370,7 +436,6 @@ def metrics(node_id: str, response: Response, stack: StackSelection) -> MetricsS
         logger.warning("Prometheus query failed with %s", type(exc).__name__)
         raise error(502, "METRICS_QUERY_FAILED", "Prometheus에서 서버 지표를 불러오지 못했습니다.") from None
 
-    response.headers["Cache-Control"] = "no-store"
     return snapshot.for_stack(stack.stack_id) if stack else snapshot
 
 
@@ -378,6 +443,15 @@ def metrics(node_id: str, response: Response, stack: StackSelection) -> MetricsS
 def service_health(response: Response, stack: StackSelection) -> ServiceSnapshot:
     if mode() != "prod":
         raise error(409, "METRICS_DISABLED", "서비스 헬스체크는 prod 환경에서 연결됩니다.")
+    response.headers["Cache-Control"] = "no-store"
+    directory = os.getenv("MGMT_PROMETHEUS_SSM_DIR", "").strip()
+    if directory:
+        monitor, nodes = scoped_az_monitoring(directory, stack)
+        if monitor is None:
+            return ServiceSnapshot(collected_at=datetime.now(UTC), services=[], stack_id=stack.stack_id,
+                                   az_status={}, node_status={})
+        return monitor.services(nodes)
+
     url, node_label, project_label, project = prometheus_scope(stack)
     metric = os.getenv("MGMT_PROMETHEUS_HEALTH_METRIC", "").strip()
     service_label = os.getenv("MGMT_PROMETHEUS_SERVICE_LABEL", "").strip()
@@ -389,7 +463,6 @@ def service_health(response: Response, stack: StackSelection) -> ServiceSnapshot
         logger.warning("Prometheus service query failed with %s", type(exc).__name__)
         raise error(502, "HEALTH_QUERY_FAILED", "Prometheus에서 서비스 상태를 불러오지 못했습니다.") from None
 
-    response.headers["Cache-Control"] = "no-store"
     return snapshot.model_copy(update={"stack_id": stack.stack_id}) if stack else snapshot
 
 
@@ -552,7 +625,8 @@ def aws_inventory(response: Response, stack: StackSelection) -> AwsInventory:
         raise error(409, "AWS_INVENTORY_DISABLED", "실제 인벤토리를 조회하려면 백엔드의 MGMT_ENV를 prod로 설정하세요.")
     region, project = aws_scope(stack)
     with aws_read_errors("관리 백엔드의 IAM 역할에 EC2 인벤토리 조회 권한이 필요합니다.", "인벤토리"):
-        inventory = query_inventory(ec2_client(region), project, include_gateways=stack is not None)
+        inventory = query_inventory(ec2_client(region), project, include_gateways=stack is not None,
+                                    include_status_checks=True)
     response.headers["Cache-Control"] = "no-store"
     if stack:
         inventory.stack_id = stack.stack_id

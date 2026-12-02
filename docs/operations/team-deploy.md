@@ -18,7 +18,7 @@ sh scripts/team-compose.sh deploy
 
 `access`는 운영 연동에 필요한 다음 항목을 받습니다. 빈 VM에서 관리 화면 설치만 확인하려면 Enter를 눌러 건너뜁니다. 다시 실행할 때 비워 둔 항목은 기존 설정을 유지합니다.
 
-- AWS를 연동할 팀원은 VM에서 회사 계정으로 `aws configure sso --profile albatross`와 `aws sso login --profile albatross`를 실행합니다. 조직에서 개인 IAM 키를 발급했다면 `aws configure --profile albatross`로 프로필을 준비합니다. `access`에서 프로필 이름을 선택하면 Compose가 읽는 로컬 자격 파일을 생성합니다. SSO·역할의 임시 세션은 표시된 만료 시각 전에 다시 로그인하고 `access`를 실행한 뒤 `sh scripts/team-compose.sh up -d --force-recreate api prometheus`로 갱신합니다. [AWS CLI 프로필 자격 증명 내보내기](https://docs.aws.amazon.com/cli/latest/reference/configure/export-credentials.html)
+- AWS를 연동할 팀원은 VM에서 회사 계정으로 `aws configure sso --profile albatross`와 `aws sso login --profile albatross`를 실행합니다. 조직에서 개인 IAM 키를 발급했다면 `aws configure --profile albatross`로 프로필을 준비합니다. `access`에서 프로필 이름을 선택하면 Compose가 읽는 로컬 자격 파일을 생성합니다. SSO·역할의 임시 세션은 표시된 만료 시각 전에 다시 로그인하고 `access`를 실행한 뒤 `sh scripts/team-compose.sh up -d --force-recreate api`로 갱신합니다. [AWS CLI 프로필 자격 증명 내보내기](https://docs.aws.amazon.com/cli/latest/reference/configure/export-credentials.html)
 - `stacks.json`은 팀에서 승인한 프로젝트와 리전 설정을 지정합니다. 템플릿은 `stacks.example.json`이며 `project`가 AWS `Project` 태그와 일치해야 합니다. Terraform이 내보낸 스택별 인벤토리와 수집 포트 접근은 [운영 설정](management.md#인벤토리와-권한)을 따릅니다.
 - CCE나 운영 자동화가 필요한 팀원은 본인이 관리하는 전용 SSH 키 파일 경로와 검증한 `known_hosts` 파일 경로를 입력합니다. 워크로드 SSH와 Git 동기화 SSH는 각각 지정할 수 있습니다. 팀에서 해당 공개 키를 대상에 등록해야 합니다. 자동화용 개인 키에는 팀의 운영 권한 범위를 적용합니다.
 
@@ -30,9 +30,7 @@ sh scripts/team-compose.sh deploy
 sh scripts/team-compose.sh ps --all
 curl -fsS http://127.0.0.1:8080/ >/dev/null
 curl -fsS http://127.0.0.1:8080/api/health
-curl -fsS http://127.0.0.1:8080/grafana/api/health
 sh scripts/team-compose.sh exec -T postgres pg_isready
-sh scripts/team-compose.sh exec -T prometheus wget -qO- http://127.0.0.1:9090/-/ready
 sh scripts/team-compose.sh run --rm --no-deps worker ansible localhost -i localhost, -c local -m ansible.builtin.ping
 ```
 
@@ -44,11 +42,11 @@ sh scripts/team-compose.sh run --rm --no-deps worker ansible localhost -i localh
 2. `.env.images`에 새 태그 또는 다이제스트를 적고 `sh scripts/team-compose.sh deploy`로 갱신합니다. 위 헬스체크를 반복합니다.
 3. 이전 버전으로 돌아갈 때는 기록한 호환 태그 또는 다이제스트를 다시 적고 같은 명령으로 기동합니다. 이미지 선택으로 PostgreSQL의 스키마나 레코드가 이전 상태로 돌아가지는 않습니다.
 
-같은 Compose 프로젝트로 실행하면 PostgreSQL, Prometheus, Grafana 볼륨을 재사용합니다. 데이터가 필요한 환경에서 `down --volumes`는 볼륨을 삭제합니다.
+같은 Compose 프로젝트와 PostgreSQL 볼륨을 사용합니다. 전환 후 설치기와 `deploy`는 같은 프로젝트의 `grafana`, `prometheus`, `monitoring-config` 컨테이너만 정리합니다. 기존 Grafana 데이터와 Prometheus 데이터·설정 볼륨은 보관합니다.
 
 ## 운영 VM에서 이미지 교체와 Windows 접속
 
-현재 Compose 프로젝트 이름과 DB·Prometheus·Grafana 볼륨을 확인합니다. 새 릴리스 경로에서는 기존 `.env`를 사용하고, `MGMT_TERRAFORM_ENV`로 전달할 환경 파일을 이용해 `MGMT_OPS_DIR`, `MGMT_AUDIT_REPO_DIR`, `MGMT_DB_SQL_DIR`의 실제 경로를 지정합니다. `MGMT_STACKS_FILE=/etc/albatross/stacks.json`은 기존 인벤토리에 연결합니다. 기존 DB를 백업하고, 관리 API에 포함된 Terraform 이력 스키마는 Compose의 `schema` 서비스에서 초기화합니다.
+현재 Compose 프로젝트와 DB 볼륨 이름을 확인하고, 이전 로컬 모니터링 볼륨이 있다면 이름을 기록합니다. 새 릴리스 경로에서는 기존 `.env`를 사용하고, `MGMT_TERRAFORM_ENV`로 전달할 환경 파일을 이용해 `MGMT_OPS_DIR`, `MGMT_AUDIT_REPO_DIR`, `MGMT_DB_SQL_DIR`의 실제 경로를 지정합니다. `MGMT_STACKS_FILE=/etc/albatross/stacks.json`은 기존 인벤토리에 연결합니다. 기존 DB를 백업하고, 관리 API에 포함된 Terraform 이력 스키마는 Compose의 `schema` 서비스에서 초기화합니다.
 
 릴리스의 GHCR 다이제스트를 `.env.images`에 고정합니다. 비공개 운영 패키지를 쓰는 VM은 `sudo /usr/local/bin/docker login ghcr.io`의 암호 프롬프트에 조직 패키지를 읽을 수 있는 토큰을 입력합니다. 아래 명령은 운영자 계정에서 실행합니다.
 
@@ -64,7 +62,7 @@ sh scripts/team-compose.sh deploy
 
 ### 검증된 GHCR 릴리스로 기동
 
-`deploy/compose.vmware-entry.yaml`을 `albatross-mgmt/`와 `terraform.env`가 있는 상위 디렉터리에 `compose.yaml`로 복사합니다. 그 디렉터리에서 실행하면 Compose가 GHCR의 `mgmt-compose-release:verified`에서 FE·FastAPI 다이제스트를 읽습니다. Compose는 `up`마다 이미지를 확인하고 기존 `albatross-mgmt` 프로젝트의 PostgreSQL·Prometheus·Grafana 볼륨을 재사용합니다. 릴리스 패키지가 비공개라면 VM에 읽기 권한을 설정합니다.
+`deploy/compose.vmware-entry.yaml`을 `albatross-mgmt/`와 `terraform.env`가 있는 상위 디렉터리에 `compose.yaml`로 복사합니다. 그 디렉터리에서 실행하면 Compose가 GHCR의 `mgmt-compose-release:verified`에서 FE·FastAPI 다이제스트를 읽습니다. Compose는 `up`마다 이미지를 확인하고 기존 `albatross-mgmt` 프로젝트의 PostgreSQL 볼륨을 재사용합니다. 릴리스 패키지가 비공개라면 VM에 읽기 권한을 설정합니다.
 
 ```sh
 sudo /usr/local/bin/docker compose up -d --wait
@@ -123,6 +121,6 @@ sh scripts/team-compose.sh deploy
 | 호스트 Python/Ansible | 시스템 Python 3.6.8, 별도 Python 3.12.14, Ansible Core 2.16.3 | 세 OS에서 배포판 Python 3.12로 `python3.12 sync-terraform.py` 실행. Ansible은 컨테이너에서 실행 |
 | FastAPI·워커 컨테이너 | Python 3.12.16, uv 0.10.7, Ansible Core 2.19.15, Git 2.39.5 | Python 3.12와 uv 0.10.7 Dockerfile, `uv.lock`의 Ansible과 앱 의존성 |
 | FE 빌드/실행 | Dockerfile Node.js 24 빌드, 실행 중인 Nginx 1.30.8 | Dockerfile Node.js 24와 `package-lock.json`, Nginx 1.30 런타임 |
-| 데이터·관측 컨테이너 | PostgreSQL 18.6, Prometheus 3.16.0, Grafana 13.3.2 | Compose의 동일 버전 |
+| 관리 DB 컨테이너 | PostgreSQL 18.6 | Compose의 동일 버전 |
 
 부트스트랩은 바이너리 버전을 고정하고 다운로드의 SHA-256을 비교합니다. Docker Engine·Compose의 보안 업데이트는 검증한 버전과 체크섬을 스크립트에 함께 반영해 배포합니다. [Docker Engine 공식 바이너리](https://docs.docker.com/engine/install/binaries/)

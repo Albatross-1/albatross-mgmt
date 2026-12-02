@@ -42,7 +42,8 @@
           '-f', 'compose.yaml', '-f', 'compose.ghcr.yaml', '-f', 'compose.team.yaml']
          + (['--env-file', team_ops ~ '/ansible-team.env', '-f', 'compose.ansible.yaml']
             if team_ansible_environment.stat.isreg | default(false) else [])
-         + (['-f', 'compose.personal-recovery.yaml'] if team_recovery_enabled else []) }}
+         + (['-f', 'compose.personal-recovery.yaml'] if team_recovery_enabled else [])
+         + (['-f', 'compose.prometheus-ssm.yaml'] if team_prometheus_ssm_enabled else []) }}
   block:
     - name: Render the team Compose project
       ansible.builtin.command:
@@ -104,6 +105,7 @@
           - compose.personal-recovery.yaml
           - compose.ansible.yaml
           - compose.terraform-configurations.yaml
+          - compose.prometheus-ssm.yaml
         existing_mount: "{{ inspected.mounts | selectattr('Destination', 'equalto', '/run/secrets/db_password')
                              | first | default({}) }}"
         old_files: "{{ (inspected.compose_files | default('', true)).split(',') }}"
@@ -130,6 +132,12 @@
         argv: "{{ team_compose + ['exec', '-T', 'api', 'python', '-m', 'app.terraform_runs', 'init'] }}"
         chdir: "{{ team_root }}"
       changed_when: false
+
+    - name: Remove the retired monitoring containers from this project
+      ansible.builtin.command:
+        argv: [sh, "{{ team_root }}/scripts/remove-local-monitoring.sh", "{{ team_compose_project }}", "{{ team_docker_cli }}"]
+      register: team_retired_monitoring
+      changed_when: team_retired_monitoring.stdout | length > 0
 
 - name: Save the image manifest for later Compose operations
   ansible.builtin.copy:

@@ -25,7 +25,7 @@ uv run --env-file .env uvicorn app.main:app --host 127.0.0.1 --port 8001
 - 초기 계정은 `albatross`입니다. API 컨테이너에만 읽기 전용 시크릿 `/run/secrets/console-auth/initial-password`를 마운트하고 `MGMT_AUTH_BOOTSTRAP_PASSWORD_FILE`에 지정합니다. 파일은 UTF-8 한 줄입니다. 선택 설정 `MGMT_AUTH_BOOTSTRAP_USERNAME`은 `albatross`입니다.
 - API는 최초 기동 때 관리 PostgreSQL에 인증 테이블과 초기 계정을 생성합니다. API의 관리 DB 계정에 해당 스키마의 테이블·인덱스 생성 권한이 필요합니다. 이미 계정이 있으면 파일을 다시 읽지 않습니다. 변경한 비밀번호와 세션은 관리 DB 볼륨에 남습니다.
 - `MGMT_AUTH_ORIGIN`에는 브라우저의 정확한 출처를 지정합니다. 현재 VMware SSH 터널처럼 loopback HTTP인 경우 `MGMT_AUTH_COOKIE_SECURE=false`, TLS 게이트웨이는 `true`를 사용합니다. HTTPS 출처의 세션 쿠키에는 항상 `Secure`가 붙습니다.
-- 모니터링이 필요한 환경에서는 별도의 32~256자 ASCII Bearer 토큰을 API와 Prometheus에 읽기 전용으로 마운트합니다. API의 `MGMT_AUTH_INTERNAL_TOKEN_FILE`과 Prometheus VMware HTTP SD의 `authorization.credentials_file`에 각 마운트 경로를 넣습니다. 토큰 권한은 `GET /api/metrics/vmware-targets`로 제한됩니다. CCE 워커는 관리 DB에 직접 연결합니다.
+- 기존 VMware HTTP SD를 외부에서 사용하는 환경에서는 별도의 32~256자 ASCII Bearer 토큰을 API와 해당 수집기에 읽기 전용으로 마운트합니다. API의 `MGMT_AUTH_INTERNAL_TOKEN_FILE`과 수집기의 `authorization.credentials_file`에 각 경로를 지정합니다. 토큰 권한은 `GET /api/metrics/vmware-targets`로 제한됩니다. CCE 워커는 관리 DB에 직접 연결합니다.
 
 | 요청 | 응답 |
 | --- | --- |
@@ -322,10 +322,10 @@ uv run --locked python -m app.db_cutover --config database-recovery.json --targe
 
 ## 운영 지표
 
-`GET /api/metrics/nodes/{node_id}`는 Prometheus에서 선택한 노드의 최근 15분 지표를 조회합니다. 프런트는 노드와 지표 이름, 값, 시계열 라벨을 응답에서 읽습니다. 이 API에는 읽기 전용 Prometheus 접근 권한이 필요합니다.
+`GET /api/metrics/nodes/{node_id}`는 선택한 노드의 최근 15분 지표를 조회합니다. AZ별 운영 환경은 `MGMT_PROMETHEUS_SSM_DIR`에 등록된 해당 AZ의 읽기 전용 Prometheus 경로를 사용합니다. 기존 단일 Prometheus를 외부에서 운영하는 환경에서는 아래 환경 변수를 사용할 수 있습니다.
 
 ```dotenv
-MGMT_PROMETHEUS_URL=http://prometheus:9090
+MGMT_PROMETHEUS_URL=https://prometheus.example.internal
 MGMT_PROMETHEUS_NODE_LABEL=instance_id
 MGMT_PROMETHEUS_PROJECT_LABEL=project
 ```

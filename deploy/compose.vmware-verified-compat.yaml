@@ -1,0 +1,3 @@
+# Older verified manifests map an image for the retired local config generator.
+services:
+  monitoring-config: !reset null

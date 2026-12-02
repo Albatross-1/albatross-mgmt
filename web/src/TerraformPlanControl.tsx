@@ -261,15 +261,15 @@ export function TerraformPlanControl({ root, stack, active, enabled, variableEdi
       {plan?.status === 'failed' && <p className="console-destroy-state is-error" role="alert">계획을 만들지 못했습니다. 실행 콘솔을 확인하세요.</p>}
       {plan?.status === 'no_changes' && <div className="console-destroy-result" role="status">
         <p><strong>변경 없음</strong></p>
-        <p>추가 0 · 변경 0 · 삭제 0</p>
+        <p>{configurationChangeCounts(plan.changes)}</p>
       </div>}
       {plan?.status === 'ready' && <div className="console-destroy-result">
-        {useCatalog && <p className="console-destroy-state">{configurationChangeCounts(plan.changes)}</p>}
         {hasPlanChanges(plan) ? <ul className="console-plan-changes" aria-label="예정된 리소스 변경" tabIndex={0}>
-          {plan.changes.map(({ address, actions }) => <li key={address}>
+          {plan.changes.map(({ address, actions }, index) => <li key={`${address}:${index}`}>
             <code>{address}</code><span>{actions.map((action) => terraformChangeLabels[action] ?? action).join(' · ')}</span>
           </li>)}
         </ul> : !useCatalog && <p role="status">변경할 AWS 리소스가 없습니다. 승인한 변수 값은 적용이 성공한 뒤 저장됩니다.</p>}
+        <p className="console-destroy-state">{configurationChangeCounts(plan.changes)}</p>
         {expired ? <p className="console-destroy-state is-error" role="alert">계획이 만료됐습니다. 계획을 다시 확인하세요.</p>
           : Number.isFinite(deadline) ? <p className="console-destroy-state"><Clock3 size={16} aria-hidden="true" />
             <span>계획 만료 <time dateTime={plan.expires_at ?? undefined}>{formatTime(deadline)} KST</time></span></p>

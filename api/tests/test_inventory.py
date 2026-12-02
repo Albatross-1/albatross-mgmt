@@ -111,6 +111,10 @@ class InventoryTests(TestCase):
         self.stubber.add_response("describe_instances", {"Reservations": [{"Instances": [
             {"InstanceId": "i-00000000000000002", "SubnetId": private, "InstanceType": "t3.small", "State": {"Name": "stopped"}},
         ]}]}, {**instance_params, "NextToken": "instance-page-2"})
+        self.stubber.add_response("describe_instance_status", {"InstanceStatuses": [{
+            "InstanceId": "i-00000000000000001", "SystemStatus": {"Status": "ok"},
+            "InstanceStatus": {"Status": "impaired"},
+        }]}, {"InstanceIds": ["i-00000000000000001"], "IncludeAllInstances": True})
         response = self.request_with_stub()
         self.assertEqual(response.status_code, 200)
         snapshot = response.json()
@@ -119,4 +123,8 @@ class InventoryTests(TestCase):
         self.assertEqual([(item["name"], item["exposure"]) for item in snapshot["subnets"]], [("external subnet A", "public"), (None, "private")])
         self.assertEqual([(item["name"], item["state"], item["subnet_id"]) for item in snapshot["instances"]], [
             ("frontend ireland", "running", public), (None, "stopped", private),
+        ])
+        self.assertEqual([item["aws_status_checks"] for item in snapshot["instances"]], [
+            {"status": "observed", "system": "ok", "instance": "impaired"},
+            {"status": "not_applicable", "system": None, "instance": None},
         ])

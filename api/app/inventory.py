@@ -4,7 +4,9 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 from botocore.client import BaseClient
-from botocore.exceptions import ClientError, ConnectionClosedError, ConnectTimeoutError, EndpointConnectionError, ReadTimeoutError
+from botocore.exceptions import (
+    BotoCoreError, ClientError, ConnectionClosedError, ConnectTimeoutError, EndpointConnectionError, ReadTimeoutError,
+)
 from pydantic import BaseModel, Field
 
 from .stacks import DatabaseEndpoint
@@ -62,6 +64,12 @@ class NatGateway(BaseModel):
     availability_mode: str | None = None
 
 
+class AwsStatusChecks(BaseModel):
+    status: Literal["observed", "unavailable", "permission_denied", "not_applicable"]
+    system: str | None = None
+    instance: str | None = None
+
+
 class Instance(BaseModel):
     id: str
     name: str | None
@@ -71,6 +79,7 @@ class Instance(BaseModel):
     private_ip: str | None
     state: str
     role: str | None = None
+    aws_status_checks: AwsStatusChecks | None = None
 
 
 class AwsInventory(BaseModel):
@@ -191,7 +200,61 @@ def find_project_vpc(ec2: BaseClient, project: str) -> Vpc | None:
     return Vpc(id=raw_vpc["VpcId"], name=tag(raw_vpc, "Name"), state=raw_vpc["State"], cidrs=cidrs(raw_vpc))
 
 
-def query_inventory(ec2: BaseClient, project: str, *, include_gateways: bool = False) -> AwsInventory:
+def instances_in_vpc(ec2: BaseClient, vpc_id: str) -> list[Instance]:
+    filters = [
+        {"Name": "vpc-id", "Values": [vpc_id]},
+        {"Name": "instance-state-name", "Values": ["pending", "running", "stopping", "stopped", "shutting-down"]},
+    ]
+    return [
+        Instance(
+            id=item["InstanceId"], name=tag(item, "Name"), subnet_id=item.get("SubnetId"),
+            availability_zone=item.get("Placement", {}).get("AvailabilityZone"),
+            instance_type=item["InstanceType"], private_ip=item.get("PrivateIpAddress"), state=item["State"]["Name"],
+            role=tag(item, "Role"),
+        )
+        for page in ec2.get_paginator("describe_instances").paginate(Filters=filters)
+        for reservation in page["Reservations"]
+        for item in reservation["Instances"]
+    ]
+
+
+def collect_instance_status(ec2: BaseClient, instances: list[Instance]) -> None:
+    running = []
+    for node in instances:
+        if node.state == "running":
+            running.append(node)
+        else:
+            node.aws_status_checks = AwsStatusChecks(status="not_applicable")
+    for offset in range(0, len(running), 100):
+        batch = running[offset:offset + 100]
+        checks = {}
+        failure = "unavailable"
+        try:
+            replies = ec2.get_paginator("describe_instance_status").paginate(
+                InstanceIds=[node.id for node in batch], IncludeAllInstances=True,
+            )
+            checks = {item["InstanceId"]: item for page in replies for item in page.get("InstanceStatuses", [])}
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") in {
+                "UnauthorizedOperation", "AccessDenied", "AccessDeniedException",
+            }:
+                failure = "permission_denied"
+        except BotoCoreError:
+            pass
+        for node in batch:
+            item = checks.get(node.id, {})
+            if item.get("InstanceState", {}).get("Name", "running") != "running":
+                node.aws_status_checks = AwsStatusChecks(status="not_applicable")
+                continue
+            system = item.get("SystemStatus", {}).get("Status")
+            instance = item.get("InstanceStatus", {}).get("Status")
+            node.aws_status_checks = AwsStatusChecks(
+                status="observed" if system or instance else failure, system=system, instance=instance,
+            )
+
+
+def query_inventory(ec2: BaseClient, project: str, *, include_gateways: bool = False,
+                    include_status_checks: bool = False) -> AwsInventory:
     region = ec2.meta.region_name
     vpc = find_project_vpc(ec2, project)
     gateway_status = dict.fromkeys(("internet_gateways", "nat_gateways"), "not_collected")
@@ -215,21 +278,9 @@ def query_inventory(ec2: BaseClient, project: str, *, include_gateways: bool = F
         for item in page["Subnets"]
         for table in [subnet_tables.get(item["SubnetId"], main_table)]
     ]
-    instance_filters = [
-        vpc_filter,
-        {"Name": "instance-state-name", "Values": ["pending", "running", "stopping", "stopped", "shutting-down"]},
-    ]
-    instances = [
-        Instance(
-            id=item["InstanceId"], name=tag(item, "Name"), subnet_id=item.get("SubnetId"),
-            availability_zone=item.get("Placement", {}).get("AvailabilityZone"),
-            instance_type=item["InstanceType"], private_ip=item.get("PrivateIpAddress"), state=item["State"]["Name"],
-            role=tag(item, "Role"),
-        )
-        for page in ec2.get_paginator("describe_instances").paginate(Filters=instance_filters)
-        for reservation in page["Reservations"]
-        for item in reservation["Instances"]
-    ]
+    instances = instances_in_vpc(ec2, vpc.id)
+    if include_status_checks:
+        collect_instance_status(ec2, instances)
 
     internet_gateways, nat_gateways = [], []
     if include_gateways:

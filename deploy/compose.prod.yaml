@@ -18,7 +18,7 @@ services:
       MGMT_AUTH_INTERNAL_TOKEN_FILE: /run/secrets/console-metrics-token
     volumes:
       - ${MGMT_OPS_DIR:-./ops}/secrets/console-auth:/run/secrets/console-auth:ro,z
-      - &console-metrics-token ${MGMT_OPS_DIR:-./ops}/secrets/console-metrics-token:/run/secrets/console-metrics-token:ro,z
+      - ${MGMT_OPS_DIR:-./ops}/secrets/console-metrics-token:/run/secrets/console-metrics-token:ro,z
       - ${MGMT_AUDIT_REPO_DIR:-./ops/ansible}:/srv/audit-checkout
       - ${MGMT_OPS_DIR:-./ops}/inventory:/etc/albatross:ro
       - ${MGMT_OPS_DIR:-./ops}/aws:/run/aws:ro
@@ -26,10 +26,6 @@ services:
       - ./monitoring/metrics-display.json:/run/monitoring/metrics-display.json:ro
 
   live: {}
-
-  prometheus:
-    volumes:
-      - *console-metrics-token
 
   db-recovery:
     profiles: [db-recovery]

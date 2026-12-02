@@ -14,13 +14,11 @@ done
 if [ ! -e "$ops_dir/inventory/ssh-known-hosts" ]; then
     touch "$ops_dir/inventory/ssh-known-hosts"
 fi
-for service in db grafana; do
-    file="$ops_dir/secrets/${service}_password"
-    if [ ! -e "$file" ]; then
-        openssl rand -hex 32 > "$file"
-    fi
-    chmod 0444 "$file"
-done
+file="$ops_dir/secrets/db_password"
+if [ ! -e "$file" ]; then
+    openssl rand -hex 32 > "$file"
+fi
+chmod 0444 "$file"
 if [ ! -e .env ]; then
     cp .env.example .env
 fi

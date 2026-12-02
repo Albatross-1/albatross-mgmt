@@ -1,11 +1,17 @@
 import { ArrowDownToLine, Maximize2, RefreshCw, X } from 'lucide-react'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { ResourceMark } from './visuals'
-import { mergeServiceLogHistory, parseServiceLogs, serviceLogExpiry, sourcesForNode } from './serviceLogs'
-import type { ServiceLogHistory, ServiceLogKind, ServiceLogNode, ServiceLogRow, ServiceLogs } from './serviceLogs'
+import { mergeServiceLogHistory, parseNodeLogs, parseServiceLogs, serviceLogExpiry, sourcesForNode } from './serviceLogs'
+import type { LogSnapshot, NodeLogStatus, ServiceLogHistory, ServiceLogKind, ServiceLogNode, ServiceLogRow } from './serviceLogs'
 import { formatTime } from './time'
 
 const labels: Record<ServiceLogKind, string> = { web: 'NGINX', api: 'FastAPI', db: 'PostgreSQL', proxy: 'HAProxy' }
+const lokiMessages = {
+  preparing: 'Loki 연결 준비 중',
+  unavailable: 'Loki 로그 조회 불가',
+  permission_denied: 'Loki 로그 조회 권한이 필요합니다.',
+  not_monitored: '로그 수집 대상이 아닙니다.',
+}
 
 export function ServiceLogsPanel({ stackId, node, kinds }: { stackId: string; node?: ServiceLogNode; kinds: ServiceLogKind[] }) {
   const [selected, setSelected] = useState<ServiceLogKind>()
@@ -25,6 +31,12 @@ export function ServiceLogsPanel({ stackId, node, kinds }: { stackId: string; no
   </section>
 }
 
+export function NodeLogsPanel({ stackId, node, availabilityZone }: { stackId: string; node: ServiceLogNode; availabilityZone: string | null }) {
+  return <section className="console-service-logs" aria-label="Loki 로그">
+    <ServiceLogViewer key={JSON.stringify([stackId, node.id, availabilityZone])} stackId={stackId} node={node} availabilityZone={availabilityZone} />
+  </section>
+}
+
 function LogRows({ rows }: { rows: ServiceLogRow[] }) {
   if (!rows.length) return null
   return <ol className="console-service-log-rows">{rows.map(({ key, position, node, stream, timestamp, message }) =>
@@ -36,14 +48,21 @@ function LogRows({ rows }: { rows: ServiceLogRow[] }) {
 
 type LogBoundary = { position: number }
 
-function LogContent({ label, snapshot, rows, boundary, warning, selectedNode }: {
-  label: string; snapshot?: ServiceLogs; rows: ServiceLogRow[]; boundary?: LogBoundary; warning: boolean; selectedNode: boolean
+function LogContent({ label, snapshot, rows, boundary, warning, selectedNode, loki, lokiStatus }: {
+  label: string; snapshot?: LogSnapshot; rows: ServiceLogRow[]; boundary?: LogBoundary; warning: boolean; selectedNode: boolean
+  loki: boolean; lokiStatus?: Exclude<NodeLogStatus, 'observed'>
 }) {
   const output = useRef<HTMLDivElement>(null)
   const following = useRef(true)
   const past = boundary ? rows.filter(({ position }) => position <= boundary.position) : []
   const latest = boundary ? rows.filter(({ position }) => position > boundary.position) : rows
   const collectedAt = snapshot?.collected_at
+  const current = !warning && !lokiStatus
+  const hasAvailableSource = Boolean(snapshot?.sources.some(({ status }) => status === 'ok'))
+  const allowEmptyNotice = !loki || current
+  const loadingLabel = loki ? 'Loki 로그 조회 중' : '서비스 로그 조회 중'
+  const recentEmpty = snapshot?.sources.some(({ status }) => status === 'unavailable')
+    ? '조회된 스트림의 최근 30분 로그가 없습니다.' : '최근 30분에 확인된 로그가 없습니다.'
 
   useLayoutEffect(() => { following.current = true }, [boundary])
   useLayoutEffect(() => {
@@ -51,14 +70,20 @@ function LogContent({ label, snapshot, rows, boundary, warning, selectedNode }: 
   }, [rows, boundary])
 
   return <>
-    {!snapshot && !warning && <p className="subtle" role="status"><ResourceMark status={{ label: '서비스 로그 조회 중', tone: 'blue' }} />
-      <span className="visually-hidden">서비스 로그 조회 중</span></p>}
-    {warning && <p role="status">{snapshot ? '로그 갱신이 끊겼습니다. 마지막 로그를 표시합니다.' : '로그를 불러오지 못했습니다. 자동으로 다시 확인합니다.'}</p>}
-    {collectedAt && <p className="subtle">최근 수집 <time dateTime={collectedAt}>{formatTime(Date.parse(collectedAt))} KST</time></p>}
-    {snapshot && (snapshot.sources.length === 0 ? <p className="subtle">{selectedNode ? '이 노드에서 확인된 로그가 없습니다.' : '표시할 로그가 없습니다.'}</p>
+    {!snapshot && current && <p className="subtle" role="status"><ResourceMark status={{ label: loadingLabel, tone: 'blue' }} />
+      <span className="visually-hidden">{loadingLabel}</span></p>}
+    {lokiStatus && <p className="subtle" role="status">
+      {lokiStatus === 'preparing' && <span aria-hidden="true"><ResourceMark status={{ label: lokiMessages.preparing, tone: 'blue' }} /></span>}
+      {lokiMessages[lokiStatus]}{rows.length > 0 && ' · 마지막 로그를 표시합니다.'}
+    </p>}
+    {warning && !lokiStatus && <p role="status">{snapshot ? '로그 갱신이 끊겼습니다. 마지막 로그를 표시합니다.' : '로그를 불러오지 못했습니다. 자동으로 다시 확인합니다.'}</p>}
+    {collectedAt && <p className="subtle">{!loki || current ? '최근 수집' : '마지막 수집'} <time dateTime={collectedAt}>{formatTime(Date.parse(collectedAt))} KST</time></p>}
+    {snapshot && (snapshot.sources.length === 0 ? allowEmptyNotice && <p className="subtle">
+      {loki ? recentEmpty : selectedNode ? '이 노드에서 확인된 로그가 없습니다.' : '표시할 로그가 없습니다.'}
+    </p>
       : snapshot.sources.filter(({ status }) => status === 'unavailable').map(({ node: sourceNode, stream }, index) =>
         <p className="subtle" key={`${sourceNode}/${stream}/${index}`}>{sourceNode} · {stream} 로그를 수집하지 못했습니다.</p>))}
-    {(rows.length > 0 || Boolean(snapshot?.sources.length)) && <div className="console-service-log-output" ref={output}
+    {(rows.length > 0 || (loki ? hasAvailableSource && allowEmptyNotice : Boolean(snapshot?.sources.length))) && <div className="console-service-log-output" ref={output}
       role="log" aria-live="off" aria-label={`${label} 로그 출력`} tabIndex={0} onScroll={(event) => {
         const { scrollHeight, scrollTop, clientHeight } = event.currentTarget
         following.current = scrollHeight - scrollTop - clientHeight < 20
@@ -66,14 +91,22 @@ function LogContent({ label, snapshot, rows, boundary, warning, selectedNode }: 
       <LogRows rows={past} />
       <div className={boundary ? 'console-service-log-since-flush' : undefined}>
         <LogRows rows={latest} />
-        {!latest.length && <p className="console-service-log-empty subtle">{boundary ? '새 로그를 기다리는 중입니다. 위로 스크롤하면 이전 로그를 볼 수 있습니다.' : '최근 로그가 없습니다.'}</p>}
+        {!latest.length && (boundary || allowEmptyNotice) && <p className="console-service-log-empty subtle">
+          {boundary ? '새 로그를 기다리는 중입니다. 위로 스크롤하면 이전 로그를 볼 수 있습니다.' : loki ? recentEmpty : '최근 로그가 없습니다.'}
+        </p>}
       </div>
     </div>}
   </>
 }
 
-function ServiceLogViewer({ stackId, node, service }: { stackId: string; node?: ServiceLogNode; service: ServiceLogKind }) {
-  const [snapshot, setSnapshot] = useState<ServiceLogs>()
+type LogViewerProps = { stackId: string } & (
+  { node?: ServiceLogNode; service: ServiceLogKind; availabilityZone?: never }
+  | { node: ServiceLogNode; service?: never; availabilityZone: string | null }
+)
+
+function ServiceLogViewer({ stackId, node, service, availabilityZone }: LogViewerProps) {
+  const [snapshot, setSnapshot] = useState<LogSnapshot>()
+  const [lokiStatus, setLokiStatus] = useState<Exclude<NodeLogStatus, 'observed'>>()
   const [history, setHistory] = useState<ServiceLogHistory>(() => ({ rows: [], snapshotKeys: new Set() }))
   const [failed, setFailed] = useState(false)
   const [staleTimestamp, setStaleTimestamp] = useState<string>()
@@ -88,6 +121,7 @@ function ServiceLogViewer({ stackId, node, service }: { stackId: string; node?: 
   const request = useRef<{ controller: AbortController; refresh: boolean } | undefined>(undefined)
   const nodeId = node?.id
   const nodeName = node?.name
+  const loki = !service
 
   const load = useCallback(async function load(refresh = false) {
     if (request.current?.refresh || (!refresh && request.current)) return
@@ -96,23 +130,38 @@ function ServiceLogViewer({ stackId, node, service }: { stackId: string; node?: 
     const controller = new AbortController()
     request.current = { controller, refresh }
     if (refresh) setRefreshing(true)
-    const root = '/api/stacks/' + encodeURIComponent(stackId) + '/service-logs'
-    const path = root + (refresh ? '/refresh?' : '?') + new URLSearchParams({ service })
     try {
-      const response = await fetch(path, { method: refresh ? 'POST' : 'GET', cache: 'no-store', signal: controller.signal })
+      const root = '/api/stacks/' + encodeURIComponent(stackId)
+      const path = service
+        ? root + '/service-logs' + (refresh ? '/refresh?' : '?') + new URLSearchParams({ service })
+        : root + '/nodes/' + encodeURIComponent(nodeId ?? '') + '/logs'
+      const signal = service ? controller.signal : AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])
+      const response = await fetch(path, { method: service && refresh ? 'POST' : 'GET', cache: 'no-store', signal })
       if (!response.ok) throw new Error('Service log request failed')
-      const result = parseServiceLogs(await response.json(), stackId, service)
-      if (!result) throw new Error('Invalid service log response')
+      const payload: unknown = await response.json()
       if (controller.signal.aborted) return
+      const result = service ? parseServiceLogs(payload, stackId, service)
+        : parseNodeLogs(payload, stackId, nodeId ?? '', availabilityZone ?? null)
+      if (!result) throw new Error('Invalid service log response')
       const collected = Date.parse(result.collected_at)
       if (collected < lastCollection.current) return
+      if ('status' in result && result.status !== 'observed') {
+        setLokiStatus(result.status)
+        setFailed(false)
+        return
+      }
+      setLokiStatus(undefined)
       lastCollection.current = collected
-      const sources = sourcesForNode(result.sources, nodeId ? { id: nodeId, name: nodeName } : undefined)
-      setHistory((previous) => mergeServiceLogHistory(previous, sources))
-      setSnapshot({ ...result, sources })
+      const sources = service ? sourcesForNode(result.sources, nodeId ? { id: nodeId, name: nodeName } : undefined) : result.sources
+      const available = service ? sources : sources.filter(({ status }) => status === 'ok')
+      setHistory((previous) => mergeServiceLogHistory(previous, available))
+      setSnapshot({ collected_at: result.collected_at, sources })
       setFailed(false)
     } catch {
-      if (!controller.signal.aborted) setFailed(true)
+      if (!controller.signal.aborted) {
+        setLokiStatus(undefined)
+        setFailed(true)
+      }
     } finally {
       if (request.current?.controller === controller) {
         request.current = undefined
@@ -122,7 +171,7 @@ function ServiceLogViewer({ stackId, node, service }: { stackId: string; node?: 
         }
       }
     }
-  }, [nodeId, nodeName, service, stackId])
+  }, [availabilityZone, nodeId, nodeName, service, stackId])
 
   useEffect(() => {
     void load()
@@ -156,13 +205,15 @@ function ServiceLogViewer({ stackId, node, service }: { stackId: string; node?: 
     setExpanded(true)
   }
 
-  const label = labels[service]
-  const content = { label, snapshot, rows: history.rows, boundary, selectedNode: Boolean(node),
+  const label = service ? labels[service] : 'Loki'
+  const monitored = lokiStatus !== 'not_monitored'
+  const content = { label, snapshot: monitored ? snapshot : undefined, rows: monitored ? history.rows : [], boundary,
+    selectedNode: Boolean(node), loki, lokiStatus,
     warning: failed || Boolean(collectedAt && collectedAt === staleTimestamp) }
   const actions = <>
-    <button type="button" className="btn btn-text ops-button" aria-label="서비스 로그 새로고침" aria-busy={refreshing}
+    <button type="button" className="btn btn-text ops-button" aria-label={loki ? 'Loki 로그 새로고침' : '서비스 로그 새로고침'} aria-busy={refreshing}
       disabled={refreshing} onClick={() => void load(true)}><RefreshCw size={14} aria-hidden="true" />새로고침</button>
-    <button type="button" className="btn btn-outline ops-button" disabled={!history.rows.length}
+    <button type="button" className="btn btn-outline ops-button" disabled={!content.rows.length}
       title="이후 로그 보기. 위로 스크롤하면 이전 로그를 볼 수 있습니다." onClick={flush}><ArrowDownToLine size={14} aria-hidden="true" />비우기</button>
   </>
 

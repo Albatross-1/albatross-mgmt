@@ -69,5 +69,5 @@ export function configurationChangeCounts(changes: TerraformPlanChange[]) {
     if (actions.includes('update')) counts.update++
     if (actions.includes('delete')) counts.delete++
   }
-  return `추가 ${counts.create} · 변경 ${counts.update} · 삭제 ${counts.delete}`
+  return `생성 ${counts.create}개 · 수정 ${counts.update}개 · 삭제 ${counts.delete}개`
 }

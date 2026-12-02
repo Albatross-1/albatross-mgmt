@@ -1,6 +1,6 @@
 # Albatross 관리 서버
 
-VMware의 Linux MGMT에서 Nginx 관리 화면, FastAPI, CCE 워커, 관리 PostgreSQL, Prometheus와 Grafana를 Docker Compose로 실행합니다. 관리 HTTP 포트만 호스트에 공개합니다. PostgreSQL 보고서, Prometheus 시계열, Grafana 설정은 각각 볼륨에 보존합니다.
+VMware의 Linux MGMT에서 Nginx 관리 화면, FastAPI, CCE 워커와 관리 PostgreSQL을 Docker Compose로 실행합니다. 관리 HTTP 포트만 호스트에 공개합니다. 관리 DB는 기존 볼륨을 사용하고 관측 화면은 AWS의 AZ별 Prometheus를 조회합니다.
 
 새 팀원 VM은 [팀 설치 가이드](team-install.md)에서 시작합니다. 이 문서의 Compose 명령은 저장소의 `deploy/`에서 실행합니다.
 
@@ -32,28 +32,28 @@ MGMT_ENV=prod docker compose up -d --build --wait
 
 `init.sh`는 비어 있는 등록 파일과 로컬 암호를 처음 한 번 생성합니다. `.env`의 `MGMT_UID`와 `MGMT_GID`는 Linux MGMT에서 인벤토리와 Git 체크아웃을 읽는 계정의 숫자 ID에 맞춥니다. 네트워크로 연결할 때는 `MGMT_HTTP_BIND`를 관리망 IP로 지정하고 `MGMT_HTTP_ORIGIN`에 관리자가 실제로 접속하는 주소를 지정합니다. 초기값은 로컬 접속용입니다.
 
-기존 서버를 재현할 때는 `docker compose ls`로 기존 프로젝트 이름을 확인하고 `.env`의 `COMPOSE_PROJECT_NAME`에 넣습니다. `albatross-mgmt` 프로젝트는 같은 이름으로 실행해야 기존 DB·Prometheus·Grafana 볼륨에 연결됩니다. 호스트 포트를 바꿀 때는 `MGMT_HTTP_PORT`와 `MGMT_HTTP_ORIGIN`을 함께 맞춥니다.
+기존 서버를 재현할 때는 `docker compose ls`로 기존 프로젝트 이름을 확인하고 `.env`의 `COMPOSE_PROJECT_NAME`에 넣습니다. `albatross-mgmt` 프로젝트는 같은 이름으로 실행해야 기존 DB 볼륨에 연결됩니다. 호스트 포트를 바꿀 때는 `MGMT_HTTP_PORT`와 `MGMT_HTTP_ORIGIN`을 함께 맞춥니다.
 
-`docker compose config -q`로 선언을 검증하고, 기동 후 `docker compose ps --all`에서 `schema`와 `monitoring-config`가 코드 0으로 종료했는지 확인합니다. 관리 주소의 `/`, `/api/health`, `/grafana/api/health`를 확인하면 게이트웨이의 각 프록시 경로까지 검사할 수 있습니다.
+`docker compose config -q`로 선언을 검증하고, 기동 후 `docker compose ps --all`에서 `schema`가 코드 0으로 종료했는지 확인합니다. 관리 주소의 `/`와 `/api/health`로 웹과 API를 확인합니다.
 
-관리 화면은 `MGMT_HTTP_ORIGIN`에서 시작합니다. Grafana는 같은 주소의 `/grafana/`에 있으며 초기 관리 계정 `admin`의 암호는 `ops/secrets/grafana_password`에서 확인합니다. 운영 모드는 `database` 볼륨의 CCE 결과와 실제 AWS 인벤토리, Prometheus 지표를 사용합니다.
+관리 화면은 `MGMT_HTTP_ORIGIN`에서 시작합니다. 관리 홈의 CPU·RAM은 API가 읽기 전용으로 마운트한 Linux 게스트의 `/proc/stat`과 `/proc/meminfo`에서 읽습니다. AWS Grafana는 팀이 설치한 AWS 사설 접속 경로에서 엽니다. VMware의 `/grafana/`는 종료됐습니다.
 
 ## 인벤토리와 권한
 
-- `.env`에 Terraform의 `AWS_REGION`과 `MGMT_AWS_PROJECT`를 설정합니다. MGMT용 AWS 프로필의 `config`, `credentials` 파일은 `ops/aws/`에 둡니다. AWS 조회 권한은 관리 API README에 있고, Prometheus에도 `ec2:DescribeInstances` 권한이 필요합니다.
+- `.env`에 Terraform의 `AWS_REGION`과 `MGMT_AWS_PROJECT`를 설정합니다. MGMT용 AWS 프로필의 `config`, `credentials` 파일은 `ops/aws/`에 둡니다. AWS 조회 권한은 관리 API README에 있습니다.
 - Terraform의 `audit_nodes` JSON을 `ops/inventory/audit-aws.json`에 둡니다. VMware 노드는 같은 형식으로 `vmware.json`에 등록합니다. 두 인벤토리의 노드 ID는 고유해야 합니다.
 - `ops/inventory/ssh-known-hosts`에는 검증한 SSH 호스트 키를 노드 ID 별칭으로 등록합니다. 점검용 개인키는 `ops/ssh/node_key`에 둡니다.
 - `MGMT_AUDIT_REPO_DIR`은 승인된 점검 레포의 실제 체크아웃입니다. `MGMT_AUDIT_REVISION`은 읽을 Git 커밋의 전체 SHA입니다. SSH 원격에서 가져올 때는 전용 Git 읽기 키 `ops/git/deploy_key`와 검증한 `ops/git/known_hosts`를 사용합니다.
 - 호스트에서 Ansible을 실행할 때는 `ALBATROSS_PROGRESS_DIR`에 Compose와 공유하는 `ops/inventory/ansible-progress`의 절대 경로를 지정합니다. API는 해당 디렉터리를 읽고, 복구 서비스는 같은 위치에 진행 기록을 씁니다.
 
-`MGMT_OPS_DIR`을 별도 위치로 지정할 때는 `MGMT_OPS_DIR=/path/to/ops sh init.sh`로 준비하고 `.env`에도 같은 경로를 설정합니다. DB·Grafana 암호, AWS 인증, SSH 키, Vault와 인벤토리는 실행 환경에서 관리합니다.
+`MGMT_OPS_DIR`을 별도 위치로 지정할 때는 `MGMT_OPS_DIR=/path/to/ops sh init.sh`로 준비하고 `.env`에도 같은 경로를 설정합니다. DB 암호, AWS 인증, SSH 키, Vault와 인벤토리는 실행 환경에서 관리합니다.
 
 ### 여러 AWS 스택 등록
 
 1. [스택 예시](../../deploy/stacks.example.json)를 `ops/inventory/stacks.json`으로 복사하고 `stack_id`, `project`와 `region`을 실제 환경에 맞춥니다. `project`는 Terraform의 `Project` 태그와 일치해야 합니다. 스택 ID와 프로젝트는 각각 고유해야 하며, `default_stack_id`가 가리키는 스택에 공용 VMware 인벤토리가 표시됩니다.
 2. Terraform 상태별로 생성한 `audit-aws.json`을 예시의 스택별 하위 디렉터리에 둡니다. 등록 파일에 상대 경로로 적은 CCE 인벤토리와 복구 상태는 `stacks.json`이 있는 디렉터리를 기준으로 찾습니다. CCE 워커는 공용 `ops/inventory/ssh-known-hosts`를 읽으므로 파일에 점검하는 모든 노드의 검증된 호스트 키를 등록합니다.
-3. `.env`에 `MGMT_STACKS_FILE=/etc/albatross/stacks.json`을 설정합니다. `GET /api/stacks`를 지원하는 FastAPI 버전이 필요합니다. API와 워커가 등록 파일·인벤토리를 읽고, Prometheus는 같은 등록 파일의 스택별 리전과 프로젝트 태그를 수집 대상으로 사용합니다. AWS 프로필은 모든 등록 리전에서 필요한 조회 권한을 가져야 합니다. 기존 VPC·서브넷·인스턴스·라우팅 조회에 더해 `ec2:DescribeInternetGateways`와 `ec2:DescribeNatGateways`가 필요합니다.
-4. 유효한 등록 파일로 스택을 시작한 뒤 `/api/stacks`에서 등록과 기본값을 확인하고 Prometheus의 대상에서 스택별 `telegraf-ec2-<stack_id>` 작업을 확인합니다. 등록 설정이 없는 기존 설치는 `AWS_REGION`과 `MGMT_AWS_PROJECT`를 계속 사용합니다.
+3. `.env`에 `MGMT_STACKS_FILE=/etc/albatross/stacks.json`을 설정합니다. `GET /api/stacks`를 지원하는 FastAPI 버전이 필요합니다. API와 워커가 등록 파일·인벤토리를 읽습니다. AWS 프로필은 모든 등록 리전에서 필요한 조회 권한을 가져야 합니다. 기존 VPC·서브넷·인스턴스·라우팅 조회에 더해 `ec2:DescribeInternetGateways`와 `ec2:DescribeNatGateways`가 필요합니다.
+4. 유효한 등록 파일로 스택을 시작한 뒤 `/api/stacks`에서 등록과 기본값을 확인합니다. 등록 설정이 없는 기존 설치는 `AWS_REGION`과 `MGMT_AWS_PROJECT`를 계속 사용합니다.
 
 스택별 선택 설정은 다음과 같습니다.
 
@@ -79,7 +79,7 @@ docker compose --env-file .env --env-file ops/inventory/terraform.env up -d --wa
 
 `--enroll-ssh`는 같은 AWS CLI v2 프로파일로 EC2 ID, VPC, 프라이빗 IP와 프로젝트·역할 태그를 확인합니다. 새 인스턴스의 부팅 콘솔에서 공개 호스트 키와 SHA-256 지문을 맞춰 본 뒤, 실제 EC2 ID 별칭으로 `ops/inventory/ssh-known-hosts`에 추가합니다. 관리 프로파일에는 `ec2:DescribeInstances`와 `ec2:GetConsoleOutput` 읽기 권한이 필요합니다. [AWS의 호스트 지문 확인 절차](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/connection-prereqs-general.html)
 
-SSM 배포 워커는 AWS에서 검증한 EC2의 공개 호스트 키를 읽습니다. 수동 인벤토리에서는 신뢰할 수 있는 경로로 확인한 호스트 키를 같은 파일에 EC2 ID 별칭으로 등록합니다. 관리 VM의 `albatross-ssm-paths` 서비스는 등록된 EC2의 SSH와 Telegraf 포트를 SSM으로 전달합니다. Prometheus, 로그 수집기와 DB 복구는 기존 인벤토리의 사설 IP를 사용하며 SSH 연결은 등록한 키를 검증합니다. 관리 VM에서 [SSM 경로 설치 플레이북](../../ansible/management/configure-ssm-paths.yml)을 실행합니다.
+SSM 배포 워커는 AWS에서 검증한 EC2의 공개 호스트 키를 읽습니다. 수동 인벤토리에서는 신뢰할 수 있는 경로로 확인한 호스트 키를 같은 파일에 EC2 ID 별칭으로 등록합니다. 관리 VM의 `albatross-ssm-paths` 서비스는 등록된 EC2의 기존 SSM 경로를 제공합니다. SSH 연결은 등록한 키를 검증합니다. 관리 VM에서 [SSM 경로 설치 플레이북](../../ansible/management/configure-ssm-paths.yml)을 실행합니다.
 
 ### Terraform 실행 기록
 
@@ -111,13 +111,10 @@ docker compose --env-file .env --env-file ops/inventory/terraform.env logs -f db
 
 감시를 먼저 멈추거나 호스트에서 별도 복구 명령을 실행해야 할 때는 `docker compose stop db-recovery`를 사용합니다. 감시와 수동 복구 명령은 같은 인벤토리에서 하나씩 실행됩니다.
 
-작업 노드에는 Ansible의 `deploy-observability.yml`로 Telegraf를 설치합니다. AWS 수집기는 `Project` 태그와 실제 EC2 ID로 탐색합니다. VMware 수집기는 관리 API에 등록된 주소를 주기적으로 읽습니다. 수집 대상 주소의 TCP 9273이 MGMT에서 도달 가능해야 합니다.
-
-Prometheus는 Telegraf 지표와 상태를 5초 간격으로 수집합니다. 관리 화면에는 서비스 헬스체크와 수집기 연결 상태가 표시됩니다. Prometheus는 실패 판정이 10초간 지속될 때 `AlbatrossServiceDown` 규칙을 발화합니다. Grafana의 Prometheus 데이터 소스에서 지표와 규칙을 조회할 수 있습니다.
+AWS 작업 노드의 Telegraf는 같은 AZ의 Prometheus에 등록되어야 합니다. AZ별 조회를 설치한 관리 VM은 `deploy/.env`에서 `MGMT_PROMETHEUS_SSM=1`을 지정합니다. API는 호스트 서비스가 제공하는 `/run/albatross-prometheus-ssm`의 상태와 Unix 소켓을 읽기 전용으로 받습니다. 기본 설치에서는 관리 VM의 지표와 콘솔을 사용할 수 있으며, AWS 지표 경로는 운영자가 별도로 등록합니다.
 
 `monitoring/metrics-display.json`에서 수집 지표의 표시 이름, 단위와 기본 차트 위치를 지정할 수 있습니다. `match`에 적은 라벨에 일치하는 시계열에만 적용됩니다. 다른 지표도 화면의 차트 선택기와 원본 표에서 볼 수 있습니다.
 
-리전·프로젝트 설정을 바꾸면 사용하는 Compose 환경 파일과 함께 관리 서버를 다시 올려 수집 구성을 갱신합니다.
 
 ```sh
 docker compose up -d --build --force-recreate --wait

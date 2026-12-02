@@ -34,6 +34,7 @@ export function TopologyConnections({ links, selectedAlb }: { links: Architectur
     const canvas = layer.current?.parentElement
     if (!canvas) return
     const anchors = new Map(Array.from(canvas.querySelectorAll<HTMLElement>('[id]'), (element) => [element.id, element]))
+    const scrollport = links.some(({ kind }) => kind === 'backup') ? canvas.querySelector('.flow-vpc-scroll') : null
     let lastGeometry: string | undefined
     let scheduledMeasure: number | undefined
 
@@ -64,36 +65,20 @@ export function TopologyConnections({ links, selectedAlb }: { links: Architectur
 
         if (link.kind === 'alb' || link.kind === 'shared-nat') {
           const zone = target.closest('.flow-zone')
-          const subnet = target.closest('.flow-subnet')
-          if (!zone || !subnet) return []
+          if (!zone) return []
           const zoneBox = boundsFor(zone)
-          const subnetBox = boundsFor(subnet)
-          const center = canvasBounds.width / 2
-          const stacked = Math.abs(zoneBox.x - center) < 4
-          const side = zoneBox.x < center - 4 ? 'left' : 'right'
-          if (link.kind === 'shared-nat') {
-            const track = zoneBox[side] + (side === 'left' ? -7 : 7)
-            const top = from.top - 7
-            d = ['M', from.x, from.top, 'V', top, 'H', track, 'V', to.y, 'H', subnetBox[side]].join(' ')
-          } else if (stacked) {
-            endpoint = { x: to.left, y: to.y }
-            d = viaRail(from, to, zoneBox.left - 7, 'left')
-          } else {
-            const track = from.bottom + 8
-            const inner = side === 'left' ? 'right' : 'left'
-            endpoint = { x: to[inner], y: to.y }
-            d = ['M', from.x, from.bottom, 'V', track, 'H', center, 'V', endpoint.y, 'H', endpoint.x].join(' ')
-          }
+          const isNat = link.kind === 'shared-nat'
+          // Both sources leave through their bottom edge, using separate tracks in the gap above the zones.
+          const track = zoneBox.top - (isNat ? 9 : 21)
+          const rail = isNat ? zoneBox.right + 4 : zoneBox.left - 4
+          endpoint = { x: isNat ? to.right : to.left, y: to.y }
+          d = ['M', from.x, from.bottom, 'V', track, 'H', rail, 'V', endpoint.y, 'H', endpoint.x].join(' ')
         } else if (link.kind === 'backup') {
-          const sourceZone = source.closest('.flow-zone')
-          if (sourceZone) {
-            const box = boundsFor(sourceZone)
-            const track = to.top - 8
-            const stacked = Math.abs(box.x - canvasBounds.width / 2) < 4
-            d = stacked
-              ? ['M', from.left, from.y, 'H', box.left - 11, 'V', track, 'H', to.x, 'V', to.top].join(' ')
-              : ['M', from.x, from.bottom, 'V', track, 'H', to.x, 'V', to.top].join(' ')
-          }
+          const viewport = scrollport?.getBoundingClientRect()
+          const sourceX = from.x + canvasBounds.left
+          if (viewport && (sourceX < viewport.left || sourceX > viewport.right)) return []
+          const track = to.top - 8
+          d = ['M', from.x, from.bottom, 'V', track, 'H', to.x, 'V', to.top].join(' ')
         } else if (link.kind === 'nat' && area) {
           d = viaRail(from, to, boundsFor(area).right + 5, 'right')
         } else if (link.crossZone) {
@@ -105,10 +90,11 @@ export function TopologyConnections({ links, selectedAlb }: { links: Architectur
             if (sourceBox.left === targetBox.left) {
               d = viaRail(from, to, sourceBox.left - 5, 'left')
             } else {
-              const rail = (targetBox.right + sourceBox.left) / 2
+              const rightward = sourceBox.x < targetBox.x
+              const rail = rightward ? (sourceBox.right + targetBox.left) / 2 : (targetBox.right + sourceBox.left) / 2
               const sourceSubnet = source.closest('.flow-subnet')
               const belowSubnet = sourceSubnet ? boundsFor(sourceSubnet).bottom + 4 : from.bottom + 4
-              d = ['M', from.x, from.bottom, 'V', belowSubnet, 'H', rail, 'V', to.y, 'H', to.right].join(' ')
+              d = ['M', from.x, from.bottom, 'V', belowSubnet, 'H', rail, 'V', to.y, 'H', rightward ? to.left : to.right].join(' ')
             }
           }
         }
@@ -121,13 +107,14 @@ export function TopologyConnections({ links, selectedAlb }: { links: Architectur
     }
 
     measure()
-    const observer = new ResizeObserver(() => {
+    const scheduleMeasure = () => {
       if (scheduledMeasure !== undefined) return
       scheduledMeasure = requestAnimationFrame(() => {
         scheduledMeasure = undefined
         measure()
       })
-    })
+    }
+    const observer = new ResizeObserver(scheduleMeasure)
     observer.observe(canvas)
     canvas.querySelectorAll('.flow-zone').forEach((area) => observer.observe(area))
     for (const { from, to } of links) {
@@ -136,16 +123,30 @@ export function TopologyConnections({ links, selectedAlb }: { links: Architectur
       if (source) observer.observe(source)
       if (target) observer.observe(target)
     }
+    if (scrollport) {
+      observer.observe(scrollport)
+      scrollport.addEventListener('scroll', scheduleMeasure, { passive: true })
+    }
     return () => {
       observer.disconnect()
+      scrollport?.removeEventListener('scroll', scheduleMeasure)
       if (scheduledMeasure !== undefined) cancelAnimationFrame(scheduledMeasure)
     }
   }, [links])
 
+  const groups = new Map<string, typeof segments>()
+  for (const segment of segments) {
+    const key = segment.link.kind + '/' + segment.link.from
+    const group = groups.get(key)
+    if (group) group.push(segment)
+    else groups.set(key, [segment])
+  }
   return <svg ref={layer} className="flow-map-lines" data-alb-selected={selectedAlb ? true : undefined} width="100%" height="100%" aria-hidden="true">
-    {segments.map(({ link, d, endpoint }) => <g key={link.from + '>' + link.to} data-kind={link.kind} data-selected={link.from === selectedAlb || undefined}>
-      <path d={d} data-kind={link.kind} data-from={link.from} data-to={link.to} />
-      {endpoint && <circle cx={endpoint.x} cy={endpoint.y} r={2.5} />}
+    {[...groups].map(([key, group]) => <g key={key} data-kind={group[0].link.kind} data-selected={group[0].link.from === selectedAlb || undefined}>
+      {group.map(({ link, d, endpoint }) => <g key={link.to}>
+        <path d={d} data-kind={link.kind} data-from={link.from} data-to={link.to} />
+        {endpoint && <circle cx={endpoint.x} cy={endpoint.y} r={2.5} />}
+      </g>)}
     </g>)}
   </svg>
 }

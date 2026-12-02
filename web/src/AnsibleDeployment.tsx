@@ -4,9 +4,10 @@ import { formatTime } from './time'
 
 import { DeploymentRuns, stageDetails } from './DeploymentRunDetails'
 import type { Action, Deployment } from './DeploymentRunDetails'
+import type { DeploymentObservation } from './monitoringStatus'
 
-type Lifecycle = {
-  state: string; code: string; vpc_id: string | null; observed_at: string | null
+type Lifecycle = DeploymentObservation & {
+  code: string
   can_start: boolean; can_stop: boolean
 }
 type DeploymentList = { source_revision: string; runs: Deployment[]; lifecycle: Lifecycle }
@@ -40,8 +41,9 @@ function message(error: unknown) {
   return error instanceof ApiError ? error.message : 'Ansible 실행기와 연결하지 못했습니다.'
 }
 
-export function AnsibleDeployment({ stackId, active, terraformBusy, onBusyChange }: {
+export function AnsibleDeployment({ stackId, active, terraformBusy, onBusyChange, onObservation }: {
   stackId: string; active: boolean; terraformBusy: boolean; onBusyChange: (busy: boolean) => void
+  onObservation: (value: DeploymentObservation | undefined) => void
 }) {
   const base = '/api/stacks/' + encodeURIComponent(stackId) + '/ansible/deployments'
   const storage = 'albatross-ansible-release-deployment:' + stackId
@@ -64,6 +66,10 @@ export function AnsibleDeployment({ stackId, active, terraformBusy, onBusyChange
     onBusyChange(active && ownBusy)
     return () => onBusyChange(false)
   }, [active, ownBusy, onBusyChange])
+
+  useEffect(() => {
+    onObservation(active && !loadError && !ownBusy ? lifecycle : undefined)
+  }, [active, lifecycle, loadError, onObservation, ownBusy])
 
   useEffect(() => {
     if (!active) return
