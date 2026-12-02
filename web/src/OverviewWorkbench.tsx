@@ -3,11 +3,11 @@ import { useEffect, useRef } from 'react'
 import type { ReactNode } from 'react'
 import type { ResourceSelection } from './ArchitectureMap'
 
-export function OverviewWorkbench({ map, selection, children, onClose }: {
-  map: ReactNode; selection?: ResourceSelection; children: ReactNode; onClose: () => void
+export function OverviewWorkbench({ map, selection, children, onClose, detailTitle }: {
+  map: ReactNode; selection?: ResourceSelection; children: ReactNode; onClose: () => void; detailTitle?: string
 }) {
   const detail = useRef<HTMLElement>(null)
-  const title = selection?.kind === 'alb' ? 'ALB 상세' : '서비스 상세'
+  const title = detailTitle ?? (selection?.kind === 'alb' ? 'ALB 상세' : '서비스 상세')
   useEffect(() => {
     if (selection && (selection.kind === 'alb' || window.matchMedia('(max-width: 870px)').matches)) detail.current?.focus()
   }, [selection])

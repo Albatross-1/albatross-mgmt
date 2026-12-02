@@ -24,6 +24,8 @@
       | last | default('')) }}"
     team_existing_recovery: "{{ (team_env_file.content | b64decode | regex_findall('(?m)^MGMT_PERSONAL_RECOVERY=([01])$')
       | last | default('0')) }}"
+    team_prometheus_ssm_enabled: "{{ (team_env_file.content | b64decode | regex_findall('(?m)^MGMT_PROMETHEUS_SSM=1$'))
+      | length > 0 }}"
   no_log: true
 
 - name: Resolve whether to install the personal loopback recovery ingress
@@ -94,7 +96,6 @@
     mode: "{{ item.mode }}"
   loop:
     - { file: db_password, mode: '0444' }
-    - { file: grafana_password, mode: '0444' }
     - { file: console-auth/initial-password, mode: '0600' }
     - { file: console-metrics-token, mode: '0444' }
   no_log: true

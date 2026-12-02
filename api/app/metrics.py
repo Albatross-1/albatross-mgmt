@@ -1,6 +1,7 @@
 import json
 import logging
 import math
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -8,6 +9,8 @@ from urllib.parse import urlencode
 from urllib.request import urlopen
 
 from pydantic import BaseModel, Field, TypeAdapter
+
+from .prometheus_ssm import MonitoringStatus, NodeMonitoringStatus, UnixPrometheus
 
 HISTORY_SECONDS = 900
 STEP_SECONDS = 30
@@ -18,6 +21,7 @@ CheckKind = Literal["service", "collector"]
 OverviewKey = Literal["cpu", "memory", "rx", "tx"]
 OVERVIEW_UNITS: dict[OverviewKey, str] = {"cpu": "%", "memory": "%", "rx": "B/s", "tx": "B/s"}
 OVERVIEW_NAMES = {"cpu": "CPU 사용률", "memory": "메모리 사용률", "rx": "네트워크 수신 속도", "tx": "네트워크 송신 속도"}
+PrometheusTarget = str | UnixPrometheus
 logger = logging.getLogger(__name__)
 
 
@@ -64,6 +68,7 @@ class MetricsSnapshot(BaseModel):
     limited: bool = False
     stack_id: str | None = None
     overview: dict[OverviewKey, OverviewSeries] = Field(default_factory=dict)
+    monitoring: NodeMonitoringStatus | None = None
 
     def for_stack(self, stack_id: str) -> "MetricsSnapshot":
         normalized = [MetricSeries(id=f"overview.{key}", name=OVERVIEW_NAMES[key], labels={}, unit=series.unit,
@@ -84,14 +89,20 @@ class ServiceSnapshot(BaseModel):
     collected_at: datetime
     services: list[ServiceObservation]
     stack_id: str | None = None
+    az_status: dict[str, MonitoringStatus] | None = None
+    node_status: dict[str, NodeMonitoringStatus] | None = None
 
 
 def query_prometheus(
-    url: str, endpoint: str, result_type: str, params: dict[str, str | int],
+    url: PrometheusTarget, endpoint: str, result_type: str, params: dict[str, str | int],
 ) -> list[dict]:
     query = urlencode({**params, "timeout": "5s"})
-    with urlopen(f"{url.rstrip('/')}/api/v1/{endpoint}?{query}", timeout=8) as response:
-        payload = json.load(response)
+    path = f"/api/v1/{endpoint}?{query}"
+    if isinstance(url, UnixPrometheus):
+        payload = url.get_json(path)
+    else:
+        with urlopen(f"{url.rstrip('/')}{path}", timeout=8) as response:
+            payload = json.load(response)
     data = payload.get("data") if isinstance(payload, dict) else None
     if not isinstance(data, dict) or payload.get("status") != "success" or data.get("resultType") != result_type:
         raise ValueError(f"Expected a Prometheus {result_type}")
@@ -100,8 +111,24 @@ def query_prometheus(
     return data["result"]
 
 
-def node_overview(url: str, node_label: str, node_id: str, project_label: str, project: str,
-                  selector: str, interface_pattern: str, end: int) -> dict[OverviewKey, OverviewSeries]:
+def fresh_metric(metric: str) -> str:
+    return f"({metric} and (time() - timestamp({metric}) <= {MAX_HEALTH_AGE_SECONDS}))"
+
+
+def local_labels(project_label: str, project: str, az: str) -> str:
+    # Team HTTP SD does not add a project label; AWS VPC and SSM scope establish it.
+    return f'job="telegraf",az={json.dumps(az)},{project_label}=~{json.dumps(re.escape(project) + "|")}'
+
+
+def matches_labels(labels: dict, project_label: str, project: str, az: str | None) -> bool:
+    if az is None:
+        return labels.get(project_label) == project
+    return labels.get("az") == az and labels.get("job") == "telegraf" and labels.get(project_label, "") in {"", project}
+
+
+def node_overview(url: PrometheusTarget, node_label: str, node_id: str, project_label: str, project: str,
+                  selector: str, interface_pattern: str, end: int,
+                  availability_zone: str | None = None) -> dict[OverviewKey, OverviewSeries]:
     cpu = f'cpu_usage_active{selector[:-1]},cpu="cpu-total"}}'
     memory = f"mem_used_percent{selector}"
     network = f'{selector[:-1]},interface=~{json.dumps(interface_pattern)},interface!="lo",interface!=""}}'
@@ -111,8 +138,11 @@ def node_overview(url: str, node_label: str, node_id: str, project_label: str, p
 
     def network_rate(metric: str) -> str:
         counter = f"{metric}{network}"
-        by_interface = f"max by ({node_label},{project_label},interface) (rate({counter}[1m]) and {fresh(counter)})"
-        return f"sum by ({node_label},{project_label}) ({by_interface})"
+        labels = f"{node_label},{project_label}"
+        if availability_zone:
+            labels += ",az,job"
+        by_interface = f"max by ({labels},interface) (rate({counter}[1m]) and {fresh(counter)})"
+        return f"sum by ({labels}) ({by_interface})"
 
     expressions = {"cpu": f"{cpu} and {fresh(cpu)}", "memory": f"{memory} and {fresh(memory)}",
                    "rx": network_rate("net_bytes_recv"), "tx": network_rate("net_bytes_sent")}
@@ -128,9 +158,11 @@ def node_overview(url: str, node_label: str, node_id: str, project_label: str, p
         for entry in results:
             labels = entry["metric"]
             key = labels.get("albatross_overview")
-            if key in by_key and labels.get(node_label) == node_id and labels.get(project_label) == project:
+            if key in by_key and labels.get(node_label) == node_id and matches_labels(labels, project_label, project, availability_zone):
                 by_key[key].append(entry)
     except (OSError, ValueError, TypeError, LookupError) as exc:
+        if availability_zone:
+            raise
         logger.warning("Prometheus overview query failed with %s", type(exc).__name__)
         unavailable = True
 
@@ -151,22 +183,25 @@ def node_overview(url: str, node_label: str, node_id: str, project_label: str, p
 
 
 def node_metrics(
-    url: str, node_label: str, node_id: str, project_label: str, project: str,
-    display: tuple[MetricDisplay, ...] = (), *, interface_pattern: str = "eth.*|en.*",
+    url: PrometheusTarget, node_label: str, node_id: str, project_label: str, project: str,
+    display: tuple[MetricDisplay, ...] = (), *, interface_pattern: str = "eth.*|en.*", availability_zone: str | None = None,
 ) -> MetricsSnapshot:
     # Quote values as PromQL string literals. Label keys come from validated server configuration.
     node_value = json.dumps(node_id, ensure_ascii=False)
-    project_value = json.dumps(project, ensure_ascii=False)
-    selector = f"{{{node_label}={node_value},{project_label}={project_value}}}"
+    scope = (local_labels(project_label, project, availability_zone) if availability_zone
+             else f"{project_label}={json.dumps(project, ensure_ascii=False)}")
+    selector = f"{{{node_label}={node_value},{scope}}}"
     end = int(datetime.now(UTC).timestamp())
+    # A range function keeps metric names distinct when raw metrics share labels.
+    query = f"last_over_time({selector}[{MAX_HEALTH_AGE_SECONDS}s])" if availability_zone else selector
     results = query_prometheus(url, "query_range", "matrix", {
-        "query": selector, "start": end - HISTORY_SECONDS, "end": end,
+        "query": query, "start": end - HISTORY_SECONDS, "end": end,
         "step": STEP_SECONDS, "limit": MAX_SERIES + 1,
     })
     snapshots: list[MetricSeries] = []
     for entry in results[:MAX_SERIES]:
         labels = entry["metric"]
-        if labels.get(node_label) != node_id or labels.get(project_label) != project or not entry.get("values"):
+        if labels.get(node_label) != node_id or not matches_labels(labels, project_label, project, availability_zone) or not entry.get("values"):
             continue
         name = labels.get("__name__")
         if not name:
@@ -181,12 +216,13 @@ def node_metrics(
             value = float(reading)
             points.append(Point(at=at, value=value if math.isfinite(value) else None))
         last = points[-1]
+        latest_max_age = 0 if availability_zone else 2 * STEP_SECONDS
         snapshots.append(MetricSeries(
             id=json.dumps(labels, sort_keys=True, separators=(",", ":")),
             name=labels.get("display_name") or (description.name if description else name),
             labels={key: value for key, value in labels.items() if key not in {node_label, project_label, "display_name", "unit"}},
             unit=labels.get("unit") or (description.unit if description else None),
-            latest=last.value if end - last.at / 1000 <= 2 * STEP_SECONDS else None,
+            latest=last.value if 0 <= end - last.at / 1000 <= latest_max_age else None,
             points=points,
             panel=description.panel if description else None,
         ))
@@ -195,7 +231,8 @@ def node_metrics(
         collected_at=datetime.fromtimestamp(end, UTC),
         series=sorted(snapshots, key=lambda item: (item.name, item.id)),
         limited=len(results) > MAX_SERIES,
-        overview=node_overview(url, node_label, node_id, project_label, project, selector, interface_pattern, end),
+        overview=node_overview(url, node_label, node_id, project_label, project, selector, interface_pattern, end,
+                               availability_zone),
     )
 
 
@@ -229,3 +266,37 @@ def service_observations(
         for (node_id, name, kind), values in sorted(readings.items())
     ]
     return ServiceSnapshot(collected_at=collected_at, services=services)
+
+
+def local_service_observations(
+    endpoint: UnixPrometheus, node_label: str, project_label: str, project: str, az: str, node_ids: set[str],
+) -> list[ServiceObservation]:
+    nodes = "|".join(re.escape(node_id) for node_id in sorted(node_ids))
+    selector = f'{{{node_label}=~{json.dumps(nodes)},{local_labels(project_label, project, az)}}}'
+    query = f"{fresh_metric('up' + selector)} or {fresh_metric('service_health' + selector)}"
+    results = query_prometheus(endpoint, "query", "vector", {"query": query, "limit": MAX_SERIES + 1})
+    if len(results) > MAX_SERIES:
+        raise ValueError("Too many service checks in this Availability Zone")
+
+    readings: dict[tuple[str, str, CheckKind], set[float]] = {}
+    for entry in results:
+        labels = entry["metric"]
+        node_id = labels.get(node_label)
+        if node_id not in node_ids or not matches_labels(labels, project_label, project, az):
+            continue
+        metric_name = labels.get("__name__")
+        if metric_name == "up":
+            name, kind = "Telegraf", "collector"
+        elif metric_name == "service_health" and labels.get("service"):
+            name, kind = labels["service"], "service"
+        else:
+            continue
+        readings.setdefault((node_id, name, kind), set()).add(float(entry["value"][1]))
+
+    services = [
+        ServiceObservation(node_id=node, name=name, kind=kind,
+                           state="healthy" if readings == {1} else "unhealthy" if readings == {0} else "unknown")
+        for (node, name, kind), readings in sorted(readings.items())
+    ]
+    healthy_collectors = {row.node_id for row in services if row.kind == "collector" and row.state == "healthy"}
+    return [row for row in services if row.kind == "collector" or row.node_id in healthy_collectors]

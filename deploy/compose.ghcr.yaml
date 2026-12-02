@@ -66,23 +66,6 @@ services:
       - ${MGMT_OPS_DIR:-./ops}/recovery:/run/recovery:ro,z
       - ${MGMT_ANSIBLE_DIR:-../ansible/audit}:/srv/mgmt-ansible:ro,z
 
-  monitoring-config:
-    <<: *api-image
-    build: !reset null
-    volumes:
-      - ./monitoring:/monitoring:ro,z
-      - ${MGMT_OPS_DIR:-./ops}/inventory:/etc/albatross:ro,z
-
-  prometheus:
-    volumes:
-      - ${MGMT_OPS_DIR:-./ops}/aws:/run/aws:ro,z
-
-  grafana:
-    secrets: !reset []
-    volumes:
-      - ${MGMT_OPS_DIR:-./ops}/secrets/grafana_password:/run/secrets/grafana_password:ro,z
-      - ./monitoring/grafana:/etc/grafana/provisioning:ro,z
-
   gateway:
     build: !reset null
     image: "${MGMT_FE_IMAGE:?Set MGMT_FE_IMAGE in .env.images}"

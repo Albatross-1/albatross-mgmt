@@ -5,6 +5,7 @@ import { AwsPricingPanel } from './AwsPricingPanel'
 import { fetchPublicHealth, healthServices } from './awsPublicData'
 import type { HealthService, PublicHealthEvent } from './awsPublicData'
 import { HomeAwsOverview, HomeLoading } from './HomeAwsSummary'
+import { ManagementHostMetrics } from './ManagementHostMetrics'
 import silkPoster from './login-preview/blue-silk.webp'
 import type { ManagedStack } from './stackScope'
 import { formatDateTime } from './time'
@@ -64,6 +65,7 @@ export function ManagementHome({ stacks, directoryLoading, directoryError, onSel
       </section>
     </section>
 
+    <ManagementHostMetrics />
     {awsNotice}
     {awsAvailable && <HomeAwsOverview key={awsVersion} />}
 

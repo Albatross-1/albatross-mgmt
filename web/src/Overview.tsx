@@ -7,6 +7,7 @@ import type { Alert, DemoEnvironment, DrillCollection, Report, ServerNode } from
 import { loadDemoMetrics } from './demoData'
 import { incidentHref } from './incidentData'
 import { ArchitectureMap, NetworkInspector } from './ArchitectureMap'
+import { computeStatus } from './monitoringStatus'
 import type { ResourceSelection } from './ArchitectureMap'
 import { OverviewWorkbench } from './OverviewWorkbench'
 import { ServerMetrics } from './ServerMetrics'
@@ -180,9 +181,9 @@ export function Overview(props: OverviewProps) {
       <ArchitectureMap inventory={inventory} traffic={traffic} local={deployed ? local : []}
         serviceNamesByNode={serviceNamesByNode} databaseLinks={databaseLinks} selection={selection} onSelect={select}
         nodeStatus={(item) => {
-          if (item.state === 'pending') return { label: 'EC2 시작 중', tone: 'blue' }
           const original = data.nodes.find(({ id }) => id === item.id)
-          return original ? nodeState(original, collection.downNodes, restored) : { label: '확인 대기', tone: 'muted' }
+          return { compute: computeStatus(item),
+            service: item.state !== 'pending' && original ? nodeState(original, collection.downNodes, restored) : undefined }
         }} />}>
       {node && instance ? <>
         <NodeDetails {...props} node={node} workloads={serviceNamesByNode.get(node.id) ?? []} />

@@ -1,0 +1,93 @@
+import type { AwsInstance } from './awsInventory'
+import type { ServiceObservation } from './serviceHealth'
+import type { ResourceStatus } from './visuals'
+
+export type MonitoringStatus = 'observed' | 'preparing' | 'awaiting_samples' | 'unavailable' | 'permission_denied' | 'not_monitored'
+export type MonitoringObservation = { status: MonitoringStatus; reason?: string | null }
+export type NodeMonitoring = MonitoringObservation & { availability_zone: string | null }
+export type NodeStatuses = { compute: ResourceStatus; service?: ResourceStatus }
+export type DeploymentObservation = { state: string; vpc_id: string | null; observed_at: string | null }
+
+export const monitoringStatus: Record<MonitoringStatus, ResourceStatus> = {
+  observed: { label: '수집 확인', tone: 'good' },
+  preparing: { label: '모니터링 준비 중', tone: 'blue' },
+  awaiting_samples: { label: '첫 수집 대기', tone: 'blue' },
+  unavailable: { label: '조회 불가', tone: 'muted' },
+  permission_denied: { label: '조회 불가 · 권한 필요', tone: 'muted' },
+  not_monitored: { label: '수집 대상 아님', tone: 'muted' },
+}
+
+const zoneOrder: Record<string, number> = { a: 0, c: 1, b: 2 }
+export function compareAvailabilityZones(left: string, right: string) {
+  return (zoneOrder[left.slice(-1)] ?? 3) - (zoneOrder[right.slice(-1)] ?? 3) || left.localeCompare(right)
+}
+
+export function isMonitoringWitness(node: AwsInstance) {
+  // The target-v2 inventory uses Role=etcd only for the dedicated voting instance.
+  return node.role === 'etcd'
+}
+
+export function parseMonitoring(value: unknown): MonitoringObservation | undefined {
+  if (!value || typeof value !== 'object' || !('status' in value) || typeof value.status !== 'string'
+    || !Object.hasOwn(monitoringStatus, value.status)) return
+  const reason = 'reason' in value && typeof value.reason === 'string' ? value.reason : undefined
+  return { status: value.status as MonitoringStatus, reason }
+}
+
+export function parseNodeMonitoring(value: unknown): NodeMonitoring | undefined {
+  const observation = parseMonitoring(value)
+  if (!observation || !value || typeof value !== 'object' || !('availability_zone' in value)) return
+  const zone = value.availability_zone
+  if (zone !== null && typeof zone !== 'string') return
+  return { ...observation, availability_zone: zone }
+}
+
+export function monitoringUnavailable(observation?: MonitoringObservation): observation is MonitoringObservation & { status: 'unavailable' | 'permission_denied' } {
+  return observation?.status === 'unavailable' || observation?.status === 'permission_denied'
+}
+
+export function monitoringForNode(node: AwsInstance, byNode: ReadonlyMap<string, NodeMonitoring>, byZone: ReadonlyMap<string, MonitoringObservation>): MonitoringObservation | undefined {
+  const zoneState = byZone.get(node.availability_zone ?? '')
+  if (monitoringUnavailable(zoneState)) return zoneState
+  const entry = byNode.get(node.id)
+  if (!entry) return zoneState
+  return entry.availability_zone === node.availability_zone ? entry : { status: 'unavailable' }
+}
+
+const instanceStates: Record<string, ResourceStatus> = {
+  registered: { label: '등록됨', tone: 'muted' },
+  running: { label: '실행 중', tone: 'muted' },
+  stopped: { label: '중지됨', tone: 'muted' },
+  stopping: { label: '중지 중', tone: 'blue' },
+  pending: { label: '시작 중', tone: 'blue' },
+  'shutting-down': { label: '종료 중', tone: 'blue' },
+  terminated: { label: '종료됨', tone: 'muted' },
+}
+
+export function computeStatus(node: AwsInstance): ResourceStatus {
+  const state = instanceStates[node.state] ?? { label: '확인 대기', tone: 'muted' }
+  if (node.state !== 'running') return state
+  const checks = node.aws_status_checks
+  if (checks?.status === 'permission_denied') return { label: '실행 중 · 검사 권한 필요', tone: 'muted' }
+  if (checks?.status === 'unavailable') return { label: '실행 중 · 검사 조회 불가', tone: 'muted' }
+  if (checks?.status !== 'observed') return state
+  const values = [checks.system, checks.instance]
+  if (values.includes('impaired')) return { label: '실행 중 · 검사 이상', tone: 'bad' }
+  if (values.every((check) => check === 'ok')) return { label: '실행 중 · 검사 통과', tone: 'good' }
+  return { label: '실행 중 · 검사 확인 대기', tone: 'muted' }
+}
+
+export function serviceStatus(node: AwsInstance, observations: ServiceObservation[], monitoring?: MonitoringObservation, lifecycle?: DeploymentObservation): ResourceStatus | undefined {
+  if (isMonitoringWitness(node)) return
+  const checks = observations.filter(({ kind }) => kind === 'service')
+  if (!monitoringUnavailable(monitoring) && (node.state === 'running' || node.state === 'registered')) {
+    if (checks.some(({ state }) => state === 'unhealthy')) return { label: '응답 실패', tone: 'bad' }
+    if (checks.length > 0 && checks.every(({ state }) => state === 'healthy')) return { label: '응답 확인', tone: 'good' }
+  }
+  if (['web', 'api', 'db'].includes(node.role ?? '')) {
+    if (lifecycle?.state === 'not_deployed') return { label: '미배포', tone: 'muted' }
+    if (lifecycle?.state === 'stopped') return { label: '중지 확인', tone: 'muted' }
+  }
+  if (monitoring && monitoring.status !== 'observed') return monitoringStatus[monitoring.status]
+  return { label: '확인 대기', tone: 'muted' }
+}

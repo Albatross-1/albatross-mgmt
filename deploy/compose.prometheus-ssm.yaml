@@ -1,0 +1,11 @@
+services:
+  api:
+    environment:
+      MGMT_PROMETHEUS_SSM_DIR: /run/albatross-prometheus-ssm
+    volumes:
+      - type: bind
+        source: /run/albatross-prometheus-ssm
+        target: /run/albatross-prometheus-ssm
+        read_only: true
+        bind:
+          create_host_path: false
