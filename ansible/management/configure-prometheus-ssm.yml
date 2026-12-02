@@ -1,0 +1,159 @@
+---
+- name: Install the management host's AZ-local Prometheus SSM service
+  hosts: localhost
+  connection: local
+  become: true
+  gather_facts: true
+  vars:
+    prometheus_ssm_user: "{{ lookup('ansible.builtin.env', 'USER') }}"
+    prometheus_ssm_api_gid: 1000
+    prometheus_ssm_ops: "{{ (playbook_dir ~ '/../../deploy/ops') | realpath }}"
+    prometheus_ssm_aws: /usr/local/bin/aws
+    prometheus_ssm_python: /usr/bin/python3.12
+    prometheus_ssm_install_dir: /opt/albatross-prometheus-ssm
+    prometheus_ssm_publication: /run/albatross-prometheus-ssm
+    prometheus_ssm_plugin_cache: /var/cache/albatross-install/ssm-plugin-1.2.896.0
+    prometheus_ssm_path: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  environment:
+    PATH: "{{ prometheus_ssm_path }}"
+  handlers:
+    - name: Restart Albatross Prometheus SSM
+      ansible.builtin.systemd_service:
+        name: albatross-prometheus-ssm.service
+        daemon_reload: true
+        state: restarted
+        enabled: true
+
+  tasks:
+    - name: Validate the controller and its deployment paths
+      ansible.builtin.assert:
+        that:
+          - prometheus_ssm_user is match('^[a-z_][a-z0-9_-]*$')
+          - prometheus_ssm_user != 'root'
+          - prometheus_ssm_api_gid | int > 0
+          - prometheus_ssm_ops is match('^/[^%\n\r]+$')
+          - prometheus_ssm_aws is match('^/[^%\n\r]+$')
+          - prometheus_ssm_python is match('^/[^%\n\r]+$')
+
+    - name: Check Session Manager plugin version
+      ansible.builtin.command:
+        argv: [session-manager-plugin, --version]
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      register: prometheus_ssm_plugin
+
+    - name: Install the AWS plugin when the host does not have a supported version
+      when: >-
+        prometheus_ssm_plugin.rc != 0 or
+        prometheus_ssm_plugin.stdout | trim is version('1.2.764.0', '<')
+      block:
+        - name: Check the pinned package platform
+          ansible.builtin.assert:
+            that:
+              - ansible_facts.os_family == 'RedHat'
+              - ansible_facts.architecture == 'x86_64'
+            fail_msg: Install the AWS Session Manager plugin for this platform before running the playbook.
+
+        - name: Prepare the plugin cache
+          ansible.builtin.file:
+            path: "{{ prometheus_ssm_plugin_cache }}"
+            state: directory
+            owner: root
+            group: root
+            mode: "0755"
+
+        - name: Download the AWS-signed x86-64 plugin package by its verified hash
+          ansible.builtin.get_url:
+            url: https://s3.amazonaws.com/session-manager-downloads/plugin/1.2.896.0/linux_64bit/session-manager-plugin.rpm
+            dest: "{{ prometheus_ssm_plugin_cache }}/session-manager-plugin.rpm"
+            checksum: sha256:89a4a07fcb92169bdd2f07c2531acd11b84857338172e7638964aaa08fd5f0e3
+            mode: "0644"
+          # AWS signs this RPM with a detached OpenPGP signature. The SHA-256 above is for the verified package.
+          when: not ansible_check_mode
+
+        - name: Install the hash-verified local RPM
+          ansible.builtin.dnf:
+            name: "{{ prometheus_ssm_plugin_cache }}/session-manager-plugin.rpm"
+            disable_gpg_check: true
+            state: present
+          when: not ansible_check_mode
+          notify: Restart Albatross Prometheus SSM
+
+    - name: Prepare the runner directory
+      ansible.builtin.file:
+        path: "{{ prometheus_ssm_install_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Create the API socket directory
+      ansible.builtin.file:
+        path: "{{ prometheus_ssm_publication }}"
+        state: directory
+        owner: "{{ prometheus_ssm_user }}"
+        group: "{{ prometheus_ssm_api_gid }}"
+        mode: "0750"
+
+    - name: Recreate the socket directory on boot
+      ansible.builtin.copy:
+        dest: /etc/tmpfiles.d/albatross-prometheus-ssm.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: "d {{ prometheus_ssm_publication }} 0750 {{ prometheus_ssm_user }} {{ prometheus_ssm_api_gid }} -\n"
+
+    - name: Install the runner and shared SSM transport
+      ansible.builtin.copy:
+        src: "{{ item }}"
+        dest: "{{ prometheus_ssm_install_dir }}/{{ item | basename }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - "{{ playbook_dir }}/prometheus-ssm.py"
+        - "{{ playbook_dir }}/../../deploy/scripts/ssm-transport.py"
+      notify: Restart Albatross Prometheus SSM
+
+    - name: Install the AZ-local SSM systemd unit
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/albatross-prometheus-ssm.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Albatross AZ-local Prometheus queries over SSM
+          Wants=network-online.target
+          After=network-online.target systemd-tmpfiles-setup.service
+
+          [Service]
+          Type=simple
+          User={{ prometheus_ssm_user }}
+          Group={{ prometheus_ssm_api_gid }}
+          Environment="PATH={{ prometheus_ssm_path }}" PYTHONDONTWRITEBYTECODE=1
+          ExecStart={{ prometheus_ssm_python | to_json }} {{ (prometheus_ssm_install_dir ~ '/prometheus-ssm.py') | to_json }} \
+            --ops {{ prometheus_ssm_ops | to_json }} --aws {{ prometheus_ssm_aws | to_json }} \
+            --publication {{ prometheus_ssm_publication | to_json }} --work /run/albatross-prometheus-ssm-work
+          RuntimeDirectory=albatross-prometheus-ssm-work
+          RuntimeDirectoryMode=0700
+          UMask=0077
+          NoNewPrivileges=true
+          KillMode=mixed
+          TimeoutStopSec=90
+          Restart=on-failure
+          RestartSec=4
+
+          [Install]
+          WantedBy=multi-user.target
+      notify: Restart Albatross Prometheus SSM
+
+    - name: Apply runner changes
+      ansible.builtin.meta: flush_handlers
+
+    - name: Enable and start the AZ-local Prometheus SSM unit
+      ansible.builtin.systemd_service:
+        name: albatross-prometheus-ssm.service
+        state: started
+        enabled: true
