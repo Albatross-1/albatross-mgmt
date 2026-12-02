@@ -1,13 +1,20 @@
 export type ServiceLogKind = 'web' | 'api' | 'db' | 'proxy'
 export type ServiceLogLine = { id?: string | null; timestamp: string | null; message: string }
 export type ServiceLogSource = { node: string; node_id?: string | null; stream: string; status: 'ok' | 'unavailable'; lines: ServiceLogLine[] }
-export type ServiceLogs = { stack_id: string; service: ServiceLogKind; collected_at: string; sources: ServiceLogSource[] }
+export type LogSnapshot = { collected_at: string; sources: ServiceLogSource[] }
+export type ServiceLogs = LogSnapshot & { stack_id: string; service: ServiceLogKind }
+export type NodeLogStatus = 'observed' | 'preparing' | 'unavailable' | 'permission_denied' | 'not_monitored'
+export type NodeLogs = LogSnapshot & {
+  stack_id: string; node_id: string; availability_zone: string | null
+  source: 'loki'; status: NodeLogStatus; reason: string | null
+}
 export type ServiceLogNode = { id: string; name?: string | null }
 export type ServiceLogRow = ServiceLogLine & { key: string; position: number; node: string; stream: string }
 export type ServiceLogHistory = { rows: ServiceLogRow[]; snapshotKeys: ReadonlySet<string> }
 
 const nameKinds = new Map<string, ServiceLogKind>([['nginx', 'web'], ['fastapi', 'api'], ['postgresql', 'db'], ['haproxy', 'proxy']])
 const historyLimit = 2400
+const nodeLogStatuses: readonly NodeLogStatus[] = ['observed', 'preparing', 'unavailable', 'permission_denied', 'not_monitored']
 
 export function nodeLogServices(confirmedNames: readonly string[]) {
   const kinds = new Set<ServiceLogKind>()
@@ -69,4 +76,15 @@ export function parseServiceLogs(value: unknown, stackId: string, service: Servi
   if (!isRecord(value) || value.stack_id !== stackId || value.service !== service || typeof value.collected_at !== 'string'
     || !Number.isFinite(Date.parse(value.collected_at)) || !Array.isArray(value.sources) || !value.sources.every(isSource)) return
   return { stack_id: stackId, service, collected_at: value.collected_at, sources: value.sources }
+}
+
+export function parseNodeLogs(value: unknown, stackId: string, nodeId: string, availabilityZone: string | null): NodeLogs | undefined {
+  if (!isRecord(value) || value.source !== 'loki' || value.stack_id !== stackId || value.node_id !== nodeId
+    || value.availability_zone !== availabilityZone || !nodeLogStatuses.includes(value.status as NodeLogStatus)
+    || (value.reason !== null && typeof value.reason !== 'string')
+    || typeof value.collected_at !== 'string' || !Number.isFinite(Date.parse(value.collected_at))
+    || !Array.isArray(value.sources) || !value.sources.every((entry) =>
+      isSource(entry) && entry.node_id === nodeId && entry.lines.every(({ id }) => typeof id === 'string' && id.length > 0))) return
+  return { stack_id: stackId, node_id: nodeId, availability_zone: availabilityZone, source: 'loki',
+    status: value.status as NodeLogStatus, reason: value.reason, collected_at: value.collected_at, sources: value.sources }
 }

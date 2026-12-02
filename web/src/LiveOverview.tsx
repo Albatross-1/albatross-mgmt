@@ -28,7 +28,7 @@ import { NodeStatusList } from './TopologyNodeCard'
 import { ServiceDeployPanel, useOperationRuns } from './OperationRunsPanel'
 import { InfrastructureConsole } from './InfrastructureConsole'
 import { AnsibleDeployment } from './AnsibleDeployment'
-import { ServiceLogsPanel } from './ServiceLogsPanel'
+import { NodeLogsPanel, ServiceLogsPanel } from './ServiceLogsPanel'
 import { nodeLogServices } from './serviceLogs'
 import { ProvisioningPanel } from './ProvisioningPanel'
 import { needsProvisioningWatch, provisioningPollInterval } from './provisioningTimeline'
@@ -43,7 +43,7 @@ import type { AlbTarget, TrafficSnapshot } from './trafficData'
 import { useVmwareInventory } from './vmwareInventory'
 import { ResourceMark, WorkloadMark } from './visuals'
 import type { ResourceStatus, Tone } from './visuals'
-import { runningServiceNames } from './workloadIdentity'
+import { runningServiceNames, serviceNames } from './workloadIdentity'
 
 const pollInterval = 60_000
 const serviceStates = {
@@ -112,6 +112,8 @@ function InstanceDetails({ instance, subnet, local, statuses, workloads, service
   onAudit: (id: string, scope?: AuditScope) => void
 }) {
   const witness = instance && isMonitoringWitness(instance)
+  const monitoringNode = !local && instance?.role === 'monitoring'
+  const monitoringChecks = monitoringNode ? services.filter(({ kind }) => kind === 'service') : []
   const checks = instance?.aws_status_checks
   const enrolled = audit.catalog?.targets.some(({ id }) => id === instance?.id) ?? false
   let auditHint: string | undefined
@@ -156,9 +158,19 @@ function InstanceDetails({ instance, subnet, local, statuses, workloads, service
             <a className="btn btn-solid ops-button" href={example.href} target="_blank" rel="noreferrer noopener">접속하기<ExternalLink size={14} aria-hidden="true" /></a>
           </div>}
           {statuses && <NodeStatusList compute={compute} statuses={statuses} />}
-          {!witness && <><dl className="console-detail-checks">
+          {!witness && <>
+          {monitoringNode ? <section className="live-services" aria-labelledby="monitoring-service-checks-title">
+            <header><h3 id="monitoring-service-checks-title">모니터링 서비스</h3></header>
+            {monitoringChecks.length > 0 ? <ul>{monitoringChecks.map(({ name, state }) =>
+              <li key={name}><span>{serviceNames([name])[0] ?? name}</span>
+                <span className="live-service-actions">
+                  <span aria-hidden="true"><ResourceMark status={serviceStates[state]} /></span>
+                  {state === 'healthy' ? '응답 확인' : serviceStates[state].label}
+                </span>
+              </li>)}</ul> : <p className="live-empty">{healthError ?? '확인된 응답이 없습니다.'}</p>}
+          </section> : <dl className="console-detail-checks">
             <div><dt>지표 수집기</dt><dd><ResourceMark status={collectorStatus(services)} /></dd></div>
-          </dl>
+          </dl>}
           <div className="instance-audit-actions">
             <button className="btn btn-outline ops-button" type="button" disabled={!enrolled}
               aria-describedby={auditHint ? 'instance-audit-hint' : undefined} onClick={() => onAudit(instance.id)}><ShieldCheck size={16} aria-hidden="true" />이 서버 점검</button>
@@ -168,7 +180,7 @@ function InstanceDetails({ instance, subnet, local, statuses, workloads, service
           <details className="detail-disclosure">
             <summary>{witness ? 'EC2·네트워크 정보' : '서비스·네트워크 정보'} <ChevronDown size={16} aria-hidden="true" /></summary>
             {!local && instance.name === null && <p className="subtle">Name 태그 없음</p>}
-            {!witness && <section className="live-services" aria-labelledby="service-checks-title">
+            {!witness && !monitoringNode && <section className="live-services" aria-labelledby="service-checks-title">
               <header>
                 <h3 id="service-checks-title">헬스체크 대상</h3>
                 <span className="subtle">{healthPollInterval / 1000}초마다 조회</span>
@@ -369,6 +381,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
   const vm = vmware.nodes.find(({ id }) => id === selectedId)
   const instance = vm ?? inventory?.instances.find(({ id }) => id === selectedId)
   const witness = instance && isMonitoringWitness(instance)
+  const nodeLogsExcluded = inventory && instance?.availability_zone === inventory.region + 'b'
   const audit = useAuditCatalog(active && Boolean(instance) && !witness)
   const selectedSubnet = inventory?.subnets.find(({ id }) => id === instance?.subnet_id)
   const workloads = serviceNamesByNode.get(instance?.id ?? '') ?? []
@@ -443,8 +456,12 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
               databaseConnected={connectedDatabases.has(instance?.id ?? '')} healthError={serviceHealth.error} audit={audit} onAudit={onAudit}
               recoveryPhase={recovery && recovery.target_id === instance?.id ? recovery.phase : undefined} />
             {active && instance && !witness && <Fragment key={instance.id}>
-              <ServerMetrics nodeId={instance.id} load={fetchNodeMetrics} refreshMs={healthPollInterval} availabilityZone={!vm ? instance.availability_zone : undefined} />
-              {stackId && <ServiceLogsPanel stackId={stackId} node={{ id: instance.id, name: logNodeName }} kinds={nodeLogServices(workloads)} />}
+              <ServerMetrics nodeId={instance.id} load={fetchNodeMetrics} refreshMs={healthPollInterval}
+                availabilityZone={!vm ? instance.availability_zone : undefined} monitoringNode={!vm && instance.role === 'monitoring'} />
+              {stackId && (vm
+                ? <ServiceLogsPanel stackId={stackId} node={{ id: instance.id, name: logNodeName }} kinds={nodeLogServices(workloads)} />
+                : !nodeLogsExcluded && <NodeLogsPanel stackId={stackId}
+                  node={{ id: instance.id, name: instance.name }} availabilityZone={instance.availability_zone} />)}
             </Fragment>}
           </> : selection && <>
             <NetworkInspector selection={selection} inventory={inventory} traffic={traffic.snapshot} backup={backup} onSelect={setSelection} />

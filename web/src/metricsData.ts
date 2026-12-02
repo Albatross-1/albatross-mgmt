@@ -12,6 +12,7 @@ export type MetricSeries = {
   points: MetricPoint[]
   panel?: 'trend' | 'usage' | 'samples' | null
 }
+export type ProcessMetric = Pick<MetricSeries, 'id' | 'name' | 'unit' | 'latest'>
 
 export type MetricsSnapshot = {
   source: 'prometheus' | 'demo'
@@ -21,6 +22,7 @@ export type MetricsSnapshot = {
   network_capacity_bytes_per_second?: number | null
   demo_note?: string
   monitoring?: NodeMonitoring
+  process_series?: ProcessMetric[]
 }
 
 export type MetricsLoader = (nodeId: string, signal: AbortSignal) => Promise<MetricsSnapshot>
@@ -42,5 +44,11 @@ export async function fetchNodeMetrics(nodeId: string, signal: AbortSignal): Pro
   }
   const monitoring = parseNodeMonitoring(payload.monitoring)
   if (payload.monitoring != null && !monitoring) throw new Error('지표 수집 상태 응답을 확인하세요.')
-  return { ...payload, monitoring }
+  const process_series = Array.isArray(payload.process_series) ? payload.process_series.filter((entry: unknown): entry is ProcessMetric => {
+    if (!entry || typeof entry !== 'object') return false
+    const { id, name, unit, latest } = entry as Partial<ProcessMetric>
+    return typeof id === 'string' && typeof name === 'string' && (unit === null || typeof unit === 'string')
+      && (latest === null || typeof latest === 'number' && Number.isFinite(latest))
+  }) : undefined
+  return { ...payload, monitoring, process_series }
 }

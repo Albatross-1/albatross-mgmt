@@ -1,7 +1,10 @@
 import type { AwsInstance } from './awsInventory'
 import type { ServiceObservation } from './serviceHealth'
 
-const knownNames = new Map([['nginx', 'NGINX'], ['fastapi', 'FastAPI'], ['postgresql', 'PostgreSQL']])
+const knownNames = new Map([
+  ['nginx', 'NGINX'], ['fastapi', 'FastAPI'], ['postgresql', 'PostgreSQL'],
+  ['prometheus', 'Prometheus'], ['grafana', 'Grafana'], ['loki', 'Loki'],
+])
 
 export function serviceNames(names: readonly string[]) {
   const unique = new Map<string, string>()

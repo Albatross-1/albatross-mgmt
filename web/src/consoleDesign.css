@@ -260,6 +260,8 @@ html:has(.console-overview) { scrollbar-gutter: stable; }
 .console-resource-facts dt { color: var(--muted); font-weight: 550; }
 .console-resource-facts dd { margin: 0; overflow-wrap: anywhere; white-space: pre-line; }
 .console-node-metrics { border-top: 1px solid var(--line); background: linear-gradient(#f5f9ff, var(--paper) 65px); }
+.console-process-metrics { margin-block-start: 12px; padding-block-start: 10px; border-block-start: 1px solid var(--line); }
+.console-process-metrics h4 { margin: 0; font-size: .86rem; font-weight: 680; }
 .console-demo-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; border-top: 1px solid var(--line); }
 .console-demo-actions p { flex-basis: 100%; }
 .console-inline-empty { display: flex; align-items: center; gap: 6px; margin-top: 7px; padding: 10px; border-radius: 7px; background: var(--surface-soft); color: var(--muted); font-size: .83rem; }
