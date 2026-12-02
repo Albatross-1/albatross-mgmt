@@ -39,9 +39,21 @@ test('configuration Plans belong to the selected source and a confirmed no-op ca
     changes: [{ address: 'aws_instance.web', actions: ['delete', 'create'] }, { address: 'aws_instance.api', actions: ['update'] }] }
   assert.equal(matchesConfigurationPlan(ready, 'custom'), true)
   assert.equal(matchesConfigurationPlan(ready, 'default'), false)
-  assert.equal(configurationChangeCounts(ready.changes), '추가 1 · 변경 1 · 삭제 1')
+  assert.equal(configurationChangeCounts(ready.changes), '생성 1개 · 수정 1개 · 삭제 1개')
   assert.equal(matchesConfigurationPlan({ ...ready, status: 'no_changes' }, 'custom'), false)
   const noChange = { ...ready, status: 'no_changes', changes: [] }
   assert.equal(matchesConfigurationPlan(noChange, 'custom'), true)
   assert.equal(canApprovePlan(noChange, now), false)
+})
+
+test('counts masked plan entries separately and keeps zero totals visible', () => {
+  const address = 'module.pool.aws_instance.worker[*]'
+  const changes = [
+    { address, actions: ['create'] },
+    { address, actions: ['delete', 'create'] },
+    { address, actions: ['update'] },
+    { address, actions: ['read'] },
+  ]
+  assert.equal(configurationChangeCounts(changes), '생성 2개 · 수정 1개 · 삭제 1개')
+  assert.equal(configurationChangeCounts([]), '생성 0개 · 수정 0개 · 삭제 0개')
 })

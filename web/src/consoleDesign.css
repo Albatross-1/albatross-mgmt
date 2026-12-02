@@ -338,8 +338,12 @@ html:has(.console-overview) { scrollbar-gutter: stable; }
   border: 1px solid var(--line);
   border-radius: 7px;
 }
-.console-plan-changes li { padding-block: 5px; }
-.console-plan-changes li > span { display: block; font-size: .84rem; color: var(--muted); }
+.console-terraform-dialog .console-plan-changes { padding-inline-start: 0; list-style: none; }
+.console-plan-changes li {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 4px 12px; padding-block: 5px;
+}
+.console-plan-changes li > code { overflow-wrap: anywhere; }
+.console-plan-changes li > span { font-size: .84rem; color: var(--muted); text-align: end; white-space: nowrap; }
 .console-source-dialog {
   inline-size: min(1100px, calc(100% - 24px));
   max-inline-size: none;
