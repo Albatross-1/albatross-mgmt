@@ -1,0 +1,15 @@
+[Unit]
+Description=Prometheus
+Requires=docker.service
+After=docker.service
+RequiresMountsFor=/data
+
+[Service]
+ExecStartPre=-/usr/bin/docker rm -f prometheus
+ExecStart=/usr/bin/docker run --rm --name prometheus --network host --user 65534:65534 -v /etc/albatross-mon:/etc/albatross:ro -v /data/prometheus:/prometheus ${image} --config.file=/etc/albatross/prometheus.yml --storage.tsdb.path=/prometheus --storage.tsdb.retention.time=15d --web.listen-address=0.0.0.0:9090
+ExecStop=/usr/bin/docker stop prometheus
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
