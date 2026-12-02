@@ -1,12 +1,13 @@
-# target-v2-amazon 안내서 ( 실행 매뉴얼 · 주의사항 · 파일 설명 · 장애조치 보고서)
+# target-v2-amazon 안내서 (바뀐 점 · 실행 매뉴얼 · 주의사항 · 파일 설명 · 장애조치 보고서)
 
 이 문서는 `terraform/target-v2-amazon` 폴더를 처음 보는 분을 위한 안내서입니다. 개발 지식이 없어도 읽을 수 있게 썼습니다.
 
 | 알고 싶은 것 | 볼 곳 |
 |---|---|
+| 이전과 무엇이 달라졌나? | **0장 바뀐 점** |
 | 이 폴더가 무슨 일을 하나? | 1장 |
 | 버튼을 누르면 무슨 일이 일어나나? | 2장 |
-| 실행 전에 준비할 것은? | **3장 준비** (SSH 공개 키 한 줄) |
+| 실행 전에 준비할 것은? | **3장 준비** (접속 허용 IP 한 줄. SSH 키는 자동) |
 | 직접 실행하려면? | **4장 실행 매뉴얼** |
 | 하면 안 되는 것, 조심할 것은? | **5장 주의사항** |
 | 오류가 났을 때는? | 6장 문제 해결 |
@@ -16,7 +17,41 @@
 | 팀원(Ansible 담당)에게 전할 것 | 10장 |
 | 모르는 용어 / 자주 묻는 질문 | 11장 / 12장 |
 
+## 0. 바뀐 점 (2026-12-02 기준)
+
 **한 줄 요약: "인프라 구성" 버튼 한 번으로 거의 모든 것이 자동으로 만들어지도록 정리했고, 쓰지 않는 파일을 지웠습니다.**
+
+### 0-1. 자동화된 것 (이전에는 사람이 했던 일)
+| 항목 | 이전 | 지금 |
+|---|---|---|
+| 설정 값 입력 | `terraform.tfvars`에 계정, 리전, 서버 목록 등을 모두 적어야 했음 | 기본값이 코드(`variables.tf`)에 들어 있어 **적지 않아도 동작** |
+| 서버 이미지(AMI) | 번호를 직접 찾아 적음 | 최신 Amazon Linux 2023을 AWS에서 **자동 조회** (이미 만든 서버는 새 이미지가 나와도 교체하지 않음) |
+| 접속 허용 IP | 내 IP를 직접 확인해 적음 | **`terraform.tfvars`에 한 줄로 적음** (3장). 인터넷에서 자동 조회하는 방식은 "인프라 삭제"를 막아 제거했습니다. (5장) |
+| HTTPS 인증서 | 인증서 파일을 만들어 `certs/` 폴더에 두어야 했음 | Terraform이 자체 서명 인증서를 **자동 생성**해 AWS에 등록 |
+| 점검 도구 `mon.sh` | 저장소에 포함 | Git에서 제외 (운영자용 도구라 인프라 구성과 무관) |
+
+### 0-2. 구조가 바뀐 것
+- **내부 로드밸런서와 HAProxy를 없앴습니다.** 공개 ALB 하나가 `/`는 웹 서버(A·C), `/api`와 `/api/*`는 API 서버(A·C)로 **직접** 보냅니다. 그래서 **Nginx는 더 이상 `/api`를 프록시하지 않습니다.**
+- **DB는 Patroni + etcd 구성입니다.** 투표 전용 서버(etcd witness)는 구역 B에 단독으로 둡니다. DB 연결 주소(`db-writer`)는 내부 NLB와 사설 DNS가 책임자(Primary)에게만 이어 줍니다.
+- **모니터링 서버 2대(A·C)** 가 각각 Prometheus, Grafana, Loki, 자동 복구 프로그램(`recovery.py`)을 실행합니다.
+- 전체 서버는 9대, "인프라 구성" 계획의 자원은 **146개**입니다.
+
+### 0-3. 지운 파일
+`dedicated-ingress.tf`, `legacy-failover.tf`, `az_priority.py`(예전 HAProxy 별도 배치와 구역 우선순위 전환용), `target-internal-api.tf`(내부 API 로드밸런서), `install.sh`(처음 준비용 스크립트), `terraform.tfvars.target.example`, `FILE-GUIDE.md`(이 문서에 합침). 없어진 설정: `lab_certificate_directory`, `enable_az_priority`, `enable_dedicated_ingress`, `api_upstream`.
+
+### 0-4. 추가된 것
+| 항목 | 설명 |
+|---|---|
+| `auto-defaults.tf` | AMI, 접속 IP, SSH 키를 자동으로 채우는 파일 |
+| 플러그인 `tls` | 인증서 생성용. `.terraform.lock.hcl`에 버전이 고정되어 **이 파일도 Git에 올립니다**. `http` 플러그인은 코드에서 쓰지 않지만, 예전 인프라의 상태 기록 호환용으로 선언만 남겨 두었습니다(지우면 웹 콘솔이 계획을 못 만듭니다). |
+| 대시보드 제목 `모니터링 서버 A / C` | 화면이 둘 중 어느 서버인지 구별 |
+| 이 문서의 매뉴얼, 주의사항, 장애조치 보고서 | 처음 보는 사람도 실행할 수 있게 |
+
+### 0-5. 아직 자동이 아닌 것 (솔직한 현재 상태)
+- **SSH 공개 키는 자동입니다.** 팀 설치 프로그램이 관리 서버마다 키 한 쌍을 만들고, 그 공개 키를 웹 콘솔 컨테이너에 연결해 두어서 Terraform이 알아서 찾습니다. (3장)
+- **접속 허용 IP는 `terraform.tfvars`에 한 줄을 적어야 합니다.** 인터넷에서 IP를 자동 조회하는 방식은 "인프라 삭제"를 막아 제거했습니다. 적지 않으면 인프라는 만들어지지만 ALB 접속이 모두 닫혀 있고, 나중에 추가할 수 있습니다. (3장)
+- **Nginx, API, PostgreSQL, etcd, Telegraf 설치**는 이 폴더가 아니라 Ansible의 일입니다.
+- **Grafana 화면 열기**는 보안상 인터넷에 열지 않고 SSM 통로로만 접속합니다.
 
 ## 1. 이 폴더가 하는 일
 
@@ -41,10 +76,10 @@
 1. **웹 콘솔에서 "인프라 구성"을 누릅니다.** Terraform이 폴더의 `.tf` 파일을 모두 읽고 "무엇을 만들지" 계획을 보여 줍니다.
 2. **필요한 값은 Terraform이 스스로 채웁니다.** (`auto-defaults.tf`, `network.tf`)
    - 서버 이미지(AMI): 최신 Amazon Linux 2023을 AWS에서 조회
-   - 접속 허용 IP: 관리 서버의 공인 IP를 확인
+   - 접속 허용 IP: `terraform.tfvars`의 `edge_ipv4_cidrs` (없으면 접속이 모두 닫힘)
    - HTTPS 인증서: 자체 서명 인증서를 만들어 AWS에 등록
    - AWS 계정, 리전, 프로젝트 이름, 서버 목록, 네트워크 대역: 코드의 기본값
-   - SSH 공개 키: 3장의 방법으로 찾음
+   - SSH 공개 키: 팀 설치 프로그램이 만든 키를 자동으로 찾음 (3장)
 3. **"승인하고 적용"을 누르면** 네트워크, 서버, 로드밸런서 등이 AWS에 만들어집니다.
 4. **모니터링 서버가 켜지면 스스로 설정합니다.** `monitoring/` 폴더의 파일이 서버 안으로 전달되어 첫 부팅 때 자동 실행됩니다.
 5. **그 뒤로는 계속 감시합니다.** 서버가 꺼지면 감지해서 다시 켭니다.
@@ -55,28 +90,40 @@
 |---|---|
 | AWS 로그인 | 관리 서버 터미널에서 `aws sts get-caller-identity`. 계정 번호가 나오면 됩니다. |
 | 팀 웹 콘솔 | 브라우저에서 "인프라 구성" 화면이 열려야 합니다. |
-| **SSH 공개 키** | 아래 설명 |
+| **접속 허용 IP 한 줄** (SSH 키는 자동) | 아래 설명 |
 
-### SSH 공개 키가 무엇이고 왜 필요한가
-서버에 접속할 때 쓰는 **열쇠 한 쌍** 중 **자물쇠 쪽(공개 키)** 입니다. Terraform은 이 공개 키를 서버에 심고, Ansible은 짝이 되는 **열쇠 쪽(개인 키)** 으로 서버에 들어가 서비스를 설치합니다. **짝이 맞지 않으면 서버는 만들어지지만 Ansible이 들어가지 못합니다.**
+### SSH 공개 키: 자동입니다
+**SSH 키란?** 서버 안에서 "누가 하는 일인지" 증명하는 열쇠 한 쌍입니다. 서버에 심는 **공개 키(자물쇠)** 와, 서버에 들어가는 **개인 키(열쇠)** 로 이루어집니다. SSH 포트를 열지 않고 SSM 통로로 들어가도 서버 안에서는 이 키로 신원을 확인합니다. Ansible의 서비스 설치, CCE 보안 점검 스크립트 실행, DB 복구 작업이 모두 이 키로 서버에 들어가므로, **키가 없으면 서버가 만들어져도 아무도 로그인할 수 없습니다.**
 
-### 찾는 순서 (먼저 발견한 것을 씁니다)
-| 순서 | 위치 | 설명 |
+**누가 만드나요?** 팀 설치 프로그램이 관리 서버마다 한 번 만들고(`deploy/ops/ssh/team-terraform`, `.pub`), 공개 키를 웹 콘솔 컨테이너의 `/opt/albatross/team-terraform.pub`에 연결해 둡니다. 그래서 사람이 할 일이 없습니다. 개인 키는 이 관리 서버 밖으로 나가지 않습니다.
+
+| 찾는 순서 | 위치 | 설명 |
 |---|---|---|
-| 1 | `terraform.tfvars`의 `ssh_public_key` | **현재 쓰는 방법.** 이 폴더의 `terraform.tfvars`에 `ssh_public_key = "ssh-ed25519 AAAA..."` 한 줄을 씁니다. |
-| 2 | `/opt/albatross/team-terraform.pub` | 팀 설치 프로그램이 컴퓨터마다 자동으로 만드는 키. 웹 콘솔에 연결(마운트)되어 있을 때만 보입니다. 연결되면 아무것도 안 해도 됩니다. (10장) |
-| 3 | 이 폴더의 `team-ssh.pub` | 팀 전체가 같은 키를 쓰기로 합의했을 때만 사용합니다. 합의 전에는 만들지도, Git에 올리지도 않습니다. |
-| 4 | 관리 서버의 `~/.ssh/*.pub` | **터미널에서 실행할 때만** 됩니다. 웹 콘솔은 이 폴더를 볼 수 없습니다. |
+| 1 | `terraform.tfvars`의 `ssh_public_key` | 직접 정하고 싶을 때만 씁니다. 가장 우선합니다. |
+| 2 | `/opt/albatross/team-terraform.pub` | **기본 경로(자동).** 팀 설치 프로그램의 키입니다. |
+| 3 | 이 폴더의 `team-ssh.pub` | 팀 전체가 같은 키를 쓰기로 합의했을 때만 씁니다. 합의 전에는 만들지도 올리지도 않습니다. |
+| 4 | 관리 서버의 `~/.ssh/*.pub` | 터미널에서 실행할 때만 됩니다. 웹 콘솔은 이 폴더를 볼 수 없습니다. |
 
-### 지금 해야 할 일 (한 줄)
-`terraform/target-v2-amazon` 폴더에서, **쓰던 키의 공개 키 한 줄**을 `terraform.tfvars`로 만듭니다. 파일 이름이 `.pub`로 끝나는 것이 공개 키입니다. (`.pub`가 없는 파일은 **개인 키이니 절대 넣지 마세요.**)
+**확인:** 관리 서버에서 `ls ~/albatross/albatross-mgmt/albatross-mgmt/deploy/ops/ssh/team-terraform.pub`로 파일이 있는지 봅니다. 없으면 팀 설치(Ansible 설치 단계)가 끝나지 않은 것입니다.
+
+### 접속 허용 IP: 한 줄이 필요합니다
+공개 ALB에 접속할 수 있는 내 PC의 공인 IP입니다. `terraform/target-v2-amazon` 폴더에서 한 줄로 만듭니다.
 
 ```bash
-echo "ssh_public_key = \"$(cat ~/.ssh/키이름.pub)\"" > terraform.tfvars ; cut -c1-50 terraform.tfvars
+echo "edge_ipv4_cidrs = [\"$(curl -s https://checkip.amazonaws.com)/32\"]" > terraform.tfvars ; cat terraform.tfvars
 ```
-`ssh_public_key = "ssh-ed25519 AAAA...`처럼 시작하는 한 줄이 보이면 됩니다. 이 파일은 **한 번만 만들면 계속 남습니다.** `terraform.tfvars`는 Git에 올리지 않습니다.
+`edge_ipv4_cidrs = ["내IP/32"]` 한 줄이 보이면 됩니다. 이 파일은 `.gitignore` 덕분에 Git에 올라가지 않습니다.
 
-기본값을 바꾸고 싶다면(프로젝트 이름, 접속 허용 IP 등) `terraform.tfvars.example`을 보고 필요한 줄만 같은 파일에 추가하세요. 바꿀 게 없으면 건너뛰어도 됩니다.
+**왜 자동으로 찾지 않나요?** 인터넷에서 IP를 조회하면 응답의 시각 같은 값이 읽을 때마다 달라집니다. 웹 콘솔의 "인프라 삭제"는 삭제 계획을 두 번 만들어 같은지 비교하는데, 이 값 때문에 달라져 `stale_plan` 오류로 삭제가 막혔습니다.
+
+| 방법 | 설명 |
+|---|---|
+| **A. 만들기 전에 한 줄 적기 (권장)** | 만들자마자 ALB에 접속할 수 있습니다. |
+| **B. 비워 두고 만들기** | 처음 구성은 한 줄도 없이 끝납니다. ALB는 닫혀 있고, 접속이 필요할 때 위 한 줄을 적고 "인프라 구성"을 다시 누릅니다. 규칙이 새로 **추가(추가 1)** 되는 것이라 콘솔에서 적용됩니다. |
+
+**주의: 이미 정한 IP를 다른 IP로 바꾸면** 보안 그룹 규칙이 교체(삭제 후 생성)되어 웹 콘솔이 막습니다. 그때는 전체를 지우고 새로 만듭니다. 전체 공개(`0.0.0.0/0`)는 인터넷의 누구나 접속할 수 있어 권하지 않습니다.
+
+기본값을 바꾸고 싶다면(프로젝트 이름 등) `terraform.tfvars.example`을 보고 필요한 줄만 같은 파일에 추가하세요.
 
 ## 4. 실행 매뉴얼 (처음 실행하는 분용)
 
@@ -135,10 +182,19 @@ echo "ssh_public_key = \"$(cat ~/.ssh/키이름.pub)\"" > terraform.tfvars ; cut
 - **웹 콘솔은 오류 전문을 보여 주지 않습니다.** "계획을 만들지 못했습니다"만 나오고 원인은 숨겨집니다. 계획 개수가 이상하면 6장을 먼저 보세요. 원인이 안 보일 때는 관리 서버 터미널에서 `terraform plan`으로 오류 문장을 볼 수 있습니다. (터미널은 `~/.ssh`를 볼 수 있어서 결과가 콘솔과 다를 수 있습니다.)
 - **웹 콘솔은 삭제·교체를 막습니다.** 이미 만든 환경에서 삭제나 교체가 필요한 변경(예: `monitoring/` 파일 수정으로 모니터링 서버가 교체되는 경우)은 적용되지 않습니다. 그때는 전체를 지우고 새로 만드는 것이 가장 간단합니다.
 - **만드는 즉시 요금이 나옵니다.** 서버 9대, NAT, 로드밸런서가 대상입니다. 쓰지 않을 때는 지우세요.
+- **접속 허용 IP를 만든 뒤에 바꾸면 웹 콘솔로는 적용할 수 없습니다.** 보안 그룹 규칙이 교체(삭제 후 생성)되기 때문입니다.
 - **HTTPS 경고는 정상입니다.** 자체 서명 인증서라서 브라우저가 "안전하지 않음"을 표시합니다. 도메인과 공인 인증서를 연결하면 사라집니다.
 - **자동 복구는 일부러 끈 서버도 켭니다.** 막으려면 그 서버의 EC2 태그에 `AutoRecover=false`를 추가합니다.
 - **플러그인을 새로 쓰는 코드를 넣으면** `terraform init`이 필요하고, 바뀐 `.terraform.lock.hcl`을 함께 Git에 올려야 합니다.
 - **`terraform.tfstate`에는 비밀이 들어 있습니다.** 인증서 개인키가 상태 기록에 저장됩니다. 파일을 복사하거나 공유하지 마세요.
+
+### 코드를 고칠 때 지킬 규칙 (실제로 겪은 오류)
+| 규칙 | 어기면 |
+|---|---|
+| **인터넷이나 시각처럼 읽을 때마다 달라지는 값을 `data`로 읽지 않습니다.** | "인프라 삭제"가 `stale_plan`으로 막힙니다. (삭제 전후 계획을 비교하는데 값이 달라짐) |
+| **이미 만든 인프라가 쓰는 플러그인(provider) 선언을 지우지 않습니다.** | 상태 기록이 그 플러그인을 가리켜서 웹 콘솔이 `Missing required provider`로 계획을 못 만듭니다. |
+| **HCL 문자열("...") 안에 따옴표를 그대로 쓰지 않습니다.** | 콘솔의 구성 검사가 실패해 `configuration_unavailable`이 나옵니다. |
+| **터미널의 `plan`·`validate` 통과만 믿지 않습니다.** | 터미널에는 옛 플러그인과 `~/.ssh`가 있어서 통과해도 콘솔에서는 실패할 수 있습니다. 6장의 "콘솔과 같은 환경에서 계획 돌리기"로 확인합니다. |
 
 ### 자동 복구의 한계
 - **일부러 중지한 서버도 다시 켜집니다.** (위 태그로 막기)
@@ -151,11 +207,12 @@ echo "ssh_public_key = \"$(cat ~/.ssh/키이름.pub)\"" > terraform.tfvars ; cut
 
 | 증상 | 원인과 해결 |
 |---|---|
-| 계획 화면에 "계획을 만들지 못했습니다. 실행 콘솔을 확인하세요" | 원인이 화면에 안 나옵니다. 먼저 3장의 SSH 공개 키(`terraform.tfvars`)를 확인하세요. |
-| 계획의 추가 개수가 146보다 적다 (예: 127) | **적용하지 마세요.** SSH 공개 키를 못 찾아 서버와 거기에 딸린 자원(약 19개)이 계획에서 빠진 것입니다. `terraform.tfvars`에 `ssh_public_key` 한 줄을 넣고 다시 계획을 만드세요. |
+| 계획 화면에 "계획을 만들지 못했습니다. 실행 콘솔을 확인하세요" | 원인이 화면에 안 나옵니다. 로그 문구로 구분합니다: `configuration_unavailable`은 구성 폴더 검사 실패(파일 문법, 심볼릭 링크, 권한), `plan_failed`는 Terraform 오류입니다. 진짜 오류 문장은 아래 "콘솔과 같은 환경에서 계획 돌리기"로 봅니다. |
+| 계획의 추가 개수가 146보다 적다 (예: 127) | **적용하지 마세요.** 서버와 딸린 자원(약 19개)이 계획에서 빠진 것이고, 대개 SSH 공개 키를 못 찾은 경우입니다. `ls ~/albatross/albatross-mgmt/albatross-mgmt/deploy/ops/ssh/team-terraform.pub`로 키 파일이 있는지 보고, 없으면 팀 설치를 마칩니다. |
 | 로그에 "SSH 공개 키가 없거나 공개 키 형식이 아닙니다" | 위와 같은 원인입니다. 값이 `ssh-ed25519 AAAA...`처럼 `ssh-`로 시작하는 공개 키여야 합니다. |
-| "공인 IP를 확인하지 못했습니다" | 관리 서버가 인터넷에 못 나가는 경우입니다. `terraform.tfvars`에 `edge_ipv4_cidrs = ["내IP/32"]`를 적습니다. |
-| 터미널에서 `Inconsistent dependency lock file` 또는 provider 오류 | 새 플러그인(tls, http)을 내려받지 않은 것입니다. 이 폴더에서 `terraform init`을 한 번 실행합니다. (웹 콘솔은 스스로 처리합니다.) |
+| 웹 주소(ALB)에 아예 접속이 안 됨(타임아웃) | `terraform.tfvars`에 `edge_ipv4_cidrs`가 없으면 접속이 모두 닫힙니다. 3장의 한 줄로 IP를 넣고 "인프라 구성"을 다시 누릅니다(추가 1). 이미 정한 IP를 바꾸려면 규칙이 교체되어야 해서 웹 콘솔로는 안 되고, 전체를 지우고 새로 만듭니다. |
+| **"인프라 삭제"가 `Terraform run failed (stale_plan)`으로 실패** | 삭제 전 계획과 실행 직전 계획이 달라서 콘솔이 막은 것입니다. 원인은 삭제 때도 매번 값이 바뀌는 데이터 읽기(예전의 IP 자동 조회)입니다. 이 문서의 최신 코드는 그 읽기를 없앴습니다. 이미 만든 환경은 최신 코드로 한 번 적용(변경 1)한 뒤 삭제하세요. |
+| 터미널에서 `Inconsistent dependency lock file` 또는 provider 오류 | 새 플러그인(tls)을 내려받지 않은 것입니다. 이 폴더에서 `terraform init`을 한 번 실행합니다. (웹 콘솔은 스스로 처리합니다.) |
 | 계획에 **삭제·교체**가 나옴 | 적용하지 말고 팀에 문의합니다. 웹 콘솔은 삭제·교체를 막습니다. 이미 만든 환경은 전체를 지우고 새로 만드는 것이 가장 간단합니다. |
 | 계획 화면이 "만료"됨 | 정상입니다. "계획 확인"으로 다시 만든 뒤 적용합니다. |
 | 웹 주소에서 502/503 | 서비스(Nginx, API) 설치 전이라서입니다. 정상입니다. |
@@ -163,6 +220,14 @@ echo "ssh_public_key = \"$(cat ~/.ssh/키이름.pub)\"" > terraform.tfvars ; cut
 | `mon.sh check`에서 Telegraf down, 알림 4개 | Telegraf를 Ansible이 설치하기 전이면 정상입니다. |
 | 일부러 끈 서버가 계속 다시 켜짐 | 자동 복구가 정상 동작하는 것입니다. EC2 태그 `AutoRecover=false`를 추가하면 막습니다. |
 | 접속하면 브라우저가 "안전하지 않음" 경고 | 자체 서명 인증서라서 정상입니다. |
+
+### 콘솔과 같은 환경에서 계획 돌리기 (진짜 오류 문장 보기)
+웹 콘솔은 오류 문장을 숨깁니다. 콘솔 컨테이너 안에서 같은 계획을 직접 돌리면 숨겨진 문장이 나옵니다. 계획만 보고 AWS와 상태 기록은 바꾸지 않습니다.
+
+```bash
+docker exec albatross-mgmt-api-1 sh -c 'export TF_PLUGIN_CACHE_DIR=/srv/team-terraform/runs/<실행ID>/configuration-plugin-cache TF_IN_AUTOMATION=1; d=$(mktemp -d); cd /opt/albatross/team-terraform-source/target-v2-amazon && tar cf - --exclude=.terraform . | (cd "$d" && tar xf -); cd "$d" && terraform init -backend=false -input=false -no-color 2>&1 | tail -3; TF_VAR_project=albatross-amazon TF_VAR_aws_region=ap-northeast-2 terraform plan -input=false -lock=false -no-color -state=/srv/team-terraform/amazon/terraform.tfstate 2>&1 | tail -30; cd /; rm -rf "$d"'
+```
+`<실행ID>`는 `ls ~/albatross/albatross-mgmt/albatross-mgmt/deploy/ops/terraform/runs/`에서 `configuration-plugin-cache`가 들어 있는 폴더 이름입니다. 끝에 `Plan: ...`이 나오면 정상이고, `Error: ...`가 나오면 그 문장이 원인입니다.
 
 ## 7. 파일별 설명
 
@@ -176,7 +241,7 @@ echo "ssh_public_key = \"$(cat ~/.ssh/키이름.pub)\"" > terraform.tfvars ; cut
 | 파일 | 한 줄 설명 | 쉬운 설명 | 누가 실행하나 |
 |---|---|---|---|
 | `variables.tf` | 입력 항목과 기본값 | 설문지의 질문 목록입니다. 리전(서울), 프로젝트 이름, 네트워크 대역, 서버 목록 같은 "받을 값"과 **기본값**이 들어 있어, 아무것도 입력하지 않아도 동작합니다. | Terraform |
-| `auto-defaults.tf` | 자동으로 채우는 값 | 사람이 입력하던 값을 대신 채웁니다. 최신 서버 이미지(AMI) 조회, 관리 서버의 공인 IP 확인, SSH 공개 키 찾기를 합니다. (키 찾는 순서는 3장) | Terraform |
+| `auto-defaults.tf` | 자동으로 채우는 값 | 사람이 입력하던 값을 대신 채웁니다. 최신 서버 이미지(AMI) 조회와 SSH 공개 키 찾기를 합니다. (키 찾는 순서는 3장) | Terraform |
 | `network.tf` | 네트워크와 인증서 | 건물의 부지와 도로입니다. 가상 사설망(VPC), 구역(서브넷), 길 안내(라우팅), 인터넷 출구(NAT)를 만들고, **HTTPS용 자체 서명 인증서를 생성해 AWS에 등록**합니다. VPN은 설정했을 때만 만듭니다. | Terraform |
 | `services.tf` | 서버와 정문 | Web·API·DB 서버(EC2), SSH 공개키 등록, 서버끼리 주고받을 수 있는 통로를 정한 보안 그룹, 손님을 받는 공개 ALB를 만듭니다. `/api`로 시작하는 요청은 API 서버로, 나머지는 웹 서버로 보내는 규칙도 여기 있습니다. | Terraform |
 | `database-backup.tf` | DB 이름표와 백업 창고 | DB를 `db-writer` 같은 이름으로 찾게 해 주는 사설 DNS, 백업을 보관할 S3 저장소(공개 차단·암호화·버전 보관)와 그 접근 권한을 만듭니다. **백업을 실제로 실행하는 작업은 들어 있지 않습니다.** | Terraform |
@@ -199,10 +264,10 @@ echo "ssh_public_key = \"$(cat ~/.ssh/키이름.pub)\"" > terraform.tfvars ; cut
 
 | 파일 | 한 줄 설명 | 쉬운 설명 | 누가 실행하나 |
 |---|---|---|---|
-| `terraform.tfvars.example` | 설정 예시 | 개인 설정 견본입니다. 현재는 여기서 `ssh_public_key` 한 줄을 쓰게 됩니다(3장). | 사람이 필요할 때만 |
-| `terraform.tfvars` | 개인 설정 | 이 관리 서버만의 설정입니다. 현재는 SSH 공개 키 한 줄이 들어 있어야 합니다. **Git에 올리지 않습니다.** | Terraform |
+| `terraform.tfvars.example` | 설정 예시 | 개인 설정 견본입니다. 보통 `edge_ipv4_cidrs` 한 줄만 씁니다(3장). | 사람이 필요할 때만 |
+| `terraform.tfvars` | 개인 설정 | 이 관리 서버만의 설정입니다. 보통 접속 허용 IP 한 줄이 들어 있습니다. 없으면 ALB 접속이 닫힙니다. **Git에 올리지 않습니다.** | Terraform |
 | `README.md` | 이 문서 | 파일 설명서, 실행 매뉴얼, 장애조치 보고서입니다. | 읽는 문서 |
-| `.terraform.lock.hcl` | 버전 고정 | Terraform이 쓰는 플러그인(AWS, 인증서 생성 tls, IP 확인 http)의 버전을 고정해, 팀원 모두 같은 버전으로 실행하게 합니다. 직접 고치지 않습니다. | Terraform |
+| `.terraform.lock.hcl` | 버전 고정 | Terraform이 쓰는 플러그인(AWS, 인증서 생성 tls)의 버전을 고정해, 팀원 모두 같은 버전으로 실행하게 합니다. 직접 고치지 않습니다. | Terraform |
 
 
 ### 7-4. 모니터링 서버 안에서 쓰는 파일 (`monitoring/`)
@@ -244,7 +309,7 @@ echo "ssh_public_key = \"$(cat ~/.ssh/키이름.pub)\"" > terraform.tfvars ; cut
 | 구분 | 파일 | 이유 |
 |---|---|---|
 | **올림** | `*.tf`(`auto-defaults.tf` 포함), `README.md`, `terraform.tfvars.example`, `monitoring/` 폴더 전체, `.terraform.lock.hcl` | 코드와 문서입니다. `.terraform.lock.hcl`은 팀원 모두 같은 플러그인 버전을 쓰게 하려고 올립니다. |
-| **올리지 않음** | `terraform.tfvars` | 개인 설정(SSH 공개 키, 계정 번호 등) |
+| **올리지 않음** | `terraform.tfvars` | 개인 설정(접속 허용 IP, 계정 번호 등) |
 | **올리지 않음** | `.terraform/` | Terraform이 내려받은 플러그인으로, 각자 다시 받을 수 있는 큰 폴더입니다. |
 | **올리지 않음** | `*.log`, `*.tfstate`, `__pycache__/` | 시험 기록, 만들어진 인프라의 상태 기록(인증서 개인키·비밀값이 들어 있음), 파이썬 임시 파일 |
 | **올리지 않음** | `ansible/` | 팀원의 작업 폴더입니다. 이 저장소에서는 올리지 않습니다. |
@@ -349,10 +414,14 @@ git add . ; git diff --cached --name-only | grep -E 'tfvars$|certs/|\.terraform/
 - 시험 중 찾은 DB 설정 한 줄을 실제 설정에도 반영해 주세요. (9-5 참고) `- host replication replicator 127.0.0.1/32 scram-sha-256`
 - 기존 `terraform.tfvars`에 `lab_certificate_directory`, `enable_az_priority`, `enable_dedicated_ingress` 같은 줄이 있다면 지우세요. (없어진 설정이라 경고가 납니다.)
 
-### SSH 키를 자동으로 만들기 위해 필요한 확인 두 가지
-1. `deploy/compose.terraform.yaml`의 `api` 서비스 `volumes`에 아래 한 줄을 추가해 주세요. 팀 설치 프로그램이 컴퓨터마다 자동 생성하는 공개 키를 웹 콘솔 안에서 볼 수 있게 됩니다. 그러면 3장의 `terraform.tfvars` 한 줄이 필요 없어집니다.
-   `- "${MGMT_OPS_DIR:-./ops}/ssh/team-terraform.pub:/opt/albatross/team-terraform.pub:ro,z"`
-2. **Ansible이 서버에 접속할 때 쓰는 개인 키가 `ops/ssh/team-terraform`이 맞는지** 확인해 주세요. 다른 키라면 그 키의 공개 키를 알려 주세요. 짝이 다르면 서버는 만들어져도 Ansible이 접속하지 못합니다.
+### 확인해 주세요 (한 가지)
+- **Ansible이 서버에 접속할 때 쓰는 개인 키가 팀 설치 프로그램의 키(`deploy/ops/ssh/team-terraform`)가 맞는지** 확인해 주세요. 다른 키라면 그 키의 공개 키를 알려 주세요. 서버에 심는 공개 키와 짝이 다르면 서버는 만들어져도 Ansible이 접속하지 못합니다.
+
+### 새 팀원 컴퓨터에서 계획이 안 될 때
+1. `ls ~/albatross/albatross-mgmt/albatross-mgmt/deploy/ops/ssh/team-terraform.pub`로 키 파일이 있는지 봅니다. 없으면 팀 설치가 끝나지 않은 것이니 설치를 마칩니다.
+2. `docker inspect albatross-mgmt-api-1 --format '{{range .Mounts}}{{.Source}} -> {{.Destination}}{{"\n"}}{{end}}' | grep team-terraform`에서 `/opt/albatross/team-terraform.pub`로 연결돼 있는지 봅니다.
+3. 둘 다 정상인데도 안 되면 6장의 "콘솔과 같은 환경에서 계획 돌리기"로 진짜 오류를 봅니다.
+4. **그 컴퓨터에 키를 따로 만들었다면** 그 키의 개인 키가 그 컴퓨터의 Ansible 접속 키로 설정되어야 합니다. 안 맞으면 서버는 만들어져도 접속이 안 됩니다.
 
 ## 11. 자주 나오는 말
 
@@ -379,7 +448,7 @@ git add . ; git diff --cached --name-only | grep -E 'tfvars$|certs/|\.terraform/
 ## 12. 자주 묻는 질문
 
 **Q. `terraform.tfvars`가 꼭 있어야 하나요?**
-현재는 네. SSH 공개 키 한 줄이 필요합니다. (3장) 팀 설치 프로그램의 키가 웹 콘솔에 연결되면(10장) 없어도 됩니다. 그 밖의 값은 모두 기본값이 있습니다.
+필수는 아닙니다. 없으면 인프라는 만들어지지만 ALB 접속이 모두 닫힙니다. 접속 허용 IP를 한 줄 적으면 열립니다. (3장) SSH 키는 자동이고, 그 밖의 값도 모두 기본값이 있습니다.
 
 **Q. 서버를 일부러 껐는데 다시 켜져요.**
 자동 복구는 꺼진 서버를 모두 다시 켭니다. 막으려면 그 서버의 EC2 태그에 `AutoRecover=false`를 추가하세요.
