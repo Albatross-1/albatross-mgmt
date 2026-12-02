@@ -1,0 +1,94 @@
+---
+- name: Set up the local Target v2 Amazon public key input
+  vars:
+    team_amazon_target_dir: "{{ team_checkout }}/terraform/target-v2-amazon"
+    team_amazon_tfvars_path: "{{ team_amazon_target_dir }}/terraform.tfvars"
+    team_amazon_user_key: "{{ team_home }}/.ssh/albatross-amazon"
+    team_amazon_copy_relative: .pki/albatross-amazon.pub
+  block:
+    - name: Check the existing Target v2 Amazon inputs
+      ansible.builtin.stat:
+        path: "{{ team_amazon_tfvars_path }}"
+        follow: false
+        get_checksum: false
+      register: team_amazon_tfvars
+
+    - name: Read existing Target v2 Amazon inputs
+      ansible.builtin.slurp:
+        src: "{{ team_amazon_tfvars_path }}"
+      register: team_amazon_existing_inputs
+      no_log: true
+      when: team_amazon_tfvars.stat.isreg | default(false)
+
+    - name: Seed the local SSH input unless the operator chose one
+      when:
+        - not team_amazon_tfvars.stat.exists or (team_amazon_tfvars.stat.isreg | default(false))
+        - >-
+          (team_amazon_existing_inputs.content | default('') | b64decode)
+          is not search('(?m)^[ \t]*ssh_public_key(?:_file)?[ \t]*=')
+      block:
+        - name: Check that the generated Terraform files are locally ignored
+          ansible.builtin.command:
+            argv: [git, check-ignore, --quiet, --, "{{ item }}"]
+            chdir: "{{ team_checkout }}"
+          changed_when: false
+          loop:
+            - "{{ team_amazon_tfvars_path }}"
+            - "{{ team_amazon_target_dir }}/{{ team_amazon_copy_relative }}"
+
+        - name: Locate the operator's Amazon SSH key files
+          ansible.builtin.stat:
+            path: "{{ item }}"
+            follow: true
+            get_checksum: false
+            get_mime: false
+          register: team_amazon_user_key_files
+          loop:
+            - "{{ team_amazon_user_key }}.pub"
+            - "{{ team_amazon_user_key }}"
+
+        - name: Read the operator's Amazon SSH public key
+          ansible.builtin.slurp:
+            src: "{{ team_amazon_user_key }}.pub"
+          register: team_amazon_user_public
+          when: team_amazon_user_key_files.results[0].stat.isreg | default(false)
+
+        - name: Extract the public half of the operator's Amazon SSH key
+          ansible.builtin.command:
+            argv: [ssh-keygen, -y, -P, '', -f, "{{ team_amazon_user_key }}"]
+          register: team_amazon_derived_public
+          changed_when: false
+          when:
+            - not (team_amazon_user_key_files.results[0].stat.isreg | default(false))
+            - team_amazon_user_key_files.results[1].stat.isreg | default(false)
+
+        - name: Select the Amazon SSH public key
+          ansible.builtin.set_fact:
+            team_amazon_public_key: >-
+              {{ (team_amazon_user_public.content | b64decode if team_amazon_user_public.content is defined
+                  else team_amazon_derived_public.stdout | default(team_workload_public_key.stdout)) | trim }}
+
+        - name: Check the Amazon SSH public key format
+          ansible.builtin.assert:
+            that: team_amazon_public_key is match('^ssh-(ed25519|rsa) [A-Za-z0-9+/]+={0,2}([ \t]+[^\r\n]*)?$')
+            fail_msg: The Amazon SSH public key must be a single OpenSSH Ed25519 or RSA key.
+
+        - name: Prepare the ignored Terraform key directory
+          ansible.builtin.file:
+            path: "{{ team_amazon_target_dir }}/.pki"
+            state: directory
+            mode: '0700'
+
+        - name: Preserve or copy the Amazon SSH public key
+          ansible.builtin.copy:
+            content: "{{ team_amazon_public_key }}\n"
+            dest: "{{ team_amazon_target_dir }}/{{ team_amazon_copy_relative }}"
+            mode: '0644'
+            force: false
+
+        - name: Set the SSH public key path in the local Terraform inputs
+          ansible.builtin.lineinfile:
+            path: "{{ team_amazon_tfvars_path }}"
+            line: "ssh_public_key_file = {{ team_amazon_copy_relative | to_json }}"
+            create: true
+            mode: "{{ omit if team_amazon_tfvars.stat.exists else '0600' }}"

@@ -46,19 +46,18 @@ sh scripts/team-compose.sh run --rm --no-deps worker ansible localhost -i localh
 
 ## 운영 VM에서 이미지 교체와 Windows 접속
 
-현재 Compose 프로젝트와 DB 볼륨 이름을 확인하고, 이전 로컬 모니터링 볼륨이 있다면 이름을 기록합니다. 새 릴리스 경로에서는 기존 `.env`를 사용하고, `MGMT_TERRAFORM_ENV`로 전달할 환경 파일을 이용해 `MGMT_OPS_DIR`, `MGMT_AUDIT_REPO_DIR`, `MGMT_DB_SQL_DIR`의 실제 경로를 지정합니다. `MGMT_STACKS_FILE=/etc/albatross/stacks.json`은 기존 인벤토리에 연결합니다. 기존 DB를 백업하고, 관리 API에 포함된 Terraform 이력 스키마는 Compose의 `schema` 서비스에서 초기화합니다.
+운영 VM의 관리 저장소에서 `deploy/`로 이동합니다. 261201-mgmt의 실행 경로는 `/home/user1/albatross-mgmt/deploy`입니다. 기존 `.env`와 `ops/`를 사용하고, 현재 Compose 프로젝트와 DB 볼륨 이름을 확인합니다. `MGMT_OPS_DIR`, `MGMT_AUDIT_REPO_DIR`, `MGMT_DB_SQL_DIR`의 기존 경로와 `MGMT_STACKS_FILE=/etc/albatross/stacks.json` 설정으로 운영 데이터와 인벤토리에 연결합니다. 팀 설치의 `compose.team.yaml`은 같은 Git 체크아웃의 `terraform/`를 API에 읽기 전용으로 마운트합니다. SSM으로 지표를 조회하는 VM은 `.env`에 `MGMT_PROMETHEUS_SSM=1`을 유지합니다.
 
-릴리스의 GHCR 다이제스트를 `.env.images`에 고정합니다. 비공개 운영 패키지를 쓰는 VM은 `sudo /usr/local/bin/docker login ghcr.io`의 암호 프롬프트에 조직 패키지를 읽을 수 있는 토큰을 입력합니다. 아래 명령은 운영자 계정에서 실행합니다.
+검증한 FE·FastAPI 이미지 참조를 `.env.images`에 지정합니다. 비공개 운영 패키지를 쓰는 VM은 `sudo /usr/local/bin/docker login ghcr.io`의 암호 프롬프트에 조직 패키지를 읽을 수 있는 토큰을 입력합니다. DB 스키마가 바뀌면 배포 전에 DB를 백업합니다.
 
 ```sh
+cd /home/user1/albatross-mgmt/deploy
 export MGMT_DOCKER_SUDO=1
-export MGMT_TERRAFORM_ENV=/path/to/production.binds.env
 sh scripts/team-compose.sh config -q
-sh scripts/team-compose.sh pull --policy always gateway api
 sh scripts/team-compose.sh deploy
 ```
 
-`pull`만 실행하면 실행 중인 컨테이너는 유지됩니다. `sudo docker login`으로 저장한 로그인 상태는 다음 배포에도 사용할 수 있습니다. 일회성 인증에는 `pull-interactive`를 사용합니다. 토큰을 가린 입력으로 받아 내려받기가 끝나면 임시 Docker 설정을 정리합니다.
+GHCR 태그의 새 이미지를 먼저 받을 때는 `sh scripts/team-compose.sh pull --policy always gateway api`를 실행합니다. `pull`만 실행하면 실행 중인 컨테이너는 유지됩니다. `sudo docker login`으로 저장한 로그인 상태는 다음 배포에도 사용할 수 있습니다. 일회성 인증에는 `pull-interactive`를 사용합니다. 토큰을 가린 입력으로 받아 내려받기가 끝나면 임시 Docker 설정을 정리합니다.
 
 ### 검증된 GHCR 릴리스로 기동
 

@@ -1,0 +1,31 @@
+---
+- name: Check Docker Buildx availability
+  ansible.builtin.command:
+    argv: ["{{ team_docker_cli }}", buildx, version]
+  register: team_buildx_probe
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Install verified Docker Buildx when missing
+  when: team_buildx_probe.rc != 0
+  block:
+    - name: Ensure the Docker CLI plugin directory exists
+      ansible.builtin.file:
+        path: /usr/local/lib/docker/cli-plugins
+        state: directory
+        mode: '0755'
+
+    - name: Download the verified Docker Buildx plugin
+      ansible.builtin.get_url:
+        url: "{{ team_buildx_artifact.url }}"
+        dest: /usr/local/lib/docker/cli-plugins/docker-buildx
+        checksum: "sha256:{{ team_buildx_artifact.sha256 }}"
+        mode: '0755'
+        timeout: 60
+
+    - name: Verify the installed Docker Buildx plugin
+      ansible.builtin.command:
+        argv: ["{{ team_docker_cli }}", buildx, version]
+      changed_when: false
+      when: not ansible_check_mode

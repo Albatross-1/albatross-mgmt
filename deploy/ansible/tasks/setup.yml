@@ -88,6 +88,17 @@
     mode: '0644'
   when: not ansible_check_mode
 
+- name: Locate the Target v2 Amazon Terraform configuration
+  ansible.builtin.stat:
+    path: "{{ team_checkout }}/terraform/target-v2-amazon"
+  register: team_amazon_target_v2
+
+- name: Prepare the Target v2 Amazon SSH input
+  ansible.builtin.include_tasks: target-v2-amazon-key.yml
+  when:
+    - not ansible_check_mode
+    - team_amazon_target_v2.stat.isdir | default(false)
+
 - name: Preserve or generate installation secrets
   ansible.builtin.copy:
     content: "{{ lookup('ansible.builtin.password', '/dev/null', chars=['ascii_letters', 'digits'], length=32) }}"

@@ -137,3 +137,6 @@
       ansible.builtin.command:
         argv: ["{{ team_docker_cli }}", compose, version]
       changed_when: false
+
+    - name: Prepare the Docker Buildx plugin
+      ansible.builtin.import_tasks: buildx.yml

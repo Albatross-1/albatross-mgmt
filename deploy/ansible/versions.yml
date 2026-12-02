@@ -1,6 +1,10 @@
 ---
 team_docker_version: 29.10.1
 team_compose_version: 5.8.1
+team_buildx_version: 0.39.1
+team_buildx_artifact:
+  url: "https://github.com/docker/buildx/releases/download/v{{ team_buildx_version }}/buildx-v{{ team_buildx_version }}.linux-amd64"
+  sha256: 903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4
 team_terraform_version: 1.17.2
 team_gh_version: 2.106.0
 team_aws_version: 2.42.1
