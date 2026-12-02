@@ -131,7 +131,7 @@ resource "aws_instance" "monitoring" {
     ignore_changes = [ami]
   }
 
-  tags = { Name = "${var.project}-monitoring-${each.key}", Role = "monitoring" }
+  tags = { Name = "monitoring-${each.key}", Role = "monitoring" }
 }
 
 resource "aws_ebs_volume" "monitoring" {
