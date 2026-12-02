@@ -1,0 +1,34 @@
+#!/bin/bash
+# 서버를 처음 만들 때 한 번 실행됩니다. 기록: /var/log/albatross-monitoring-setup.log
+set -euo pipefail
+exec > >(tee -a /var/log/albatross-monitoring-setup.log) 2>&1
+retry() { for i in $(seq 1 30); do "$@" && return 0; echo "재시도 $i: $*"; sleep 10; done; echo "[실패] $*"; return 1; }
+
+export DEBIAN_FRONTEND=noninteractive
+retry apt-get -o APT::Update::Error-Mode=any update
+retry apt-get install -y docker.io awscli python3 xfsprogs
+
+# Nitro EC2에서 NVMe 번호는 달라질 수 있으므로 Terraform이 만든 EBS ID로 찾습니다.
+disk="/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${volume_serial}"
+for i in $(seq 1 60); do [ -b "$disk" ] && break; sleep 5; done
+[ -b "$disk" ] || { echo "[실패] 데이터 디스크($disk)가 없어요"; exit 1; }
+# 기존 서명(파일 시스템이나 파티션 테이블 등)이 없는 디스크만 포맷합니다.
+signatures=$(wipefs --noheadings --output TYPE "$disk")
+if [ -z "$signatures" ]; then
+  mkfs.xfs "$disk"
+fi
+filesystem=$(blkid -s TYPE -o value "$disk")
+UUID=$(blkid -s UUID -o value "$disk")
+mkdir -p /data
+grep -qF "UUID=$UUID " /etc/fstab || echo "UUID=$UUID /data $filesystem defaults,nofail 0 2" >> /etc/fstab
+mountpoint -q /data || mount /data
+mkdir -p /data/prometheus /data/alertmanager
+chown 65534:65534 /data/prometheus /data/alertmanager
+chmod 0755 /etc/albatross-mon
+
+systemctl enable --now docker
+retry docker pull ${prometheus_image}
+retry docker pull ${alertmanager_image}
+systemctl daemon-reload
+systemctl enable --now albatross-recovery alertmanager prometheus
+echo "[완료] 모니터링 서비스 시작"
