@@ -111,7 +111,7 @@ docker compose --env-file .env --env-file ops/inventory/terraform.env logs -f db
 
 감시를 먼저 멈추거나 호스트에서 별도 복구 명령을 실행해야 할 때는 `docker compose stop db-recovery`를 사용합니다. 감시와 수동 복구 명령은 같은 인벤토리에서 하나씩 실행됩니다.
 
-AWS 작업 노드의 Telegraf는 같은 AZ의 Prometheus가 수집합니다. AZ별 조회를 설치한 관리 VM은 `deploy/.env`에서 `MGMT_PROMETHEUS_SSM=1`을 지정합니다. API는 호스트 서비스가 제공하는 `/run/albatross-prometheus-ssm`의 상태와 Unix 소켓을 읽기 전용으로 받습니다. 기본 설치에서는 관리 VM의 지표와 콘솔을 사용할 수 있으며, AWS 지표 경로는 운영자가 별도로 등록합니다.
+AWS 작업 노드의 Telegraf는 같은 AZ의 Prometheus에 등록되어야 합니다. AZ별 조회를 설치한 관리 VM은 `deploy/.env`에서 `MGMT_PROMETHEUS_SSM=1`을 지정합니다. API는 호스트 서비스가 제공하는 `/run/albatross-prometheus-ssm`의 상태와 Unix 소켓을 읽기 전용으로 받습니다. 기본 설치에서는 관리 VM의 지표와 콘솔을 사용할 수 있으며, AWS 지표 경로는 운영자가 별도로 등록합니다.
 
 `monitoring/metrics-display.json`에서 수집 지표의 표시 이름, 단위와 기본 차트 위치를 지정할 수 있습니다. `match`에 적은 라벨에 일치하는 시계열에만 적용됩니다. 다른 지표도 화면의 차트 선택기와 원본 표에서 볼 수 있습니다.
 
