@@ -1,23 +1,19 @@
-# 이 파일은 "바꾸고 싶은 값이 있을 때만" 씁니다. 없어도 인프라 구성은 기본값으로 동작합니다.
-# 사용법: 이 파일을 terraform.tfvars 로 복사하고, 필요한 줄만 남겨 값을 고칩니다.
-# terraform.tfvars 는 개인 설정이라 Git에 올리지 않습니다.
+# terraform.tfvars 예시입니다. 필요한 줄만 terraform.tfvars에 적으세요. (이 파일을 통째로 복사하지 마세요)
+# 보통은 아래 첫 줄(접속 허용 IP)만 있으면 됩니다. README.md 3장의 한 줄 명령이 자동으로 만들어 줍니다.
 
-# AWS 계정을 팀원과 함께 쓸 때는 사람마다 다른 이름을 씁니다. (기본값: albatross-amazon)
-# 웹 콘솔에 등록한 Project 태그와 같아야 합니다.
-# project = "albatross-amazon"
-
-# 다른 계정에서 실수로 실행하는 것을 막고 싶을 때 계정 ID를 적습니다. (기본값: 막지 않음)
-# aws_account_id = "123456789012"
-
-# 공개 ALB에 접속할 PC의 IP. 비우면 Terraform을 실행하는 관리 서버의 공인 IP 하나가 자동으로 들어갑니다.
+# [권장] 공개 ALB에 접속할 수 있는 내 공인 IP. 비우면 인프라는 만들어지지만 접속이 모두 닫힙니다.
+# 이미 정한 IP를 다른 IP로 바꾸면 보안 그룹 규칙이 교체되어 웹 콘솔로 적용할 수 없습니다. (새로 추가하는 것은 가능)
 # edge_ipv4_cidrs = ["203.0.113.10/32"]
 
-# [웹 콘솔을 쓰려면 필수] SSH 공개 키 한 줄. Ansible이 서버에 접속할 때 쓰는 개인 키와 한 쌍이어야 합니다.
-# 보통은 필요 없습니다. 폴더의 team-ssh.pub를 자동으로 읽습니다. 다른 키를 쓸 때만 적으세요.
+# [보통 불필요] SSH 공개 키는 팀 설치 프로그램이 만든 키를 자동으로 씁니다. 직접 정하고 싶을 때만 적으세요.
+# 서버에 심는 공개 키와 Ansible이 쓰는 개인 키는 한 쌍이어야 합니다.
 # ssh_public_key = "ssh-ed25519 AAAA... user@host"
-# ssh_public_key      = "ssh-ed25519 AAAA... user@host"
 
-# 이미 가진 ACM 인증서를 쓰려면 ARN을 적습니다. 비우면 자체 서명 인증서를 자동으로 만듭니다.
+# [선택] 프로젝트 이름. 기본값: albatross-amazon
+# project = "albatross-amazon"
+
+# [선택] 다른 계정에서 실수로 실행하는 것을 막고 싶을 때 계정 ID를 적습니다. 기본값: 막지 않음
+# aws_account_id = "123456789012"
+
+# [선택] 공개 ALB에 쓸 공인 인증서(ACM) ARN. 비우면 자체 서명 인증서를 만듭니다.
 # alb_certificate_arn = "arn:aws:acm:ap-northeast-2:123456789012:certificate/..."
-
-# 서버 이미지(AMI)는 비우면 최신 Amazon Linux 2023을 자동으로 고릅니다. instances 안의 ami_id 로 고정할 수 있습니다.

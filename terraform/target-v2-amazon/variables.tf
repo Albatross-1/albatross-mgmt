@@ -14,7 +14,9 @@ terraform {
       source  = "hashicorp/tls"
       version = "~> 4.0"
     }
-    # 접속 허용 IP 자동 확인(auto-defaults.tf)
+    # 지금은 코드에서 쓰지 않습니다. 예전에 만든 인프라의 상태 기록이 아직 이 플러그인을 가리키고 있어서,
+    # 선언을 지우면 웹 콘솔이 "Missing required provider"로 계획을 만들지 못합니다.
+    # (새로 만든 인프라에는 해당 기록이 없으므로, 모든 환경이 새로 만들어진 뒤에는 이 블록을 지워도 됩니다.)
     http = {
       source  = "hashicorp/http"
       version = "~> 3.4"
@@ -176,7 +178,7 @@ variable "ssh_public_key_file" {
 
 variable "edge_ipv4_cidrs" {
   type        = set(string)
-  description = "공개 ALB에 접속할 수 있는 클라이언트의 IPv4 주소 범위 목록입니다. 비우면 Terraform을 실행하는 관리 서버의 공인 IP 하나(/32)를 자동으로 씁니다."
+  description = "공개 ALB에 접속할 수 있는 클라이언트의 IPv4 주소 범위 목록입니다. terraform.tfvars에 적습니다(예: 203.0.113.10/32 형식의 목록). 비우면 ALB 접속이 모두 닫힙니다."
   default     = []
 
   validation {

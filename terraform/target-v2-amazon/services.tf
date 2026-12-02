@@ -119,12 +119,12 @@ resource "aws_vpc_security_group_ingress_rule" "node_from_vpn" {
 resource "aws_key_pair" "management" {
   key_name_prefix = "${var.project}-mgmt-"
   public_key      = local.ssh_public_key
-  tags            = { Name = "${var.project}-mgmt" }
+  tags            = { Name = "${var.project}-mgmt", Component = "ssh-access" }
 
   lifecycle {
     precondition {
       condition     = local.ssh_public_key != null && startswith(coalesce(local.ssh_public_key, "x"), "ssh-")
-      error_message = "SSH 공개 키가 없거나 공개 키 형식(ssh-ed25519 AAAA...)이 아닙니다. 이 폴더에 team-ssh.pub 파일(공개 키 한 줄)을 두거나 terraform.tfvars에 ssh_public_key를 적으세요."
+      error_message = "SSH 공개 키가 없거나 공개 키 형식(ssh-ed25519 AAAA...)이 아닙니다. 팀 설치 프로그램이 만든 deploy/ops/ssh/team-terraform.pub 파일이 있는지 확인하세요. 직접 정하려면 terraform.tfvars에 ssh_public_key를 적습니다."
     }
   }
 }
