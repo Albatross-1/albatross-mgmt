@@ -71,21 +71,13 @@ output "deployment_inventory" {
       children = {
         for role in toset(concat(["web", "api", "db", "db_restore"], local.target_enabled ? ["db_standby"] : [])) : role => {
           hosts = {
-            for name, node in aws_instance.node : node.id => merge({
+            for name, node in aws_instance.node : node.id => {
               ansible_host            = node.private_ip
               ansible_user            = var.instances[name].ssh_user
               ansible_ssh_common_args = "-o StrictHostKeyChecking=yes -o HostKeyAlias=${node.id}"
               albatross_node_id       = node.id
               albatross_scap          = var.instances[name].scap
-              }, contains(keys(local.priority_proxies), name) ? {
-              albatross_priority_proxy = {
-                bind_port = local.priority_proxy_port
-                port      = local.app_services[role].port
-                path      = local.app_services[role].health_path
-                primary   = local.app_origins[local.az_primary][role]
-                standby   = local.app_origins[local.az_standby][role]
-              }
-            } : {}) if var.instances[name].role == role && var.instances[name].ssh_user != null
+            } if var.instances[name].role == role && var.instances[name].ssh_user != null
           }
         }
       }

@@ -95,7 +95,7 @@ resource "aws_iam_instance_profile" "monitoring" {
 
 resource "aws_instance" "monitoring" {
   for_each                    = local.monitoring
-  ami                         = var.target_architecture.ami_id
+  ami                         = coalesce(var.target_architecture.ami_id, local.default_ami_id)
   instance_type               = var.target_architecture.monitoring_instance_type
   subnet_id                   = aws_subnet.monitoring[each.key].id
   private_ip                  = local.monitoring_ips[each.key]
@@ -125,6 +125,11 @@ resource "aws_instance" "monitoring" {
     aws_vpc_security_group_egress_rule.target_https,
     aws_vpc_security_group_egress_rule.flow, aws_vpc_security_group_ingress_rule.flow,
   ]
+
+  # 최신 AMI가 새로 나와도 이미 만든 서버를 교체하지 않습니다.
+  lifecycle {
+    ignore_changes = [ami]
+  }
 
   tags = { Name = "${var.project}-monitoring-${each.key}", Role = "monitoring" }
 }

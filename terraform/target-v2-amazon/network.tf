@@ -143,14 +143,45 @@ resource "aws_ec2_client_vpn_authorization_rule" "project" {
   depends_on             = [aws_ec2_client_vpn_network_association.zone] # 서브넷 연결 후 VPC 접근을 허용한다.
 }
 
-# 실습 CA 인증서는 ACM에 올린다. 개인키는 상태 파일에 저장하지 않는다.
-resource "aws_acm_certificate" "lab" {
-  for_each = var.lab_certificate_directory == null ? toset([]) : toset(var.client_vpn == null ? ["alb"] : ["alb", "vpn"])
+# 자체 서명 인증서를 Terraform이 만들어 ACM에 올립니다. 브라우저는 "신뢰할 수 없음" 경고를 보여 줍니다.
+# 개인키는 Terraform 상태 파일(관리 서버 안)에 저장되므로 상태 파일을 Git에 올리지 않습니다.
+locals {
+  lab_certificates = toset(concat(
+    var.alb_certificate_arn == null ? ["alb"] : [],
+    var.client_vpn == null ? [] : ["vpn"],
+  ))
+}
 
-  certificate_body       = file("${path.root}/${var.lab_certificate_directory}/${each.key}.crt")
-  certificate_chain      = file("${path.root}/${var.lab_certificate_directory}/${each.key}-ca.crt")
-  private_key_wo         = file("${path.root}/${var.lab_certificate_directory}/${each.key}.key")
-  private_key_wo_version = 1
+resource "tls_private_key" "lab" {
+  for_each = local.lab_certificates
+
+  algorithm = "RSA"
+  rsa_bits  = 2048
+}
+
+resource "tls_self_signed_cert" "lab" {
+  for_each = local.lab_certificates
+
+  private_key_pem       = tls_private_key.lab[each.key].private_key_pem
+  validity_period_hours = 19800 # 825일
+  allowed_uses          = ["key_encipherment", "digital_signature", "server_auth"]
+  dns_names             = each.key == "alb" ? ["albatross.lab", "*.${var.aws_region}.elb.amazonaws.com"] : ["vpn.albatross.lab"]
+
+  subject {
+    common_name  = "${each.key}.albatross.lab"
+    organization = "Albatross Lab"
+  }
+}
+
+resource "aws_acm_certificate" "lab" {
+  for_each = local.lab_certificates
+
+  certificate_body = tls_self_signed_cert.lab[each.key].cert_pem
+  private_key      = tls_private_key.lab[each.key].private_key_pem
 
   tags = { Name = "${var.project}-${each.key}-lab-certificate" }
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }

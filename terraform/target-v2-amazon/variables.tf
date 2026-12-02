@@ -5,13 +5,19 @@ terraform {
   required_version = ">= 1.11, < 2.0"
 
   required_providers {
-    archive = {
-      source  = "hashicorp/archive"
-      version = "~> 2.7"
-    }
     aws = {
       source  = "hashicorp/aws"
       version = "~> 6.47"
+    }
+    # 인증서 자동 생성(network.tf)
+    tls = {
+      source  = "hashicorp/tls"
+      version = "~> 4.0"
+    }
+    # 접속 허용 IP 자동 확인(auto-defaults.tf)
+    http = {
+      source  = "hashicorp/http"
+      version = "~> 3.4"
     }
   }
 }
@@ -37,11 +43,13 @@ variable "aws_account_id" {
 variable "aws_region" {
   type        = string
   description = "AWS 리소스를 배포하고 관리 화면에서 조회할 리전입니다."
+  default     = "ap-northeast-2"
 }
 
 variable "project" {
   type        = string
-  description = "AWS 리소스의 Project 태그 값으로, 관리 화면이 같은 리전의 스택을 구분할 때 사용합니다."
+  description = "AWS 리소스의 Project 태그 값으로, 관리 화면이 같은 리전의 스택을 구분할 때 사용합니다. 계정을 공유하면 팀원마다 다른 값을 terraform.tfvars에 적습니다."
+  default     = "albatross-amazon"
 
   validation {
     condition     = can(regex("^[a-z][a-z0-9-]{1,22}$", var.project))
@@ -52,6 +60,7 @@ variable "project" {
 variable "vpc_cidr" {
   type        = string
   description = "VPC 전체의 IPv4 주소 범위입니다. 각 서브넷은 이 범위 안에 배치합니다."
+  default     = "10.40.0.0/16"
 }
 
 variable "zones" {
@@ -62,6 +71,20 @@ variable "zones" {
     app_cidr          = string
     db_cidr           = string
   }))
+  default = {
+    a = {
+      availability_zone = "ap-northeast-2a"
+      public_cidr       = "10.40.0.0/24"
+      app_cidr          = "10.40.10.0/24"
+      db_cidr           = "10.40.20.0/24"
+    }
+    c = {
+      availability_zone = "ap-northeast-2c"
+      public_cidr       = "10.40.1.0/24"
+      app_cidr          = "10.40.11.0/24"
+      db_cidr           = "10.40.21.0/24"
+    }
+  }
 
   validation {
     condition = (
@@ -78,7 +101,7 @@ variable "instances" {
   type = map(object({
     role                = string
     zone                = string
-    ami_id              = string
+    ami_id              = optional(string) # 비우면 최신 Amazon Linux 2023을 자동으로 고릅니다.
     instance_type       = string
     ssh_user            = optional(string)
     allow_auditd_repair = optional(bool, false)
@@ -87,6 +110,14 @@ variable "instances" {
       profile    = string
     }))
   }))
+  default = {
+    web-a = { role = "web", zone = "a", instance_type = "t3.small", ssh_user = "ec2-user" }
+    web-c = { role = "web", zone = "c", instance_type = "t3.small", ssh_user = "ec2-user" }
+    api-a = { role = "api", zone = "a", instance_type = "t3.small", ssh_user = "ec2-user" }
+    api-c = { role = "api", zone = "c", instance_type = "t3.small", ssh_user = "ec2-user" }
+    db-a  = { role = "db", zone = "a", instance_type = "t3.small", ssh_user = "ec2-user" }
+    db-c  = { role = "db_standby", zone = "c", instance_type = "t3.small", ssh_user = "ec2-user" }
+  }
 
   validation {
     condition = alltrue([
@@ -133,46 +164,48 @@ variable "instances" {
 
 variable "ssh_public_key" {
   type        = string
-  description = "프라이빗 EC2에 접속할 관리 VM의 OpenSSH 공개 키입니다."
+  description = "프라이빗 EC2에 접속할 관리 VM의 OpenSSH 공개 키입니다. 비우면 ssh_public_key_file의 파일을 읽습니다."
+  default     = null
+}
+
+variable "ssh_public_key_file" {
+  type        = string
+  description = "읽을 공개 키 파일을 직접 정할 때 씁니다. 비워 두면 ~/.ssh/albatross-amazon.pub, id_ed25519.pub, id_rsa.pub 순서로 찾습니다. Ansible이 쓰는 개인 키와 한 쌍이어야 합니다."
+  default     = null
 }
 
 variable "edge_ipv4_cidrs" {
   type        = set(string)
-  description = "공개 ALB에 접속할 수 있는 클라이언트의 IPv4 주소 범위 목록입니다."
+  description = "공개 ALB에 접속할 수 있는 클라이언트의 IPv4 주소 범위 목록입니다. 비우면 Terraform을 실행하는 관리 서버의 공인 IP 하나(/32)를 자동으로 씁니다."
+  default     = []
 
   validation {
-    condition     = length(var.edge_ipv4_cidrs) > 0 && alltrue([for cidr in var.edge_ipv4_cidrs : can(cidrnetmask(cidr))])
-    error_message = "Supply at least one valid IPv4 CIDR."
+    condition     = alltrue([for cidr in var.edge_ipv4_cidrs : can(cidrnetmask(cidr))])
+    error_message = "Supply valid IPv4 CIDRs or leave the list empty."
   }
 }
 
 variable "alb_certificate_arn" {
   type        = string
-  description = "공개 ALB가 HTTPS에 사용할 같은 리전의 ACM 인증서 ARN입니다. 실습용 인증서 경로도 없으면 허용된 IP에서 HTTP로 접속합니다."
+  description = "공개 ALB가 HTTPS에 사용할 같은 리전의 ACM 인증서 ARN입니다. 비우면 Terraform이 자체 서명 인증서를 만들어 ACM에 등록합니다."
   default     = null
 }
 
 variable "enable_nat" {
   type        = bool
   description = "켜면 프라이빗 인스턴스가 패키지 설치 등에 필요한 외부 연결을 NAT로 보냅니다."
-  default     = false
+  default     = true
 }
 
 variable "nat_availability_mode" {
   type        = string
   description = "regional은 VPC의 여러 가용 영역에서 쓰는 리전 NAT, zonal은 가용 영역마다 별도 NAT를 만듭니다."
-  default     = "zonal"
+  default     = "regional"
 
   validation {
     condition     = contains(["regional", "zonal"], var.nat_availability_mode)
     error_message = "Use regional or zonal NAT."
   }
-}
-
-variable "lab_certificate_directory" {
-  type        = string
-  description = "실습용 ALB와 VPN 인증서의 PEM 파일을 저장한 관리 VM의 디렉터리입니다."
-  default     = null
 }
 
 variable "enable_ssm_management" {
@@ -194,6 +227,7 @@ variable "client_vpn" {
 variable "internal_domain" {
   type        = string
   description = "FastAPI가 PostgreSQL에 접속할 주소인 db.<도메인>을 등록하는 Route 53 사설 도메인입니다."
+  default     = "amazon.albatross.test"
 }
 
 variable "db_primary_private_ip" {

@@ -76,7 +76,7 @@ resource "aws_route53_record" "db_writer" {
 # 제3 AZ: 선출 투표만 하는 서버. 애플리케이션 데이터는 저장하지 않습니다.
 resource "aws_instance" "etcd_witness" {
   count                       = local.target_count
-  ami                         = var.target_architecture.ami_id
+  ami                         = coalesce(var.target_architecture.ami_id, local.default_ami_id)
   instance_type               = var.target_architecture.witness_instance_type
   subnet_id                   = aws_subnet.witness[0].id
   vpc_security_group_ids      = [aws_security_group.target["etcd"].id]
@@ -94,6 +94,11 @@ resource "aws_instance" "etcd_witness" {
   }
 
   depends_on = [aws_route.witness_egress, aws_route_table_association.witness]
+
+  # 최신 AMI가 새로 나와도 이미 만든 서버를 교체하지 않습니다.
+  lifecycle {
+    ignore_changes = [ami]
+  }
 
   tags = { Name = "${var.project}-etcd-witness", Role = "etcd" }
 }

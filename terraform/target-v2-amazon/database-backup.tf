@@ -27,7 +27,7 @@ resource "aws_route53_record" "db" {
 variable "enable_db_backups" {
   description = "켜면 PostgreSQL 백업·복구에 사용할 비공개 S3 버킷과 DB 인스턴스의 접근 권한을 만듭니다."
   type        = bool
-  default     = false
+  default     = true
 }
 
 variable "force_destroy_db_backup_bucket" {

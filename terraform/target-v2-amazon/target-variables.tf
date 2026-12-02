@@ -1,5 +1,5 @@
-# [새 구성안] target_architecture 값을 넣으면 아래 target-*.tf 자원이 켜집니다.
-# 값을 넣지 않으면(null) 기존 팀 구성은 그대로입니다.
+# [새 구성안] target_architecture 기본값으로 아래 target-*.tf 자원이 켜집니다.
+# null로 바꾸면 이 자원들은 만들지 않습니다.
 variable "target_architecture" {
   description = "공개 ALB가 Web·API로 직접 전달, PostgreSQL 이중화(Patroni+etcd), 모니터링(Prometheus·Grafana·Loki) 서버 구성을 켜는 입력입니다."
   type = object({
@@ -7,20 +7,23 @@ variable "target_architecture" {
     witness_db_cidr           = string # 제3 AZ 프라이빗 DB 서브넷
     monitoring_cidrs          = map(string) # zones의 키별 프라이빗 모니터링 서브넷 { a = "...", c = "..." }
     monitoring_witness_cidr   = optional(string, null) # 제3 AZ(B)의 모니터링 서브넷. 넣으면 모니터링 서버가 3대(a, b, c)가 됩니다.
-    ami_id                    = string # etcd·모니터링 EC2용 AL2023 AMI
+    ami_id                    = optional(string, null) # etcd·모니터링 EC2용 AMI. 비우면 최신 Amazon Linux 2023
     ssh_user                  = optional(string, "ec2-user")
     witness_instance_type     = optional(string, "t3.micro")
     monitoring_instance_type  = optional(string, "t3.small")
     monitoring_volume_gib     = optional(number, 20)
   })
-  default = null
+  default = {
+    witness_availability_zone = "ap-northeast-2b"
+    witness_db_cidr           = "10.40.22.0/24"
+    monitoring_cidrs          = { a = "10.40.30.0/24", c = "10.40.31.0/24" }
+  }
 
   validation {
     condition = var.target_architecture == null ? true : (
-      var.enable_nat && var.nat_availability_mode == "regional" && var.enable_ssm_management &&
-      !var.enable_az_priority && !var.enable_dedicated_ingress
+      var.enable_nat && var.nat_availability_mode == "regional" && var.enable_ssm_management
     )
-    error_message = "target_architecture requires enable_nat=true, regional NAT, SSM management, and the legacy enable_az_priority / enable_dedicated_ingress turned off."
+    error_message = "target_architecture requires enable_nat=true, regional NAT, and SSM management."
   }
 
   validation {

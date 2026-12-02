@@ -6,19 +6,12 @@ locals {
     api = { port = 8000, health_path = "/api/v1/utils/db-readiness/" }
   }
   api_paths = ["/api", "/api/*"]
-  app_origins = {
-    for zone in keys(var.zones) : zone => {
-      for role in keys(local.app_services) : role => [
-        for name, node in var.instances : aws_instance.node[name].private_ip
-        if node.zone == zone && node.role == role
-      ]
-    }
-  }
-  roles                       = toset(concat(keys(local.app_services), ["db"]))
-  edge_certificate_configured = var.alb_certificate_arn != null || var.lab_certificate_directory != null
-  edge_certificate_arn        = var.alb_certificate_arn != null ? var.alb_certificate_arn : try(aws_acm_certificate.lab["alb"].arn, null)
-  edge_protocol               = local.edge_certificate_configured ? "HTTPS" : "HTTP"
-  edge_port                   = local.edge_certificate_configured ? 443 : 80
+  roles = toset(concat(keys(local.app_services), ["db"]))
+  # 인증서는 직접 넣은 ARN이 우선이고, 없으면 network.tf가 만든 자체 서명 인증서를 씁니다.
+  edge_certificate_arn = var.alb_certificate_arn != null ? var.alb_certificate_arn : try(aws_acm_certificate.lab["alb"].arn, null)
+  edge_protocol        = "HTTPS"
+  edge_port            = 443
+  edge_target_arns     = { for role, group in aws_lb_target_group.app : role => group.arn }
   # 집 밖에서는 VPN TCP 443, 터널 안에서는 SSH 22와 Telegraf 9273을 사용한다.
   vpn_rules = var.client_vpn == null ? {} : merge([
     for role in local.roles : {
@@ -47,7 +40,7 @@ resource "aws_security_group" "service" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "listener" {
-  for_each = var.edge_ipv4_cidrs
+  for_each = local.edge_ipv4_cidrs
 
   security_group_id = aws_security_group.edge.id
   cidr_ipv4         = each.value
@@ -57,7 +50,7 @@ resource "aws_vpc_security_group_ingress_rule" "listener" {
 }
 
 resource "aws_vpc_security_group_egress_rule" "edge_to_app" {
-  for_each = local.direct_services
+  for_each = local.app_services
 
   security_group_id            = aws_security_group.edge.id
   referenced_security_group_id = aws_security_group.service[each.key].id
@@ -67,7 +60,7 @@ resource "aws_vpc_security_group_egress_rule" "edge_to_app" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "app_from_edge" {
-  for_each = local.direct_services
+  for_each = local.app_services
 
   security_group_id            = aws_security_group.service[each.key].id
   referenced_security_group_id = aws_security_group.edge.id
@@ -125,15 +118,22 @@ resource "aws_vpc_security_group_ingress_rule" "node_from_vpn" {
 
 resource "aws_key_pair" "management" {
   key_name_prefix = "${var.project}-mgmt-"
-  public_key      = var.ssh_public_key
+  public_key      = local.ssh_public_key
   tags            = { Name = "${var.project}-mgmt" }
+
+  lifecycle {
+    precondition {
+      condition     = local.ssh_public_key != null && startswith(coalesce(local.ssh_public_key, "x"), "ssh-")
+      error_message = "SSH 공개 키가 없거나 공개 키 형식(ssh-ed25519 AAAA...)이 아닙니다. 이 폴더에 team-ssh.pub 파일(공개 키 한 줄)을 두거나 terraform.tfvars에 ssh_public_key를 적으세요."
+    }
+  }
 }
 
 # AMI와 계정은 스택별 입력으로 받고 서비스 EC2에는 공인 IP를 할당하지 않는다.
 resource "aws_instance" "node" {
   for_each = var.instances
 
-  ami                         = each.value.ami_id
+  ami                         = coalesce(each.value.ami_id, local.default_ami_id)
   instance_type               = each.value.instance_type
   key_name                    = aws_key_pair.management.key_name
   associate_public_ip_address = false
@@ -148,6 +148,11 @@ resource "aws_instance" "node" {
   }
 
   depends_on = [aws_iam_role_policy_attachment.ssm_database]
+
+  # 최신 AMI가 새로 나와도 이미 만든 서버를 교체하지 않습니다.
+  lifecycle {
+    ignore_changes = [ami]
+  }
 
   root_block_device {
     encrypted   = true
@@ -171,7 +176,7 @@ resource "aws_lb" "edge" {
 }
 
 resource "aws_lb_target_group" "app" {
-  for_each = local.direct_services
+  for_each = local.app_services
 
   name                 = "${var.project}-${each.key}"
   vpc_id               = aws_vpc.project.id
@@ -183,8 +188,8 @@ resource "aws_lb_target_group" "app" {
   health_check {
     path                = each.value.health_path
     matcher             = "200"
-    interval            = local.use_az_priority ? 5 : 10
-    timeout             = local.use_az_priority ? 4 : 5
+    interval            = 10
+    timeout             = 5
     healthy_threshold   = 2
     unhealthy_threshold = 2
   }
@@ -193,9 +198,7 @@ resource "aws_lb_target_group" "app" {
 resource "aws_lb_target_group_attachment" "node" {
   for_each = {
     for name, node in var.instances : name => node
-    if contains(keys(local.direct_services), node.role) && (
-      !local.use_az_priority || var.az_priority_migration || node.zone == local.az_primary
-    ) && (!contains(keys(local.priority_proxies), name) || var.priority_proxy_migration)
+    if contains(keys(local.app_services), node.role)
   }
 
   target_group_arn = aws_lb_target_group.app[each.value.role].arn
@@ -208,7 +211,7 @@ resource "aws_lb_listener" "edge" {
   protocol          = local.edge_protocol
   port              = local.edge_port
   certificate_arn   = local.edge_certificate_arn
-  ssl_policy        = local.edge_certificate_configured ? "ELBSecurityPolicy-TLS13-1-2-2021-06" : null
+  ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
 
   default_action {
     type             = "forward"
