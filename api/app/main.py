@@ -46,6 +46,7 @@ from .deployment_console import MAX_CURSOR, ConsoleSpool, console_directory, spo
 from .example_web import example_path, read_example_page
 from .incidents import Incident, IncidentCce, IncidentDetail, IncidentStore, Scope
 from .inventory import AwsInventory, Instance, MultipleProjectVpcs, find_project_vpc, instances_in_vpc, query_inventory
+from .loki_logs import NodeLogs, read_node_logs
 from .management_host import ManagementHostMetrics, ManagementHostSampler
 from .metrics import MetricsSnapshot, ServiceSnapshot, node_metrics, read_metric_display, service_observations
 from .operations import OperationRuns, read_operation_runs
@@ -53,7 +54,7 @@ from .prometheus_ssm import PrometheusRoutes, indexed_stacks
 from .recovery_status import WATCH_FILENAME, RecoveryStatus, RecoveryWatch, read_recovery_status, read_recovery_watch
 from .service_logs import router as service_logs_router
 from .stacks import (
-    ExpectedTopology, StackConfig, StackConfigError, StackList, StackSelection, StackSummary, legacy_stack,
+    ExpectedTopology, StackConfig, StackConfigError, StackId, StackList, StackSelection, StackSummary, legacy_stack,
     load_stack_registry, selected_stack,
 )
 from .terraform_runs import TerraformRunDetail, TerraformRunStore, TerraformRuns
@@ -388,6 +389,24 @@ def scoped_az_monitoring(directory: str, stack: StackConfig | None) -> tuple[AzM
     path = Path(directory)
     routes = PrometheusRoutes(path, stack.stack_id, stack.region, vpc_id, indexed_stacks(path))
     return AzMonitoring(routes, node_label, project_label, project), nodes
+
+
+@app.get("/api/stacks/{stack_id}/nodes/{node_id}/logs", response_model=NodeLogs)
+def aws_node_logs(stack_id: StackId, node_id: str, response: Response) -> NodeLogs:
+    if mode() != "prod":
+        raise error(404, "SERVICE_LOGS_DISABLED", "운영 로그는 운영 환경에서 제공됩니다.")
+    stack = selected_stack(stack_id)
+    if stack is None or stack.legacy:
+        raise error(404, "STACK_NOT_FOUND", "등록된 스택을 찾을 수 없습니다.")
+    directory = os.getenv("MGMT_PROMETHEUS_SSM_DIR", "").strip()
+    if not directory:
+        raise error(503, "LOKI_CONFIG_MISSING", "운영 로그의 AZ 연결이 설정되지 않았습니다.")
+    response.headers["Cache-Control"] = "no-store"
+    monitor, nodes = scoped_az_monitoring(directory, stack)
+    node = next((item for item in nodes if item.id == node_id), None)
+    if monitor is None or node is None:
+        raise error(404, "LOG_NODE_NOT_FOUND", "선택한 스택의 AWS 인벤토리에서 서버를 찾을 수 없습니다.")
+    return read_node_logs(monitor, node, nodes)
 
 
 @app.get("/api/metrics/nodes/{node_id}", response_model=MetricsSnapshot)

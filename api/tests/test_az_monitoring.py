@@ -87,7 +87,12 @@ class PrometheusHandler(BaseHTTPRequestHandler):
             self.send_error(self.server.code)
             return
         result_type = "vector" if url.path.endswith("/query") else "matrix"
-        if result_type == "vector":
+        if "instance=~" in query["query"][0] and result_type == "vector":
+            result = getattr(self.server, "monitor_checks", [])
+        elif "process_resident_memory_bytes" in query["query"][0]:
+            result = [{"metric": labels, "values": [[int(query["end"][0]), value]]}
+                      for labels, value in getattr(self.server, "process_metrics", [])]
+        elif result_type == "vector":
             result = self.server.vectors
         elif "albatross_overview" in query["query"][0] and self.server.overview:
             result = [{"metric": {"instance_id": "i-a", "job": "telegraf", "az": ZONE_A, "albatross_overview": "cpu"},
@@ -100,6 +105,20 @@ class PrometheusHandler(BaseHTTPRequestHandler):
 
     def log_message(self, *args):
         pass
+
+
+class LokiHandler(PrometheusHandler):
+    def do_GET(self):
+        url = urlsplit(self.path)
+        self.server.calls.append(url)
+        if self.server.code != 200:
+            self.send_error(self.server.code)
+            return
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps({"status": "success", "data": {
+            "resultType": "streams", "result": self.server.streams,
+        }}).encode())
 
 
 @skipUnless(hasattr(socketserver, "UnixStreamServer"), "Requires Linux Unix domain sockets")
@@ -125,20 +144,26 @@ class AzMonitoringTests(TestCase):
         self.c = self.server(ZONE_C)
         self.publish()
 
-    def server(self, az):
-        server = self.enterContext(socketserver.UnixStreamServer(str(self.root / f"amazon-{az}.sock"), PrometheusHandler))
+    def server(self, az, *, loki=False):
+        suffix = "-loki" if loki else ""
+        handler = LokiHandler if loki else PrometheusHandler
+        server = self.enterContext(socketserver.UnixStreamServer(str(self.root / f"amazon-{az}{suffix}.sock"), handler))
         server.code, server.calls, server.vectors, server.overview = 200, [], [], False
+        server.streams = []
         thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
         thread.start()
         self.addCleanup(thread.join, 1)
         self.addCleanup(server.shutdown)
         return server
 
-    def publish(self, *, vpc=VPC, state="ready", reason=None, age=0):
+    def publish(self, *, vpc=VPC, state="ready", reason=None, age=0, loki=False):
         stamp = (datetime.now(UTC) - timedelta(seconds=age)).isoformat()
         zones = {zone: {"state": state, "reason": reason, "checked_at": stamp,
                         "socket": f"amazon-{zone}.sock" if state == "ready" else None,
                         "instance_id": f"i-monitor-{zone[-1]}"} for zone in (ZONE_A, ZONE_C)}
+        if loki:
+            for az, record in zones.items():
+                record["loki"] = {**record, "socket": f"amazon-{az}-loki.sock"}
         data = {"version": 1, "stacks": {"amazon": {"region": REGION, "vpc_id": vpc, "zones": zones}}}
         (self.root / "status.json").write_text(json.dumps(data), encoding="utf-8")
 
@@ -151,6 +176,69 @@ class AzMonitoringTests(TestCase):
         response = self.client.get("/api/metrics/service-health?stack_id=amazon")
         self.assertEqual(response.status_code, 200)
         return response.json()
+
+    def add_monitors(self):
+        for az, ip in ((ZONE_A, "10.0.1.10"), (ZONE_C, "10.0.3.10")):
+            self.inventory.return_value[1].append(
+                instance(f"i-monitor-{az[-1]}", az, role="monitoring").model_copy(update={"private_ip": ip})
+            )
+
+    def logs(self, node):
+        response = self.client.get(f"/api/stacks/amazon/nodes/{node}/logs")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        return response.json()
+
+    def test_loki_uses_only_its_own_az_and_exact_node_scope(self):
+        self.add_monitors()
+        a_logs, c_logs = self.server(ZONE_A, loki=True), self.server(ZONE_C, loki=True)
+        self.publish(loki=True)
+        timestamp = str(int(datetime.now(UTC).timestamp() * 1_000_000_000) - 1_000_000)
+        a_logs.streams = [
+            {"stream": labels, "values": [[timestamp, line]]}
+            for labels, line in (
+                ({"instance_id": "i-a", "az": ZONE_A, "project": "test.amazon", "unit": "api.service"}, "valid"),
+                ({"instance_id": "i-c", "az": ZONE_A}, "foreign node"),
+                ({"instance_id": "i-a", "az": ZONE_C}, "foreign AZ"),
+                ({"instance_id": "i-a", "project": "wrong"}, "foreign project"),
+                ({"host": "shared name"}, "previous same-name node"),
+            )
+        ]
+        result = self.logs("i-a")
+        self.assertEqual((result["availability_zone"], result["status"], result["source"]), (ZONE_A, "observed", "loki"))
+        self.assertEqual([line["message"] for source in result["sources"] for line in source["lines"]], ["valid"])
+        self.assertEqual(parse_qs(a_logs.calls[0].query)["query"], ['{instance_id="i-a"}'])
+        self.assertEqual((c_logs.calls, self.a.calls, self.c.calls), ([], [], []))
+        self.assertEqual((self.logs("i-c")["status"], self.logs("i-c")["sources"]), ("observed", []))
+        self.assertEqual(self.logs("i-b")["status"], "not_monitored")
+        self.assertEqual(self.client.get("/api/stacks/amazon/nodes/i-old/logs").status_code, 404)
+        c_logs.code = 403
+        self.assertEqual(self.logs("i-c")["status"], "permission_denied")
+        self.assertEqual(self.logs("i-a")["status"], "observed")
+
+    def test_monitor_uses_its_scrape_endpoints_and_keeps_process_metrics_separate(self):
+        self.add_monitors()
+        self.a.monitor_checks = [
+            {"metric": {"__name__": "up", "job": job, "instance": address}, "value": [0, value]}
+            for job, address, value in (
+                ("prometheus", "10.0.1.10:9090", "1"),
+                ("grafana", "10.0.1.10:3000", "1"),
+                ("loki", "10.0.1.10:3100", "0"),
+                ("loki", "10.0.3.10:3100", "1"),
+            )
+        ]
+        self.a.process_metrics = [
+            ({"job": "prometheus", "instance": "10.0.1.10:9090", "__name__": "process_resident_memory_bytes"}, "100"),
+            ({"job": "prometheus", "instance": "10.0.3.10:9090", "__name__": "process_resident_memory_bytes"}, "999"),
+        ]
+        checks = self.health()
+        self.assertEqual(checks["node_status"]["i-monitor-a"]["status"], "observed")
+        self.assertEqual({row["name"]: row["state"] for row in checks["services"] if row["node_id"] == "i-monitor-a"},
+                         {"Prometheus": "healthy", "Grafana": "healthy", "Loki": "unhealthy"})
+        snapshot = self.chart("i-monitor-a")
+        self.assertEqual(snapshot["monitoring"]["reason"], "no_host_exporter")
+        self.assertEqual((snapshot["series"], snapshot["overview"]), ([], {}))
+        self.assertEqual([series["latest"] for series in snapshot["process_series"]], [100])
 
     def test_a_observed_c_permission_denied_and_b_excluded(self):
         self.a.overview = True

@@ -25,6 +25,7 @@
 | `GET /api/stacks/{stack_id}/terraform/source`, `POST .../terraform/source/plans`, `GET .../terraform/source/plans/{plan_id}` | 등록한 Terraform 원본을 트리용 상대경로와 함께 조회한다. 루트 파일의 편집 초안을 격리 환경에서 계획하고 Terraform 출력과 파일·줄 진단을 반환한다. |
 | `GET /api/stacks/{stack_id}/terraform/variables`, `POST .../plans`, `GET .../plans/{plan_id}`, `POST .../plans/{plan_id}/confirm` | 허용 변수 값을 편집하고 서버가 저장한 계획을 검토·승인한다. |
 | `GET /api/stacks/{stack_id}/service-logs?service=web\|api\|db\|proxy` | 인증된 운영자가 등록 스택의 서비스별 로그 스냅샷을 조회한다. |
+| `GET /api/stacks/{stack_id}/nodes/{node_id}/logs` | 인증된 운영자가 AWS 노드의 실제 AZ에 등록된 Loki에서 최근 로그를 읽는다. |
 | `GET /api/inventory/aws?stack_id=…`, `GET /api/inventory/vmware` | 선택 스택의 리전·`Project` 태그에서 확인한 VPC와 실제 리소스 및 등록된 VMware 노드를 전달한다. AWS `Name`이 비어 있으면 화면에서 해당 리소스 ID를 사용한다. |
 | `GET /api/metrics/management-host` | 로그인한 관리 콘솔에서 현재 VMware 게스트의 CPU 사용률, RAM 사용량·전체 용량과 관측 시각을 조회한다. |
 | `GET /api/metrics/nodes/{node_id}` | 선택한 AWS 노드의 최근 시계열과 수집 시각을 제공한다. AZ 모드에서는 같은 AZ에 등록한 Prometheus만 조회한다. |
@@ -71,6 +72,8 @@
 - `MGMT_PROMETHEUS_SSM_DIR=/run/albatross-prometheus-ssm`을 설정하면 읽기 전용 디렉터리의 `status.json`과 등록 Unix 소켓을 사용한다. API는 선택 스택·리전·AWS 실측 VPC·노드의 전체 AZ를 대조하고 90초 이내의 등록을 받아들인다. A와 C의 소켓은 독립적이다. B와 etcd 감시자는 `not_monitored`이며 다른 스택이나 미등록 노드의 차트는 `404`다. 기존 단일 Prometheus URL은 이 변수가 비어 있을 때 사용한다.
 - AZ 모드에서 노드 지표의 `monitoring`과 서비스 헬스의 `az_status`, `node_status`는 `observed`, `preparing`, `awaiting_samples`, `unavailable`, `permission_denied`, `not_monitored` 및 기계 판독용 `reason`을 제공한다. 확인된 VPC가 없으면 서비스 헬스는 빈 목록과 상태 맵을 반환한다. VPC를 조회할 수 없으면 기존 AWS 오류 응답을 사용한다. 연결 실패의 상태 응답은 지표를 비우며 서비스 결과는 성공한 AZ를 보존한다.
 - 팀 Amazon 대상은 Prometheus의 `job=telegraf`, `instance_id`, `az`를 사용한다. 프로젝트 라벨이 없는 표본은 AWS·SSM 범위 검증과 정확한 AZ/EC2 ID 대조가 끝난 뒤 해석한다. `service_health`는 최신 `up=1`인 같은 노드의 서비스 확인이며 `up` 자체는 Telegraf 수집기 확인이다. 배포·중지 여부는 기존 배포 상태에서 읽는다. 서비스 증거가 없으면 표본 대기 또는 조회 불가로 표시한다.
+- A/C 모니터링 EC2의 서비스 상태는 동일 AZ Prometheus의 `up` 표본에서 검증된 EC2의 사설 IP·포트에 해당하는 Prometheus·Grafana·Loki만 읽는다. 프로세스 상주 메모리와 스크레이프 표본은 노드 지표의 선택형 `process_series`로 반환하며 EC2 호스트 지표와 구분한다.
+- AWS 노드 로그는 같은 스택·VPC·AZ의 Loki 소켓에서 최근 30분 최대 200줄을 조회한다. 수집 로그의 `instance_id`가 현재 EC2 ID와 일치해야 하며, `az` 또는 `project` 라벨이 있으면 인벤토리의 범위와 일치해야 한다. 성공한 빈 응답은 `observed`와 빈 `sources`, 연결 대기·조회 불가·권한 부족·범위 밖은 상태와 빈 `sources`로 반환한다. AWS B/etcd는 조회 대상에서 제외한다. 미등록 또는 다른 스택의 노드는 404다. 새로고침도 같은 GET이며 VMware·ALB 스냅샷의 기존 계약을 유지한다.
 
 ### 호스트 Terraform 구성 폴더와 재실행 결과
 

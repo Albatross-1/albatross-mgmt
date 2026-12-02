@@ -10,7 +10,7 @@ from urllib.request import urlopen
 
 from pydantic import BaseModel, Field, TypeAdapter
 
-from .prometheus_ssm import MonitoringStatus, NodeMonitoringStatus, UnixPrometheus
+from .prometheus_ssm import MonitoringStatus, NodeMonitoringStatus, UnixQuery
 
 HISTORY_SECONDS = 900
 STEP_SECONDS = 30
@@ -21,7 +21,7 @@ CheckKind = Literal["service", "collector"]
 OverviewKey = Literal["cpu", "memory", "rx", "tx"]
 OVERVIEW_UNITS: dict[OverviewKey, str] = {"cpu": "%", "memory": "%", "rx": "B/s", "tx": "B/s"}
 OVERVIEW_NAMES = {"cpu": "CPU 사용률", "memory": "메모리 사용률", "rx": "네트워크 수신 속도", "tx": "네트워크 송신 속도"}
-PrometheusTarget = str | UnixPrometheus
+PrometheusTarget = str | UnixQuery
 logger = logging.getLogger(__name__)
 
 
@@ -69,6 +69,7 @@ class MetricsSnapshot(BaseModel):
     stack_id: str | None = None
     overview: dict[OverviewKey, OverviewSeries] = Field(default_factory=dict)
     monitoring: NodeMonitoringStatus | None = None
+    process_series: list[MetricSeries] | None = None
 
     def for_stack(self, stack_id: str) -> "MetricsSnapshot":
         normalized = [MetricSeries(id=f"overview.{key}", name=OVERVIEW_NAMES[key], labels={}, unit=series.unit,
@@ -98,7 +99,7 @@ def query_prometheus(
 ) -> list[dict]:
     query = urlencode({**params, "timeout": "5s"})
     path = f"/api/v1/{endpoint}?{query}"
-    if isinstance(url, UnixPrometheus):
+    if isinstance(url, UnixQuery):
         payload = url.get_json(path)
     else:
         with urlopen(f"{url.rstrip('/')}{path}", timeout=8) as response:
@@ -269,7 +270,7 @@ def service_observations(
 
 
 def local_service_observations(
-    endpoint: UnixPrometheus, node_label: str, project_label: str, project: str, az: str, node_ids: set[str],
+    endpoint: UnixQuery, node_label: str, project_label: str, project: str, az: str, node_ids: set[str],
 ) -> list[ServiceObservation]:
     nodes = "|".join(re.escape(node_id) for node_id in sorted(node_ids))
     selector = f'{{{node_label}=~{json.dumps(nodes)},{local_labels(project_label, project, az)}}}'

@@ -21,10 +21,6 @@ class NodeMonitoringStatus(MonitoringStatus):
     availability_zone: str | None
 
 
-class PrometheusPermissionDenied(OSError):
-    pass
-
-
 class UnixHTTPConnection(http.client.HTTPConnection):
     def __init__(self, path: Path):
         super().__init__("localhost", timeout=8)
@@ -42,7 +38,7 @@ class UnixHTTPConnection(http.client.HTTPConnection):
 
 
 @dataclass(frozen=True)
-class UnixPrometheus:
+class UnixQuery:
     path: Path
 
     def get_json(self, request_path: str) -> object:
@@ -51,12 +47,12 @@ class UnixPrometheus:
             connection.request("GET", request_path)
             with connection.getresponse() as response:
                 if response.status in {401, 403}:
-                    raise PrometheusPermissionDenied()
+                    raise PermissionError("Read endpoint denied access")
                 if response.status != 200:
-                    raise OSError("Prometheus endpoint unavailable")
+                    raise OSError("Read endpoint unavailable")
                 return json.load(response)
         except http.client.HTTPException as exc:
-            raise OSError("Invalid Prometheus HTTP response") from exc
+            raise OSError("Invalid HTTP response") from exc
         finally:
             connection.close()
 
@@ -85,7 +81,8 @@ class PrometheusRoutes:
     vpc_id: str
     stacks: dict | None
 
-    def zone(self, az: str) -> tuple[MonitoringStatus, UnixPrometheus | None]:
+    def zone(self, az: str, *, channel: Literal["prometheus", "loki"] = "prometheus",
+             monitor_ids: set[str] | None = None) -> tuple[MonitoringStatus, UnixQuery | None]:
         def unavailable(reason: str) -> tuple[MonitoringStatus, None]:
             return MonitoringStatus(status="unavailable", reason=reason), None
 
@@ -97,6 +94,8 @@ class PrometheusRoutes:
             return unavailable("route_missing")
         zones = stack.get("zones")
         zone = zones.get(az) if isinstance(zones, dict) else None
+        if channel == "loki" and isinstance(zone, dict):
+            zone = zone.get("loki")
         if not isinstance(zone, dict):
             return unavailable("route_missing")
         try:
@@ -122,14 +121,19 @@ class PrometheusRoutes:
             if reason == "permission_denied":
                 return denied
             return unavailable("aws_login_required" if reason == "aws_login_required" else "route_unavailable")
+        if monitor_ids is not None:
+            monitor_id = zone.get("instance_id")
+            if not isinstance(monitor_id, str) or monitor_id not in monitor_ids:
+                return unavailable("monitor_identity_mismatch")
 
-        expected = f"{self.stack_id}-{az}.sock"
+        suffix = "-loki" if channel == "loki" else ""
+        expected = f"{self.stack_id}-{az}{suffix}.sock"
         if Path(expected).name != expected or zone.get("socket") != expected:
             return unavailable("socket_unavailable")
         path = self.directory / expected
         try:
             if stat.S_ISSOCK(path.lstat().st_mode):
-                return MonitoringStatus(status="awaiting_samples", reason="no_samples"), UnixPrometheus(path)
+                return MonitoringStatus(status="awaiting_samples", reason="no_samples"), UnixQuery(path)
         except PermissionError:
             return denied
         except OSError:
