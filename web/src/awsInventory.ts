@@ -27,6 +27,7 @@ export type AwsInstance = {
   private_ip: string | null
   state: string
   role?: string | null
+  aws_status_checks?: { status: 'observed' | 'unavailable' | 'permission_denied' | 'not_applicable'; system: string | null; instance: string | null }
 }
 
 export type AwsNatGateway = { id: string; name?: string | null; subnet_id: string | null; state: string; connectivity_type?: string | null; availability_mode?: string | null }

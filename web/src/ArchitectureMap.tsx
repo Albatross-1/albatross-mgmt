@@ -1,5 +1,5 @@
 import { ArrowRight, Cloud, Globe, HardDrive, Layers, Lock, Network, Route, Server } from 'lucide-react'
-import { useMemo } from 'react'
+import { useLayoutEffect, useMemo, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { albMapTopology } from './albMapTopology'
 import { albStatus } from './AlbTopology'
@@ -14,6 +14,8 @@ import { TopologyNodeCard } from './TopologyNodeCard'
 import { ResourceMark } from './visuals'
 import type { ResourceStatus } from './visuals'
 import { webNodesFirst } from './workloadIdentity'
+import { compareAvailabilityZones, isMonitoringWitness } from './monitoringStatus'
+import type { NodeStatuses } from './monitoringStatus'
 
 export type ResourceSelection = { kind: 'vpc' | 'zone' | 'subnet' | 'nat' | 'alb' | 'node' | 's3'; id: string }
 const exposure = { public: '퍼블릭 서브넷', private: '프라이빗 서브넷', unknown: '서브넷' }
@@ -117,20 +119,46 @@ type MapProps = {
   databaseLinks: readonly DatabaseLink[]
   selection?: ResourceSelection
   onSelect: (value: ResourceSelection) => void
-  nodeStatus: (node: AwsInstance) => ResourceStatus
+  nodeStatus: (node: AwsInstance) => NodeStatuses
   controls?: ReactNode
 }
 
 export function ArchitectureMap({ inventory, traffic, backup, local = [], serviceNamesByNode, databaseLinks, selection, onSelect, nodeStatus, controls }: MapProps) {
+  const scrollport = useRef<HTMLDivElement>(null)
   const { zoneSubnets, subnetById, nodeById, subnetNodes, subnetGateways, sharedNats, ungrouped } = useMemo(() => groupTopology(inventory), [inventory])
   const alb = useMemo(() => albMapTopology(inventory, traffic), [inventory, traffic])
   const links = useMemo(() => architectureLinks(inventory, alb.attachments, databaseLinks, backup), [inventory, alb.attachments, databaseLinks, backup])
+  const vpcLinks = useMemo(() => links.filter(({ kind }) => kind !== 'backup'), [links])
+  const backupLinks = useMemo(() => links.filter(({ kind }) => kind === 'backup'), [links])
+  const zones = useMemo(() => [...zoneSubnets].sort(([left], [right]) => compareAvailabilityZones(left, right)).map(([zone, subnets]) => {
+    const nodes = subnets.flatMap(({ id }) => subnetNodes.get(id) ?? [])
+    return { zone, subnets, compact: nodes.length > 0 && nodes.every(isMonitoringWitness) }
+  }), [zoneSubnets, subnetNodes])
+  const compactCount = zones.filter(({ compact }) => compact).length
+  const zoneColumns = zones.map(({ compact }) => compact ? 'minmax(var(--flow-witness-width), .63fr)' : 'minmax(var(--flow-zone-width), 1fr)').join(' ')
+  const canvasWidth = `calc(${zones.length - compactCount} * var(--flow-zone-width) + ${compactCount} * var(--flow-witness-width) + ${Math.max(0, zones.length - 1)} * var(--flow-zone-gap) + 2 * var(--flow-rail))`
+  const extraZoneWidth = zones.length > 3 ? `calc(100% + ${zones.length - 3} * (var(--flow-zone-width) + var(--flow-zone-gap)))` : '100%'
   const multipleAlbs = (traffic?.edges.length ?? 0) > 1
   const { vpc } = inventory ?? {}
   const selectedZone = selection?.kind === 'zone' ? selection.id
     : selection?.kind === 'node' ? nodeById.get(selection.id)?.availability_zone
     : selection?.kind === 'subnet' ? subnetById.get(selection.id)?.availability_zone
     : undefined
+
+  useLayoutEffect(() => {
+    const region = scrollport.current
+    if (!region || !selection) return
+    const selected = document.getElementById(`topology-${selection.kind}:${selection.id}`)
+    if (!selected || !region.contains(selected)) return
+    const observer = new ResizeObserver(() => {
+      const viewport = region.getBoundingClientRect()
+      const anchor = selected.getBoundingClientRect()
+      if (anchor.left < viewport.left + 4) region.scrollLeft -= viewport.left + 4 - anchor.left
+      else if (anchor.right > viewport.right - 4) region.scrollLeft += anchor.right - viewport.right + 4
+    })
+    observer.observe(region)
+    return () => observer.disconnect()
+  }, [selection])
 
   function binding(kind: ResourceSelection['kind'], id: string) {
     return { type: 'button' as const, 'aria-controls': 'resource-inspector', 'aria-pressed': selection?.kind === kind && selection.id === id,
@@ -140,9 +168,9 @@ export function ArchitectureMap({ inventory, traffic, backup, local = [], servic
   function renderNodes(items: AwsInstance[], localNodes = false) {
     const compute = localNodes ? 'VMware' : 'EC2'
     return webNodesFirst(items, serviceNamesByNode).map((node) => {
-      const workloads = serviceNamesByNode.get(node.id) ?? []
+      const workloads = isMonitoringWitness(node) ? [] : serviceNamesByNode.get(node.id) ?? []
       return <TopologyNodeCard key={node.id} id={node.id} name={node.name ?? node.id} compute={compute} workloads={workloads}
-        status={nodeStatus(node)} privateIp={!localNodes && workloads.includes('NGINX') ? node.private_ip : undefined}
+        statuses={nodeStatus(node)} privateIp={!localNodes && workloads.includes('NGINX') ? node.private_ip : undefined}
         albTarget={!localNodes && alb.targetNodeIds.has(node.id)} selected={selection?.kind === 'node' && selection.id === node.id}
         onSelect={() => onSelect({ kind: 'node', id: node.id })} />
     })
@@ -191,24 +219,29 @@ export function ArchitectureMap({ inventory, traffic, backup, local = [], servic
           <Cloud size={16} aria-hidden="true" /><strong>VPC</strong>
           <span>{vpc.name ?? vpc.id}</span><code>{vpc.cidrs.join(' · ')}</code><ResourceMark status={inventoryStatus(vpc.state)} />
         </button></div>
-        {((traffic?.edges.length ?? 0) > 0 || sharedNats.length > 0) && <div className="console-edge-row">
-          {traffic?.edges.map((item) => <button key={item.arn} id={'topology-alb:' + item.arn} className="flow-alb" {...binding('alb', item.arn)}
-            aria-label={'ALB · ' + item.name}><Network size={21} aria-hidden="true" /><span><strong>ALB</strong><small>{item.name}</small></span>
-            {item.state && <ResourceMark status={inventoryStatus(item.state)} />}</button>)}
-          {sharedNats.map((gateway) => <button key={gateway.id} id={'topology-nat:' + gateway.id} className="flow-alb flow-shared-nat" {...binding('nat', gateway.id)}>
-            <Route size={20} aria-hidden="true" /><span><strong>{gateway.availability_mode === 'regional' ? '리전 NAT' : 'VPC 공용 NAT'}</strong>
-              <small>{gateway.name ?? gateway.id}</small></span><ResourceMark status={inventoryStatus(gateway.state)} /></button>)}
-        </div>}
-        {zoneSubnets.size > 0 ? <div className="flow-zones">
-          {[...zoneSubnets].map(([zone, subnets]) => (
-            <section key={zone} className="flow-zone" data-selected={zone === selectedZone || undefined} aria-label={'가용 영역 ' + zone}>
-              <h3><button className="flow-resource-button" id={'topology-az:' + zone} {...binding('zone', zone)}>
-                <Layers size={16} aria-hidden="true" /><strong>{'AZ ' + zone.slice(-1).toUpperCase()}</strong><code>{zone}</code>
-              </button></h3>
-              {subnets.map(renderSubnet)}
-            </section>
-          ))}
-        </div> : <div className="console-map-note"><ResourceMark status={{ label: '서브넷 확인 대기', tone: 'muted' }} /></div>}
+        <div ref={scrollport} className="flow-vpc-scroll" tabIndex={0} role="region" aria-label="VPC 가용 영역 구성도">
+          <div className="flow-vpc-canvas" style={zones.length > 0 ? { minInlineSize: `max(${extraZoneWidth}, ${canvasWidth})` } : undefined}>
+            {((traffic?.edges.length ?? 0) > 0 || sharedNats.length > 0) && <div className="console-edge-row">
+              {traffic?.edges.map((item) => <button key={item.arn} id={'topology-alb:' + item.arn} className="flow-alb" {...binding('alb', item.arn)}
+                aria-label={'ALB · ' + item.name}><Network size={21} aria-hidden="true" /><span><strong>ALB</strong><small>{item.name}</small></span>
+                {item.state && <ResourceMark status={inventoryStatus(item.state)} />}</button>)}
+              {sharedNats.map((gateway) => <button key={gateway.id} id={'topology-nat:' + gateway.id} className="flow-alb flow-shared-nat" {...binding('nat', gateway.id)}>
+                <Route size={20} aria-hidden="true" /><span><strong>{gateway.availability_mode === 'regional' ? '리전 NAT' : 'VPC 공용 NAT'}</strong>
+                  <small>{gateway.name ?? gateway.id}</small></span><ResourceMark status={inventoryStatus(gateway.state)} /></button>)}
+            </div>}
+            {zones.length > 0 ? <div className="flow-zones" style={{ gridTemplateColumns: zoneColumns }}>
+              {zones.map(({ zone, subnets, compact }) => (
+                <section key={zone} className="flow-zone" data-compact={compact || undefined} data-selected={zone === selectedZone || undefined} aria-label={'가용 영역 ' + zone}>
+                  <h3><button className="flow-resource-button" id={'topology-az:' + zone} {...binding('zone', zone)}>
+                    <Layers size={16} aria-hidden="true" /><strong>{'AZ ' + zone.slice(-1).toUpperCase()}</strong><code>{zone}</code>
+                  </button></h3>
+                  {subnets.map(renderSubnet)}
+                </section>
+              ))}
+            </div> : <div className="console-map-note"><ResourceMark status={{ label: '서브넷 확인 대기', tone: 'muted' }} /></div>}
+            {vpcLinks.length > 0 && <TopologyConnections links={vpcLinks} selectedAlb={selection?.kind === 'alb' ? 'topology-alb:' + selection.id : undefined} />}
+          </div>
+        </div>
         {inventory?.gateway_status?.nat_gateways === 'unavailable' &&
           <div className="console-map-note console-map-warning"><ResourceMark status={{ label: 'NAT 정보 조회 실패', tone: 'bad' }} /></div>}
         {ungrouped.length > 0 && <section className="flow-local" aria-label="서브넷 미확인"><h3>서브넷 정보 확인 대기</h3><div className="flow-nodes">{renderNodes(ungrouped)}</div></section>}
@@ -220,7 +253,7 @@ export function ArchitectureMap({ inventory, traffic, backup, local = [], servic
           <ResourceMark status={backupStatus[backup.status]} />
         </button>
       </div>}
-      {links.length > 0 && <TopologyConnections links={links} selectedAlb={selection?.kind === 'alb' ? 'topology-alb:' + selection.id : undefined} />}
+      {backupLinks.length > 0 && <TopologyConnections links={backupLinks} selectedAlb={selection?.kind === 'alb' ? 'topology-alb:' + selection.id : undefined} />}
     </div>
   </section>
 }
