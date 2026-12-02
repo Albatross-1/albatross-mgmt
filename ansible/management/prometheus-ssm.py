@@ -1,4 +1,4 @@
-"""Expose read-only, stack- and AZ-scoped Prometheus queries over SSM."""
+"""Expose read-only, stack- and AZ-scoped observability queries over SSM."""
 
 import argparse
 from contextlib import closing
@@ -21,9 +21,7 @@ import time
 from urllib.parse import urlsplit
 
 
-PATHS = {"/-/ready", "/api/v1/query", "/api/v1/query_range", "/api/v1/targets"}
 MAX_RESPONSE = 16 * 1024 * 1024
-PORT = 9090
 ZONES = ("a", "c")
 SSM_PATH = Path(__file__).with_name("ssm-transport.py")
 if not SSM_PATH.is_file():
@@ -35,6 +33,22 @@ spec.loader.exec_module(ssm)
 
 class Unavailable(RuntimeError):
     pass
+
+
+@dataclass(frozen=True)
+class Service:
+    name: str
+    port: int
+    paths: frozenset[str]
+    probe: str
+    socket_suffix: str = ""
+
+
+PROMETHEUS = Service(
+    "prometheus", 9090, frozenset({"/-/ready", "/api/v1/query", "/api/v1/query_range", "/api/v1/targets"}),
+    "/api/v1/query?query=vector%281%29",
+)
+LOKI = Service("loki", 3100, frozenset({"/ready", "/loki/api/v1/query_range"}), "/ready", "-loki")
 
 
 @dataclass(frozen=True)
@@ -209,7 +223,7 @@ def request(port, path, limit=MAX_RESPONSE):
         response = upstream.getresponse()
         payload = response.read(limit + 1)
         if len(payload) > limit:
-            raise ValueError("Prometheus response too large")
+            raise ValueError("Observability response too large")
         return response.status, response.getheader("Content-Type", "application/json"), payload
 
 
@@ -227,7 +241,7 @@ class QueryHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             origin = urlsplit(self.path)
-            if origin.scheme or origin.netloc or origin.fragment or origin.path not in PATHS:
+            if origin.scheme or origin.netloc or origin.fragment or origin.path not in self.server.paths:
                 self.send_error(404)
                 return
             if not self.server.active():
@@ -248,11 +262,12 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-class Zone(Thread):
-    def __init__(self, stack, zone, publication, work, stop):
-        super().__init__(daemon=True, name=f"prometheus-{stack}-{zone}")
+class ZoneConnection(Thread):
+    def __init__(self, stack, zone, service, publication, work, stop):
+        super().__init__(daemon=True, name=f"{service.name}-{stack}-{zone}")
         self.stack = stack
         self.zone = zone
+        self.service = service
         self.publication = publication
         self.work = work
         self.stop = stop
@@ -295,6 +310,7 @@ class Zone(Thread):
         with ThreadingUnixStreamServer(str(self.socket), QueryHandler, bind_and_activate=False) as server:
             server.upstream = port
             server.active = lambda: self.current(target)
+            server.paths = self.service.paths
             server.daemon_threads = True
             server.server_bind()
             self.socket.chmod(0o660)
@@ -306,25 +322,30 @@ class Zone(Thread):
                     if process.poll() is not None:
                         raise Unavailable("ssm_forward_exited")
                     try:
-                        code, _, payload = request(port, "/api/v1/query?query=vector%281%29", limit=4096)
-                        response = json.loads(payload)
-                        if code != 200 or not isinstance(response, dict) or response.get("status") != "success":
-                            raise Unavailable("prometheus_not_ready")
+                        code, _, payload = request(port, self.service.probe, limit=4096)
+                        if code != 200:
+                            raise Unavailable(f"{self.service.name}_not_ready")
+                        if self.service == PROMETHEUS:
+                            response = json.loads(payload)
+                            if not isinstance(response, dict) or response.get("status") != "success":
+                                raise Unavailable("prometheus_not_ready")
                     except (OSError, ValueError, http.client.HTTPException):
-                        raise Unavailable("prometheus_unreachable") from None
+                        raise Unavailable(f"{self.service.name}_unreachable") from None
                     self.result(target, "ready", socket=self.socket.name)
                     self.changed.wait(8)
             finally:
                 server.shutdown()
 
     def connect(self, target):
-        self.socket = self.publication / f"{self.stack}-{target.controller.scope.region}{self.zone}.sock"
+        self.socket = self.publication / (
+            f"{self.stack}-{target.controller.scope.region}{self.zone}{self.service.socket_suffix}.sock"
+        )
         self.socket.unlink(missing_ok=True)
         try:
             with TemporaryDirectory(dir=self.work) as work:
                 with ssm.Forwarding(target.controller, Path(work)) as forward:
                     try:
-                        port = forward.start({target.instance: None}, PORT)[target.instance]
+                        port = forward.start({target.instance: None}, self.service.port)[target.instance]
                         process, _ = forward.processes[target.instance]
                         self.connected(target, port, process)
                     except ssm.TransportError as error:
@@ -370,9 +391,14 @@ def publish(path, payload):
 
 
 def supervise(args, stop):
-    zones = {zone: Zone(args.stack, zone, args.publication, args.work, stop) for zone in ZONES}
-    for zone in zones.values():
-        zone.start()
+    zones = {
+        zone: tuple(ZoneConnection(args.stack, zone, service, args.publication, args.work, stop)
+                    for service in (PROMETHEUS, LOKI))
+        for zone in ZONES
+    }
+    connections = [connection for pair in zones.values() for connection in pair]
+    for connection in connections:
+        connection.start()
     vpc = None
     region = args.region
     next_lookup = 0
@@ -380,7 +406,8 @@ def supervise(args, stop):
         while not stop.is_set():
             publish(args.publication / "status.json", {"version": 1, "stacks": {args.stack: {
                 "vpc_id": vpc, "region": region,
-                "zones": {region + name: zone.snapshot() for name, zone in zones.items()},
+                "zones": {region + name: {**prometheus.snapshot(), "loki": loki.snapshot()}
+                          for name, (prometheus, loki) in zones.items()},
             }}})
             if time.monotonic() >= next_lookup:
                 failure = None
@@ -397,16 +424,17 @@ def supervise(args, stop):
                 if failure:
                     vpc = None
                     targets = {name: (None, failure, None) for name in ZONES}
-                for name, zone in zones.items():
-                    zone.update(*targets[name])
+                for name, pair in zones.items():
+                    for connection in pair:
+                        connection.update(*targets[name])
                 next_lookup = time.monotonic() + 30
             stop.wait(2)
     finally:
         stop.set()
-        for zone in zones.values():
-            zone.changed.set()
-        for zone in zones.values():
-            zone.join()
+        for connection in connections:
+            connection.changed.set()
+        for connection in connections:
+            connection.join()
         (args.publication / "status.json").unlink(missing_ok=True)
 
 

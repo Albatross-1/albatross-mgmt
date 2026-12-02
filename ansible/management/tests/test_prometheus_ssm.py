@@ -53,18 +53,23 @@ else:
     assert args[args.index("--document-name") + 1] == "AWS-StartPortForwardingSession"
     identity = args[args.index("--target") + 1]
     params = json.loads(args[args.index("--parameters") + 1])
-    assert params["portNumber"] == ["9090"]
+    remote_port, = params["portNumber"]
+    assert remote_port in {"9090", "3100"}
+    session = f"{identity}:{remote_port}"
     with (root / "sessions").open("a") as archive:
-        archive.write(identity + "\n")
+        archive.write(session + "\n")
     assert not identity.endswith("2")
     print("Starting session with SessionId: fixture-" + identity, flush=True)
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            status = 503 if (root / f"fail-{identity}").exists() else 200
+            status = 503 if (root / f"fail-{session}").exists() else 200
             self.send_response(status)
             self.end_headers()
-            self.wfile.write(json.dumps({"status": "success", "identity": identity}).encode())
+            if self.path == "/ready":
+                self.wfile.write(b"ready" if status == 200 else b"ingester unavailable")
+            else:
+                self.wfile.write(json.dumps({"status": "success", "identity": identity, "port": remote_port}).encode())
 
         def log_message(self, *args):
             pass
@@ -130,6 +135,13 @@ class PrometheusSSMTests(unittest.TestCase):
             self.fail("SSM supervisor did not stop")
 
     def await_zones(self, expected):
+        def matches(zones, expectation):
+            zone, field, value = expectation
+            entry = zones[REGION + zone[0]]
+            if zone.endswith("-loki"):
+                entry = entry["loki"]
+            return entry[field] == value
+
         end = time.monotonic() + 20
         last = {}
         while time.monotonic() < end:
@@ -140,17 +152,17 @@ class PrometheusSSMTests(unittest.TestCase):
                 state = json.loads((self.publish / "status.json").read_bytes())
                 self.assertEqual(state["version"], 1)
                 last = state["stacks"]["amazon"]["zones"]
-                if all(last[REGION + zone][field] == value for zone, field, value in expected):
+                if all(matches(last, expectation) for expectation in expected):
                     return last
             except FileNotFoundError:
                 pass
             time.sleep(0.08)
         self.fail(last)
 
-    def get(self, socket_name, path="/api/v1/query?query=up"):
+    def get(self, socket_name, path="/api/v1/query?query=up", method="GET"):
         client = UnixHTTP(self.publish / socket_name)
         try:
-            client.request("GET", path)
+            client.request(method, path)
             response = client.getresponse()
             return response.status, response.read()
         finally:
@@ -158,23 +170,55 @@ class PrometheusSSMTests(unittest.TestCase):
 
     def test_each_zone_reconnects_independently_and_excludes_b(self):
         self.start()
-        expected = (("a", "state", "ready"), ("c", "state", "ready"))
+        expected = tuple((zone, "state", "ready") for zone in ("a", "a-loki", "c", "c-loki"))
         zones = self.await_zones(expected)
         self.assertEqual(set(zones), {REGION + "a", REGION + "c"})
         socket_a, socket_c = (zones[REGION + key]["socket"] for key in "ac")
         self.assertEqual(json.loads(self.get(socket_a)[1])["identity"], A)
         self.assertEqual(json.loads(self.get(socket_c)[1])["identity"], C)
         self.assertEqual(self.get(socket_a, "/-/reload")[0], 404)
-        failure = self.root / f"fail-{A}"
+        failure = self.root / f"fail-{A}:9090"
         failure.touch()
-        self.await_zones((("a", "state", "unavailable"), ("a", "socket", None), ("c", "state", "ready")))
+        self.await_zones((("a", "state", "unavailable"), ("a", "socket", None),
+                          ("a-loki", "state", "ready"), ("c", "state", "ready"), ("c-loki", "state", "ready")))
         self.assertEqual(json.loads(self.get(socket_c)[1])["identity"], C)
         failure.unlink()
         self.await_zones(expected)
         sessions = (self.root / "sessions").read_text().splitlines()
-        self.assertGreaterEqual(sessions.count(A), 2)
-        self.assertEqual(sessions.count(C), 1)
-        self.assertNotIn(B, sessions)
+        self.assertGreaterEqual(sessions.count(f"{A}:9090"), 2)
+        self.assertEqual(sessions.count(f"{A}:3100"), 1)
+        self.assertEqual(sessions.count(f"{C}:9090"), 1)
+        self.assertEqual(sessions.count(f"{C}:3100"), 1)
+        self.assertFalse(any(record.startswith(B) for record in sessions))
+
+    def test_loki_socket_is_read_only_and_reconnects_without_restarting_prometheus(self):
+        self.start()
+        expected = tuple((zone, "state", "ready") for zone in ("a", "a-loki", "c", "c-loki"))
+        zones = self.await_zones(expected)
+        socket_a = zones[REGION + "a"]["loki"]["socket"]
+        socket_c = zones[REGION + "c"]["loki"]["socket"]
+        self.assertEqual(socket_a, f"amazon-{REGION}a-loki.sock")
+        self.assertEqual(zones[REGION + "c"]["loki"]["instance_id"], C)
+        self.assertEqual(self.get(socket_a, "/ready"), (200, b"ready"))
+        query = "/loki/api/v1/query_range?query=fixture"
+        result = json.loads(self.get(socket_c, query)[1])
+        self.assertEqual((result["identity"], result["port"]), (C, "3100"))
+        for bad_path in ("/api/v1/query", "/loki/api/v1/labels", "/loki/api/v1/push"):
+            self.assertEqual(self.get(socket_c, bad_path)[0], 404)
+        self.assertGreaterEqual(self.get(socket_c, query, method="POST")[0], 400)
+        self.assertEqual(self.get(zones[REGION + "c"]["socket"], query)[0], 404)
+
+        failure = self.root / f"fail-{C}:3100"
+        failure.touch()
+        self.await_zones((("c-loki", "reason", "loki_not_ready"), ("c-loki", "socket", None),
+                          ("c", "state", "ready"), ("a-loki", "state", "ready")))
+        self.assertEqual(self.get(zones[REGION + "c"]["socket"])[0], 200)
+        self.assertEqual(self.get(socket_a, query)[0], 200)
+        failure.unlink()
+        self.await_zones(expected)
+        sessions = (self.root / "sessions").read_text().splitlines()
+        self.assertGreaterEqual(sessions.count(f"{C}:3100"), 2)
+        self.assertEqual(sessions.count(f"{C}:9090"), 1)
 
     def test_disagreeing_terraform_output_closes_only_the_affected_zone(self):
         self.write(self.ops / "terraform/amazon/terraform.tfstate", {
@@ -189,13 +233,14 @@ class PrometheusSSMTests(unittest.TestCase):
             },
         })
         self.start()
-        self.await_zones((("a", "reason", "terraform_monitor_mismatch"), ("c", "state", "ready")))
-        self.assertEqual((self.root / "sessions").read_text().splitlines(), [C])
+        self.await_zones((("a", "reason", "terraform_monitor_mismatch"), ("c", "state", "ready"),
+                          ("a-loki", "reason", "terraform_monitor_mismatch"), ("c-loki", "state", "ready")))
+        self.assertCountEqual((self.root / "sessions").read_text().splitlines(), [f"{C}:9090", f"{C}:3100"])
 
     def test_expired_login_exposes_no_socket(self):
         (self.root / "expired").touch()
         self.start()
-        self.await_zones((("a", "reason", "aws_login_required"), ("c", "reason", "aws_login_required")))
+        self.await_zones(tuple((zone, "reason", "aws_login_required") for zone in ("a", "a-loki", "c", "c-loki")))
         self.assertFalse((self.root / "sessions").exists())
 
 
