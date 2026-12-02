@@ -65,20 +65,14 @@ export function TopologyConnections({ links, selectedAlb }: { links: Architectur
 
         if (link.kind === 'alb' || link.kind === 'shared-nat') {
           const zone = target.closest('.flow-zone')
-          const subnet = target.closest('.flow-subnet')
-          if (!zone || !subnet) return []
+          if (!zone) return []
           const zoneBox = boundsFor(zone)
-          const subnetBox = boundsFor(subnet)
-          if (link.kind === 'shared-nat') {
-            const track = zoneBox.right + 6
-            const top = from.top - 7
-            d = ['M', from.x, from.top, 'V', top, 'H', track, 'V', to.y, 'H', subnetBox.right].join(' ')
-          } else {
-            const track = zoneBox.top - 11
-            const rail = zoneBox.left - 6
-            endpoint = { x: to.left, y: to.y }
-            d = ['M', from.x, from.bottom, 'V', track, 'H', rail, 'V', endpoint.y, 'H', endpoint.x].join(' ')
-          }
+          const isNat = link.kind === 'shared-nat'
+          // Both sources leave through their bottom edge, using separate tracks in the gap above the zones.
+          const track = zoneBox.top - (isNat ? 9 : 21)
+          const rail = isNat ? zoneBox.right + 4 : zoneBox.left - 4
+          endpoint = { x: isNat ? to.right : to.left, y: to.y }
+          d = ['M', from.x, from.bottom, 'V', track, 'H', rail, 'V', endpoint.y, 'H', endpoint.x].join(' ')
         } else if (link.kind === 'backup') {
           const viewport = scrollport?.getBoundingClientRect()
           const sourceX = from.x + canvasBounds.left
@@ -140,10 +134,19 @@ export function TopologyConnections({ links, selectedAlb }: { links: Architectur
     }
   }, [links])
 
+  const groups = new Map<string, typeof segments>()
+  for (const segment of segments) {
+    const key = segment.link.kind + '/' + segment.link.from
+    const group = groups.get(key)
+    if (group) group.push(segment)
+    else groups.set(key, [segment])
+  }
   return <svg ref={layer} className="flow-map-lines" data-alb-selected={selectedAlb ? true : undefined} width="100%" height="100%" aria-hidden="true">
-    {segments.map(({ link, d, endpoint }) => <g key={link.from + '>' + link.to} data-kind={link.kind} data-selected={link.from === selectedAlb || undefined}>
-      <path d={d} data-kind={link.kind} data-from={link.from} data-to={link.to} />
-      {endpoint && <circle cx={endpoint.x} cy={endpoint.y} r={2.5} />}
+    {[...groups].map(([key, group]) => <g key={key} data-kind={group[0].link.kind} data-selected={group[0].link.from === selectedAlb || undefined}>
+      {group.map(({ link, d, endpoint }) => <g key={link.to}>
+        <path d={d} data-kind={link.kind} data-from={link.from} data-to={link.to} />
+        {endpoint && <circle cx={endpoint.x} cy={endpoint.y} r={2.5} />}
+      </g>)}
     </g>)}
   </svg>
 }

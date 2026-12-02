@@ -138,7 +138,10 @@ export function ArchitectureMap({ inventory, traffic, backup, local = [], servic
   const zoneColumns = zones.map(({ compact }) => compact ? 'minmax(var(--flow-witness-width), .63fr)' : 'minmax(var(--flow-zone-width), 1fr)').join(' ')
   const canvasWidth = `calc(${zones.length - compactCount} * var(--flow-zone-width) + ${compactCount} * var(--flow-witness-width) + ${Math.max(0, zones.length - 1)} * var(--flow-zone-gap) + 2 * var(--flow-rail))`
   const extraZoneWidth = zones.length > 3 ? `calc(100% + ${zones.length - 3} * (var(--flow-zone-width) + var(--flow-zone-gap)))` : '100%'
-  const multipleAlbs = (traffic?.edges.length ?? 0) > 1
+  const edgesCount = traffic?.edges.length ?? 0
+  const gatewayCount = edgesCount + sharedNats.length
+  const gatewayWidth = `calc(${gatewayCount} * var(--flow-gateway-width) + ${Math.max(0, gatewayCount - 1)} * var(--flow-gateway-gap) + 2 * var(--flow-rail))`
+  const multipleAlbs = edgesCount > 1
   const { vpc } = inventory ?? {}
   const selectedZone = selection?.kind === 'zone' ? selection.id
     : selection?.kind === 'node' ? nodeById.get(selection.id)?.availability_zone
@@ -194,7 +197,7 @@ export function ArchitectureMap({ inventory, traffic, backup, local = [], servic
         {nats.map((gateway) => <button key={gateway.id} className="flow-resource-button flow-nat-button" id={'topology-nat:' + gateway.id}
           {...binding('nat', gateway.id)}><Route size={15} aria-hidden="true" /><strong>NAT 게이트웨이</strong><ResourceMark status={inventoryStatus(gateway.state)} /></button>)}
       </div>}
-      {natRoutes.length > 0 && <div className="flow-public-resources">
+      {natRoutes.length > 0 && <div className="flow-public-resources flow-nat-routes">
         {natRoutes.map((gateway) => <button key={gateway.id} id={natRouteId(gateway.id, subnet.id)} className="flow-resource-button flow-nat-route"
           {...binding('nat', gateway.id)}><Route size={14} aria-hidden="true" />{gateway.availability_mode === 'regional' ? '리전 NAT 경로' : '공용 NAT 경로'}</button>)}
       </div>}
@@ -220,8 +223,8 @@ export function ArchitectureMap({ inventory, traffic, backup, local = [], servic
           <span>{vpc.name ?? vpc.id}</span><code>{vpc.cidrs.join(' · ')}</code><ResourceMark status={inventoryStatus(vpc.state)} />
         </button></div>
         <div ref={scrollport} className="flow-vpc-scroll" tabIndex={0} role="region" aria-label="VPC 가용 영역 구성도">
-          <div className="flow-vpc-canvas" style={zones.length > 0 ? { minInlineSize: `max(${extraZoneWidth}, ${canvasWidth})` } : undefined}>
-            {((traffic?.edges.length ?? 0) > 0 || sharedNats.length > 0) && <div className="console-edge-row">
+          <div className="flow-vpc-canvas" style={{ minInlineSize: `max(${extraZoneWidth}, ${canvasWidth}, ${gatewayWidth})` }}>
+            {gatewayCount > 0 && <div className="console-edge-row">
               {traffic?.edges.map((item) => <button key={item.arn} id={'topology-alb:' + item.arn} className="flow-alb" {...binding('alb', item.arn)}
                 aria-label={'ALB · ' + item.name}><Network size={21} aria-hidden="true" /><span><strong>ALB</strong><small>{item.name}</small></span>
                 {item.state && <ResourceMark status={inventoryStatus(item.state)} />}</button>)}

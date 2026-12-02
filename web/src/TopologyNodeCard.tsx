@@ -1,13 +1,18 @@
-import { Activity, Network, Server } from 'lucide-react'
+import { Activity, Check, Clock3, Minus, Network, Server, TriangleAlert } from 'lucide-react'
 import { WorkloadMark } from './visuals'
 import type { NodeStatuses } from './monitoringStatus'
 
 type Compute = 'EC2' | 'VMware'
+const computeIcons = { good: Check, bad: TriangleAlert, blue: Clock3, muted: Minus }
 
 export function NodeStatusList({ compute, statuses }: { compute: Compute; statuses: NodeStatuses }) {
+  const ComputeIcon = computeIcons[statuses.compute.tone]
   return <span className="node-status-list">
-    <span className="node-status-line" data-tone={statuses.compute.tone}>
-      <Server size={16} strokeWidth={2} aria-hidden="true" /><strong>{compute} 상태</strong><span className="node-status-value">{statuses.compute.label}</span>
+    <span className="node-status-line" data-tone={statuses.compute.tone} title={compute === 'EC2' ? statuses.compute.label : undefined}>
+      <Server size={16} strokeWidth={2} aria-hidden="true" /><strong>{compute} 상태</strong>
+      {compute === 'EC2'
+        ? <span className="node-compute-status" role="img" aria-label={statuses.compute.label}><ComputeIcon size={16} strokeWidth={2} aria-hidden="true" /></span>
+        : <span className="node-status-value">{statuses.compute.label}</span>}
     </span>
     {statuses.service && <span className="node-status-line" data-tone={statuses.service.tone}>
       <Activity size={16} strokeWidth={2} aria-hidden="true" /><strong>서비스 상태</strong><span className="node-status-value">{statuses.service.label}</span>
