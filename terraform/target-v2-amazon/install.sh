@@ -14,6 +14,7 @@ else
   umask 077
   { sed -e '/^[[:space:]]*monitoring_zone[[:space:]]*=/d' \
         -e '/^[[:space:]]*monitoring_cidrs\{0,1\}[[:space:]]*=/d' \
+        -e '/^[[:space:]]*monitoring_witness_cidr[[:space:]]*=/d' \
         -e '/^[[:space:]]*lab_certificate_directory[[:space:]]*=/d' \
         -e '/^[[:space:]]*alb_certificate_arn[[:space:]]*=/d' \
         -e '/^target_architecture[[:space:]]*=[[:space:]]*{/a\  monitoring_cidrs          = { a = "10.40.30.0/24", c = "10.40.31.0/24" }' "$SRC"

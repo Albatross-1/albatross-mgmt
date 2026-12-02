@@ -14,13 +14,21 @@ mkdir -p /data
 UUID=$(blkid -s UUID -o value /dev/sdf)
 grep -q "$UUID" /etc/fstab || echo "UUID=$UUID /data xfs defaults,nofail 0 2" >> /etc/fstab
 mountpoint -q /data || mount /data
-mkdir -p /data/prometheus /data/alertmanager
-chown 65534:65534 /data/prometheus /data/alertmanager
+mkdir -p /data/prometheus /data/grafana /data/loki
+chown 65534:65534 /data/prometheus   # Prometheus 컨테이너 사용자
+chown 472:472 /data/grafana          # Grafana 컨테이너 사용자
+chown 10001:10001 /data/loki         # Loki 컨테이너 사용자
 chmod 0755 /etc/albatross-mon
+
+# Grafana 관리자 비밀번호: 서버 안에서 한 번만 만들고 root만 읽게 합니다. (조회: bash mon.sh password b)
+if [ ! -s /etc/albatross-mon/grafana.env ]; then
+  ( umask 077; echo "GF_SECURITY_ADMIN_PASSWORD=$(head -c 64 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 20)" > /etc/albatross-mon/grafana.env )
+fi
 
 systemctl enable --now docker
 retry docker pull ${prometheus_image}
-retry docker pull ${alertmanager_image}
+retry docker pull ${grafana_image}
+retry docker pull ${loki_image}
 systemctl daemon-reload
-systemctl enable --now albatross-recovery alertmanager prometheus
+systemctl enable --now albatross-recovery prometheus grafana loki
 echo "[완료] 모니터링 서비스 시작"

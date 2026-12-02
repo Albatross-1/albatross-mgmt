@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""EC2 상태를 Prometheus 지표로 제공하고, Alertmanager 알림을 받으면 기존 서버를 다시 켭니다.
+"""EC2 상태를 Prometheus 지표로 제공하고, Grafana 알림(webhook)을 받으면 기존 서버를 다시 켭니다.
 
 자동 조치: 중지됨 -> start, 인스턴스 상태 검사 실패 -> reboot
 하지 않는 것: 삭제된 서버 재생성, 태그 AutoRecover=false 서버 조치
@@ -18,6 +18,9 @@ POLL = int(os.getenv("POLL_SECONDS", "15"))
 COOLDOWN = int(os.getenv("COOLDOWN_SECONDS", "240"))  # 같은 서버를 다시 조치하기까지 대기
 MAX_PER_HOUR = int(os.getenv("MAX_PER_HOUR", "3"))
 ACTIONS = {"InstanceStopped": "start-instances", "InstanceStatusCheckFailed": "reboot-instances"}
+# Telegraf 지표(Prometheus 형식)를 내보내는 서버: 역할(Role 태그)과 포트. Prometheus가 /targets 에서 목록을 읽어 갑니다.
+TELEGRAF_ROLES = set(os.getenv("TELEGRAF_ROLES", "api,db,db_standby").split(","))
+TELEGRAF_PORT = int(os.getenv("TELEGRAF_PORT", "9273"))
 
 lock = threading.Lock()
 snapshot = {"ok": False, "time": 0, "instances": []}
@@ -50,6 +53,7 @@ def collect(instance_id=None):
             found.append({
                 "id": item["InstanceId"], "name": tags.get("Name", item["InstanceId"]),
                 "az": item["Placement"]["AvailabilityZone"], "state": item["State"]["Name"],
+                "ip": item.get("PrivateIpAddress", ""), "role": tags.get("Role", ""),
                 "auto": tags.get("AutoRecover", "true").lower() != "false", "checks": {},
             })
     running = [i["id"] for i in found if i["state"] == "running"]
@@ -102,6 +106,17 @@ def metrics():
     return "\n".join(lines) + "\n"
 
 
+def telegraf_targets():
+    """Prometheus http_sd 형식. 실행 중인 해당 역할 서버만 알려 주고, 중지된 서버는 목록에서 빠집니다."""
+    with lock:
+        if not snapshot["ok"]:
+            return None  # 조회 실패 시 목록을 비우지 않고 오류로 응답 -> Prometheus가 기존 목록 유지
+        found = [i for i in snapshot["instances"] if i["state"] == "running" and i["ip"] and i["role"] in TELEGRAF_ROLES]
+    return [{"targets": ["%s:%d" % (i["ip"], TELEGRAF_PORT)],
+             "labels": {"name": i["name"], "role": i["role"], "az": i["az"], "instance_id": i["id"]}}
+            for i in sorted(found, key=lambda i: i["name"])]
+
+
 def record(item, action, result):
     with lock:
         key = (item["id"], item["name"], action, result)
@@ -142,15 +157,20 @@ def recover(alertname, instance_id):
 
 
 class Handler(BaseHTTPRequestHandler):
-    def reply(self, code, body=""):
+    def reply(self, code, body="", kind="text/plain; version=0.0.4; charset=utf-8"):
         data = body.encode()
         self.send_response(code)
-        self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+        self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
 
     def do_GET(self):
+        if self.path == "/targets":
+            found = telegraf_targets()
+            if found is None:
+                return self.reply(503)
+            return self.reply(200, json.dumps(found), "application/json")
         if self.path != "/metrics":
             return self.reply(404)
         self.reply(200, metrics())
@@ -174,7 +194,7 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as error:
                 log("recovery failed:", ident, error)
                 failed = True
-        self.reply(500 if failed else 200)  # 500이면 Alertmanager가 다시 보냅니다.
+        self.reply(500 if failed else 200)  # 500이면 Grafana가 다시 보냅니다.
 
     def log_message(self, *args):
         pass

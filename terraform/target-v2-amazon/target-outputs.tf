@@ -16,7 +16,8 @@ locals {
 output "target_architecture" {
   description = "새 구성의 접속 주소와 서버 정보입니다."
   value = local.target_enabled ? {
-    api_upstream   = "http://${aws_lb.internal_api[0].dns_name}"
+    # 로그 수집기(Ansible)가 로그를 보낼 Loki 주소입니다. 모니터링 서버마다 따로 저장하므로 전부에 보내면 이중화됩니다.
+    loki_push_urls = [for zone in sort(keys(local.monitoring_ips)) : "http://${local.monitoring_ips[zone]}:3100/loki/api/v1/push"]
     db_writer_host = aws_route53_record.db_writer[0].fqdn
     etcd_members = merge(
       { for name, node in local.db_data_nodes : name => aws_instance.node[name].private_ip },

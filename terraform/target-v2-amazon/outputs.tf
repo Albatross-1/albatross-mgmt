@@ -67,7 +67,7 @@ output "deployment_inventory" {
         db_app_networks  = local.db_app_networks
         api_project_name = var.project
         }, local.db_backup_destination,
-      { for lb in aws_lb.internal_api : "api_upstream" => "http://${lb.dns_name}" })
+      { for k, v in { loki_push_urls = [for zone in sort(keys(local.monitoring_ips)) : "http://${local.monitoring_ips[zone]}:3100/loki/api/v1/push"] } : k => v if local.target_enabled })
       children = {
         for role in toset(concat(["web", "api", "db", "db_restore"], local.target_enabled ? ["db_standby"] : [])) : role => {
           hosts = {

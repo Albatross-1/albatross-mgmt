@@ -217,8 +217,8 @@ resource "aws_lb_listener" "edge" {
 }
 
 resource "aws_lb_listener_rule" "api" {
-  # 새 구성에서는 공개 ALB가 Web만 담당하고 /api는 Nginx가 Internal ALB로 전달합니다.
-  count = local.target_enabled ? 0 : 1
+  # 공개 ALB가 경로로 나눕니다. /api/* 는 API EC2로, 그 외(/)는 Web EC2로 직접 보냅니다.
+  count = 1
 
   listener_arn = aws_lb_listener.edge.arn
   priority     = 10

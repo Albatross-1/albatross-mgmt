@@ -1,0 +1,22 @@
+apiVersion: 1
+
+# 알림이 firing 되면 같은 서버의 복구 프로그램(recovery.py)을 호출합니다.
+contactPoints:
+  - orgId: 1
+    name: albatross-recovery
+    receivers:
+      - uid: albatross-recovery-webhook
+        type: webhook
+        disableResolveMessage: false
+        settings:
+          url: http://127.0.0.1:9100/webhook
+          httpMethod: POST
+
+policies:
+  - orgId: 1
+    receiver: albatross-recovery
+    group_by: ['alertname', 'instance_id']
+    group_wait: 10s
+    group_interval: 30s
+    # 아직 해결되지 않으면 5분 뒤 다시 보내 재시도합니다.
+    repeat_interval: 5m
