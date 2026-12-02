@@ -85,8 +85,7 @@
 | `terraform.tfvars.target.example` | 설정 예시 | 개인 설정 파일의 견본입니다. 모두 가짜 값이라 그대로는 못 씁니다. | 사람이 복사해서 사용 |
 | `install.sh` | 처음 준비 | 개인 설정 파일(`terraform.tfvars`)과 자체 서명 인증서를 만듭니다. **AWS에는 아무것도 만들지 않습니다.** | 사람 (처음 한 번) |
 | `mon.sh` | 점검 도구 | `check`(모니터링이 잘 도는지 확인), `test 서버이름`(서버를 일부러 끄고 자동 재시작 확인), `ui`(화면 연결), `password`(Grafana 비밀번호 확인)를 합니다. | 사람 |
-| `README.md` | 설치·실행 설명서 | 처음 실행하는 순서와 주의점을 담은 문서입니다. | 읽는 문서 |
-| `FILE-GUIDE.md` | 이 문서 | 파일별 설명서입니다. | 읽는 문서 |
+| `README.md` | 이 문서 | 파일 설명, 실행 매뉴얼, 장애조치 보고서를 담은 안내서입니다. | 읽는 문서 |
 | `.terraform.lock.hcl` | 버전 고정 | Terraform이 쓰는 AWS 플러그인의 버전을 고정해, 팀원 모두 같은 버전으로 실행하게 합니다. 직접 고치지 않습니다. | Terraform |
 
 ### 3-5. 모니터링 서버 안에서 쓰는 파일 (`monitoring/`)
@@ -127,7 +126,7 @@
 
 | 구분 | 파일 | 이유 |
 |---|---|---|
-| **올림** | `*.tf`, `az_priority.py`, `install.sh`, `mon.sh`, `README.md`, `FILE-GUIDE.md`, `terraform.tfvars.target.example`, `monitoring/` 폴더 전체, `.terraform.lock.hcl` | 코드와 문서입니다. `.terraform.lock.hcl`은 팀원 모두 같은 플러그인 버전을 쓰게 하려고 올립니다. |
+| **올림** | `*.tf`, `az_priority.py`, `install.sh`, `mon.sh`, `README.md`, `terraform.tfvars.target.example`, `monitoring/` 폴더 전체, `.terraform.lock.hcl` | 코드와 문서입니다. `.terraform.lock.hcl`은 팀원 모두 같은 플러그인 버전을 쓰게 하려고 올립니다. |
 | **올리지 않음** | `terraform.tfvars` | 계정 번호, 접속 허용 IP 등 개인 설정 |
 | **올리지 않음** | `certs/` (인증서·개인키) | 개인키는 비밀입니다. |
 | **올리지 않음** | `.terraform/` | Terraform이 내려받은 플러그인으로, 각자 다시 받을 수 있는 큰 폴더입니다. |
@@ -328,7 +327,7 @@ bash mon.sh test web-a
 ## 8. 자주 묻는 질문
 
 **Q. `terraform.tfvars`가 없으면 어떻게 하나요?**
-`bash install.sh 기존설정파일경로`를 실행하면 만들어집니다. 자세한 순서는 `README.md`의 "처음 실행하기"를 보세요.
+`bash install.sh 기존설정파일경로`를 실행하면 만들어집니다. 자세한 순서는 이 문서의 5장 "실행 매뉴얼"을 보세요.
 
 **Q. 서버를 일부러 껐는데 다시 켜져요.**
 자동 복구는 꺼진 서버를 모두 다시 켭니다. 막으려면 그 서버의 EC2 태그에 `AutoRecover=false`를 추가하세요.
