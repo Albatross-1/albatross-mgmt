@@ -118,7 +118,7 @@ type MapProps = {
   serviceNamesByNode: ReadonlyMap<string, readonly string[]>
   databaseLinks: readonly DatabaseLink[]
   selection?: ResourceSelection
-  onSelect: (value: ResourceSelection) => void
+  onSelect: (value: ResourceSelection | undefined) => void
   nodeStatus: (node: AwsInstance) => NodeStatuses
   controls?: ReactNode
 }
@@ -172,10 +172,11 @@ export function ArchitectureMap({ inventory, traffic, backup, local = [], servic
     const compute = localNodes ? 'VMware' : 'EC2'
     return webNodesFirst(items, serviceNamesByNode).map((node) => {
       const workloads = isMonitoringWitness(node) ? [] : serviceNamesByNode.get(node.id) ?? []
+      const selected = selection?.kind === 'node' && selection.id === node.id
       return <TopologyNodeCard key={node.id} id={node.id} name={node.name ?? node.id} compute={compute} workloads={workloads}
         statuses={nodeStatus(node)} privateIp={!localNodes && workloads.includes('NGINX') ? node.private_ip : undefined}
-        albTarget={!localNodes && alb.targetNodeIds.has(node.id)} selected={selection?.kind === 'node' && selection.id === node.id}
-        onSelect={() => onSelect({ kind: 'node', id: node.id })} />
+        albTarget={!localNodes && alb.targetNodeIds.has(node.id)} selected={selected}
+        onSelect={() => onSelect(selected ? undefined : { kind: 'node', id: node.id })} />
     })
   }
 

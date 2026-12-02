@@ -151,10 +151,6 @@ export function Overview(props: OverviewProps) {
   const stopRequested = node && props.requestedDown.has(node.id)
   const serverDown = Boolean(node && fault === 'server' && collection.downNodes.has(node.id))
 
-  function select(resource: ResourceSelection) {
-    setSelection(resource)
-  }
-
   function close() {
     setSelection(undefined)
     if (selection) window.requestAnimationFrame(() => document.getElementById('topology-' + selection.kind + ':' + selection.id)?.focus({ preventScroll: true }))
@@ -179,7 +175,7 @@ export function Overview(props: OverviewProps) {
     </section>}
     {deployment !== null && <OverviewWorkbench selection={selection} onClose={close} map={
       <ArchitectureMap inventory={inventory} traffic={traffic} local={deployed ? local : []}
-        serviceNamesByNode={serviceNamesByNode} databaseLinks={databaseLinks} selection={selection} onSelect={select}
+        serviceNamesByNode={serviceNamesByNode} databaseLinks={databaseLinks} selection={selection} onSelect={setSelection}
         nodeStatus={(item) => {
           const original = data.nodes.find(({ id }) => id === item.id)
           return { compute: computeStatus(item),
@@ -196,7 +192,7 @@ export function Overview(props: OverviewProps) {
           </>}
           <span className="subtle">모의 동작</span>{pending && <p className="subtle" role="status">다음 수집 대기</p>}
         </div>}
-      </> : selection && <NetworkInspector selection={selection} inventory={inventory} traffic={traffic} onSelect={select} />}
+      </> : selection && <NetworkInspector selection={selection} inventory={inventory} traffic={traffic} onSelect={setSelection} />}
     </OverviewWorkbench>}
     {deployed && <Alerts alerts={collection.alerts} nodes={data.nodes} />}
   </div>
