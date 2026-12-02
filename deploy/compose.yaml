@@ -85,13 +85,28 @@ services:
       MGMT_ALB_PROBE_PATHS: ${MGMT_ALB_PROBE_PATHS:-}
       MGMT_DB_RECOVERY_STATUS_FILE: /etc/albatross/database-recovery-status.json
       MGMT_ANSIBLE_PROGRESS_DIR: /etc/albatross/ansible-progress
-      MGMT_PROMETHEUS_URL: http://prometheus:9090
+      MGMT_PROMETHEUS_URL: ${MGMT_PROMETHEUS_URL:-}
       MGMT_PROMETHEUS_NODE_LABEL: instance_id
       MGMT_PROMETHEUS_PROJECT_LABEL: project
       MGMT_METRICS_DISPLAY_FILE: /run/monitoring/metrics-display.json
       MGMT_PROMETHEUS_HEALTH_METRIC: albatross_service_health
       MGMT_PROMETHEUS_SERVICE_LABEL: service
+      MGMT_HOST_PROC_DIR: /run/albatross-host
       GIT_SSH_COMMAND: ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -o UserKnownHostsFile=/run/git-auth/known_hosts -i /run/git-auth/deploy_key
+    volumes:
+      # Kernel files already have their host labels. Never relabel /proc.
+      - type: bind
+        source: /proc/stat
+        target: /run/albatross-host/stat
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /proc/meminfo
+        target: /run/albatross-host/meminfo
+        read_only: true
+        bind:
+          create_host_path: false
     secrets: [db_password]
     depends_on:
       schema:
@@ -165,73 +180,6 @@ services:
       schema:
         condition: service_completed_successfully
 
-  monitoring-config:
-    <<: [*management-build, *live-service]
-    image: albatross/management-api:monitoring-config
-    user: "0:0"
-    command: [python, /monitoring/render.py]
-    environment:
-      PYTHONPATH: /srv/mgmt
-      MGMT_ENV: ${MGMT_ENV:-prod}
-      AWS_REGION: ${AWS_REGION:-}
-      MGMT_AWS_PROJECT: ${MGMT_AWS_PROJECT:-}
-      MGMT_STACKS_FILE: ${MGMT_STACKS_FILE:-}
-      MGMT_UID: ${MGMT_UID:-1000}
-      MGMT_GID: ${MGMT_GID:-1000}
-    volumes:
-      - ./monitoring:/monitoring:ro
-      - ${MGMT_OPS_DIR:-./ops}/inventory:/etc/albatross:ro
-      - prometheus-config:/generated
-      - prometheus-data:/prometheus
-    restart: "no"
-
-  prometheus:
-    extends:
-      file: compose.${MGMT_ENV:-prod}.yaml
-      service: prometheus
-    image: prom/prometheus:v3.16.0
-    user: "${MGMT_UID:-1000}:${MGMT_GID:-1000}"
-    command:
-      - --config.file=/generated/prometheus.yml
-      - --storage.tsdb.path=/prometheus
-      - --storage.tsdb.retention.time=7d
-    restart: unless-stopped
-    environment:
-      <<: *aws-env
-    volumes:
-      - prometheus-config:/generated:ro
-      - prometheus-data:/prometheus
-      - ${MGMT_OPS_DIR:-./ops}/aws:/run/aws:ro
-    depends_on:
-      monitoring-config:
-        condition: service_completed_successfully
-        restart: true
-      api:
-        condition: service_healthy
-    healthcheck:
-      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:9090/-/ready"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-
-  grafana:
-    <<: *live-service
-    image: grafana/grafana:13.3.2
-    restart: unless-stopped
-    environment:
-      GF_SERVER_ROOT_URL: ${MGMT_HTTP_ORIGIN:-http://127.0.0.1:8080}/grafana/
-      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
-      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_password
-    secrets: [grafana_password]
-    volumes:
-      - grafana-data:/var/lib/grafana
-      - ./monitoring/grafana:/etc/grafana/provisioning:ro
-    healthcheck:
-      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:3000/grafana/api/health"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-
   gateway:
     build:
       context: ../web
@@ -252,12 +200,7 @@ services:
 volumes:
   database:
   demo-database:
-  prometheus-config:
-  prometheus-data:
-  grafana-data:
 
 secrets:
   db_password:
     file: ${MGMT_OPS_DIR:-./ops}/secrets/db_password
-  grafana_password:
-    file: ${MGMT_OPS_DIR:-./ops}/secrets/grafana_password

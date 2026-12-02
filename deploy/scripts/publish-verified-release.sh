@@ -38,7 +38,6 @@ services:
   api: *api
   worker: *api
   schema: *api
-  monitoring-config: *api
   db-recovery: *api
   gateway:
     image: $frontend

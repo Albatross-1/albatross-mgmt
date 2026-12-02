@@ -25,8 +25,19 @@ personal_recovery_enabled() {
     grep -q '^MGMT_PERSONAL_RECOVERY=1$' .env 2>/dev/null
 }
 
+prometheus_ssm_enabled() {
+    case "${MGMT_PROMETHEUS_SSM:-}" in
+        1) return 0 ;;
+        0) return 1 ;;
+    esac
+    grep -q '^MGMT_PROMETHEUS_SSM=1$' .env 2>/dev/null
+}
+
 compose() {
     export MGMT_ENV=prod
+    if prometheus_ssm_enabled; then
+        set -- -f compose.prometheus-ssm.yaml "$@"
+    fi
     if personal_recovery_enabled; then
         set -- -f compose.personal-recovery.yaml "$@"
     fi
@@ -139,6 +150,12 @@ case "${1:-}" in
         check_terraform_exposure
         compose pull --policy missing
         compose up --detach --no-build --pull never --wait --wait-timeout 180
+        project=$(compose config --format json | jq -er '.name')
+        if [ "${MGMT_DOCKER_SUDO:-0}" = 1 ]; then
+            sudo -n sh scripts/remove-local-monitoring.sh "$(command -v docker)" "$project"
+        else
+            sh scripts/remove-local-monitoring.sh "$(command -v docker)" "$project"
+        fi
         ;;
     access|pull-interactive|deploy-interactive)
         if [ "$(id -u)" -eq 0 ] || [ ! -f .env ] || [ ! -f .env.images ]; then

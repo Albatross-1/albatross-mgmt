@@ -7,6 +7,7 @@ include:
       - ./albatross-mgmt/deploy/compose.ghcr.yaml
       - ./albatross-mgmt/deploy/compose.terraform.yaml
       - oci://ghcr.io/albatross-1/mgmt-compose-release:verified
+      - ./albatross-mgmt/deploy/compose.vmware-verified-compat.yaml
     project_directory: ./albatross-mgmt/deploy
     env_file:
       - ./albatross-mgmt/deploy/.env
