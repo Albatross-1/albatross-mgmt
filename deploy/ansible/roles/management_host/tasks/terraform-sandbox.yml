@@ -7,10 +7,20 @@
         name: bubblewrap
         state: present
 
+    - name: Terraform 호스트 실행기 디렉터리 준비
+      ansible.builtin.file:
+        path: /usr/local/libexec
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
     - name: Terraform 호스트 실행기 설치
       ansible.builtin.copy:
         src: "{{ playbook_dir }}/../scripts/terraform-sandbox.py"
         dest: /usr/local/libexec/albatross-terraform-sandbox.py
+        owner: root
+        group: root
         mode: '0644'
       register: terraform_sandbox_script
 
