@@ -121,23 +121,21 @@ python -m app.auth_recovery --socket /run/albatross-recovery/password.sock
 
 ### Terraform 변수 편집과 계획 승인
 
-등록된 루트가 `ingress_desired_count` 변수(정수 2~4, 기본 2)를 지원한다면 `MGMT_TERRAFORM_TARGETS_FILE`의 해당 항목에 `"variable_editing_enabled": true`를 지정합니다. 루트 변경 시 기존 등록 절차대로 구성 지문을 갱신합니다. 새 DB 스키마는 필요 없으며, 이미 마운트된 쓰기 가능한 `MGMT_TERRAFORM_RUN_DIR`를 유지합니다.
+등록 루트가 `ingress_desired_count` 변수(정수 2~4, 기본 2)를 지원한다면 실행 대상 파일에 `"variable_editing_enabled": true`를 지정합니다. 기존 실행 및 공유 잠금 디렉터리를 사용합니다.
 
 - `GET .../terraform/variables`가 편집 기준 `revision`과 마지막으로 성공한 값을 반환합니다. `POST .../terraform/plans`에는 `{"revision":"…","values":{"ingress_desired_count":3}}`을 보냅니다.
 - 계획은 `GET .../terraform/plans/{plan_id}`에서 조회합니다. `ready`에는 `expires_at`과 `changes`가 있습니다. `changes: []`은 리소스 변경이 없다는 의미이며 승인할 수 있습니다.
 - `POST .../terraform/plans/{plan_id}/confirm`에 `{}`를 보내면 실행 이력의 `run_id`가 반환됩니다. 기존처럼 POST는 관리 세션, 같은 출처, `X-Albatross-Terraform: 1`이 필요합니다. 승인한 동일 바이너리만 적용하고, 만료는 `410`, 상태·리비전 충돌 및 동시 작업은 `409`로 반환합니다.
 - 활성 스택의 기존 Apply 경로는 `409 plan_approval_required`입니다. 호스트에서 CLI로 조작할 경우 운영 state 잠금을 유지하고 최근 승인 값과 입력을 맞춥니다.
 
-### Terraform 원본 편집과 격리 계획
+### Terraform 파일 저장과 인프라 삭제
 
-`GET /api/stacks/{stack_id}/terraform/source`는 운영자 세션으로 등록된 루트와 하위 폴더의 `.tf`, `.tf.json` 파일을 읽습니다. 응답은 `{status, revision, files:[{path,content,editable}], preview_enabled, error}`입니다. `path`는 `/`로 구분한 루트 기준 상대경로입니다. 루트 파일은 `editable: true`, 하위 파일은 `editable: false`이며 숨김 디렉터리나 심볼릭 링크를 따라가지 않습니다. 하위 파일만 있는 응답은 `ready`이며 `revision: null`, `preview_enabled: false`입니다. 로컬 소스가 없으면 등록 항목의 선택적 `source_git_ref`(예: `refs/heads/main`)에서 `albatross-mgmt`의 `terraform/<stack_id>/`를 읽습니다. 원격 인증이 필요하면 API에만 읽기 전용 저장소 토큰 파일을 마운트하고 `MGMT_TERRAFORM_SOURCE_GIT_TOKEN_FILE`에 절대 경로를 둡니다. 구성되지 않은 원격, 빈 소스나 없는 ref, 원격 접근 실패에 각각 오류 코드를 반환합니다.
+`GET /api/stacks/{stack_id}/terraform/configurations`의 같은 구성 ID를 파일 창과 인프라 구성에서 사용합니다. 파일 조회는 `GET .../terraform/source?configuration_id=...`입니다. 응답에는 `status`, `configuration_id`, `writable`, `files:[{path,content,editable}]`, `error`가 있습니다.
 
-- 인프라 구성 목록의 `configuration_id`를 파일 조회 쿼리, 초안 Plan 요청 본문, 결과 조회 쿼리에 전달합니다. 세 응답은 같은 구성 ID를 돌려줍니다. 리비전은 스택과 구성에 묶이며 다른 구성의 결과는 `404`입니다. 구성 ID를 생략하면 기존 등록 루트 동작을 사용합니다.
-- `POST .../terraform/source/plans`는 `{revision,files:[{path,content}]}`에 등록된 루트 파일만 받습니다. 수정한 파일을 원본의 나머지 루트 파일과 합쳐 계획합니다. 리비전은 루트 파일을 기준으로 계산합니다. 운영자 세션, 동일 출처, `X-Albatross-Terraform: 1` 헤더가 필요합니다.
-- `GET .../terraform/source/plans/{plan_id}`는 최신 초안 계획의 `planning`, `ready`, `failed`, `stdout`, `stderr`, `diagnostics`, `expires_at`, `mode: isolated_preview`를 반환합니다. 진단에는 Terraform이 제공한 파일, 줄 및 열을 표시합니다. 초안이 바뀐 원본을 기준으로 작성됐거나 다른 초안 계획이 실행 중이면 `409`입니다. 해당 스택의 최신 계획은 15분간 조회할 수 있습니다. 만료된 최신 계획은 `410`, 다른 스택 또는 이미 교체된 계획은 `404`입니다.
-- 호스트에 `requirements-terraform-source.txt`의 의존성을 설치하고 비특권 계정으로 `python -m app.terraform_source_worker --socket <host-socket> --provider-mirror <trusted-unpacked-provider-mirror> --fixtures-dir <fixtures-dir>`를 실행합니다. 기본 바이너리는 `/usr/bin/terraform`, `/usr/bin/bwrap`이며 `--terraform`, `--bwrap`으로 지정할 수 있습니다. `<fixtures-dir>/<stack_id>.json`은 `{variables:{...},files:{"상대경로":"합성 파일 원문"}}` 형식입니다. 모든 스택에서 같은 입력을 쓰려면 `--fixtures`로 파일 하나를 지정합니다. 합성 키·인증서·스크립트와 운영 상태에서 독립된 입력값을 준비합니다. worker 임시 경로는 용량이 제한된 tmpfs에 두고 서비스 메모리를 제한합니다.
-- 소켓 디렉터리를 API 컨테이너에 읽기 전용으로 마운트하고 `MGMT_TERRAFORM_SOURCE_SOCKET`에 컨테이너 내 소켓 경로를 지정합니다. 컨테이너 API 계정과 소켓 소유 UID를 맞춥니다. 기존 `MGMT_TERRAFORM_RUN_DIR`를 사용하므로 새 DB 스키마는 필요 없습니다.
-- 격리 실행의 Terraform은 네트워크, 운영 state, AWS 자격 증명 없이 `terraform plan -refresh=false`를 실행합니다. 고정 로컬 미러의 HashiCorp AWS·Archive만 사용할 수 있으며 외부 모듈, backend/cloud, provisioner는 허용되지 않습니다. 실행 결과는 현재 AWS와 비교하지 않는 계획이며 `source` 계획 ID로는 승인 Apply를 시작할 수 없습니다. AWS 조회에 의존하는 초안은 격리 환경에서 실패할 수 있습니다. 길이 제한을 넘은 콘솔 출력은 앞부분과 끝부분을 유지합니다.
+- `PUT .../terraform/source`는 `{configuration_id,path,content,create}`를 받습니다. `path`는 기존 폴더 아래의 `.tf` 또는 `.tf.json` 파일 상대경로입니다. `create: true`는 새 파일, `false`는 기존 파일에 사용합니다. 성공하면 같은 응답 형식에 저장한 내용을 포함합니다. 경로 오류는 `400`, 파일 또는 폴더 누락은 `404`, 파일 중복 및 실행 중인 작업은 `409`입니다.
+- 구성은 `POST .../terraform/configuration-plans`에 `{configuration_id}`를 보내 실제 Plan을 저장합니다. `GET .../terraform/configuration-plans/{plan_id}`로 결과를 검토하고 `POST .../terraform/configuration-plans/{plan_id}/confirm`에 빈 JSON 객체를 보내 승인합니다.
+- 삭제는 `POST .../terraform/destroy` 한 번으로 요청합니다. 요청 본문 없이 `Content-Type: application/json`을 보냅니다. 응답은 기존 Terraform 실행 이력 형식이며 같은 콘솔에서 진행을 볼 수 있습니다.
+- PUT 및 POST에는 운영자 세션, 동일 출처와 `X-Albatross-Terraform: 1`이 필요합니다. 파일 저장은 작업 트리에 반영되며 새로 생성한 Plan부터 저장한 내용을 사용합니다. 승인된 Plan과 적용 시 사용한 작업 폴더는 등록 state와 연결됩니다.
 
 ### 서비스 로그
 
@@ -147,7 +145,7 @@ python -m app.auth_recovery --socket /run/albatross-recovery/password.sock
 
 ### 화면 하단의 배포 콘솔
 
-기존 대시보드 Terraform 실행기는 `plan`과 `apply`의 진행 출력을 같은 실행 UUID로 전달합니다. API와 실행기가 지정한 `MGMT_DEPLOY_CONSOLE_DIR`를 함께 사용합니다. 기본 경로는 `MGMT_TERRAFORM_RUN_DIR/deployment-console`이고, 실행기 설정 없이 조회만 사용하는 환경에서는 `MGMT_ANSIBLE_PROGRESS_DIR` 옆의 `deployment-console`입니다. 대시보드 실행기 계정에는 기록 경로의 쓰기 권한이 필요합니다.
+대시보드 Terraform 실행기는 `plan`, `apply`, `destroy`의 진행 출력을 같은 실행 UUID로 전달합니다. API와 실행기가 지정한 `MGMT_DEPLOY_CONSOLE_DIR`를 함께 사용합니다. 기본 경로는 `MGMT_TERRAFORM_RUN_DIR/deployment-console`이고, 실행기 설정 없이 조회만 사용하는 환경에서는 `MGMT_ANSIBLE_PROGRESS_DIR` 옆의 `deployment-console`입니다. 대시보드 실행기 계정에는 기록 경로의 쓰기 권한이 필요합니다.
 
 MGMT 호스트에서 원래 Terraform·Ansible 명령을 실행할 때도 같은 경로에 기록할 수 있습니다. `--directory`에는 위 디렉터리의 호스트 쪽 경로, `--stack-id`에는 화면에 등록된 ID를 넣습니다. `--` 뒤에는 기존 명령의 인자를 전달합니다. 원문은 기존 터미널에도 그대로 출력됩니다.
 

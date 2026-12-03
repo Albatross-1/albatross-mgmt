@@ -165,8 +165,6 @@ class Stack:
             not isinstance(endpoint, str) or not re.fullmatch(r"cvpn-endpoint-[a-f0-9]{8,17}", endpoint)
         ):
             raise Blocked("vpn_output_missing")
-        if self.aws("sts", "get-caller-identity").get("Account") != self.config["aws_account_id"]:
-            raise Blocked("terraform_scope")
         vpcs = self.aws("ec2", "describe-vpcs", "--vpc-ids", vpc).get("Vpcs", [])
         if len(vpcs) != 1 or vpcs[0].get("CidrBlock") != str(self.network) or not self.tagged(vpcs[0]):
             raise Blocked("terraform_scope")
@@ -176,8 +174,6 @@ class Stack:
         return any(tag["Key"] == "Project" and tag["Value"] == self.project for tag in resource.get("Tags", []))
 
     def live_nodes(self):
-        if self.aws("sts", "get-caller-identity").get("Account") != self.config["aws_account_id"]:
-            raise Blocked("terraform_scope")
         response = self.aws(
             "ec2", "describe-instances", "--filters", f"Name=tag:Project,Values={self.project}",
             "Name=tag:Role,Values=db,db_restore,api,web",

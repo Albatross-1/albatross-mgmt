@@ -61,7 +61,7 @@ export async function prepareTerraform(status, selectedStack) {
   ).map(([stack, state]) => {
     const label = labels[stack] || stack;
     if (state === "existing_resources") return `${label}에는 기존 VPC가 있습니다. 기존 state를 등록해야 합니다.`;
-    if (state === "different_scope") return `${label}에 등록된 테라폼 계정·리전·프로젝트를 확인하세요.`;
+    if (state === "different_scope") return `${label}에 등록된 Terraform 리전과 프로젝트를 확인하세요.`;
     if (state === "aws_lookup_failed") return `${label}의 AWS 계정에서 AMI와 가용 영역 조회 권한을 확인하세요.`;
     return `${label} 실행 대상을 준비하지 못했습니다. 연결 화면에서 다시 시도하세요.`;
   }).join(" ");

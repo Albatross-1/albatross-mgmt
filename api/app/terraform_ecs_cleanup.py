@@ -1,4 +1,4 @@
-"""Finish deleting the ECS revisions removed by approved Terraform runs."""
+"""Finish deleting ECS revisions removed by Terraform destroy."""
 
 import asyncio
 import hashlib
@@ -43,26 +43,22 @@ def write_journal(path: Path, journal: dict[str, CleanupReceipt]):
 
 def in_scope(runner: TerraformExecutor, arn: str) -> bool:
     target = runner.target
-    prefix = f"arn:aws:ecs:{target.region}:{target.aws_account_id}:task-definition/{target.project}-ingress:"
-    return bool(target.aws_account_id and re.fullmatch(re.escape(prefix) + "[1-9][0-9]*", arn))
+    prefix = f"arn:aws:ecs:{target.region}:"
+    suffix = f":task-definition/{target.project}-ingress:"
+    return re.fullmatch(re.escape(prefix) + r"[0-9]{12}" + re.escape(suffix) + r"[1-9][0-9]*", arn) is not None
 
 
-def queue_task_definitions(runner: TerraformExecutor, run_id: UUID, approved_plan: dict) -> int:
-    """Called under the Terraform execution lock before applying the approved destroy plan."""
-    if not runner.target.aws_account_id:
-        return 0
+def queue_task_definitions(runner: TerraformExecutor, run_id: UUID, resources: list[dict]) -> int:
+    """Record exact revisions from the registered state while holding execution.lock."""
     candidates = set()
-    for resource in approved_plan.get("resource_changes", []):
+    for resource in resources:
         if resource["mode"] != "managed" or resource["type"] != "aws_ecs_task_definition":
             continue
-        change = resource["change"]
-        before = change["before"] or {}
-        if change["actions"] != ["delete"] or before.get("family") != f"{runner.target.project}-ingress":
-            continue
-        arn = before.get("arn", "")
-        if not isinstance(arn, str) or not in_scope(runner, arn):
-            raise ExecutionError("plan_unsupported")
-        candidates.add(arn)
+        for instance in resource["instances"]:
+            attributes = instance.get("attributes") or {}
+            arn = attributes.get("arn")
+            if attributes.get("family") == f"{runner.target.project}-ingress" and isinstance(arn, str) and in_scope(runner, arn):
+                candidates.add(arn)
     if not candidates:
         return 0
     path = runner.runtime / JOURNAL
@@ -109,7 +105,7 @@ def log_cleanup(runner: TerraformExecutor, item: CleanupReceipt, arn: str, messa
 
 def sweep_task_definitions(runner: TerraformExecutor):
     path = runner.runtime / JOURNAL
-    if not runner.target.aws_account_id or not path.is_file():
+    if not path.is_file():
         return
     with runner.reserve():
         journal = read_journal(path)
@@ -123,7 +119,7 @@ def sweep_task_definitions(runner: TerraformExecutor):
         candidates = [arn for arn in journal if in_scope(runner, arn) and arn not in protected]
         if not candidates:
             return
-        session = runner.verify_account()
+        session = runner.aws_session()
         ecs = session.client("ecs", region_name=runner.target.region, config=AWS_TIMEOUT)
         for arn in candidates:
             item = journal[arn]

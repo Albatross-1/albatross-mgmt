@@ -47,13 +47,11 @@ def topology_from_state(stack_id: str, revision: str, state: dict) -> ExpectedTo
 def verified_dashboard_state(stack: StackConfig) -> tuple[str, dict] | None:
     try:
         runner = load_runner(stack)
-        if not runner.target.aws_account_id:
-            return None
-        digest = runner.verify_configuration()
+        digest = runner.verified_state().digest
         snapshot = (runner.root / "terraform.tfstate").read_bytes()
         if hashlib.sha256(snapshot).hexdigest() != digest:
             return None
-        return runner.target.configuration_sha256, json.loads(snapshot)
+        return digest, json.loads(snapshot)
     except (ExecutionError, OSError, ValueError, KeyError, TypeError):
         return None
 

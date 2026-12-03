@@ -105,7 +105,6 @@ services: # 기본 5개 서비스와 선택 프로필
       MGMT_AUTH_BOOTSTRAP_USERNAME: albatross # 처음 생성할 관리 계정
       MGMT_AUTH_BOOTSTRAP_PASSWORD_FILE: /run/secrets/console-auth/initial-password # 초기 비밀번호는 VM 파일에서 읽습니다.
       MGMT_AUTH_INTERNAL_TOKEN_FILE: /run/secrets/console-metrics-token # 내부 지표 요청용 토큰 파일
-      MGMT_TEAM_AWS_ACCOUNT_ID: "${MGMT_TEAM_AWS_ACCOUNT_ID:-}" # 지정 시 팀 웹에서 연결 가능한 AWS 계정 제한
       MGMT_TEAM_AWS_SIGNIN_REGION: "${MGMT_TEAM_AWS_SIGNIN_REGION:-us-east-1}" # AWS 로그인 엔드포인트 리전
       MGMT_TEAM_EDGE_IPV4_CIDRS: "${MGMT_TEAM_EDGE_IPV4_CIDRS:-}" # 팀 Terraform에 넘기는 ALB 접속 허용 IPv4 CIDR
       MGMT_AWS_PROJECT: "${MGMT_AWS_PROJECT:-}" # 단일 환경의 기본 AWS Project 태그
@@ -144,7 +143,7 @@ services: # 기본 5개 서비스와 선택 프로필
       - ./ansible/files/team_terraform.py:/srv/mgmt/app/team_terraform.py:ro,z # 팀 Terraform 실행 API
       - "${MGMT_OPS_DIR:-./ops}/terraform:/srv/team-terraform:rw,z" # 팀 Terraform 상태와 실행 작업 공간
       - "${MGMT_OPS_DIR:-./ops}/ssh/team-terraform.pub:/opt/albatross/team-terraform.pub:ro,z" # 팀 워크로드에 등록할 공개 키
-      - "../terraform:/opt/albatross/team-terraform-source:ro,z" # 구성 선택과 원문 편집기가 같은 VM Git 작업 트리를 읽습니다.
+      - "../terraform:/opt/albatross/team-terraform-source:rw,z" # 파일 저장과 구성 Plan이 같은 VM 작업 트리를 사용합니다.
       - "${MGMT_TERRAFORM_TARGETS_HOST:-${MGMT_OPS_DIR:-./ops}/terraform/targets.json}:/run/terraform-targets.json:ro,z" # 기존 외부 실행 대상 등록 파일
       - "${MGMT_TERRAFORM_RUN_HOST:-${MGMT_OPS_DIR:-./ops}/terraform/runs}:/var/lib/albatross-terraform:rw,z" # 기존 외부 작업 기록과 실행 잠금
       - "${MGMT_TERRAFORM_AMAZON_HOST:-${MGMT_OPS_DIR:-./ops}/terraform/amazon}:/srv/terraform/amazon:rw,z" # 기존 외부 Amazon 작업 루트

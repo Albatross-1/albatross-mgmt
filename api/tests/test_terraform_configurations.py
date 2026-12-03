@@ -3,7 +3,6 @@ import json
 import os
 import shutil
 import sys
-from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, skipUnless
@@ -13,39 +12,11 @@ from uuid import uuid4
 from fastapi import BackgroundTasks, HTTPException
 
 from app import terraform_api as api
-from app.terraform_configurations import ConfigurationPlanRequest, catalogue, source_digest
-from app.terraform_execution import TerraformExecutor, TerraformTarget, configuration_digest
+from app.terraform_configurations import ConfigurationPlanRequest, catalogue, snapshot_source
+from app.terraform_execution import TerraformExecutor, TerraformTarget
 
 
 class ConfigurationFilesTests(TestCase):
-    def test_destroy_digest_ignores_only_prior_http_response_date(self):
-        module = {"resources": [
-            {"mode": "data", "type": "http", "values": {
-                "response_headers": {"Date": "first", "Content-Type": "text/plain"},
-                "response_body": "192.0.2.1",
-            }},
-            {"mode": "managed", "type": "example", "values": {"date": "retained"}},
-        ]}
-        plan = {"prior_state": {"values": {"root_module": {"child_modules": [module]}}}}
-        refreshed = deepcopy(plan)
-        resources = refreshed["prior_state"]["values"]["root_module"]["child_modules"][0]["resources"]
-        headers = resources[0]["values"]["response_headers"]
-        del headers["Date"]
-        headers["date"] = "second"
-        original = TerraformExecutor.destroy_digest(plan)
-        self.assertEqual(TerraformExecutor.destroy_digest(refreshed), original)
-        self.assertIn("date", headers)
-
-        for values, name, replacement in (
-            (headers, "Content-Type", "application/json"),
-            (resources[0]["values"], "response_body", "192.0.2.2"),
-            (resources[1]["values"], "date", "changed"),
-        ):
-            old = values[name]
-            values[name] = replacement
-            self.assertNotEqual(TerraformExecutor.destroy_digest(refreshed), original)
-            values[name] = old
-
     def test_discovery_and_checkout_keep_only_source_inside_the_named_root(self):
         with TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -60,7 +31,7 @@ class ConfigurationFilesTests(TestCase):
             with patch.dict(os.environ, MGMT_TERRAFORM_CONFIGURATIONS_DIR=str(root)):
                 self.assertEqual(list(catalogue()), ["my-root"])
             destination = root / "checkout"
-            self.assertEqual(source_digest(example, destination), source_digest(example))
+            snapshot_source(example, destination)
             self.assertEqual(list(destination.iterdir()), [destination / "main.tf"])
 
     def test_explicit_cloud_or_backend_cannot_replace_the_registered_state(self):
@@ -69,7 +40,7 @@ class ConfigurationFilesTests(TestCase):
             for config in ({"backend": {"local": {"path": "elsewhere"}}}, {"cloud": {"organization": "fixture"}}):
                 (root / "main.tf.json").write_text(json.dumps({"terraform": config}))
                 with self.assertRaisesRegex(ValueError, "registered local state"):
-                    source_digest(root, root / "checkout")
+                    snapshot_source(root, root / "checkout")
 
     def test_windows_checkout_line_endings_are_validated_without_rewriting_source(self):
         with TemporaryDirectory() as directory:
@@ -78,7 +49,7 @@ class ConfigurationFilesTests(TestCase):
             source.mkdir()
             original = b'locals {\r\n  workspace_test = true\r\n}\r\n'
             (source / "main.tf").write_bytes(original)
-            source_digest(source, root / "plan", worktree=True)
+            snapshot_source(source, root / "plan", worktree=True)
             self.assertEqual((root / "plan" / "main.tf").read_bytes(), original)
 
 
@@ -116,7 +87,7 @@ class ConfigurationRunsTests(TestCase):
         self.state.write_text(json.dumps({"version": 4, "terraform_version": "1.17.2", "serial": 0,
                                           "lineage": str(lineage), "outputs": {}, "resources": []}))
         target = TerraformTarget(stack_id="amazon", project="fixture", region="ap-northeast-2", root=default,
-                                 lineage=lineage, configuration_sha256=configuration_digest(default))
+                                 lineage=lineage)
         self.runner = TerraformExecutor(target, runtime, shutil.which("terraform"))
         self.store = History()
         self.enterContext(patch.dict(os.environ, {"MGMT_TERRAFORM_CONFIGURATIONS_DIR": str(catalog),
@@ -137,17 +108,18 @@ class ConfigurationRunsTests(TestCase):
         asyncio.run(tasks())
         return self.store.detail("amazon", result.run_id)
 
-    def test_optional_ansible_workspace_does_not_block_terraform_plans(self):
+    def destroy(self):
+        tasks = BackgroundTasks()
+        queued = api.destroy("amazon", tasks)
+        asyncio.run(tasks())
+        return self.store.detail("amazon", queued.run_id)
+
+    def test_optional_ansible_workspace_does_not_block_terraform(self):
         self.assertEqual(self.confirm(self.prepare().plan_id).status, "succeeded")
-        with patch.dict(os.environ, MGMT_ANSIBLE_WEB_STACKS="amazon",
-                        MGMT_ANSIBLE_WEB_STATE_DIR=""):
+        with patch.dict(os.environ, MGMT_ANSIBLE_WEB_STACKS="amazon", MGMT_ANSIBLE_WEB_STATE_DIR=""):
             self.assertEqual(self.prepare().status, "no_changes")
             self.assertTrue(api.execution_status("amazon")["destroy_allowed"])
-            tasks = BackgroundTasks()
-            preview = api.prepare_destroy("amazon", api.EmptyRequest(), tasks)
-            self.assertEqual(preview.status, "planning")
-            asyncio.run(tasks())
-            self.assertEqual(api.destroy_plan("amazon", preview.plan_id).resources, ["terraform_data.example"])
+            self.assertEqual(self.destroy().status, "succeeded")
 
     def test_unavailable_configured_ansible_workspace_still_blocks_terraform(self):
         missing = self.runner.root / "missing-workspace"
@@ -158,36 +130,6 @@ class ConfigurationRunsTests(TestCase):
                     "amazon", ConfigurationPlanRequest(configuration_id="custom"), BackgroundTasks())
             self.assertEqual(failure.exception.detail["code"], "service_state_unavailable")
             self.assertFalse(api.execution_status("amazon")["destroy_allowed"])
-
-    def test_confirm_destroy_accepts_matching_plan_with_a_new_http_date(self):
-        created = self.confirm(self.prepare().plan_id)
-        self.assertEqual(created.status, "succeeded")
-        real_plan = self.runner.plan
-        observed = []
-
-        def with_http_data(*args, **kwargs):
-            plan = real_plan(*args, **kwargs)
-            resources = plan["prior_state"]["values"]["root_module"]["resources"]
-            observed.append(len(observed))
-            resources.append({"mode": "data", "type": "http", "values": {
-                "response_headers": {"Date": str(observed[-1])},
-                "response_body": "192.0.2.1",
-            }})
-            return plan
-
-        with patch.object(self.runner, "plan", side_effect=with_http_data):
-            tasks = BackgroundTasks()
-            preview = api.prepare_destroy("amazon", api.EmptyRequest(), tasks)
-            asyncio.run(tasks())
-            self.assertEqual(api.destroy_plan("amazon", preview.plan_id).resources, ["terraform_data.example"])
-            tasks = BackgroundTasks()
-            queued = api.confirm_destroy("amazon", preview.plan_id, api.EmptyRequest(), tasks)
-            asyncio.run(tasks())
-
-        run = self.store.detail("amazon", queued.run_id)
-        self.assertEqual(run.status, "succeeded", run.events[-1].evidence)
-        self.assertEqual(observed, [0, 1])
-        self.assertEqual(json.loads(self.state.read_text())["resources"], [])
 
     def test_real_apply_and_destroy_share_state_and_repeat_as_no_ops(self):
         plan = self.prepare()
@@ -203,34 +145,26 @@ class ConfigurationRunsTests(TestCase):
         self.assertEqual(self.prepare().status, "no_changes")
         self.assertEqual(self.state.read_bytes(), saved)
         shutil.rmtree(self.source)
-        for expected in (["terraform_data.example"], []):
-            tasks = BackgroundTasks()
-            preview = api.prepare_destroy("amazon", api.EmptyRequest(), tasks)
-            asyncio.run(tasks())
-            preview = api.destroy_plan("amazon", preview.plan_id)
-            self.assertEqual(preview.resources, expected, preview.error)
-            if expected:
-                tasks = BackgroundTasks()
-                queued = api.confirm_destroy("amazon", preview.plan_id, api.EmptyRequest(), tasks)
-                asyncio.run(tasks())
-                run = self.store.detail("amazon", queued.run_id)
-                self.assertEqual(run.status, "succeeded", run.events[-1].evidence)
+        with patch.object(self.runner, "plan", side_effect=AssertionError("destroy needs no web Plan")):
+            destroyed = self.destroy()
+            self.assertEqual(destroyed.status, "succeeded", destroyed.events[-1].evidence)
+            empty = self.destroy()
+            self.assertEqual(empty.status, "succeeded", empty.events[-1].evidence)
+        self.assertEqual(self.store.detail("amazon", outcome.run_id).status, "succeeded")
         self.assertEqual(json.loads(self.state.read_text())["resources"], [])
 
-    def test_folder_edit_rejects_saved_plan_without_applying(self):
+    def test_folder_edit_after_plan_preserves_the_reviewed_snapshot(self):
         plan = self.prepare()
         self.assertEqual(plan.status, "ready", plan.error)
         (self.source / "main.tf").write_text('resource "terraform_data" "changed" {}\n')
-        with self.assertRaises(HTTPException) as failure:
-            self.confirm(plan.plan_id)
-        self.assertEqual(failure.exception.detail["code"], "stale_plan")
-        self.assertEqual(json.loads(self.state.read_text())["resources"], [])
+        with patch.object(self.runner, "plan", side_effect=AssertionError("approval must use the saved Plan")):
+            result = self.confirm(plan.plan_id)
+        self.assertEqual(result.status, "succeeded", result.events[-1].evidence)
+        self.assertEqual(json.loads(self.state.read_text())["resources"][0]["name"], "example")
 
     def test_registered_state_and_inputs_are_used_with_uncommitted_checkout(self):
         registered = self.runner.root / "terraform.tfvars.json"
         registered.write_text('{"payload": "registered"}')
-        self.runner.target = self.runner.target.model_copy(
-            update={"configuration_sha256": configuration_digest(self.runner.root)})
         checkout = self.source.parent.parent / "checkout"
         worktree = checkout / "amazon"
         worktree.mkdir(parents=True)
@@ -240,12 +174,7 @@ class ConfigurationRunsTests(TestCase):
         original = self.state.read_bytes()
         with patch.dict(os.environ, MGMT_TERRAFORM_CONFIGURATIONS_DIR=str(checkout)):
             self.assertEqual(self.runner.configurations()["active_configuration_id"], "worktree")
-            invalidated = self.prepare("worktree")
-            self.assertEqual(invalidated.status, "ready", invalidated.error)
             (worktree / "added.tf").write_text('resource "terraform_data" "added" { input = var.payload }\n')
-            with self.assertRaises(HTTPException) as failure:
-                self.confirm(invalidated.plan_id)
-            self.assertEqual(failure.exception.detail["code"], "stale_plan")
             plan = self.prepare("worktree")
             self.assertEqual(plan.status, "ready", plan.error)
             self.assertEqual([item.address for item in plan.changes], ["terraform_data.added"])
@@ -256,11 +185,3 @@ class ConfigurationRunsTests(TestCase):
         self.assertEqual(state["lineage"], str(self.runner.target.lineage))
         self.assertEqual(state["resources"][0]["instances"][0]["attributes"]["input"]["value"], "registered")
         self.assertFalse((worktree / "terraform.tfstate").exists())
-
-    def test_only_plans_using_the_legacy_archive_require_the_generated_zip(self):
-        self.assertEqual(self.runner.approval_artifacts({"variables": {"enable_az_priority": {"value": True}}}), {})
-        generated = self.runner.root / ".terraform" / "az-priority.zip"
-        generated.parent.mkdir()
-        generated.write_bytes(b"fixture archive")
-        plan = {"planned_values": {"root_module": {"resources": [{"type": "archive_file", "name": "az_priority"}]}}}
-        self.assertIn(".terraform/az-priority.zip", self.runner.approval_artifacts(plan))
