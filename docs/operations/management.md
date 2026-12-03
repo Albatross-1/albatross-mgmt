@@ -63,7 +63,7 @@ docker compose up -d --wait
 
 등록한 스택에 복구 감시를 연결하려면 해당 스택의 하위 디렉터리에 `database-recovery.json`, `deployment.json`과 검증한 `ssh-known-hosts`를 둡니다. `MGMT_RECOVERY_INVENTORY_DIR=/etc/albatross/<stack_id>`를 지정하면 선택 서비스 `db-recovery`는 그곳에 상태를 기록합니다. `recovery_status_file`은 그 디렉터리의 `database-recovery-status.json`을 가리켜야 합니다. 기존 복구 명령의 Vault·SSH 개인키·AWS 프로필은 해당 대상에 맞는 값을 사용합니다. 등록만으로 복구 감시가 시작되지는 않습니다.
 
-운영 관리 VM은 인벤토리를 `class-amazon`, `class-ubuntu`에 자동으로 씁니다. 복구 EC2를 등록한 스택에서 `db-recovery`를 시작할 때 `MGMT_RECOVERY_INVENTORY_DIR=/etc/albatross/class-<stack_id>`와 Compose 파일 `/etc/albatross/db-recovery-<stack_id>.yaml`을 추가합니다. 이 파일은 해당 스택의 Vault를 선택합니다.
+운영 관리 VM은 인벤토리를 `class-amazon`, `class-ubuntu`에 자동으로 씁니다. 복구 EC2를 등록한 스택의 `MGMT_RECOVERY_INVENTORY_DIR`과 Vault가 있는 호스트 경로 `MGMT_RECOVERY_HOST`를 `deploy/.env`에 설정합니다.
 
 ## Terraform에서 배포로 연결
 
@@ -99,9 +99,8 @@ docker compose exec -T api python -m app.terraform_runs record /etc/albatross/te
 Terraform의 `database-recovery.json`을 동기화하고 복구 AZ의 EC2를 등록합니다. 애플리케이션 배포와 S3 백업이 끝나면 사용한 Ansible Vault를 `ops/recovery/workloads.vault.yml`, 대응하는 암호 파일을 `ops/recovery/vault-password`에 둡니다. 두 파일은 MGMT 실행 계정이 읽을 수 있게 준비합니다. 복구 대상은 등록한 SSH 호스트 키를 확인한 뒤 SSM을 통해 연결합니다.
 
 ```sh
-docker compose --env-file .env --env-file ops/inventory/terraform.env \
-  up -d --build db-recovery
-docker compose --env-file .env --env-file ops/inventory/terraform.env logs -f db-recovery
+docker compose --profile db-recovery up -d db-recovery
+docker compose --profile db-recovery logs -f db-recovery
 ```
 
 `db-recovery`는 별도로 시작하는 Compose 서비스입니다. Terraform에 복구 EC2가 한 대 등록된 구성을 사용합니다. Vault를 확인한 뒤 운영 DB EC2를 5초 간격으로 확인하고, 중지·종료가 확인되면 검증된 백업을 복원합니다. 복구 확인이 끝나면 사설 DNS를 전환하고 작업을 종료합니다. 운영 화면 **PostgreSQL 복구**에서 감시 상태, 복원, DNS, FastAPI의 실제 DB 조회를 확인할 수 있습니다. [복구에 필요한 AWS 권한](api.md#복구-노드로-사설-dns-전환)
@@ -115,8 +114,3 @@ docker compose --env-file .env --env-file ops/inventory/terraform.env logs -f db
 AWS 작업 노드의 Telegraf는 같은 AZ의 Prometheus에 등록되어야 합니다. AZ별 조회를 설치한 관리 VM은 `deploy/.env`에서 `MGMT_PROMETHEUS_SSM_HOST=/run/albatross-prometheus-ssm`을 지정합니다. API는 호스트 서비스가 제공하는 `/run/albatross-prometheus-ssm`의 상태와 Unix 소켓을 읽기 전용으로 받습니다. 기본 설치에서는 관리 VM의 지표와 콘솔을 사용할 수 있으며, AWS 지표 경로는 운영자가 별도로 등록합니다.
 
 `monitoring/metrics-display.json`에서 수집 지표의 표시 이름, 단위와 기본 차트 위치를 지정할 수 있습니다. `match`에 적은 라벨에 일치하는 시계열에만 적용됩니다. 다른 지표도 화면의 차트 선택기와 원본 표에서 볼 수 있습니다.
-
-
-```sh
-docker compose up -d --force-recreate --wait
-```

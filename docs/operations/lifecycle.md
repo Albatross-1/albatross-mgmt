@@ -2,7 +2,7 @@
 
 [첫 설치](team-install.md)로 띄운 관리 서버에 팀에서 승인한 AWS 실습 스택을 연결합니다. 계정을 공유하는 경우 각 사람이 사용할 프로젝트 태그와 네트워크 범위를 먼저 정합니다.
 
-팀 설치 플레이북은 기본 관리 서버와 AWS 인벤토리를 올립니다. 다음 명령은 저장소의 `deploy/`에서 실행합니다. `ops/terraform-team.env`와 `ops/ansible-team.env`를 만든 뒤 기동합니다.
+팀 설치로 기본 관리 서버와 AWS 인벤토리를 준비합니다. 별도 Terraform 실행 경로나 호스트 Ansible 워커를 사용하는 VM은 필요한 값만 `deploy/.env`에 추가합니다. 아래 명령은 저장소의 `deploy/`에서 실행합니다.
 
 ## Terraform 연결
 
@@ -10,9 +10,11 @@
    Amazon Linux 2023 스택을 CLI로 준비할 때는 [입력 예시](../../terraform/amazon/terraform.tfvars.example)의 계정 ID, 리전의 AMI, SSH 공개 키와 ALB 접속을 허용할 공인 IP를 실제 환경에 맞춥니다.
    기존 스택이 ALB 인증서와 같은 로컬 파일을 참조하면 그 파일도 기존 경로에 준비합니다. 기존 state와 인증서 개인 키는 VM에서 접근 권한을 제한해 보관합니다.
 2. [스택 등록 예시](../../deploy/stacks.example.json)를 참고해 실제 프로젝트·리전과 계정이 일치하는 `stacks.json`을 준비합니다. 팀 VM에서는 `ops/inventory/stacks.json`에 승인된 설정을 저장합니다.
-3. 각 스택의 실제 state lineage와 구성 지문을 [Terraform 실행 대상 등록 방법](team-deploy.md#terraform-실행-연결)에 따라 `targets.json`에 적습니다. 컨테이너 안의 작업 경로는 `/srv/terraform/amazon`·`/srv/terraform/ubuntu`입니다. VM에서 `ops/terraform-team.env`를 만듭니다.
+3. 이미 등록한 외부 실행 디렉터리를 연결하는 VM은 기존 `targets.json`과 state lineage를 사용합니다. 등록 파일의 컨테이너 경로는 `/srv/terraform/amazon`·`/srv/terraform/ubuntu`에 맞춥니다. 외부 경로용 값을 `deploy/.env`에 넣습니다.
 
    ```dotenv
+   MGMT_TERRAFORM_TARGETS_FILE=/run/terraform-targets.json
+   MGMT_TERRAFORM_RUN_DIR=/var/lib/albatross-terraform
    MGMT_TERRAFORM_TARGETS_HOST=/실제경로/targets.json
    MGMT_TERRAFORM_RUN_HOST=/실제경로/terraform-runs
    MGMT_TERRAFORM_AMAZON_HOST=/실제경로/terraform/amazon
@@ -25,12 +27,13 @@
 
 별도 구성 디렉터리는 `deploy/.env`에 `MGMT_TERRAFORM_CONFIGURATIONS_HOST`를 지정합니다. API는 해당 경로를 읽기 전용으로 받습니다.
 
-```sh
-mkdir -p "$HOME/albatross-terraform-configurations"
-MGMT_TERRAFORM_CONFIGURATIONS_HOST="$HOME/albatross-terraform-configurations"
+호스트에 실제 디렉터리를 준비하고 `deploy/.env`에 절대 경로를 지정합니다.
+
+```dotenv
+MGMT_TERRAFORM_CONFIGURATIONS_HOST=/absolute/path/to/terraform-configurations
 ```
 
-별도 디렉터리를 처음 연결할 때는 위 환경 변수와 기존 `MGMT_TERRAFORM_ENV`, `MGMT_ANSIBLE_ENV`를 전달해 Compose를 다시 실행합니다.
+새 경로는 `MGMT_DOCKER_SUDO=1 sh scripts/team-compose.sh deploy`로 반영합니다. 같은 디렉터리에 구성 폴더를 더 추가하면 브라우저에서 바로 선택할 수 있습니다.
 
 - 폴더에는 해당 스택을 구성할 Terraform 루트 전체와 함께 쓰는 로컬 파일을 둡니다. 사용자는 관리 VM에서 이 디렉터리에 쓸 수 있는 운영자입니다. 신뢰하는 구성에 한해 추가하세요. `terraform.tfstate`, `.terraform`, 저장 Plan과 심볼릭 링크는 받지 않습니다. 스택의 등록 state를 사용하므로 구성에는 `backend` 및 `cloud` 블록을 두지 않습니다.
 - 구성은 선택한 스택의 리전, 프로젝트 태그와 AWS 계정에 맞춥니다. 해당 변수가 선언되어 있다면 실행기가 `aws_region`, `project`, `aws_account_id` 환경 기본값을 전달합니다. Terraform이 기존 리소스의 삭제, 교체, 가져오기 또는 상태 이동을 제안하면 구성 적용을 막습니다.
@@ -41,7 +44,7 @@ MGMT_TERRAFORM_CONFIGURATIONS_HOST="$HOME/albatross-terraform-configurations"
 1. VM에 AWS Session Manager 플러그인과 Python 3.12용 [관리 API 소스 및 의존성](../../api/)을 준비합니다. `/etc/albatross/ansible-web.env`에 그 소스·패키지를 찾을 `PYTHONPATH`, 현재 저장소 워커의 절대 경로인 `ALBATROSS_ANSIBLE_WORKER`, 워커 JSON의 절대 경로인 `ALBATROSS_ANSIBLE_CONFIG`를 설정합니다.
 2. [워커 JSON 예시](../../deploy/scripts/ansible-web-config.example.json)를 참고해 등록 계정, 스택별 Terraform 경로·실행 잠금, 공유 디렉터리, SSH 키와 Vault 경로를 입력합니다. `ansible_source`는 이 저장소의 `ansible/deployment/`에 대한 절대 경로이고, 지문은 관리 API의 `digest(deployment_source(Path(...)))`으로 계산합니다. 워커의 `artifacts/uv`와 `artifacts/telegraf`는 플레이북에 적힌 공식 배포본과 SHA-256을 확인해 준비합니다.
 3. 예시 앱의 비공개 FE·BE 릴리스를 읽을 GitHub 인증을 워커에 설정합니다. `github_releases.token_file`을 쓰려면 VM의 전용 파일에 저장하고 권한을 `0600`으로 제한합니다.
-4. VM의 `ops/ansible-team.env`에 같은 지문과 공유 경로를 적습니다. Terraform 실행 디렉터리와 이 공유 디렉터리가 관리 API의 `MGMT_UID`·`MGMT_GID`로 쓰기 가능한지 확인합니다.
+4. VM의 `deploy/.env`에 같은 지문과 공유 경로를 적습니다. Terraform 실행 디렉터리와 이 공유 디렉터리가 관리 API의 `MGMT_UID`·`MGMT_GID`로 쓰기 가능한지 확인합니다.
 
    ```dotenv
    MGMT_ANSIBLE_WEB_STACKS=amazon,ubuntu
@@ -49,32 +52,27 @@ MGMT_TERRAFORM_CONFIGURATIONS_HOST="$HOME/albatross-terraform-configurations"
    MGMT_ANSIBLE_WEB_STATE_HOST=/실제경로/ansible-workspace
    ```
 
-5. 호스트 워커를 등록합니다. [Ansible SSM 설치 플레이북](../../ansible/management/configure-ssm-paths.yml)은 `--tags install`과 본인 VM의 경로를 사용합니다.
+5. 호스트 워커를 등록합니다. [Ansible SSM 설치 플레이북](../../ansible/management/configure-ssm-paths.yml)은 `deploy/.env`에서 운영 경로를 읽습니다.
 
    ```sh
    sudo install -m 0644 scripts/albatross-ansible-web.service /etc/systemd/system/
    sudo systemctl daemon-reload
    sudo systemctl enable --now albatross-ansible-web
 
-   ansible-playbook -i localhost, ../ansible/management/configure-ssm-paths.yml \
-     --tags install -K -e "ssm_source_dir=$PWD/scripts" \
-     -e "controller_registry=$PWD/ops/inventory/stacks.json"
+   ansible-playbook -i localhost, ../ansible/management/configure-ssm-paths.yml --tags install -K
 
-   sudo -v
-   export MGMT_DOCKER_SUDO=1
-   python3.12 scripts/compose_settings.py --legacy-terraform ops/terraform-team.env
-   sh scripts/team-compose.sh config -q && sh scripts/team-compose.sh deploy
+   MGMT_DOCKER_SUDO=1 sh scripts/team-compose.sh deploy
    ```
 
 브라우저에서 스택·프로젝트·리전을 확인한 뒤 실습합니다. EC2가 모두 SSM에 연결되고 서비스 상태가 확인되면 서비스 가동 버튼이 열립니다. 삭제 확인 창에는 해당 스택과 삭제 예정 리소스가 표시됩니다.
 
 ### 개인 팀 VM의 Git 작업 트리 사용
 
-[팀 VM 갱신](team-install.md#같은-git-체크아웃에서-수정하고-웹에서-시험하기) 옵션과 함께 사용합니다. Terraform의 **Git 작업 트리** 선택은 VM의 `albatross-mgmt/terraform/`을 읽습니다. 앱 변수를 바꿀 때는 VM의 등록 입력을 사용하고, 계정 입력과 state는 VM의 운영 디렉터리에 둡니다. 웹 Plan의 승인은 편집 내용 또는 state가 바뀌면 다시 생성합니다.
+[팀 개발 변경 확인](team-install.md#개발-변경-확인)에서 변경 종류에 맞는 경로를 선택합니다. Terraform의 **Git 작업 트리** 선택은 VM의 `albatross-mgmt/terraform/`을 읽습니다. 앱 변수를 바꿀 때는 VM의 등록 입력을 사용하고, 계정 입력과 state는 VM의 운영 디렉터리에 둡니다. 웹 Plan의 승인은 편집 내용 또는 state가 바뀌면 다시 생성합니다.
 
 Ansible은 위의 호스트 워커 준비를 한 뒤 워커 JSON에서 `ansible_source`를 해당 VM의 `albatross-mgmt/ansible/deployment/` 절대경로로 지정하고 `"worktree": true`를 추가합니다. 기존 스택의 SSM, SSH 키, Vault, 테스트 인벤토리와 공유 디렉터리는 같은 값을 유지합니다.
 
-VM의 `deploy/ops/ansible-team.env`에는 다음 값을 설정합니다. `MGMT_OPS_DIR`을 바꾼 설치는 해당 디렉터리에 둡니다. 새 설치는 같은 항목을 `deploy/.env`에 직접 지정합니다. 이전 파일이 있으면 설치 과정에서 기존 값을 이전합니다.
+개인 테스트 VM의 `deploy/.env`에 다음 값을 설정합니다.
 
 ```dotenv
 MGMT_ANSIBLE_WEB_STACKS=amazon,ubuntu
@@ -94,4 +92,4 @@ MGMT_ANSIBLE_WEB_STATE_HOST=/실제경로/ansible-workspace
 
 인프라를 삭제할 때는 서비스가 중지될 때까지 기다린 뒤 Terraform 실행 기록과 삭제 계획을 확인합니다. 일부만 삭제됐으면 같은 AWS 계정과 기존 Terraform state에서 새 삭제 계획을 확인합니다. [운영 설정](management.md#인벤토리와-권한)
 
-이 릴리스는 기존 CCE 화면과 실행기를 포함합니다. 팀 CCE 스크립트를 이용한 새 항목별 조치·보고서 흐름은 설계 합의 단계입니다.
+CCE를 사용하는 VM은 [CCE 점검 준비](cce-audit.md)에서 인벤토리와 승인된 점검 소스를 설정합니다.

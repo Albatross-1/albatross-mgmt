@@ -8,7 +8,8 @@
     ssm_runtime: /opt/albatross-ssm-paths
     stack_names: [amazon, ubuntu]
     terraform_parent: /home/user1/albatross-class-2az
-    controller_registry: "{{ (playbook_dir ~ '/../../deploy/ops/inventory/stacks.json') | realpath }}"
+    ssm_deploy_dir: "{{ (playbook_dir ~ '/../../deploy') | realpath }}"
+    controller_registry: "{{ ssm_configured_ops.stdout }}/inventory/stacks.json"
     ssm_ops: "{{ controller_registry | dirname | dirname }}"
     ssm_ansible_config: "{{ ssm_ops }}/ansible-web.json"
     ssm_compose_project: albatross-mgmt
@@ -16,7 +17,21 @@
     ssm_worker_settings: {}
     ssm_api_source: "{{ (playbook_dir ~ '/../../api') | realpath }}"
     ssm_worker_pythonpath: "{{ ssm_api_source }}:{{ ssm_api_source }}/.venv/lib/python3.12/site-packages"
-    ssm_source_dir: "{{ (playbook_dir ~ '/../../deploy/scripts') | realpath }}"
+    ssm_source_dir: "{{ ssm_deploy_dir }}/scripts"
+  pre_tasks:
+    - name: Compose와 같은 운영 디렉터리 확인
+      ansible.builtin.command:
+        argv:
+          - python3.12
+          - "{{ ssm_deploy_dir }}/scripts/compose_settings.py"
+          - --file
+          - "{{ ssm_deploy_dir }}/.env"
+          - --ops-path
+      register: ssm_configured_ops
+      become: false
+      check_mode: false
+      changed_when: false
+      tags: [install, retire_vpn]
   handlers:
     - name: 등록된 SSM 경로 서비스 재시작
       ansible.builtin.systemd_service:

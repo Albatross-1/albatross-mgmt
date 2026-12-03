@@ -16,25 +16,21 @@ Windows PowerShell에서 SSH 포워딩을 열어 둡니다. [포워딩 명령](.
 cat deploy/ops/secrets/console-auth/initial-password
 ```
 
-Windows의 8080 포트를 이미 쓰고 있다면 포워딩의 첫 번째 포트를 바꿉니다. 예를 들어 `127.0.0.1:18086:127.0.0.1:8080`을 사용하면 브라우저 주소는 `http://127.0.0.1:18086`입니다. VM의 `deploy/.env`에 `MGMT_AUTH_ORIGIN=http://127.0.0.1:18086`을 지정하고 설치 명령을 한 번 더 실행합니다.
+Windows의 8080 포트를 이미 쓰고 있다면 포워딩의 첫 번째 포트를 바꿉니다. 예를 들어 `127.0.0.1:18086:127.0.0.1:8080`을 사용하면 브라우저 주소는 `http://127.0.0.1:18086`입니다. VM의 `deploy/.env`에 `MGMT_AUTH_ORIGIN=http://127.0.0.1:18086`을 지정하고 [Compose 설정을 반영](team-deploy.md#실행과-버전-선택)합니다.
 
 개인 VM에서 비밀번호 초기화를 켜려면 복구 기능이 포함된 이미지로 설치할 때 `-e team_personal_recovery=true`를 추가합니다. 이후 설치 갱신에도 설정이 유지됩니다. VM 루프백 또는 SSH 포워딩으로 접속한 경우 로그인 화면의 비밀번호 초기화에서 새 비밀번호를 설정할 수 있습니다. [복구 경로와 배포 설정](api.md#개인-vm-비밀번호-복구)
 
 ## VM별로 수정할 설정
 
-값은 모두 `deploy/.env`에 둡니다. 처음 설치할 때는 [설정 예시](../../deploy/.env.example)를 복사하고, 이후에는 VM의 기존 파일을 사용합니다.
+설치기가 [설정 예시](../../deploy/.env.example)로 VM의 `deploy/.env`를 준비합니다. 기본 설치는 예시의 값으로 실행됩니다. SSH 포워딩 주소나 VM의 운영 디렉터리가 다를 때 해당 값만 바꿉니다.
 
-| 설정 | 언제 수정하는가 |
+| 자주 바꾸는 값 | 용도 |
 | --- | --- |
-| `COMPOSE_PROJECT_NAME`, `MGMT_OPS_DIR` | 동일 VM의 기존 DB·운영 파일을 재사용할 때는 실제 기존 값을 사용합니다. |
-| `MGMT_HTTP_PORT`, `MGMT_AUTH_ORIGIN` | VM 접속 포트나 Windows 브라우저 출처가 기본과 다를 때 지정합니다. |
-| `MGMT_IMAGE_TAG`, `MGMT_FE_IMAGE`, `MGMT_API_IMAGE` | 팀 태그나 특정 다이제스트를 선택할 때 지정합니다. |
-| `COMPOSE_PROFILES`, `MGMT_GATEWAY_PORT` | 개인 복구를 켤 때 `personal-recovery`와 별도 게이트웨이 포트를 설정합니다. |
-| `MGMT_PROMETHEUS_SSM_HOST` | 준비된 호스트 Prometheus·Loki SSM 경로를 연결합니다. |
-| `MGMT_ANSIBLE_WEB_STATE_HOST`, `MGMT_AUDIT_REVISION` | 웹 서비스 배포 또는 CCE를 사용할 VM에서 설정합니다. |
-| `MGMT_TERRAFORM_CONFIGURATIONS_HOST`, `MGMT_TERRAFORM_*_HOST` | 별도 구성 목록 또는 외부 실행 상태가 있는 VM에서 지정합니다. |
+| `MGMT_HTTP_PORT`, `MGMT_AUTH_ORIGIN` | VM에서 열 포트와 Windows 브라우저에서 실제로 쓰는 주소 |
+| `MGMT_OPS_DIR` | 운영 파일을 기본 `deploy/ops` 외부에 두는 VM의 경로 |
+| `MGMT_IMAGE_TAG` | 팀에서 승격한 `latest` 또는 선택한 릴리스 |
 
-설치용 `.env.example`, `compose.yaml`, Ansible 역할과 템플릿은 Git에 포함합니다. 실제 `.env`, `ops/`, 로컬 Galaxy 다운로드인 `.ansible/`, Terraform 상태는 VM에서 보관합니다. 경로 하나가 무시되는 이유는 `git check-ignore -v --no-index -- <경로>`로 확인할 수 있습니다.
+기존 VM은 같은 프로젝트 이름과 운영 디렉터리를 유지합니다. [개인 복구와 이미지 핀](team-deploy.md) · [외부 Terraform·Ansible 설정](lifecycle.md) · [CCE 준비](cce-audit.md)
 
 ### 3. 내 AWS 계정 연결
 
@@ -84,25 +80,15 @@ MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update
 
 운영자용 구성과 배포 절차는 [운영 설정](management.md)을 참고합니다.
 
-## 개발 이미지 사용
+## 개발 변경 확인
 
-개발자가 아직 발행되지 않은 API 소스를 확인하려면 VM에서 명시적으로 빌드합니다. 설치 플레이북은 사전에 발행한 이미지를 사용합니다. 테스트 VM의 `deploy/.env`에 아래 태그를 `MGMT_API_IMAGE`로 지정하면 표준 워커도 같은 이미지를 사용합니다.
-
-```sh
-sudo "$(command -v docker)" build -t albatross-local/albatross-mgmt-api:dev api
-cd deploy
-sudo "$(command -v docker)" compose up -d --wait
-```
-
-팀 기본 운영 이미지로 복귀하려면 테스트용 `MGMT_API_IMAGE` 값을 지우고 같은 Compose 명령을 실행합니다.
-
-- Terraform은 `terraform/amazon/` 또는 `terraform/ubuntu/`에서 수정합니다. **인프라 구성 → Git 작업 트리 → 계획 확인**을 선택하면 커밋하지 않은 `.tf` 수정과 추가도 Plan에 반영됩니다. 실행 계정의 입력과 state는 `deploy/ops/terraform/`의 등록된 디렉터리에서 읽습니다.
-- 별도 구성을 선택하려면 같은 체크아웃에 `terraform/newtf/main.tf`처럼 폴더를 추가합니다. **인프라 구성** 창을 다시 열면 `newtf`가 선택지에 나타납니다. [구성 폴더와 실행 범위](lifecycle.md#웹에서-별도-terraform-구성-선택)
-- Ansible은 같은 체크아웃의 `ansible/deployment/`에서 수정합니다. 첫 사용 때 [호스트 워커 설정](lifecycle.md#개인-팀-vm의-git-작업-트리-사용)이 필요합니다. 이미 연결한 VM은 설치 갱신 후 호스트 워커를 `sudo systemctl restart albatross-ansible-web`으로 갱신합니다.
-- 개인 테스트 스택에서 **서비스 가동**으로 현재 소스를 실행합니다. 서비스가 이미 가동 중이면 변경 없음으로 끝납니다. 기존 테스트 서비스에 수정한 플레이북을 다시 적용할 때는 **서비스 중지 → 서비스 가동** 순서로 실행합니다.
+- 웹은 [Vite 개발 화면](../../web/README.md#화면-코드-수정)에서 수정 결과를 확인합니다. API는 [로컬 실행](../../api/README.md#api만-실행하기)과 `api/`에서 `uv run --locked python -m unittest discover -s tests`로 확인합니다.
+- Terraform은 같은 체크아웃의 `terraform/`에서 수정하고 **인프라 구성 → Git 작업 트리 → 계획 확인**으로 변경을 봅니다. 별도 루트 구성은 [Terraform 구성 목록](lifecycle.md#웹에서-별도-terraform-구성-선택)을 참고하세요.
+- Ansible은 `ansible/deployment/`에서 수정하고 [호스트 워커 작업 트리](lifecycle.md#개인-팀-vm의-git-작업-트리-사용)를 사용할 때 개인 테스트 스택에서 확인합니다.
+- 실제 컨테이너 이미지를 시험할 때는 테스트 VM에 빌드한 이미지를 [한 번의 배포에만 지정](team-deploy.md#테스트-vm에서-로컬-이미지-확인)할 수 있습니다. 팀에서 승격한 이미지는 [한 줄 업데이트](../../README.md#기존-vm-업데이트)로 받습니다.
 
 ## AWS 인벤토리가 비어 있을 때
 
 인증 오류가 뜨면 관리 웹에서 **AWS 로그인**을 다시 누릅니다. 조회에 성공했는데 목록이 비어 있으면 AWS 계정과 리전, VPC의 `Project` 태그가 선택한 스택과 맞는지 확인합니다.
 
-기존 CLI 방식은 VM에서 `aws sts get-caller-identity --profile albatross`로 세션을 확인한 뒤 관리 API의 자격 증명을 갱신합니다. 임시 자격 증명을 파일에 복사하는 구성에서는 CLI보다 그 파일이 먼저 만료될 수 있습니다. 개인 VM에서 갱신을 자동화하려면 로컬 타이머로 만료 시각이 포함된 임시 자격 증명을 받고 `credential_process`로 읽도록 구성할 수 있습니다. CLI 세션이 끝나면 다시 로그인해야 합니다. [운영 이미지와 AWS 프로필 설정](team-deploy.md#운영-이미지-선택과-배포) · [AWS 자격 증명 프로세스](https://docs.aws.amazon.com/sdkref/latest/guide/feature-process-credentials.html)
+기존 CLI 방식은 VM에서 `aws sts get-caller-identity --profile albatross`로 세션을 확인한 뒤 관리 API의 자격 증명을 갱신합니다. 임시 자격 증명을 파일에 복사하는 구성에서는 CLI보다 그 파일이 먼저 만료될 수 있습니다. 개인 VM에서 갱신을 자동화하려면 로컬 타이머로 만료 시각이 포함된 임시 자격 증명을 받고 `credential_process`로 읽도록 구성할 수 있습니다. CLI 세션이 끝나면 다시 로그인해야 합니다. [운영 이미지와 AWS 프로필 설정](team-deploy.md#실행과-버전-선택) · [AWS 자격 증명 프로세스](https://docs.aws.amazon.com/sdkref/latest/guide/feature-process-credentials.html)

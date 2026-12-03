@@ -100,7 +100,7 @@ bash mon.sh ui a
 bash mon.sh test web-a
 ```
 
-`mon.sh`의 기본값은 `albatross-ubuntu-v2`, `ap-northeast-2`, AWS 프로필 `default`입니다. 웹에서 `albatross-ubuntu` 스택으로 만들었다면 `ALBATROSS_PROJECT=albatross-ubuntu bash mon.sh check`처럼 실행하세요. 필요하면 `AWS_REGION`과 `AWS_PROFILE`도 지정합니다. 설치 로그는 모니터링 EC2의 `/var/log/albatross-monitoring-setup.log`에 있습니다.
+`mon.sh`의 기본값은 `albatross-ubuntu-v2`, `ap-northeast-2`, AWS 프로필 `default`입니다. 웹에서 프로젝트 태그를 바꿨다면 실제 태그를 지정하세요. 예를 들어 `albatross-ubuntu`라면 `ALBATROSS_PROJECT=albatross-ubuntu bash mon.sh check`를 실행합니다. 필요하면 `AWS_REGION`과 `AWS_PROFILE`도 지정합니다. 설치 로그는 모니터링 EC2의 `/var/log/albatross-monitoring-setup.log`에 있습니다.
 
 AWS 리소스에는 요금이 발생합니다. 웹으로 생성했다면 같은 관리 VM의 **인프라 삭제**에서 계획을 확인하고, CLI로 생성했다면 같은 디렉터리와 state로 `terraform plan -destroy`를 확인합니다. 삭제 대상에 데이터 EBS나 백업 저장소가 있는지 확인하세요.
 

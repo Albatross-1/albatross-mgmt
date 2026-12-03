@@ -17,4 +17,4 @@ MGMT_DOCKER_SUDO=1 sh scripts/team-compose.sh deploy
 
 기본 설정은 `deploy/.env`의 `MGMT_OPS_DIR`에 있는 `terraform/*/terraform.tfstate`와 `ssh/team-terraform`을 사용합니다. 외부 상태는 `cce_terraform_state_files` 변수에 절대 경로 목록으로 넘깁니다. 적용된 EC2에 연결된 공개 키의 기록을 검증한 뒤에만 `ssh/node_key`를 준비합니다. 키가 이미 있으면 유지하고 일치 여부를 확인합니다. 스택별 `audit_nodes_file`에 이미 값이 있으면 그대로 사용합니다. 호스트 SSM의 게시 ID가 다르면 `cce_inventory_stack_ids`에 해당 매핑을 넣습니다. 예를 들어 등록 ID가 `amazon`이고 게시 ID가 `albatross-amazon`이면 `-e '{"cce_inventory_stack_ids":{"amazon":"albatross-amazon"}}'`을 사용합니다.
 
-배포 뒤 `-e cce_verify_running=true`를 지정하면 API 컨테이너의 읽기 경로에서 커밋 객체도 확인합니다. 로그인한 관리 콘솔의 CCE 화면에서 `GET /api/audit/catalog?stack_id=amazon`의 준비 상태와 등록 대상이 표시되는지 확인합니다. 새 워커 코드가 필요한 경우 호환 GHCR 태그가 발행된 뒤 이미지를 갱신합니다. 미발행 소스를 검증할 때는 [개발 이미지 사용](team-install.md#개발-이미지-사용) 절차를 따릅니다.
+배포 뒤 `-e cce_verify_running=true`를 지정하면 API 컨테이너의 읽기 경로에서 커밋 객체도 확인합니다. 로그인한 관리 콘솔의 CCE 화면에서 `GET /api/audit/catalog?stack_id=amazon`의 준비 상태와 등록 대상이 표시되는지 확인합니다. 새 워커 코드가 필요한 경우 호환 GHCR 태그가 발행된 뒤 이미지를 갱신합니다. 미발행 소스를 검증할 때는 [개발 이미지 사용](team-deploy.md#테스트-vm에서-로컬-이미지-확인) 절차를 따릅니다.

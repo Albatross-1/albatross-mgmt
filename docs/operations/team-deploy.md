@@ -19,6 +19,26 @@ MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update
 
 `MGMT_DOCKER_SUDO=1 sh scripts/team-compose.sh deploy`도 같은 파일을 사용하며, 실행 전 마운트 원본과 기존 프로젝트의 DB 비밀번호 경로를 대조합니다. `MGMT_IMAGE_ENV_FILE`에 별도 이미지 핀 파일을 지정하면 한 번의 배포에만 적용됩니다.
 
+
+### 테스트 VM에서 로컬 이미지 확인
+
+실제 컨테이너를 확인할 때는 개인 테스트 VM에서 바꾼 서비스의 이미지를 지정합니다. 아래 예에서는 API와 워커를 같은 빌드로 확인합니다. 테스트용 설정은 이 배포에만 사용합니다.
+
+```sh
+(
+  set -eu
+  cd deploy
+  image=albatross-local/albatross-mgmt-api:dev
+  sudo "$(command -v docker)" build -t "$image" ../api
+  pins=$(mktemp)
+  trap 'rm -f -- "$pins"' EXIT
+  printf 'MGMT_API_IMAGE=%s\nMGMT_WORKER_IMAGE=%s\nMGMT_IMAGE_PULL_POLICY=missing\n' "$image" "$image" > "$pins"
+  MGMT_DOCKER_SUDO=1 MGMT_IMAGE_ENV_FILE="$pins" sh scripts/team-compose.sh deploy
+)
+```
+
+팀 이미지로 돌아갈 때는 평소처럼 `deploy/`에서 `MGMT_DOCKER_SUDO=1 sh scripts/team-compose.sh deploy`를 실행합니다.
+
 ## 기존 설치 전환
 
 1. 현재 Compose 프로젝트명, PostgreSQL 볼륨, 운영 `ops`, 포워딩 호스트 포트, 이전 이미지 핀을 기록합니다. 스키마가 바뀌면 DB도 백업합니다.
@@ -54,4 +74,4 @@ Windows 브라우저 포트가 VM의 포트와 다르면 `MGMT_AUTH_ORIGIN`을 �
 
 ## 릴리스 발행
 
-[이미지 발행 워크플로](../../.github/workflows/publish-images.yml)는 같은 버전 태그에서 Web과 API를 빌드합니다. 검증한 정식 릴리스는 [팀 이미지 승격 워크플로](../../.github/workflows/promote-team-images.yml)에서 두 이미지의 다이제스트를 확인해 `latest`를 갱신합니다. 개발자가 VM에서 소스를 빌드할 때는 [개발 이미지 사용 절차](team-install.md#개발-이미지-사용)를 사용합니다.
+[이미지 발행 워크플로](../../.github/workflows/publish-images.yml)는 같은 버전 태그에서 Web과 API를 빌드합니다. 검증한 정식 릴리스는 [팀 이미지 승격 워크플로](../../.github/workflows/promote-team-images.yml)에서 두 이미지의 다이제스트를 확인해 `latest`를 갱신합니다. 개발자가 VM에서 소스를 빌드할 때는 [테스트 VM에서 로컬 이미지 확인](#테스트-vm에서-로컬-이미지-확인)를 사용합니다.
