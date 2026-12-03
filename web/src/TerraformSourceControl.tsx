@@ -3,12 +3,15 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { ResourceMark } from './visuals'
 import type { ManagedStack } from './stackScope'
 import { postTerraform, readTerraform, TerraformRequestError } from './terraformActionApi'
+import { TerraformConfigurationSelect } from './TerraformConfigurationSelect'
+import { activeConfiguration } from './terraformPlanState'
+import type { TerraformConfigurations } from './terraformPlanState'
 import { isEditableTerraformSource, TerraformSourceWorkspace } from './TerraformSourceWorkspace'
 import type { TerraformSourceFile } from './TerraformSourceWorkspace'
 import { formatTime } from './time'
 
 type TerraformSource = {
-  status: 'ready' | 'empty' | 'unavailable'; revision: string | null; files: TerraformSourceFile[]
+  configuration_id: string; status: 'ready' | 'empty' | 'unavailable'; revision: string | null; files: TerraformSourceFile[]
   preview_enabled: boolean; error: string | null
 }
 
@@ -18,7 +21,7 @@ type SourceDiagnostic = {
 }
 
 type SourcePlan = {
-  plan_id: string; status: 'planning' | 'ready' | 'failed'; mode: 'isolated_preview'
+  configuration_id: string; plan_id: string; status: 'planning' | 'ready' | 'failed'; mode: 'isolated_preview'
   stdout: string; stderr: string; diagnostics: SourceDiagnostic[]; error: string | null; expires_at: string | null
 }
 
@@ -58,6 +61,11 @@ export function TerraformSourceControl({ stack, active }: { stack: ManagedStack;
   const planRequest = useRef<AbortController | null>(null)
   const planGeneration = useRef(0)
   const [open, setOpen] = useState(false)
+  const [catalog, setCatalog] = useState<TerraformConfigurations>()
+  const [catalogError, setCatalogError] = useState('')
+  const [catalogRetry, setCatalogRetry] = useState(0)
+  const [configurationId, setConfigurationId] = useState('')
+  const [pendingConfiguration, setPendingConfiguration] = useState<string>()
   const [source, setSource] = useState<TerraformSource>()
   const [sourceError, setSourceError] = useState('')
   const [reload, setReload] = useState(0)
@@ -69,12 +77,32 @@ export function TerraformSourceControl({ stack, active }: { stack: ManagedStack;
   const planId = plan?.status === 'planning' ? plan.plan_id : undefined
   const hasDraft = Object.keys(draft).length > 0
   const hasEditableFiles = source?.files.some(isEditableTerraformSource)
+  const configurationQuery = '?' + new URLSearchParams({ configuration_id: configurationId })
 
   useEffect(() => {
     if (!open || !active) return
     const controller = new AbortController()
-    void readTerraform<TerraformSource>(root + '/source', { signal: controller.signal }).then((result) => {
+    void readTerraform<TerraformConfigurations>(root + '/configurations', { signal: controller.signal }).then((result) => {
       if (controller.signal.aborted) return
+      const initial = activeConfiguration(result)
+      if (!initial) throw new Error('Invalid configuration list')
+      setCatalog(result)
+      setConfigurationId(initial)
+    }).catch((error: unknown) => {
+      if (!controller.signal.aborted) setCatalogError(requestMessage(error))
+    })
+    return () => controller.abort()
+  }, [active, catalogRetry, open, root])
+
+  useEffect(() => {
+    if (!open || !active || !configurationId) return
+    const controller = new AbortController()
+    void readTerraform<TerraformSource>(root + '/source' + configurationQuery, { signal: controller.signal }).then((result) => {
+      if (controller.signal.aborted) return
+      if (result.configuration_id !== configurationId) {
+        setSourceError('선택한 구성의 원본을 확인하지 못했습니다.')
+        return
+      }
       if (!['ready', 'empty', 'unavailable'].includes(result.status) || !Array.isArray(result.files)) throw new Error('Invalid source response')
       setSource(result)
       setPath(result.files[0]?.path)
@@ -82,10 +110,10 @@ export function TerraformSourceControl({ stack, active }: { stack: ManagedStack;
       if (!controller.signal.aborted) setSourceError(requestMessage(error))
     })
     return () => controller.abort()
-  }, [active, open, reload, root])
+  }, [active, configurationId, configurationQuery, open, reload, root])
 
   useEffect(() => {
-    if (!open || !active || !planId) return
+    if (!open || !active || !configurationId || !planId) return
     const controller = new AbortController()
     const requestedId = planId
     const generation = planGeneration.current
@@ -94,9 +122,10 @@ export function TerraformSourceControl({ stack, active }: { stack: ManagedStack;
     async function poll() {
       if (outdated()) return
       try {
-        const result = await readTerraform<SourcePlan>(root + '/source/plans/' + encodeURIComponent(requestedId), { signal: controller.signal })
+        const result = await readTerraform<SourcePlan>(root + '/source/plans/' + encodeURIComponent(requestedId) + configurationQuery,
+          { signal: controller.signal })
         if (outdated()) return
-        if (result.plan_id !== requestedId || result.mode !== 'isolated_preview') {
+        if (result.configuration_id !== configurationId || result.plan_id !== requestedId || result.mode !== 'isolated_preview') {
           setPlan(undefined)
           setPlanError('요청한 Plan과 응답이 일치하지 않습니다. 다시 실행하세요.')
           return
@@ -113,7 +142,7 @@ export function TerraformSourceControl({ stack, active }: { stack: ManagedStack;
     }
     timer = window.setTimeout(poll, 500)
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [active, open, planId, root])
+  }, [active, configurationId, configurationQuery, open, planId, root])
 
   useEffect(() => { if (!active) dialog.current?.close() }, [active])
   useEffect(() => () => planRequest.current?.abort(), [])
@@ -136,8 +165,15 @@ export function TerraformSourceControl({ stack, active }: { stack: ManagedStack;
     setReload((previous) => previous + 1)
   }
 
+  function switchConfiguration(id: string) {
+    setPendingConfiguration(undefined)
+    setConfigurationId(id)
+    loadSource()
+  }
+
   async function preview() {
-    if (!source?.revision || !source.preview_enabled || !hasEditableFiles || !open || !active || planId || planRequest.current) return
+    if (!source?.revision || source.configuration_id !== configurationId || !source.preview_enabled
+      || !hasEditableFiles || !open || !active || planId || planRequest.current || pendingConfiguration) return
     const controller = new AbortController()
     planRequest.current = controller
     setPlan(undefined)
@@ -146,9 +182,13 @@ export function TerraformSourceControl({ stack, active }: { stack: ManagedStack;
     const files = source.files.filter((file) => isEditableTerraformSource(file) && Object.hasOwn(draft, file.path))
       .map(({ path }) => ({ path, content: draft[path] }))
     try {
-      const result = await postTerraform<SourcePlan>(root + '/source/plans', { revision: source.revision, files }, controller.signal)
+      const result = await postTerraform<SourcePlan>(root + '/source/plans',
+        { configuration_id: configurationId, revision: source.revision, files }, controller.signal)
       if (controller.signal.aborted) return
-      if (!result.plan_id || result.mode !== 'isolated_preview') throw new Error('Invalid plan response')
+      if (result.configuration_id !== configurationId || !result.plan_id || result.mode !== 'isolated_preview') {
+        setPlanError('선택한 구성과 Plan 응답이 일치하지 않습니다. 다시 실행하세요.')
+        return
+      }
       setPlan(result)
     } catch (error) {
       if (!controller.signal.aborted) setPlanError(requestMessage(error))
@@ -172,12 +212,17 @@ export function TerraformSourceControl({ stack, active }: { stack: ManagedStack;
   }
 
   const selected = source?.files.find((file) => file.path === path)
-  const loading = !source && !sourceError
+  const catalogLoading = !catalog && !catalogError
+  const loading = Boolean(configurationId && !source && !sourceError)
   const planning = submitting || Boolean(planId)
-  const indicator = loading ? '원본 파일 불러오는 중' : planning ? 'Plan 실행 중' : ''
+  const indicator = catalogLoading ? 'Terraform 구성 불러오는 중' : loading ? '원본 파일 불러오는 중' : planning ? 'Plan 실행 중' : ''
 
   return <>
     <button ref={trigger} type="button" className="btn btn-outline ops-button" aria-haspopup="dialog" onClick={() => {
+      setCatalog(undefined)
+      setCatalogError('')
+      setConfigurationId('')
+      setPendingConfiguration(undefined)
       loadSource()
       setOpen(true)
       dialog.current?.showModal()
@@ -194,18 +239,36 @@ export function TerraformSourceControl({ stack, active }: { stack: ManagedStack;
         </button>
       </header>
       <div className="console-source-body">
+        {catalog && <TerraformConfigurationSelect configurations={catalog.configurations} value={pendingConfiguration ?? configurationId}
+          onChange={(id) => {
+            if (id === configurationId) setPendingConfiguration(undefined)
+            else if (hasDraft) setPendingConfiguration(id)
+            else switchConfiguration(id)
+          }} />}
+        {pendingConfiguration && <div className="console-source-switch">
+          <p role="status">구성을 바꾸면 현재 초안과 Plan 결과가 지워집니다.</p>
+          <div className="inventory-actions">
+            <button type="button" className="btn btn-outline ops-button" onClick={() => setPendingConfiguration(undefined)}>취소</button>
+            <button type="button" className="btn btn-solid ops-button" onClick={() => switchConfiguration(pendingConfiguration)}>구성 바꾸기</button>
+          </div>
+        </div>}
+        {catalogError && <p role="alert">{catalogError}</p>}
         {(sourceError || source?.error) && <p role="alert">{sourceError || source?.error}</p>}
         {source?.status === 'empty' && !source.error && <p>등록된 Terraform 원본 파일이 없습니다.</p>}
         {source?.status === 'unavailable' && !source.error && <p>Terraform 원본을 불러올 수 없습니다.</p>}
-        {source?.status === 'ready' && <>
+        {!pendingConfiguration && source?.status === 'ready' && <>
           <TerraformSourceWorkspace files={source.files} selected={selected} draft={draft} onSelect={setPath} onEdit={edit} />
-          <p className="subtle">현재 AWS 상태 조회 없이 격리된 테스트 데이터로 Plan을 실행합니다. 운영 적용은 ‘인프라 구성’에서 진행합니다.</p>
-          {!source.preview_enabled && !source.error && <p>이 스택에서는 초안 Plan을 실행할 수 없습니다.</p>}
+          <p className="subtle">격리 Plan은 테스트 데이터를 사용합니다. ‘인프라 구성’에서는 등록된 원본으로 운영 Plan을 실행합니다.</p>
+          {!source.preview_enabled && !source.error && <p>이 구성에서는 초안 Plan을 실행할 수 없습니다.</p>}
         </>}
-        <div className="console-source-toolbar">
+        {!pendingConfiguration && <div className="console-source-toolbar">
           <span role="status">{indicator && <><ResourceMark status={{ label: indicator, tone: 'blue' }} /><span className="visually-hidden">{indicator}</span></>}
             {plan?.status === 'ready' && 'Plan 완료'}{plan?.status === 'failed' && 'Plan 실패'}</span>
           <div className="inventory-actions">
+            {catalogError && <button type="button" className="btn btn-outline ops-button" onClick={() => {
+              setCatalogError('')
+              setCatalogRetry((previous) => previous + 1)
+            }}>구성 다시 불러오기</button>}
             {(source || sourceError) && <button type="button" className="btn btn-outline ops-button" onClick={loadSource}>
               {hasDraft ? '초안 버리고 원본 다시 불러오기' : '원본 다시 불러오기'}
             </button>}
@@ -214,9 +277,9 @@ export function TerraformSourceControl({ stack, active }: { stack: ManagedStack;
               <FileCode2 size={16} aria-hidden="true" /> Plan 실행
             </button>}
           </div>
-        </div>
-        {planError && <p role="alert">{planError}</p>}
-        {plan && (plan.status !== 'planning' || plan.stdout || plan.stderr || plan.diagnostics.length > 0) && <PlanOutput result={plan} />}
+        </div>}
+        {!pendingConfiguration && planError && <p role="alert">{planError}</p>}
+        {!pendingConfiguration && plan && (plan.status !== 'planning' || plan.stdout || plan.stderr || plan.diagnostics.length > 0) && <PlanOutput result={plan} />}
       </div>
     </dialog>
   </>

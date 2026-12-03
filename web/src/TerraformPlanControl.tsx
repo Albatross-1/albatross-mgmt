@@ -1,5 +1,5 @@
 import { Clock3, LoaderCircle } from 'lucide-react'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ManagedStack } from './stackScope'
 import {
   canRetryTerraformPlanRead, postTerraform, readTerraform, TerraformRequestError,
@@ -10,6 +10,7 @@ import { activeConfiguration, canApprovePlan, configurationChangeCounts, hasPlan
   planDeadline, planInput, terraformChangeLabels } from './terraformPlanState'
 import type { TerraformRun } from './terraformProgressState'
 import { formatTime } from './time'
+import { TerraformConfigurationSelect } from './TerraformConfigurationSelect'
 
 type Mode = 'configuration' | 'variables'
 type ReviewedPlan = TerraformPlan | TerraformConfigurationPlan
@@ -30,7 +31,6 @@ export function TerraformPlanControl({ root, stack, active, enabled, variableEdi
   const dialog = useRef<HTMLDialogElement>(null)
   const request = useRef<AbortController | null>(null)
   const planVersion = useRef(0)
-  const selectId = useId()
   const [open, setOpen] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [mode, setMode] = useState<Mode>('configuration')
@@ -231,15 +231,11 @@ export function TerraformPlanControl({ root, stack, active, enabled, variableEdi
       onClose={() => { setOpen(false); discard() }}>
       <h3 id="terraform-plan-title">인프라 구성 계획</h3>
       <p><strong>{stack.display_name}</strong> · {stack.project} · {stack.region}</p>
-      {useCatalog && catalog && <div className="console-plan-configuration">
-        <label htmlFor={selectId}>Terraform 구성</label>
-        <select id={selectId} value={selected} disabled={busy} onChange={(event) => {
+      {useCatalog && catalog && <TerraformConfigurationSelect configurations={catalog.configurations} value={selected}
+        disabled={busy} onChange={(id) => {
           discard()
-          setSelected(event.currentTarget.value)
-        }}>
-          {catalog.configurations.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
-        </select>
-      </div>}
+          setSelected(id)
+        }} />}
       {!useCatalog && configuration && <div className="console-plan-variables">
         {configuration.variables.length ? configuration.variables.map((variable, index) => {
           const field = `terraform-variable-${index}`

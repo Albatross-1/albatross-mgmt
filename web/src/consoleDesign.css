@@ -375,6 +375,8 @@ html:has(.console-overview) { scrollbar-gutter: stable; }
 .console-source-header h2 { margin: 0; font-size: 1.25rem; }
 .console-source-header p, .console-source-body p { margin: 0; }
 .console-source-body { display: grid; gap: 16px; padding: 16px 20px 20px; }
+.console-source-body .console-plan-configuration { margin: 0; max-inline-size: 28rem; }
+.console-source-switch { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
 .console-source-workspace {
   --source-pane-height: clamp(240px, 44dvh, 560px);
   display: grid; grid-template-columns: clamp(6rem, 30%, 15rem) minmax(0, 1fr);

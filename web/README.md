@@ -54,3 +54,5 @@ node --test tests/*.test.mjs
 - 새 VMware에서 운영 화면을 실행하려면 [팀 설치 가이드](../docs/operations/team-install.md)와 [FastAPI 설정](../api/README.md)을 참고합니다.
 
 운영 홈에서는 등록된 계정의 AWS 리소스와 공개 요금표를 봅니다. **사용량 조회**를 누르면 이번 달 무료 한도와 Free Tier 크레딧 잔액을 갱신합니다. 운영 현황에서 VPC를 고른 뒤 구성도의 서버를 누르면 지표와 로그가 열립니다. [화면 요구사항과 API](../docs/development/web-requirements.md) · [운영 현황 예시 화면](docs/screenshots/01-overview.png)
+
+운영 현황의 **Terraform 파일**에서 **인프라 구성**과 같은 목록으로 구성을 선택합니다. 선택한 구성의 파일을 확인하고 초안으로 격리 Plan을 실행할 수 있습니다. **인프라 구성**에서는 등록된 원본으로 운영 Plan을 확인하고 적용을 승인합니다.
