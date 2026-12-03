@@ -26,6 +26,9 @@ ERROR_MESSAGES = {
     "configuration_not_found": "선택한 Terraform 구성 폴더를 찾을 수 없습니다.",
     "configuration_unavailable": "Terraform 구성 폴더와 파일 또는 사용할 수 있는 로컬 state 설정을 확인하세요.",
     "configuration_init_failed": "Terraform 구성의 모듈과 공급자를 준비하지 못했습니다.",
+    "configuration_unsafe": "웹 실행에서 지원하는 공급자, 로컬 모듈, Terraform 블록만 사용하세요.",
+    "sandbox_unavailable": "VM의 Terraform 격리 실행기를 확인하세요.",
+    "sandbox_aws_unavailable": "VM의 AWS 로그인 상태를 확인하세요.",
     "state_changed": "등록된 Terraform 상태가 없거나 변경되었습니다.",
     "state_busy": "이 Terraform 상태에서 다른 작업이 진행 중입니다.",
     "service_busy": "이 스택의 서비스 가동 또는 중지가 진행 중입니다.",
@@ -105,6 +108,9 @@ def reserve(runner: TerraformExecutor, store: TerraformRunStore) -> IO[bytes]:
         raise error("runner_error") from None
     try:
         runner.reconcile(store)
+    except ExecutionError as exc:
+        lock.close()
+        raise error(exc.code) from None
     except (OSError, ValueError, TypeError):
         lock.close()
         raise error("runner_error") from None

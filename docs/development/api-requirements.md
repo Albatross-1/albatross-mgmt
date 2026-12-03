@@ -80,6 +80,8 @@
 - `GET .../terraform/configurations`는 VM의 `terraform/` 아래 구성과 기본 선택 ID를 반환한다. 파일 창과 인프라 구성에서 같은 선택지를 쓴다. 원문 GET은 `configuration_id` 쿼리를 받는다. PUT은 `{configuration_id,path,content,create}`를 받고 같은 원문 응답을 돌려준다. `create: true`는 새 파일만, `false`는 기존 파일만 저장한다. 기존 폴더의 `.tf`와 `.tf.json`만 허용한다. 등록 state와 자격 증명 및 비밀 입력은 파일 창의 범위 밖이다.
 - `POST .../configuration-plans`는 `{configuration_id}`로 해당 스택의 현재 state와 AWS를 읽는 Plan을 만들고, `GET .../configuration-plans/{plan_id}`는 `planning`, `ready`, `no_changes`, `failed`와 공개용 주소·동작을 반환한다. `ready` 계획은 `POST .../configuration-plans/{plan_id}/confirm`에서 승인하며 같은 요청은 동일 실행을 반환한다.
 - 서버가 Plan을 만든 구성 스냅샷과 등록 state 및 공유 잠금을 사용한다. 승인 요청은 같은 UUID의 저장 Plan을 적용한다. state 변경 충돌, 계획 만료, 구성 작업에서의 삭제·교체·가져오기·이동 차단을 유지한다. 삭제는 마지막 적용 구성과 등록 state로 `terraform destroy -auto-approve`를 실행한다.
+- 웹에서 선택 가능한 구성은 호스트의 Terraform 격리 실행기를 사용한다. 관리 API의 비밀 마운트와 다른 스택의 state는 실행기에 전달하지 않는다. 지원하지 않는 공급자, 외부 모듈, provisioner와 Terraform action은 초기화 전에 `configuration_unsafe`로 차단한다. 호스트 실행기에 연결할 수 없으면 `sandbox_unavailable`, AWS 프로필을 열 수 없으면 `sandbox_aws_unavailable`을 반환한다.
+- Apply가 상태를 쓰기 전에 실패하면 기존 적용 구성을 유지한다. 부분 적용으로 state가 바뀌면 해당 실행의 구성으로 삭제할 수 있도록 남긴다. API가 중단되면 다음에 같은 스택 잠금을 획득한 시점에 확인한다.
 - `no_changes`와 삭제 대상 없음은 콘솔에 표시한다. 구성·삭제·서비스 작업이 공유 잠금에서 겹치면 스택별로 `state_busy` 또는 `service_busy`를 반환한다. 실행과 콘솔을 기존 이력에서 조회한다.
 - 팀 Compose의 `worktree`는 두 창이 공유하는 읽기·쓰기 마운트의 스택 폴더다. 웹에서 저장한 파일은 다음 Plan 생성 시 포함된다. 등록 변수와 state는 기존 운영 경로에서 읽는다.
 - 개인 VM에서 Ansible 작업 트리를 명시적으로 켜면 같은 배포 엔드포인트가 요청할 때의 소스를 실행 기록에 고정한다. 호스트 워커는 일치하는 스냅샷으로 가동하고, 주기 점검은 설치된 커밋의 프로브를 사용한다. 고정 지문을 사용하는 기존 배포는 기존 흐름을 유지한다.

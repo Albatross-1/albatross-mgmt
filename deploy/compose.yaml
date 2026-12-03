@@ -144,6 +144,7 @@ services: # 기본 5개 서비스와 선택 프로필
       - "${MGMT_OPS_DIR:-./ops}/terraform:/srv/team-terraform:rw,z" # 팀 Terraform 상태와 실행 작업 공간
       - "${MGMT_OPS_DIR:-./ops}/ssh/team-terraform.pub:/opt/albatross/team-terraform.pub:ro,z" # 팀 워크로드에 등록할 공개 키
       - "../terraform:/opt/albatross/team-terraform-source:rw,z" # 파일 저장과 구성 Plan이 같은 VM 작업 트리를 사용합니다.
+      - "/run/albatross-terraform:/run/albatross-terraform:ro,z" # 웹에서 편집한 Terraform을 실행하는 호스트 소켓
       - "${MGMT_TERRAFORM_TARGETS_HOST:-${MGMT_OPS_DIR:-./ops}/terraform/targets.json}:/run/terraform-targets.json:ro,z" # 기존 외부 실행 대상 등록 파일
       - "${MGMT_TERRAFORM_RUN_HOST:-${MGMT_OPS_DIR:-./ops}/terraform/runs}:/var/lib/albatross-terraform:rw,z" # 기존 외부 작업 기록과 실행 잠금
       - "${MGMT_TERRAFORM_AMAZON_HOST:-${MGMT_OPS_DIR:-./ops}/terraform/amazon}:/srv/terraform/amazon:rw,z" # 기존 외부 Amazon 작업 루트

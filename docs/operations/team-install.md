@@ -74,7 +74,15 @@ EC2 시작 오류가 `VcpuLimitExceeded`이면 선택한 리전에서 On-Demand 
 MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update
 ```
 
-명령 하나로 Git 소스와 `deploy/.env`에 설정된 이미지를 갱신하고 Compose 변경을 적용합니다. 기존 관리 DB 볼륨, AWS 연결 설정, Terraform 상태를 사용합니다. 단일 Compose로 처음 전환하는 VM은 [기존 설치 전환](team-deploy.md#기존-설치-전환)을 먼저 진행합니다.
+Git 소스와 `deploy/.env`에 설정된 이미지를 갱신하고 Compose 변경을 적용합니다. 기존 관리 DB 볼륨, AWS 연결 설정, Terraform 상태를 사용합니다. 단일 Compose로 처음 전환하는 VM은 [기존 설치 전환](team-deploy.md#기존-설치-전환)을 먼저 진행합니다.
+
+Terraform 격리 실행기를 처음 받는 기존 VM은 저장소 루트에서 `git pull --ff-only`를 먼저 실행한 뒤 위 업데이트 명령을 실행합니다. 새 업데이트 스크립트가 호스트 실행기를 준비한 뒤 이미지에 반영합니다. 호스트 실행기만 따로 설치할 때는 아래 명령을 사용합니다.
+
+```sh
+ansible-playbook -i localhost, -K deploy/ansible/configure-terraform-sandbox.yml
+```
+
+기존 적용본에 외부 모듈이나 지원 목록 밖의 공급자가 있으면 웹 삭제의 호환성을 확인한 뒤 전환하세요. 새 실행기는 해당 구성을 거부하고 마지막 적용 스냅샷과 state를 보존합니다. 해당 구성의 정리는 등록된 state와 마지막 적용본을 확인한 운영자가 VM의 기존 Terraform 작업 절차에서 진행합니다.
 
 이전 팀 설치에서 실행 대상을 준비한 뒤 **인프라 구성**이 계속 비활성화돼 있으면 [AWS 연결 화면](http://127.0.0.1:8080/setup/aws/)에서 **Terraform 실행 대상 준비**를 누르고 운영 현황을 다시 엽니다.
 

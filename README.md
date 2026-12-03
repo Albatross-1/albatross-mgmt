@@ -45,6 +45,8 @@ cd ~/albatross-mgmt && MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh upda
 
 Git 소스와 `deploy/.env`가 가리키는 GHCR 이미지를 갱신한 뒤 기존 Compose 프로젝트에 변경을 적용합니다. 기존 DB 볼륨과 운영 `ops`를 재사용합니다. 명령이 보여주는 컨테이너 이미지와 상태를 확인한 뒤 기존 웹 주소와 `/api/health`를 엽니다. 웹과 API의 실행 버전은 팀이 승격한 GHCR 이미지로 정해집니다.
 
+Terraform 격리 실행기를 처음 도입하는 기존 VM은 저장소 루트에서 `git pull --ff-only`를 먼저 실행합니다. [호스트 실행기 설치와 기존 구성 호환성](docs/operations/team-install.md#통합-저장소-업데이트)
+
 ### 여러 Compose 파일로 설치한 VM의 첫 전환
 
 기존 `deploy/.env`와 `MGMT_OPS_DIR`을 사용합니다. 설정 플레이북이 기존 설정을 옮기고 새 Compose에 필요한 디렉터리를 준비합니다. 별도 Terraform·Ansible 환경 파일을 사용했거나 예전 로컬 모니터링을 정리할 때는 먼저 [기존 설치 전환](docs/operations/team-deploy.md#기존-설치-전환)을 확인하세요.

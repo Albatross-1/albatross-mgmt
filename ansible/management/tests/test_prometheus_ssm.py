@@ -104,7 +104,7 @@ class PrometheusSSMTests(unittest.TestCase):
         stack = {"stack_id": "amazon", "project": PROJECT, "region": REGION}
         self.write(self.ops / "inventory/stacks.json", {"stacks": [stack]})
         self.write(self.ops / "terraform/targets.json", [
-            {**stack, "aws_account_id": ACCOUNT, "lineage": "fixture-lineage"},
+            {**stack, "workload_aws_account_id": ACCOUNT, "lineage": "fixture-lineage"},
         ])
         self.aws = self.root / "aws"
         self.aws.write_text(AWS, encoding="utf-8")

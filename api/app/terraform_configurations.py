@@ -12,6 +12,7 @@ import hcl2
 from lark.exceptions import LarkError
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
+from .terraform_source_policy import GENERATED_DIRS, validate_execution_source
 from .terraform_variables import PlannedResourceChange, StateFingerprint
 
 
@@ -20,6 +21,7 @@ WORKTREE = "worktree"
 APPROVAL = "approved_configuration_plan"
 CONFIGURATION_ID = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
 ROOT_FILES = (".tf", ".tf.json")
+LEGACY_ACCOUNT_GUARD = b"  allowed_account_ids = var.aws_account_id == null ? null : [var.aws_account_id]"
 
 
 class ConfigurationChoice(BaseModel):
@@ -49,6 +51,12 @@ class AppliedConfiguration(BaseModel):
 class SavedConfigurationPlan(BaseModel):
     preview: ConfigurationPlan
     state: StateFingerprint
+    isolated: bool = False
+
+
+class ConfigurationApplyAttempt(BaseModel):
+    configuration: AppliedConfiguration
+    before: StateFingerprint
 
 
 def catalog_source() -> Path | None:
@@ -75,17 +83,38 @@ def catalogue() -> dict[str, Path]:
             and not path.is_symlink() and path.is_dir() and has_root_files(path)}
 
 
+def parse_configuration(content: bytes, *, json_format: bool):
+    return json.loads(content) if json_format else hcl2.loads(content.decode().replace("\r\n", "\n"))
+
+
+def without_legacy_account_guard(content: bytes) -> bytes:
+    return b"".join(line for line in content.splitlines(keepends=True) if line.rstrip(b"\r\n") != LEGACY_ACCOUNT_GUARD)
+
+
 def validate_backend(name: str, content: bytes):
     if not name.endswith(ROOT_FILES):
         return
     try:
-        parsed = json.loads(content) if name.endswith(".json") else hcl2.loads(content.decode().replace("\r\n", "\n"))
+        parsed = parse_configuration(content, json_format=name.endswith(".json"))
         blocks = parsed.get("terraform", [])
         for block in blocks if isinstance(blocks, list) else [blocks]:
             if "backend" in block or "cloud" in block:
                 raise ValueError("The stack uses its registered local state")
     except (LarkError, UnicodeError, RecursionError, AttributeError, TypeError) as exc:
         raise ValueError("Invalid Terraform source") from exc
+
+
+def validate_sandbox_root(root: Path):
+    for directory, folders, names in os.walk(root, followlinks=False):
+        current = Path(directory)
+        folders[:] = [folder for folder in folders if folder not in GENERATED_DIRS]
+        for name in names:
+            if name.endswith(ROOT_FILES):
+                content = (current / name).read_bytes()
+                if current == root and name == "variables.tf":
+                    content = without_legacy_account_guard(content)
+                parsed = parse_configuration(content, json_format=name.endswith(".json"))
+                validate_execution_source(parsed, current, root)
 
 
 def snapshot_source(source: Path, destination: Path, *, worktree: bool = False):
@@ -99,7 +128,7 @@ def snapshot_source(source: Path, destination: Path, *, worktree: bool = False):
         raise error
 
     for directory, folders, files in os.walk(source, followlinks=False, onerror=failed):
-        excluded = {".git", ".terraform", "terraform.tfstate.d"}
+        excluded = set(GENERATED_DIRS)
         if worktree:
             excluded.add(".pki")
         folders[:] = sorted(name for name in folders if name not in excluded)

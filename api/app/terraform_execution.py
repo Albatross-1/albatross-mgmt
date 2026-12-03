@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import IO, Literal
@@ -14,16 +15,21 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 import boto3
+from botocore.exceptions import BotoCoreError
+from lark.exceptions import LarkError
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
 from .deployment_console import DashboardConsole, dashboard_console, relay_command
 from .stacks import StackConfig, StackId, selected_stack
 from .terraform_configurations import (
-    APPROVAL as CONFIGURATION_APPROVAL, DEFAULT, WORKTREE, AppliedConfiguration, ConfigurationChoice, ConfigurationPlan,
+    APPROVAL as CONFIGURATION_APPROVAL, DEFAULT, WORKTREE, AppliedConfiguration, ConfigurationApplyAttempt,
+    ConfigurationChoice, ConfigurationPlan,
     SavedConfigurationPlan, catalog_source, catalogue, has_root_files, snapshot_source, validate_backend,
+    validate_sandbox_root, without_legacy_account_guard,
     ROOT_FILES,
 )
 from .terraform_runs import ACTIVE, TerraformEvent, TerraformRunDetail, TerraformRunStore
+from .terraform_sandbox import sandbox_socket
 from .terraform_variables import (
     APPROVED_PLAN_EVIDENCE, DESIRED_COUNT, AppliedVariables, EditableVariable, EditableVariables,
     PlannedResourceChange, SavedVariablePlan, StateFingerprint, VariablePlanPreview, VariablePlanRequest, VariableValues,
@@ -130,7 +136,8 @@ class TerraformExecutor:
         self.configuration_preview = self.runtime / "configuration-preview.json"
         self.configuration_plan = self.runtime / "configuration.tfplan"
         self.applied_configuration_path = self.runtime / "applied-configuration.json"
-        self.plugin_cache = self.runtime / "configuration-plugin-cache"
+        self.configuration_apply_path = self.runtime / "configuration-apply.json"
+        self.plugin_cache = self.runtime / "sandbox-plugin-cache"
         self.environment = {
             "PATH": os.defpath,
             "HOME": os.environ["HOME"],
@@ -178,10 +185,9 @@ class TerraformExecutor:
         if path.is_symlink() or not path.is_file() or path.stat().st_nlink != 1:
             return
         source = path.read_bytes()
-        guard = b"  allowed_account_ids = var.aws_account_id == null ? null : [var.aws_account_id]"
-        if guard not in source.splitlines():
+        replacement = without_legacy_account_guard(source)
+        if source == replacement:
             return
-        replacement = b"".join(line for line in source.splitlines(keepends=True) if line.rstrip(b"\r\n") != guard)
         with tempfile.NamedTemporaryFile(dir=root, prefix=".albatross-source-", delete=False) as pending:
             temporary = Path(pending.name)
             try:
@@ -219,20 +225,61 @@ class TerraformExecutor:
 
     def command(self, lock: IO[bytes], *args: str, failure: str, timeout: int | None = 300,
                 console: DashboardConsole | None = None, configuration: Path | None = None) -> bytes:
-        command = (self.executable, *args)
-        environment = self.environment
-        if configuration is not None:
-            environment = {**environment, "TF_DATA_DIR": str(configuration / ".terraform"),
-                           "TF_PLUGIN_CACHE_DIR": str(self.plugin_cache),
-                           "TF_VAR_project": self.target.project, "TF_VAR_aws_region": self.target.region}
-            # Older registries also supply this Terraform variable to catalog configurations.
-            # It is a workload default, independent of the current AWS credentials.
-            if self.target.workload_aws_account_id:
-                environment["TF_VAR_aws_account_id"] = self.target.workload_aws_account_id
-        options = {"cwd": configuration or self.root, "env": environment, "stdin": subprocess.DEVNULL,
+        with ExitStack() as context:
+            if configuration is None:
+                command = (self.executable, *args)
+                environment = self.environment
+                plan_output = None
+            else:
+                command, environment, plan_output = self.sandbox_command(context, lock, args, configuration)
+            result = TerraformExecutor.run_command(lock, args[0], command, environment, configuration or self.root,
+                                                   isolated=configuration is not None,
+                                                   failure=failure, timeout=timeout, console=console)
+            if plan_output:
+                source, destination = plan_output
+                source.replace(destination)
+            return result
+
+    def sandbox_command(self, context: ExitStack, lock: IO[bytes], args: tuple[str, ...], configuration: Path):
+        if not Path(sandbox_socket()).is_socket():
+            raise ExecutionError("sandbox_unavailable")
+        exchange = Path(context.enter_context(tempfile.TemporaryDirectory(dir=self.runtime)))
+        arguments = list(args)
+        output = None
+        if args[0] == "plan":
+            destination = Path(args[-1].removeprefix("-out="))
+            arguments[-1] = "-out=/exchange/plan"
+            output = (exchange / "plan", destination)
+        elif args[0] in {"show", "apply"}:
+            shutil.copyfile(args[-1], exchange / "plan")
+            arguments[-1] = "/exchange/plan"
+        arguments = ["-state=/state/terraform.tfstate" if item.startswith("-state=") else item for item in arguments]
+        environment = {"MGMT_TERRAFORM_SANDBOX_SOCKET": sandbox_socket(),
+                       "AWS_REGION": self.target.region, "AWS_DEFAULT_REGION": self.target.region,
+                       "TF_VAR_project": self.target.project, "TF_VAR_aws_region": self.target.region}
+        if self.target.workload_aws_account_id:
+            environment["TF_VAR_aws_account_id"] = self.target.workload_aws_account_id
+        if args[0] in {"plan", "apply", "destroy"}:
+            try:
+                credentials = self.aws_session().get_credentials()
+                if credentials is not None:
+                    resolved = credentials.get_frozen_credentials()
+                    environment.update(AWS_ACCESS_KEY_ID=resolved.access_key, AWS_SECRET_ACCESS_KEY=resolved.secret_key)
+                    if resolved.token:
+                        environment["AWS_SESSION_TOKEN"] = resolved.token
+            except BotoCoreError:
+                raise ExecutionError("sandbox_aws_unavailable") from None
+        command = (sys.executable, str(Path(__file__).with_name("terraform_sandbox.py")),
+                   str(lock.fileno()), str(configuration), str(self.root), str(exchange), str(self.plugin_cache),
+                   *arguments)
+        return command, environment, output
+
+    @staticmethod
+    def run_command(lock, operation, command, environment, directory, *, isolated, failure, timeout, console) -> bytes:
+        options = {"cwd": directory, "env": environment, "stdin": subprocess.DEVNULL,
                    "pass_fds": (lock.fileno(),), "timeout": timeout}
         try:
-            if (console and args[0] in {"plan", "apply", "destroy"}) or failure == "destroy_failed":
+            if (console and operation in {"plan", "apply", "destroy"}) or failure == "destroy_failed":
                 bucket = None
 
                 def publish(stream: str, line: str):
@@ -247,11 +294,17 @@ class TerraformExecutor:
                 publisher = publish if failure == "destroy_failed" else console.publish
                 code = relay_command(command, publisher, **options)
                 if code:
+                    if isolated and code == 125:
+                        raise ExecutionError("sandbox_unavailable")
                     if bucket:
                         raise ExecutionError("backup_bucket_not_empty", bucket)
                     raise ExecutionError(failure)
                 return b""
             result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, **options)
+        except subprocess.CalledProcessError as exc:
+            if isolated and exc.returncode == 125:
+                raise ExecutionError("sandbox_unavailable") from None
+            raise ExecutionError(failure) from None
         except (OSError, subprocess.SubprocessError):
             raise ExecutionError(failure) from None
         return result.stdout
@@ -521,11 +574,8 @@ class TerraformExecutor:
                             self.checkout_inputs(configuration)
                     except (OSError, ValueError):
                         raise ExecutionError("configuration_unavailable") from None
-                    self.plugin_cache.mkdir(mode=0o700, exist_ok=True)
-                    if self.plugin_cache.is_symlink():
-                        raise ExecutionError("configuration_unavailable")
-                    self.command(lock, "init", "-backend=false", "-input=false", "-no-color",
-                                 failure="configuration_init_failed", configuration=configuration)
+                    self.prepare_isolated_root(lock, configuration)
+                    stored.isolated = True
                 else:
                     self.validate_registered_root()
                 self.check_configuration_state(stored, self.verified_state())
@@ -567,10 +617,29 @@ class TerraformExecutor:
     def verify_configuration_plan(self, plan_id: UUID, state: StateFingerprint) -> SavedConfigurationPlan:
         stored = self.read_configuration_plan(plan_id)
         if (stored.preview.status != "ready" or not stored.preview.expires_at
+                or (stored.preview.configuration_id != DEFAULT and not stored.isolated)
                 or self.configuration_plan.is_symlink() or not self.configuration_plan.is_file()):
             raise ExecutionError("plan_not_ready")
         self.check_configuration_state(stored, state)
         return stored
+
+    def prepare_isolated_root(self, lock: IO[bytes], configuration: Path):
+        self.remove_legacy_account_guard(configuration)
+        try:
+            validate_sandbox_root(configuration)
+        except (OSError, ValueError, AttributeError, TypeError, RecursionError, LarkError):
+            raise ExecutionError("configuration_unsafe") from None
+        self.plugin_cache.mkdir(mode=0o700, exist_ok=True)
+        (configuration / ".terraform").mkdir(mode=0o700, exist_ok=True)
+        if self.plugin_cache.is_symlink() or (configuration / ".terraform").is_symlink():
+            raise ExecutionError("configuration_unavailable")
+        prepared = configuration / ".albatross-terraform" / "albatross-initialized"
+        if prepared.is_file() and not prepared.is_symlink():
+            return
+        self.command(lock, "init", "-backend=false", "-input=false", "-no-color",
+                     failure="configuration_init_failed", configuration=configuration)
+        prepared.parent.mkdir(mode=0o700, exist_ok=True)
+        prepared.touch(mode=0o600)
 
     @staticmethod
     def update(store: TerraformRunStore, run: TerraformRunDetail, step: str, status: str,
@@ -591,6 +660,7 @@ class TerraformExecutor:
     def reconcile(self, store: TerraformRunStore):
         # A restarted API may inherit unfinished history. Holding the state lock
         # also proves that no Terraform child from the old process still runs.
+        self.finish_configuration_apply()
         for summary in store.list(self.target.stack_id, 100):
             if summary.source == SOURCE and summary.status in ACTIVE:
                 run = store.detail(self.target.stack_id, summary.run_id)
@@ -621,6 +691,8 @@ class TerraformExecutor:
                 self.write_configuration_plan(plan)
 
     def has_pending_work(self, store: TerraformRunStore) -> bool:
+        if self.configuration_apply_path.exists():
+            return True
         if any(run.source == SOURCE and run.status in ACTIVE for run in store.list(self.target.stack_id, 100)):
             return True
         if stored := self.stored_variable_plan():
@@ -642,7 +714,10 @@ class TerraformExecutor:
         configuration = self.active_configuration_root(active)
         if configuration is None:
             self.validate_registered_root()
-        self.remove_legacy_account_guard(configuration or self.root)
+        if configuration is None:
+            self.remove_legacy_account_guard(self.root)
+        else:
+            self.prepare_isolated_root(lock, configuration)
         resources = json.loads((self.root / "terraform.tfstate").read_bytes())["resources"]
         cleanup_count = queue_task_definitions(self, run.run_id, resources)
         self.invalidate_variable_plan()
@@ -691,11 +766,29 @@ class TerraformExecutor:
                 if console:
                     console.append("run", status="succeeded" if succeeded else "failed", exit_code=0 if succeeded else None)
 
+    def finish_configuration_apply(self, *, succeeded: bool = False):
+        try:
+            attempt = ConfigurationApplyAttempt.model_validate_json(self.configuration_apply_path.read_bytes())
+        except FileNotFoundError:
+            return
+        candidate = attempt.configuration
+        active = self.applied_configuration()
+        # A partial apply can leave resources that require the attempted configuration for destroy.
+        if succeeded or active == candidate or self.verified_state() != attempt.before:
+            if active != candidate:
+                write_runtime_json(self.applied_configuration_path, candidate.model_dump(mode="json"))
+            if active is not None and active != candidate:
+                self.discard_configuration_root(active.plan_id)
+        else:
+            self.discard_configuration_root(candidate.plan_id)
+        self.configuration_apply_path.unlink()
+
     def apply_plan(self, lock: IO[bytes], store: TerraformRunStore, run: TerraformRunDetail,
                    approval: str | None, state: StateFingerprint, path: Path,
                    console: DashboardConsole | None) -> TerraformRunDetail:
         configuration = None
         approved_values = None
+        candidate = None
         if approval == CONFIGURATION_APPROVAL:
             stored = self.verify_configuration_plan(run.run_id, state)
             name = stored.preview.configuration_id
@@ -706,13 +799,7 @@ class TerraformExecutor:
             self.configuration_plan.rename(path)
             self.invalidate_variable_plan()
             run = self.update(store, run, "verify_plan", "running")
-            active = self.applied_configuration()
-            # Keep the approved root for destroy even after a partial apply.
-            applied = AppliedConfiguration(plan_id=run.run_id, configuration_id=name)
-            write_runtime_json(self.applied_configuration_path, applied.model_dump(mode="json"))
-            self.configuration_preview.unlink(missing_ok=True)
-            if active:
-                self.discard_configuration_root(active.plan_id)
+            candidate = AppliedConfiguration(plan_id=run.run_id, configuration_id=name)
         elif approval == APPROVED_PLAN_EVIDENCE:
             stored = self.verify_variable_plan(run.run_id, state)
             approved_values = stored.draft.values
@@ -730,9 +817,18 @@ class TerraformExecutor:
         if self.verified_state() != state:
             raise ExecutionError("state_changed")
         run = self.update(store, run, "apply", "running")
-        self.command(lock, "apply", "-input=false", "-lock-timeout=0s", "-no-color",
-                     *self.state_option(configuration), str(path), failure="apply_failed", timeout=None,
-                     console=console, **self.configuration_options(configuration))
+        if candidate is not None:
+            attempt = ConfigurationApplyAttempt(configuration=candidate, before=state)
+            write_runtime_json(self.configuration_apply_path, attempt.model_dump(mode="json"))
+            self.configuration_preview.unlink(missing_ok=True)
+        try:
+            self.command(lock, "apply", "-input=false", "-lock-timeout=0s", "-no-color",
+                         *self.state_option(configuration), str(path), failure="apply_failed", timeout=None,
+                         console=console, **self.configuration_options(configuration))
+        except ExecutionError:
+            self.finish_configuration_apply()
+            raise
+        self.finish_configuration_apply(succeeded=True)
         if approved_values:
             applied = AppliedVariables(plan_id=run.run_id, values=approved_values)
             write_runtime_json(self.applied_variables_path, applied.model_dump(mode="json"))

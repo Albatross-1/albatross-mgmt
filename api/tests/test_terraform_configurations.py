@@ -12,11 +12,38 @@ from uuid import uuid4
 from fastapi import BackgroundTasks, HTTPException
 
 from app import terraform_api as api
-from app.terraform_configurations import ConfigurationPlanRequest, catalogue, snapshot_source
+from app.terraform_configurations import ConfigurationPlanRequest, catalogue, snapshot_source, validate_sandbox_root
 from app.terraform_execution import TerraformExecutor, TerraformTarget
+from tests import start_terraform_sandbox
 
 
 class ConfigurationFilesTests(TestCase):
+    def test_existing_applied_ip_lookup_remains_compatible_without_provider_account_guard(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            previous = root / "variables.tf"
+            previous.write_text('provider "aws" {\n'
+                                '  allowed_account_ids = var.aws_account_id == null ? null : [var.aws_account_id]\n'
+                                '  region = "ap-northeast-2"\n'
+                                '}\n')
+            file = root / "auto-defaults.tf"
+            source = ('data "http" "my_ip" {\n'
+                      '  url = "https://checkip.amazonaws.com"\n'
+                      '  count = 1\n'
+                      '  lifecycle {\n'
+                      '    postcondition {\n'
+                      '      condition = true\n'
+                      '      error_message = "Lookup failed."\n'
+                      '    }\n'
+                      '  }\n'
+                      '}\n')
+            file.write_text(source)
+            validate_sandbox_root(root)
+            self.assertIn("allowed_account_ids", previous.read_text())
+            file.write_text(source.replace("checkip.amazonaws.com", "example.invalid"))
+            with self.assertRaises(ValueError):
+                validate_sandbox_root(root)
+
     def test_discovery_and_checkout_keep_only_source_inside_the_named_root(self):
         with TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -94,6 +121,7 @@ class ConfigurationRunsTests(TestCase):
                                                 "MGMT_DEPLOY_CONSOLE_DIR": str(runtime / "console"),
                                                 "MGMT_ANSIBLE_WEB_STACKS": ""}))
         self.enterContext(patch.object(api, "runner_and_store", return_value=(self.runner, self.store)))
+        start_terraform_sandbox(self, root)
 
     def prepare(self, configuration_id="custom"):
         tasks = BackgroundTasks()

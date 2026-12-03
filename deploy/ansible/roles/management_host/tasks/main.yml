@@ -138,6 +138,9 @@
         argv: ["{{ team_docker_cli }}", compose, version]
       changed_when: false
 
+    - name: Terraform 격리 실행기 설치
+      ansible.builtin.import_tasks: terraform-sandbox.yml
+
     - name: Docker Buildx 플러그인 준비
       ansible.builtin.import_tasks: buildx.yml
       when: team_install_buildx | bool
