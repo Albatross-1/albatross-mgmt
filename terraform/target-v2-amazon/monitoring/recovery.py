@@ -23,7 +23,7 @@ COOLDOWN = int(os.getenv("COOLDOWN_SECONDS", "240"))  # 같은 서버를 다시 
 MAX_PER_HOUR = int(os.getenv("MAX_PER_HOUR", "3"))
 ACTIONS = {"InstanceStopped": "start-instances", "InstanceStatusCheckFailed": "reboot-instances"}
 # Telegraf 지표(Prometheus 형식)를 내보내는 서버: 역할(Role 태그)과 포트. Prometheus가 /targets 에서 목록을 읽어 갑니다.
-TELEGRAF_ROLES = set(os.getenv("TELEGRAF_ROLES", "api,db,db_standby").split(","))
+TELEGRAF_ROLES = set(os.getenv("TELEGRAF_ROLES", "web,api,db,db_standby").split(","))
 TELEGRAF_PORT = int(os.getenv("TELEGRAF_PORT", "9273"))
 RECOVERED_TTL = int(os.getenv("RECOVERED_SECONDS", "600"))  # 복구 기록을 지표로 보여 주는 시간(알림 1회분)
 
@@ -259,7 +259,8 @@ def telegraf_targets():
             return None  # 조회 실패 시 목록을 비우지 않고 오류로 응답 -> Prometheus가 기존 목록 유지
         found = [i for i in snapshot["instances"] if i["state"] == "running" and i["ip"] and i["role"] in TELEGRAF_ROLES]
     return [{"targets": ["%s:%d" % (i["ip"], TELEGRAF_PORT)],
-             "labels": {"name": i["name"], "role": i["role"], "az": i["az"], "instance_id": i["id"]}}
+             "labels": {"name": i["name"], "role": i["role"], "az": i["az"],
+                        "instance_id": i["id"], "project": PROJECT}}
             for i in sorted(found, key=lambda i: i["name"])]
 
 

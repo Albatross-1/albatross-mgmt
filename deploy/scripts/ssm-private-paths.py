@@ -70,6 +70,23 @@ def registered_targets(stack):
     }
     include_standby = any(role == "db_standby" for _, role in expected.values())
     found = stack.live_nodes(include_standby=include_standby)
+    topology = outputs.get("target_architecture", {}).get("value") or {}
+    if topology:
+        audit_nodes = outputs["audit_nodes"]["value"]
+        extra_roles = {topology["etcd_witness_id"]: "etcd"}
+        extra_roles.update({node["id"]: "monitoring" for node in topology["monitoring"].values()})
+        if expected.keys() & extra_roles.keys():
+            raise ValueError("CCE-only and service deployment identities overlap")
+        for node_id, role in extra_roles.items():
+            audit = audit_nodes[node_id]
+            if audit["ssh_port"] != 22:
+                raise ValueError("Unexpected SSH port for an audit-only instance")
+            expected[node_id] = (audit["address"], role)
+        response = stack.aws("ec2", "describe-instances", "--instance-ids", *sorted(extra_roles))
+        extras = {node["InstanceId"]: node for group in response["Reservations"] for node in group["Instances"]}
+        if extras.keys() != extra_roles.keys():
+            raise ValueError("Audit-only AWS identities differ from Terraform")
+        found.update(extras)
     targets = {}
     for ident, record in found.items():
         address = record["PrivateIpAddress"]
@@ -176,7 +193,8 @@ class NodePaths:
         self.forwards = []
         self.resources = ExitStack()
         try:
-            for port in PORTS:
+            ports = (22,) if target[1] in {"etcd", "monitoring"} else PORTS
+            for port in ports:
                 work = Path(self.resources.enter_context(TemporaryDirectory(dir=runtime)))
                 forward = self.resources.enter_context(ssm.Forwarding(stack, work))
                 self.forwards.append(forward)

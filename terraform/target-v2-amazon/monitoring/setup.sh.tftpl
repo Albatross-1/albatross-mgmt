@@ -33,7 +33,7 @@ for i in 1 2 3 4 5 6; do   # 서버 권한(IAM)이 막 만들어졌을 때를 �
   TG_TOKEN=$(tg bot-token) && TG_CHAT=$(tg chat-id) && break
   TG_TOKEN=""; TG_CHAT=""; sleep 10
 done
-TG_LIST=$(echo "$TG_CHAT" | tr -d ' ' | tr ',' '\n' | grep -E '^-?[0-9]{5,20}$' | sort -u)
+TG_LIST=$(printf '%s\n' "$TG_CHAT" | tr -d ' ' | tr ',' '\n' | sed -nE '/^-?[0-9]{5,20}$/p' | sort -u)
 if [ -n "$TG_TOKEN" ] && [ -n "$TG_LIST" ]; then
   # 채팅 ID는 쉼표로 여러 개를 쓸 수 있습니다(예: 111,222,-100333). 첫 번째는 환경변수로, 나머지는 받는 사람(receiver)을 더해 보냅니다.
   # 채팅 ID는 숫자만 받아들이고(비밀이 아닙니다), 토큰은 끝까지 환경변수로만 씁니다.

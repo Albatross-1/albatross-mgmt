@@ -1,6 +1,6 @@
 ---
 - name: Install workload and host metrics on the enrolled nodes
-  hosts: web:api:db:db_restore:vmware
+  hosts: web:api:db:db_standby:db_restore:vmware
   serial: 2
   become: true
   gather_facts: false
@@ -12,6 +12,7 @@
       web: [{service: Nginx, kind: http, port: 80, path: /healthz}]
       api: [{service: FastAPI, kind: http, port: 8000, path: /api/v1/utils/health-check/}]
       db: [{service: PostgreSQL, kind: postgres, port: 5432}]
+      db_standby: [{service: PostgreSQL, kind: postgres, port: 5432}]
       db_restore: [{service: PostgreSQL, kind: postgres, port: 5432, installed_unit: postgresql.service}]
     configured_checks: "{{ telegraf_checks | default(group_names | intersect(role_checks.keys() | list) | map('extract', role_checks) | flatten) }}"
   tasks:

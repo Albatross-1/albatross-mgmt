@@ -18,7 +18,7 @@ scrape_configs:
   - job_name: loki
     static_configs:
       - targets: ${loki_targets}
-  # API·DB 서버의 Telegraf 지표(9273). 목록은 복구 프로그램이 EC2 정보로 만들어 주며, 서버 IP가 바뀌어도 자동으로 따라갑니다.
+  # Web·API·DB 서버의 Telegraf 지표(9273). 목록은 EC2 정보에서 생성하며 서버 IP 변경을 따라갑니다.
   # Telegraf가 설치되기 전에는 응답 없음(up=0)으로 보입니다.
   - job_name: telegraf
     http_sd_configs:
