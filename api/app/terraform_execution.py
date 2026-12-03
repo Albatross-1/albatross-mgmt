@@ -20,16 +20,17 @@ from lark.exceptions import LarkError
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
 from .deployment_console import DashboardConsole, dashboard_console, relay_command
-from .stacks import StackConfig, StackId, selected_stack
+from .stacks import StackConfig, StackId, VpcId, selected_stack, web_registry_path
 from .terraform_configurations import (
     APPROVAL as CONFIGURATION_APPROVAL, DEFAULT, WORKTREE, AppliedConfiguration, ConfigurationApplyAttempt,
     ConfigurationChoice, ConfigurationPlan,
-    SavedConfigurationPlan, catalog_source, catalogue, has_root_files, snapshot_source, validate_backend,
+    SavedConfigurationPlan, catalog_source, catalogue, configuration_modes, has_root_files, snapshot_source, validate_backend,
     validate_sandbox_root, without_legacy_account_guard,
     ROOT_FILES,
 )
 from .terraform_runs import ACTIVE, TerraformEvent, TerraformRunDetail, TerraformRunStore
 from .terraform_sandbox import sandbox_socket
+from .terraform_source_policy import EXTERNAL_VPC_RESOURCES
 from .terraform_variables import (
     APPROVED_PLAN_EVIDENCE, DESIRED_COUNT, AppliedVariables, EditableVariable, EditableVariables,
     PlannedResourceChange, SavedVariablePlan, StateFingerprint, VariablePlanPreview, VariablePlanRequest, VariableValues,
@@ -64,6 +65,8 @@ class TerraformTarget(BaseModel):
         validation_alias=AliasChoices("workload_aws_account_id", "aws_account_id"),
     )
     variable_editing_enabled: bool = False
+    configuration_id: str | None = None
+    vpc_id: VpcId | None = None
     @model_validator(mode="before")
     @classmethod
     def read_legacy_registry(cls, values):
@@ -102,10 +105,20 @@ def load_runner(stack: StackConfig) -> "TerraformExecutor":
     registry_file = os.getenv("MGMT_TERRAFORM_TARGETS_FILE")
     runtime_dir = os.getenv("MGMT_TERRAFORM_RUN_DIR")
     executable = shutil.which("terraform")
-    if stack.legacy or not registry_file or not runtime_dir or not executable or sys.platform != "linux":
+    if stack.legacy or not runtime_dir or not executable or sys.platform != "linux":
         raise ExecutionError("runner_disabled")
 
     configured_origin()
+    if stack.terraform_lineage:
+        web_path = web_registry_path()
+        if not web_path or not stack.configuration_id:
+            raise ExecutionError("stack_observation_only")
+        target = TerraformTarget(stack_id=stack.stack_id, project=stack.project, region=stack.region,
+                                 root=web_path.parent / stack.stack_id, lineage=stack.terraform_lineage,
+                                 configuration_id=stack.configuration_id, vpc_id=stack.vpc_id)
+        return TerraformExecutor(target, Path(runtime_dir), executable)
+    if not registry_file:
+        raise ExecutionError("runner_disabled")
     targets = [TerraformTarget.model_validate(item) for item in json.loads(Path(registry_file).read_bytes())]
     for values in ([target.stack_id for target in targets], [target.lineage for target in targets],
                    [target.root.resolve() for target in targets]):
@@ -313,6 +326,7 @@ class TerraformExecutor:
              *, values: VariableValues | None = None, configuration: Path | None = None) -> dict:
         state = self.state_option(configuration)
         variables = (f"-var={DESIRED_COUNT}={values.ingress_desired_count}",) if values else ()
+        variables += self.scope_variables()
         options = {"configuration": configuration} if configuration is not None else {}
         if configuration is None:
             self.remove_legacy_account_guard(self.root)
@@ -324,6 +338,12 @@ class TerraformExecutor:
             raise ExecutionError("plan_unsupported")
         return data
 
+    def scope_variables(self) -> tuple[str, ...]:
+        if not self.target.configuration_id:
+            return ()
+        arguments = (f"-var=project={self.target.project}", f"-var=aws_region={self.target.region}")
+        return arguments + (f"-var=existing_vpc_id={self.target.vpc_id}",) if self.target.vpc_id else arguments
+
     def state_option(self, configuration: Path | None) -> tuple[str, ...]:
         return (f"-state={self.root / 'terraform.tfstate'}",) if configuration is not None else ()
 
@@ -333,6 +353,19 @@ class TerraformExecutor:
             actions = item["change"]["actions"]
             if not actions or set(actions) - known or item.get("previous_address") or item["change"].get("importing"):
                 raise ExecutionError("apply_destructive")
+            if self.target.configuration_id and item.get("mode") == "managed":
+                after = item["change"].get("after") or {}
+                if after.get("region") not in (None, self.target.region):
+                    raise ExecutionError("configuration_scope")
+                if self.target.vpc_id and (item.get("type") in EXTERNAL_VPC_RESOURCES
+                                           or after.get("vpc_id") not in (None, self.target.vpc_id)):
+                    raise ExecutionError("external_vpc_protected")
+                if item.get("type") == "aws_vpc":
+                    labels = after.get("tags_all") or after.get("tags") or {}
+                    if labels.get("Project") != self.target.project:
+                        raise ExecutionError("configuration_scope")
+        if self.target.vpc_id and plan.get("variables", {}).get("existing_vpc_id", {}).get("value") != self.target.vpc_id:
+            raise ExecutionError("external_vpc_protected")
 
     def require_variable_editor(self):
         if not self.target.variable_editing_enabled or self.active_configuration_root() is not None:
@@ -451,19 +484,25 @@ class TerraformExecutor:
 
     def configurations(self):
         active = self.applied_configuration()
-        names = catalogue()
+        names = self.configuration_catalog()
         worktree = self.worktree_source() is not None
         choices = [ConfigurationChoice(id=name, label=name) for name in names]
         if worktree:
             choices.insert(0, ConfigurationChoice(id=WORKTREE, label="Git 작업 트리"))
-        elif not choices:
+        elif not choices and not self.target.configuration_id:
             choices.append(ConfigurationChoice(id=DEFAULT, label="기본 구성"))
-        selected = active.configuration_id if active and any(
-            choice.id == active.configuration_id for choice in choices
-        ) else choices[0].id
+        selected = next((name for name in (active.configuration_id if active else None, self.target.configuration_id)
+                         if any(choice.id == name for choice in choices)), None)
+        selected = selected or (choices[0].id if choices else self.target.configuration_id)
         return {"active_configuration_id": selected, "configurations": choices}
 
+    def configuration_catalog(self):
+        mode = "existing" if self.target.vpc_id else "new"
+        return {name: root for name, root in catalogue().items() if mode in configuration_modes(root)}
+
     def worktree_source(self) -> Path | None:
+        if self.target.configuration_id:
+            return None
         if directory := catalog_source():
             source = directory / self.target.stack_id
             if not source.is_symlink() and source.is_dir() and has_root_files(source):
@@ -471,14 +510,15 @@ class TerraformExecutor:
         return None
 
     def resolve_configuration(self, name: str) -> Path | None:
-        if name == DEFAULT and not (self.worktree_source() or catalogue()):
+        configurations = self.configuration_catalog()
+        if name == DEFAULT and not (self.target.configuration_id or self.worktree_source() or configurations):
             return None
         if name == WORKTREE:
             source = self.worktree_source()
             if source is None:
                 raise ExecutionError("configuration_unavailable")
             return source
-        if path := catalogue().get(name):
+        if path := configurations.get(name):
             return path
         raise ExecutionError("configuration_not_found")
 
@@ -626,7 +666,7 @@ class TerraformExecutor:
     def prepare_isolated_root(self, lock: IO[bytes], configuration: Path):
         self.remove_legacy_account_guard(configuration)
         try:
-            validate_sandbox_root(configuration)
+            validate_sandbox_root(configuration, protect_vpc=bool(self.target.vpc_id))
         except (OSError, ValueError, AttributeError, TypeError, RecursionError, LarkError):
             raise ExecutionError("configuration_unsafe") from None
         self.plugin_cache.mkdir(mode=0o700, exist_ok=True)
@@ -712,13 +752,20 @@ class TerraformExecutor:
         guard_terraform(self, destroy=True)
         active = self.applied_configuration()
         configuration = self.active_configuration_root(active)
+        resources = json.loads((self.root / "terraform.tfstate").read_bytes())["resources"]
+        managed = [resource for resource in resources if resource["mode"] == "managed"]
+        if self.target.vpc_id and any(resource["type"] in EXTERNAL_VPC_RESOURCES for resource in managed):
+            raise ExecutionError("external_vpc_protected")
+        if self.target.configuration_id and configuration is None and not managed:
+            if console:
+                console.append("log", stream="stdout", text="삭제 대상 없음")
+            return
         if configuration is None:
             self.validate_registered_root()
         if configuration is None:
             self.remove_legacy_account_guard(self.root)
         else:
             self.prepare_isolated_root(lock, configuration)
-        resources = json.loads((self.root / "terraform.tfstate").read_bytes())["resources"]
         cleanup_count = queue_task_definitions(self, run.run_id, resources)
         self.invalidate_variable_plan()
         self.invalidate_configuration_plan()
@@ -726,10 +773,11 @@ class TerraformExecutor:
         applied = self.applied_variables()
         if applied.plan_id and (configuration is None or active.configuration_id == WORKTREE):
             variables = (f"-var={DESIRED_COUNT}={applied.values.ingress_desired_count}",)
+        variables += self.scope_variables()
         self.command(lock, "destroy", "-auto-approve", "-input=false", "-lock-timeout=0s", "-no-color",
                      *self.state_option(configuration), *variables, failure="destroy_failed", timeout=None,
                      console=console, **self.configuration_options(configuration))
-        if console and not any(resource["mode"] == "managed" for resource in resources):
+        if console and not managed:
             console.append("log", stream="stdout", text="삭제 대상 없음")
         if console and cleanup_count:
             console.append("log", stream="stdout",

@@ -59,7 +59,7 @@ class StackTests(TestCase):
         existing = Vpc(id=VPC, state="available", name=None, cidrs=[])
         with (
             patch("app.main.ec2_client"),
-            patch("app.main.find_project_vpc", side_effect=[existing, None]),
+            patch("app.main.find_vpc", side_effect=[existing, None]),
         ):
             response = self.client.get("/api/stacks")
         payload = response.json()
@@ -70,7 +70,7 @@ class StackTests(TestCase):
         ])
         self.assertNotIn("audit_nodes_file", response.text)
         stack_vpc.cache_clear()
-        with patch("app.main.ec2_client"), patch("app.main.find_project_vpc", side_effect=[MultipleProjectVpcs(), None]):
+        with patch("app.main.ec2_client"), patch("app.main.find_vpc", side_effect=[MultipleProjectVpcs(), None]):
             unavailable = self.client.get("/api/stacks").json()["stacks"][0]
         self.assertEqual((unavailable["vpc_id"], unavailable["vpc_status"]), (None, "unavailable"))
         with patch("app.main.ec2_client") as ec2:
@@ -151,7 +151,7 @@ class StackTests(TestCase):
             stub.add_response("describe_listeners", {"Listeners": []}, params)
             stub.add_response("describe_target_groups", {"TargetGroups": []}, params)
 
-        def inventory(_client, project):
+        def inventory(_client, project, *, vpc_id=None):
             return AwsInventory(region=REGION, project=project, collected_at=datetime.now(UTC), vpc=Vpc(
                 id=vpcs[project], state="available", name=None, cidrs=[],
             ), subnets=[], instances=[])

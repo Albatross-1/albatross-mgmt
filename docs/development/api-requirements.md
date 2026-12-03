@@ -47,8 +47,11 @@
 
 ## 스택 범위와 실측 구성
 
-- `MGMT_STACKS_FILE`에 등록한 스택은 VPC 생성 전부터 고정된 `stack_id`로 선택한다. 등록 파일을 사용하는 운영 조회의 기본 범위는 `default_stack_id`다. 미등록 ID는 `404`다. 기존 단일 프로젝트 환경변수와 Ansible의 `vpc_id` 전용 조회를 지원한다. 사고 및 복구 상태는 선택적으로 `vpc_id`까지 제한할 수 있다.
-- 리전과 `Project` 태그에 일치하는 VPC를 AWS에서 확인하면 `vpc_id`와 `vpc_status: observed`를 반환한다. VPC가 아직 없으면 `not_created`, 권한·연결·범위 오류면 `unavailable`, AWS 조회를 수행하지 않는 환경이면 `not_checked`다. 최초 배포 전에는 안내 상태를 표시한다.
+- 기존 `MGMT_STACKS_FILE`과 웹 등록 목록을 같은 스택 디렉터리에서 제공한다. 새 VM의 `GET /api/stacks`는 `{"stacks":[],"default_stack_id":null}`을 반환한다. 등록하면 VPC 생성 전에도 고정 `stack_id`로 선택한다. 미등록 ID는 `404`다. 기존 단일 프로젝트 환경변수와 Ansible의 `vpc_id` 전용 조회는 그대로 지원한다.
+- 새 VPC는 리전과 `Project` 태그로 확인한다. 기존 VPC는 등록된 리전과 VPC ID를 사용해 인벤토리와 ALB를 조회한다. 관측 성공은 `observed`, 아직 생성되지 않으면 `not_created`, 권한·연결 오류 또는 연결한 VPC를 찾을 수 없으면 `unavailable`이다.
+- AWS에 연결한 운영 세션은 `GET /api/stacks/vpc-regions`, `GET /api/stacks/vpcs?region=…`, `GET /api/stacks/templates`를 호출한다. VPC 후보는 ID, 이름, CIDR, 등록 여부를 포함한다. 조회 오류와 정상 빈 목록을 구분한다.
+- 동일 출처 `POST /api/stacks`는 `display_name`, `region`, `vpc_mode` 및 모드에 따른 `configuration_id`·`vpc_id`를 받아 등록하고 201로 요약을 반환한다. `PATCH /api/stacks/{stack_id}`는 `display_name` 또는 관측 전용 VPC의 호환 `configuration_id`를 받는다. 요약에 `vpc_mode`, `configuration_id`, `terraform_available`을 제공한다. 이미 연결된 VPC나 호환되지 않는 구성은 409다.
+- 기존 VPC의 관측용 연결은 AWS 조회만 한다. 호환 구성에는 운영자가 `albatross-stack.json`의 `vpc_modes`에 `existing`을 표시한다. 웹 등록 스택은 별도 state를 사용한다. 구성은 `project`와 `aws_region`을 받고 기존 VPC 구성은 `existing_vpc_id`를 추가로 받는다. 기존 VPC와 주요 기본 리소스의 관리·삭제는 차단한다.
 - 홈 리소스 요약은 등록 리전에서 계정 단위로 EC2·ELBv2 Describe만 사용한다. 리전별 응답은 60초 동안 재사용하고, 조회 실패를 0건으로 표시하지 않는다.
 - 홈 무료 한도 GET은 AWS 호출 없이 관리 PostgreSQL의 등록 계정·UTC 현재 청구월 스냅샷을 읽는다. 새로고침 POST만 무료 AWS API로 계정과 모든 사용량 페이지를 확인한다. 같은 계정의 요청을 직렬화하며, 전체 페이지와 DB 저장이 성공한 경우에만 마지막 정상 자료를 갱신한다. 0건 성공과 미조회를 구분하고 이전 청구월은 현재 월로 표시하지 않는다.
 - 사용량 수집이 완료되면 같은 계정의 `GetAccountPlanState`에서 Free Tier 크레딧 잔액·통화를 읽고 수집 시각과 함께 같은 스냅샷에 저장한다. 크레딧 조회가 실패하거나 값이 없으면 `credit.status=unavailable`과 `null`을 저장하되 수집한 사용량은 제공한다. 확인된 잔액 0과 미조회 상태를 구분한다. 사용된 크레딧 및 청구액은 AWS Billing 콘솔로 안내한다.
@@ -62,7 +65,7 @@
 - `GET /api/stacks/{stack_id}/terraform/execution`에서 실행기 등록·진행 상태, 삭제 가능 여부와 `variable_editing_enabled`를 조회한다. 운영 웹은 저장 Plan을 승인해 적용하고 삭제는 한 번에 요청한다.
 - 허용 변수는 `ingress_desired_count` 정수 2~4이며 기본값은 2다. 등록된 루트와 state로 계획한다. 5분 안에 승인한 같은 저장 Plan을 적용한다. 확인 요청을 재전송하면 같은 실행이 반환된다. 성공한 변수 값은 기존 스택 실행 디렉터리에 남긴다.
 - 구성 계획은 `planning`, `ready`, `failed`를 구분한다. 준비된 계획에는 만료 시각과 공개 가능한 리소스 주소·동작 목록을 제공한다. 변경 없는 계획은 빈 목록이며 명시적으로 확인할 수 있다. 계획 생성은 인프라 수정이나 실행 성공을 의미하지 않는다. 승인 후에는 반환된 실행 UUID로 기존 실행 이력과 콘솔을 조회한다.
-- 구성 계획에 삭제, 교체, 리소스 이전이나 가져오기가 포함되면 실행을 막는다. 삭제는 계획 작성 후 5분 안에 승인할 수 있다. 적용 전에 스택 등록, 상태, AWS 계정, 계획 파일 해시와 최신 삭제 계획을 대조한다. 새로 조회한 HTTP 데이터 소스의 응답 `Date` 헤더만 달라졌다면 이전 계획을 유효하게 본다. 응답 내용, 다른 헤더, 리소스 변경은 계속 대조한다. 실행 경로와 계획 원문은 API에서 제공하지 않는다.
+- 구성 계획에 삭제, 교체, 리소스 이전이나 가져오기가 포함되면 실행을 막는다. 승인한 저장 Plan은 같은 스택의 상태를 확인한 뒤 적용한다. 삭제는 UI에서 스택 확인 후 바로 삭제를 요청한다. 실행 경로와 계획 원문은 API에서 제공하지 않는다.
 - 원본 조회는 등록한 루트와 하위 폴더의 `.tf`·`.tf.json` 원문과 루트 기준 상대경로를 제공한다. 루트 파일에만 `editable: true`를 반환하며 편집 기준 리비전과 초안 계획은 해당 파일을 기준으로 구성한다. 하위 파일만 있는 스택은 원문을 읽을 수 있다. 로컬 소스가 없을 때만 고정 원격과 운영자가 등록한 ref를 임시 디렉터리에서 조회한다. 숨김 디렉터리와 심볼릭 링크를 따라가지 않으며 운영 state, 실제 tfvars, SSH 키와 인증서 파일은 원본 목록 밖에 둔다.
 
 ### 관리 VM과 AWS AZ별 모니터링

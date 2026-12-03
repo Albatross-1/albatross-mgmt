@@ -128,6 +128,7 @@ services: # 기본 5개 서비스와 선택 프로필
       MGMT_TERRAFORM_ORIGIN: "${MGMT_TERRAFORM_BROWSER_ORIGIN:-${MGMT_AUTH_ORIGIN:-${MGMT_HTTP_ORIGIN:-http://127.0.0.1:8080}}}" # Terraform 실행을 허용할 브라우저 주소
       MGMT_TERRAFORM_TARGETS_FILE: "${MGMT_TERRAFORM_TARGETS_FILE-/srv/team-terraform/targets.json}" # 팀 실행 등록 파일. 외부 실행기는 /run/terraform-targets.json
       MGMT_TERRAFORM_RUN_DIR: "${MGMT_TERRAFORM_RUN_DIR:-/srv/team-terraform/runs}" # 기본 실행 기록 또는 외부 실행 기록 경로
+      MGMT_WEB_STACKS_FILE: /srv/team-terraform/web-stacks.json # 웹에서 등록한 스택과 표시 이름
       MGMT_TERRAFORM_CONFIGURATIONS_DIR: /opt/albatross/team-terraform-source # Git 작업 트리와 사용자 지정 구성의 공통 경로
       GIT_SSH_COMMAND: ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -o UserKnownHostsFile=/run/git-auth/known_hosts -i /run/git-auth/deploy_key # 점검 Git 리포지터리에 승인된 키로 접속
     volumes: # VM의 상태를 데이터 위치별로 연결합니다.
