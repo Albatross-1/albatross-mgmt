@@ -47,17 +47,16 @@ Git 소스와 `deploy/.env`가 가리키는 GHCR 이미지를 갱신한 뒤 기�
 
 ### 여러 Compose 파일로 설치한 VM의 첫 전환
 
-기존 `deploy/.env`와 `MGMT_OPS_DIR`을 사용합니다. 한 번만 아래 순서로 갱신한 뒤 이후에는 위의 업데이트 명령을 사용하세요.
+기존 `deploy/.env`와 `MGMT_OPS_DIR`을 사용합니다. 설정 플레이북이 기존 설정을 옮기고 새 Compose에 필요한 디렉터리를 준비합니다. 별도 Terraform·Ansible 환경 파일을 사용했거나 예전 로컬 모니터링을 정리할 때는 먼저 [기존 설치 전환](docs/operations/team-deploy.md#기존-설치-전환)을 확인하세요.
 
 ```sh
 cd ~/albatross-mgmt &&
 git pull --ff-only &&
-cd deploy &&
-python3.12 scripts/compose_settings.py &&
-MGMT_DOCKER_SUDO=1 sh scripts/team-compose.sh update
+ansible-playbook -K deploy/ansible/install.yml --tags settings &&
+MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update
 ```
 
-별도 Terraform·Ansible 환경 파일을 사용했거나 예전 로컬 모니터링을 정리할 때는 [기존 설치 전환](docs/operations/team-deploy.md#기존-설치-전환)을 참고하세요.
+다음부터는 위의 한 줄 업데이트를 사용하세요.
 
 ## 저장소 구조
 
