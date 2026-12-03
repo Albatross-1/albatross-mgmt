@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import IO, Literal
@@ -299,9 +300,26 @@ class TerraformExecutor:
     @staticmethod
     def destroy_digest(plan: dict) -> str:
         # Include refreshed attributes and drift without retaining or returning their values.
-        return json_digest({key: plan.get(key) for key in (
+        evidence = {key: plan.get(key) for key in (
             "resource_changes", "resource_drift", "output_changes", "prior_state", "planned_values",
-        )})
+        )}
+        if prior_state := evidence["prior_state"]:
+            prior_state = evidence["prior_state"] = deepcopy(prior_state)
+            root = prior_state.get("values", {}).get("root_module")
+            modules = [root] if root else []
+            while modules:
+                module = modules.pop()
+                modules.extend(module.get("child_modules", []))
+                for resource in module.get("resources", []):
+                    if resource.get("mode") != "data" or resource.get("type") != "http":
+                        continue
+                    values = resource.get("values", {})
+                    if isinstance(headers := values.get("response_headers"), dict):
+                        # A refreshed HTTP response can change its Date even when its content is identical.
+                        values["response_headers"] = {
+                            key: value for key, value in headers.items() if key.lower() != "date"
+                        }
+        return json_digest(evidence)
 
     def write_preview(self, preview: Preview, **private):
         write_runtime_json(self.preview_path, {**preview.model_dump(mode="json"), **private})

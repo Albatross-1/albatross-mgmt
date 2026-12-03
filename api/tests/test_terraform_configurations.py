@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import sys
+from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, skipUnless
@@ -17,6 +18,34 @@ from app.terraform_execution import TerraformExecutor, TerraformTarget, configur
 
 
 class ConfigurationFilesTests(TestCase):
+    def test_destroy_digest_ignores_only_prior_http_response_date(self):
+        module = {"resources": [
+            {"mode": "data", "type": "http", "values": {
+                "response_headers": {"Date": "first", "Content-Type": "text/plain"},
+                "response_body": "192.0.2.1",
+            }},
+            {"mode": "managed", "type": "example", "values": {"date": "retained"}},
+        ]}
+        plan = {"prior_state": {"values": {"root_module": {"child_modules": [module]}}}}
+        refreshed = deepcopy(plan)
+        resources = refreshed["prior_state"]["values"]["root_module"]["child_modules"][0]["resources"]
+        headers = resources[0]["values"]["response_headers"]
+        del headers["Date"]
+        headers["date"] = "second"
+        original = TerraformExecutor.destroy_digest(plan)
+        self.assertEqual(TerraformExecutor.destroy_digest(refreshed), original)
+        self.assertIn("date", headers)
+
+        for values, name, replacement in (
+            (headers, "Content-Type", "application/json"),
+            (resources[0]["values"], "response_body", "192.0.2.2"),
+            (resources[1]["values"], "date", "changed"),
+        ):
+            old = values[name]
+            values[name] = replacement
+            self.assertNotEqual(TerraformExecutor.destroy_digest(refreshed), original)
+            values[name] = old
+
     def test_discovery_and_checkout_keep_only_source_inside_the_named_root(self):
         with TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -107,6 +136,58 @@ class ConfigurationRunsTests(TestCase):
         result = api.confirm_configuration_plan("amazon", plan_id, api.EmptyRequest(), tasks)
         asyncio.run(tasks())
         return self.store.detail("amazon", result.run_id)
+
+    def test_optional_ansible_workspace_does_not_block_terraform_plans(self):
+        self.assertEqual(self.confirm(self.prepare().plan_id).status, "succeeded")
+        with patch.dict(os.environ, MGMT_ANSIBLE_WEB_STACKS="amazon",
+                        MGMT_ANSIBLE_WEB_STATE_DIR=""):
+            self.assertEqual(self.prepare().status, "no_changes")
+            self.assertTrue(api.execution_status("amazon")["destroy_allowed"])
+            tasks = BackgroundTasks()
+            preview = api.prepare_destroy("amazon", api.EmptyRequest(), tasks)
+            self.assertEqual(preview.status, "planning")
+            asyncio.run(tasks())
+            self.assertEqual(api.destroy_plan("amazon", preview.plan_id).resources, ["terraform_data.example"])
+
+    def test_unavailable_configured_ansible_workspace_still_blocks_terraform(self):
+        missing = self.runner.root / "missing-workspace"
+        with patch.dict(os.environ, MGMT_ANSIBLE_WEB_STACKS="amazon",
+                        MGMT_ANSIBLE_WEB_STATE_DIR=str(missing)):
+            with self.assertRaises(HTTPException) as failure:
+                api.prepare_configuration_plan(
+                    "amazon", ConfigurationPlanRequest(configuration_id="custom"), BackgroundTasks())
+            self.assertEqual(failure.exception.detail["code"], "service_state_unavailable")
+            self.assertFalse(api.execution_status("amazon")["destroy_allowed"])
+
+    def test_confirm_destroy_accepts_matching_plan_with_a_new_http_date(self):
+        created = self.confirm(self.prepare().plan_id)
+        self.assertEqual(created.status, "succeeded")
+        real_plan = self.runner.plan
+        observed = []
+
+        def with_http_data(*args, **kwargs):
+            plan = real_plan(*args, **kwargs)
+            resources = plan["prior_state"]["values"]["root_module"]["resources"]
+            observed.append(len(observed))
+            resources.append({"mode": "data", "type": "http", "values": {
+                "response_headers": {"Date": str(observed[-1])},
+                "response_body": "192.0.2.1",
+            }})
+            return plan
+
+        with patch.object(self.runner, "plan", side_effect=with_http_data):
+            tasks = BackgroundTasks()
+            preview = api.prepare_destroy("amazon", api.EmptyRequest(), tasks)
+            asyncio.run(tasks())
+            self.assertEqual(api.destroy_plan("amazon", preview.plan_id).resources, ["terraform_data.example"])
+            tasks = BackgroundTasks()
+            queued = api.confirm_destroy("amazon", preview.plan_id, api.EmptyRequest(), tasks)
+            asyncio.run(tasks())
+
+        run = self.store.detail("amazon", queued.run_id)
+        self.assertEqual(run.status, "succeeded", run.events[-1].evidence)
+        self.assertEqual(observed, [0, 1])
+        self.assertEqual(json.loads(self.state.read_text())["resources"], [])
 
     def test_real_apply_and_destroy_share_state_and_repeat_as_no_ops(self):
         plan = self.prepare()

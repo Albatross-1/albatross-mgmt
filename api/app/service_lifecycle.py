@@ -14,12 +14,15 @@ READY = {"not_deployed", "stopped", "running", "partial"}
 
 
 def service_store(stack_id: str) -> DeploymentStore | None:
-    if stack_id not in os.getenv("MGMT_ANSIBLE_WEB_STACKS", "").split(","):
+    directory = os.getenv("MGMT_ANSIBLE_WEB_STATE_DIR")
+    # The team Compose emits an empty state directory when the host worker is disabled.
+    if directory == "" or stack_id not in os.getenv("MGMT_ANSIBLE_WEB_STACKS", "").split(","):
         return None
+    if directory is None:
+        raise ExecutionError("service_state_unavailable")
     try:
-        directory = os.environ["MGMT_ANSIBLE_WEB_STATE_DIR"]
         return DeploymentStore(directory)
-    except (KeyError, OSError, SQLiteError):
+    except (OSError, SQLiteError):
         raise ExecutionError("service_state_unavailable") from None
 
 
