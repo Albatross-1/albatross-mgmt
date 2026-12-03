@@ -4,6 +4,12 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      api_tag:
+        description: Promote only the API and worker from this published version tag
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -34,7 +40,24 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Promote only the selected API and worker image
+        if: github.event_name == 'workflow_dispatch' && inputs.api_tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.api_tag }}
+        run: |
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9]+([.-][a-zA-Z0-9]+)*)?$ && ${#VERSION} -le 128 ]]
+          comparison=$(gh api "repos/$GITHUB_REPOSITORY/compare/$VERSION...$GITHUB_SHA" --jq .status)
+          [[ "$comparison" == identical || "$comparison" == ahead ]]
+          digest=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$API_IMAGE:$VERSION" | jq -er .digest)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker buildx imagetools create --prefer-index=false --tag "$API_IMAGE:latest" "$API_IMAGE@$digest"
+          latest=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$API_IMAGE:latest" | jq -er .digest)
+          [[ "$latest" == "$digest" ]]
+          printf 'Published `%s:latest` from `%s` for both API and worker as `%s`\n' "$API_IMAGE" "$VERSION" "$digest" >> "$GITHUB_STEP_SUMMARY"
       - name: Publish the current release's API and web images as latest
+        if: github.event_name == 'release' || inputs.api_tag == ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

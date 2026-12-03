@@ -82,6 +82,8 @@ Terraform 격리 실행기를 처음 받는 기존 VM은 저장소 루트에서 
 ansible-playbook -i localhost, -K deploy/ansible/configure-terraform-sandbox.yml
 ```
 
+API만 `latest`로 갱신하는 배포에서는 함께 확인된 웹 이미지 태그를 `deploy/.env`의 `MGMT_FE_IMAGE`에 지정하고 업데이트합니다. API와 워커는 같은 API 이미지를 사용합니다. 기존에 별도 이미지 태그를 고정했다면 두 값을 함께 확인하세요.
+
 기존 적용본에 외부 모듈이나 지원 목록 밖의 공급자가 있으면 웹 삭제의 호환성을 확인한 뒤 전환하세요. 새 실행기는 해당 구성을 거부하고 마지막 적용 스냅샷과 state를 보존합니다. 해당 구성의 정리는 등록된 state와 마지막 적용본을 확인한 운영자가 VM의 기존 Terraform 작업 절차에서 진행합니다.
 
 이전 팀 설치에서 실행 대상을 준비한 뒤 **인프라 구성**이 계속 비활성화돼 있으면 [AWS 연결 화면](http://127.0.0.1:8080/setup/aws/)에서 **Terraform 실행 대상 준비**를 누르고 운영 현황을 다시 엽니다.
