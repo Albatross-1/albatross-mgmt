@@ -30,7 +30,9 @@ test('the configuration selector uses the server selection and only accepts a ca
   const custom = { id: 'custom', label: '커스텀 구성' }
   assert.equal(activeConfiguration({ configurations: [standard, custom], active_configuration_id: 'custom' }), 'custom')
   assert.equal(activeConfiguration({ configurations: [standard], active_configuration_id: 'retired' }), 'default')
-  assert.equal(activeConfiguration({ configurations: [custom], active_configuration_id: 'custom' }), undefined)
+  assert.equal(activeConfiguration({ configurations: [custom], active_configuration_id: 'custom' }), 'custom')
+  assert.equal(activeConfiguration({ configurations: [custom], active_configuration_id: 'retired' }), 'custom')
+  assert.equal(activeConfiguration({ configurations: [], active_configuration_id: 'retired' }), undefined)
   assert.equal(activeConfiguration({ configurations: [standard, standard], active_configuration_id: 'default' }), undefined)
 })
 
