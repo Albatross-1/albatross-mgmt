@@ -26,7 +26,8 @@ jobs:
       packages: write
     strategy:
       matrix:
-        service: [web, api]
+        # Release tags with a -web.N suffix publish only the web package.
+        service: ${{ fromJSON(contains(github.ref_name, '-web.') && '["web"]' || '["web","api"]') }}
     env:
       IMAGE: ghcr.io/albatross-1/albatross-mgmt-${{ matrix.service }}
       VERSION: ${{ github.ref_name }}
