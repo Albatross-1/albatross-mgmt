@@ -434,7 +434,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
       {awsAvailable && terraformAvailable && (stack || inventory && (!inventory.vpc || watching)) && <TerraformProgress inventory={inventory} traffic={traffic.snapshot} run={terraform.run} expected={expected}
         disconnected={terraform.error} requesting={applyPending} inventoryError={Boolean(error)} trafficError={Boolean(traffic.error)}
         controls={stack && <TerraformSourceControl key={stack.stack_id} stack={stack} active={active} />}
-        actions={stack && <TerraformActions stack={stack} active={active} run={terraform.run} serviceBusy={serviceBusy}
+        actions={stack && <TerraformActions key={'terraform-actions:' + stack.stack_id} stack={stack} active={active} run={terraform.run} serviceBusy={serviceBusy}
           onRun={terraform.track} onApplyPending={setApplyPending} onBusyChange={setTerraformBusy}
           onViewConsole={() => setConsoleRequest((previous) => previous + 1)} />} />}
       {awsAvailable && (inventory || error) && <StackMonitoring infrastructure={infrastructure} zones={zones}
@@ -475,7 +475,8 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
         </OverviewWorkbench>
       )}
       <div className="console-observation-grid">
-        {stackId && <InfrastructureConsole key={stackId} stackId={stackId} active={active} openRequest={consoleRequest} />}
+        {stackId && <InfrastructureConsole key={'infrastructure-console:' + stackId} stackId={stackId}
+          active={active} openRequest={consoleRequest} />}
         {awsAvailable && stack && <AnsibleDeployment key={stack.stack_id} stackId={stack.stack_id} active={active}
           terraformBusy={terraformBusy || terraformActive || applyPending} onBusyChange={setServiceBusy} onObservation={setDeployment} />}
         {awsAvailable && !stackId && watching && <ProvisioningPanel key={inventory?.vpc?.id} inventory={inventory} services={observedServices} healthAt={serviceHealth.collectedAt} />}
