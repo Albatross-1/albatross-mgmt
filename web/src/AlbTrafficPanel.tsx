@@ -1,18 +1,17 @@
 import { ArrowRight, Network } from 'lucide-react'
-import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { ResourceMark } from './visuals'
 import type { ResourceStatus } from './visuals'
 import { AlbTopology, albStatus } from './AlbTopology'
 import { albAppResponse, albHealthState, albRouteObservation } from './availabilityTimeline'
-import type { AlbService, AlbTimeline } from './availabilityTimeline'
+import type { AlbTimeline } from './availabilityTimeline'
 import type { AwsInstance } from './awsInventory'
 import { formatTime } from './time'
 import type { AlbEdge, AlbTarget, TrafficSnapshot, TrafficState } from './trafficData'
 
 const services = [
-  { id: 'web', name: 'Web 기본 경로', path: '/', group: 'Web 대상 그룹', node: 'web' },
-  { id: 'api', name: 'API 경로', path: '/api', group: 'API 대상 그룹', node: 'api' },
+  { id: 'web', name: 'Web 기본 경로', path: '/' },
+  { id: 'api', name: 'API 경로', path: '/api' },
 ] as const
 
 function Zone({ name, children, state }: { name: string; children: ReactNode; state?: 'active' | 'failed' | 'waiting' }) {
@@ -97,55 +96,16 @@ function ObservedRoute({ edge, snapshot, timeline, service, names, instances, on
   </article>
 }
 
-const steps = [
-  { title: 'AZ A 경로 활성', a: '응답 중', c: '대기', aState: 'active', cState: 'waiting', action: 'A 서버 장애 시연' },
-  { title: 'AZ A 장애 감지', a: '장애', c: '응답 대기', aState: 'failed', cState: 'waiting', action: 'C 응답 확인 시연' },
-  { title: 'AZ C 응답 확인', a: '장애', c: '응답 확인', aState: 'failed', cState: 'active', action: '두 대상 장애 시연' },
-  { title: '서비스 불가', a: '장애', c: '장애', aState: 'failed', cState: 'failed', action: '처음으로' },
-] as const
-
-function FailoverScenario() {
-  const [service, setService] = useState<AlbService>('web')
-  const [stage, setStage] = useState(0)
-  const route = services.find(({ id }) => id === service)!
-  const state = steps[stage]
-  return <div className="alb-flow-scenario">
-    <p className="subtle">AZ A 우선 경로를 가정한 화면 시연입니다.</p>
-    <div className="alb-flow-switch" role="group" aria-label="시연 경로">
-      {services.map(({ id, name }) => <button type="button" className="btn btn-outline ops-button" key={id} aria-pressed={service === id}
-        onClick={() => { setService(id); setStage(0) }}>{name}</button>)}
-    </div>
-    <article className="alb-flow-card">
-      <header><div><h3>{route.group}</h3><code>{route.path}</code></div>
-        <strong role="status" className="alb-flow-status" data-tone={stage === 1 || stage === 3 ? 'bad' : 'good'}>{state.title}</strong>
-      </header>
-      <RouteDiagram>
-        <Zone name="AZ A" state={state.aState}><span>{route.node}-a · {state.a}</span></Zone>
-        <Zone name="AZ C" state={state.cState}><span>{route.node}-c · {state.c}</span></Zone>
-      </RouteDiagram>
-    </article>
-    <div className="alb-flow-switch">
-      <button type="button" className="btn btn-solid ops-button" onClick={() => setStage((stage + 1) % steps.length)}>{state.action}</button>
-      {stage === 1 || stage === 2 ? <button type="button" className="btn btn-text ops-button" onClick={() => setStage(0)}>처음으로</button> : null}
-    </div>
-  </div>
-}
-
 export function AlbTrafficPanel({ traffic, timeline, instances, vpcId, onSelect }: {
   traffic: TrafficState; timeline: AlbTimeline; instances: AwsInstance[]; vpcId?: string; onSelect: (id: string) => void
 }) {
-  const [scenario, setScenario] = useState(false)
   const snapshot = vpcId && traffic.snapshot?.vpc_id === vpcId ? traffic.snapshot : undefined
   const names = new Map(instances.map((node) => [node.id, node.name ?? node.id]))
   return <section className="card panel alb-flow-panel" aria-labelledby="alb-flow-title">
     <header className="panel-heading">
       <h2 id="alb-flow-title"><Network size={17} aria-hidden="true" />ALB 트래픽</h2>
-      <div className="alb-flow-switch" role="group" aria-label="ALB 보기">
-        <button type="button" className="btn btn-outline ops-button" aria-pressed={!scenario} onClick={() => setScenario(false)}>운영 관측</button>
-        <button type="button" className="btn btn-outline ops-button" aria-pressed={scenario} onClick={() => setScenario(true)}>전환 시연</button>
-      </div>
     </header>
-    {scenario ? <FailoverScenario /> : <div className="alb-flow-scenario">
+    <div className="alb-flow-body">
       <p className="subtle">ALB 전달 규칙과 HTTPS 응답 · 5초 단위 조회</p>
       {snapshot?.edges.length ? <>
         {snapshot.edges.map((edge) => <section className="alb-flow-edge" key={edge.arn} aria-label={edge.name}>
@@ -161,6 +121,6 @@ export function AlbTrafficPanel({ traffic, timeline, instances, vpcId, onSelect 
       </> : traffic.error ? <p role="status" className="live-empty">{traffic.error}</p>
         : <div className="live-empty" role="status"><ResourceMark status={vpcId && !snapshot
           ? { label: 'ALB 조회 중', tone: 'blue' } : { label: '관측된 ALB 없음', tone: 'muted' }} /></div>}
-    </div>}
+    </div>
   </section>
 }
