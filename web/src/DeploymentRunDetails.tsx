@@ -27,7 +27,7 @@ export const stageDetails: Record<string, string> = {
   source_unavailable: '등록한 플레이북을 읽을 수 없습니다.',
   source_verified: '서버에 등록된 플레이북 버전을 확인했습니다.',
   terraform_outputs_missing: '현재 스택의 Terraform 출력이 없습니다. 인프라를 먼저 구성하세요.',
-  terraform_scope: 'Terraform 출력과 등록된 AWS 계정·VPC가 일치하지 않습니다.',
+  terraform_scope: '선택한 스택의 Terraform 상태와 AWS 리소스를 확인하세요.',
   terraform_busy: '인프라 작업이 끝난 뒤 배포를 다시 시도하세요.',
   terraform_state_changed: '배포 준비 중 Terraform 상태가 변경됐습니다.',
   vpn_output_missing: '현재 스택에 Client VPN 엔드포인트 출력이 없습니다.',

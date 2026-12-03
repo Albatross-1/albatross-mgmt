@@ -399,17 +399,12 @@ html:has(.console-overview) { scrollbar-gutter: stable; }
 .console-source-files button[aria-pressed='true'] { border-color: var(--blue-border); background: var(--blue-bg); }
 .console-source-editor { display: grid; gap: 6px; min-inline-size: 0; overflow-wrap: anywhere; }
 .console-source-editor-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
-.console-source-editor textarea, .console-source-output pre {
+.console-source-editor textarea, .console-source-path {
   inline-size: 100%; min-inline-size: 0; margin: 0; padding: 10px;
   border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft); color: var(--ink);
   font: .82rem/1.55 var(--mono); tab-size: 2;
 }
 .console-source-editor textarea { min-block-size: 240px; block-size: var(--source-pane-height); resize: vertical; }
-.console-source-output { display: grid; gap: 8px; min-inline-size: 0; }
-.console-source-output h3, .console-source-output h4 { margin: 0; font-size: .9rem; }
-.console-source-output pre { max-block-size: 36vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
-.console-source-diagnostics { display: grid; gap: 8px; margin: 0; padding-inline-start: 1.15em; overflow-wrap: anywhere; }
-.console-source-diagnostic-detail { white-space: pre-wrap; }
 @container (max-width: 540px) {
   .console-source-header, .console-source-body { padding-inline: 12px; }
   .console-source-files button, .console-source-files summary { padding-inline: 5px; }
@@ -455,7 +450,6 @@ html:has(.console-overview) { scrollbar-gutter: stable; }
 .console-service-log-dialog-body { display: flex; flex: 1; flex-direction: column; gap: 8px; min-block-size: 0; padding: 12px clamp(12px, 2vw, 22px) 16px; }
 .console-service-log-dialog-body > :not(.console-service-log-output) { flex: none; }
 .console-service-log-dialog .console-service-log-output { flex: 1; block-size: auto; min-block-size: 5rem; }
-.console-destroy-preview { display: grid; align-content: center; gap: 8px; min-block-size: 94px; margin-top: 8px; }
 .console-destroy-loader {
   display: grid;
   place-items: center;
