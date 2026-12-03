@@ -1,31 +1,32 @@
 ---
-- name: Control or observe installed example services
+- name: 설치된 예시 서비스의 상태 확인 또는 변경
   hosts: "{{ lifecycle_hosts }}"
   gather_facts: false
   become: true
   any_errors_fatal: true
   tasks:
-    - name: Read systemd unit load state
+    - name: systemd 유닛 설치 상태 확인
       ansible.builtin.command:
         argv: [systemctl, show, --value, --property=LoadState, "{{ lifecycle_unit }}.service"]
       register: unit_load
       changed_when: false
       failed_when: unit_load.stdout not in ['loaded', 'not-found']
 
-    - name: Change the state of the installed unit
+    # 상태 조회에서는 유닛을 변경하는 태스크를 건너뛴다.
+    - name: 설치된 유닛에 시작 또는 중지 적용
       ansible.builtin.systemd_service:
         name: "{{ lifecycle_unit }}"
         state: "{{ 'started' if lifecycle_action == 'start' else 'stopped' }}"
       when: lifecycle_action != 'observe' and unit_load.stdout == 'loaded'
 
-    - name: Read the actual systemd unit state
+    - name: systemd 유닛의 현재 가동 상태 조회
       ansible.builtin.command:
         argv: [systemctl, show, --value, --property=ActiveState, "{{ lifecycle_unit }}.service"]
       register: unit_state
       changed_when: false
       failed_when: unit_state.stdout | length == 0
 
-    - name: Check whether the service is listening
+    - name: 서비스 포트 수신 상태 확인
       ansible.builtin.wait_for:
         host: "{{ ansible_host if lifecycle_unit == 'patroni' else '127.0.0.1' }}"
         port: "{{ lifecycle_port }}"
@@ -36,7 +37,7 @@
         lifecycle_action != 'observe' and (listener.state | default('unknown')
         != ('stopped' if lifecycle_action == 'stop' else 'started'))
 
-    - name: Confirm the requested systemd state
+    - name: 유닛 상태가 요청한 시작 또는 중지와 일치하는지 확인
       ansible.builtin.assert:
         that:
           - >-
@@ -44,7 +45,8 @@
             (lifecycle_action == 'stop' and unit_state.stdout in ['inactive', 'failed'])
       when: lifecycle_action != 'observe'
 
-    - name: Write verified service state for the controller
+    # 유닛 설치 여부와 포트 수신 상태를 함께 관리 노드에 기록한다.
+    - name: 관리 노드에 확인한 서비스 상태 기록
       vars:
         ansible_remote_tmp: /tmp/ansible-local-task
       ansible.builtin.copy:

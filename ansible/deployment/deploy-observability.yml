@@ -1,5 +1,5 @@
 ---
-- name: Install workload and host metrics on the enrolled nodes
+- name: 등록된 노드에 서비스 상태와 호스트 지표 수집 설정
   hosts: web:api:db:db_standby:db_restore:vmware
   serial: 2
   become: true
@@ -36,6 +36,7 @@
         gather_subset: ["!all", "!min", architecture]
       when: (albatross_node_id | default('')) is match('^i-[a-f0-9]+$')
 
+    # EC2는 아키텍처에 맞는 아카이브와 실행 파일을 각각 검증한 뒤 설치한다.
     - name: EC2에서 Telegraf 직접 다운로드 및 설치
       when: telegraf_ec2_amd64
       vars:
@@ -49,7 +50,7 @@
             checksum_algorithm: sha256
           register: telegraf_installed
 
-        - name: Telegraf이 없거나 체크섬이 다르면 교체
+        - name: Telegraf가 없거나 체크섬이 다르면 교체
           when: telegraf_installed.stat.checksum | default('') != telegraf_sha256
           block:
             - name: Telegraf 다운로드 임시 디렉터리 생성
@@ -93,7 +94,7 @@
                 owner: root
                 group: root
                 mode: "0755"
-              notify: Restart metrics collector
+              notify: Telegraf 지표 수집기 재시작
           always:
             - name: Telegraf 다운로드 임시 디렉터리 삭제
               ansible.builtin.file:
@@ -117,7 +118,7 @@
         group: root
         mode: "0755"
       when: not telegraf_ec2_amd64
-      notify: Restart metrics collector
+      notify: Telegraf 지표 수집기 재시작
 
     - name: 로컬 서비스 상태 점검 스크립트 설치
       ansible.builtin.copy:
@@ -126,7 +127,7 @@
         owner: root
         group: root
         mode: "0644"
-      notify: Restart metrics collector
+      notify: Telegraf 지표 수집기 재시작
 
     - name: 상태 점검 대상 설정 저장
       ansible.builtin.copy:
@@ -135,7 +136,7 @@
         owner: root
         group: root
         mode: "0644"
-      notify: Restart metrics collector
+      notify: Telegraf 지표 수집기 재시작
 
     - name: Telegraf와 시스템 서비스 설정
       ansible.builtin.template:
@@ -147,7 +148,7 @@
       loop:
         - {template: telegraf.conf.j2, path: /etc/albatross/telegraf.conf}
         - {template: telegraf.service.j2, path: /etc/systemd/system/albatross-telegraf.service}
-      notify: Restart metrics collector
+      notify: Telegraf 지표 수집기 재시작
 
     - name: 지표 수집기를 시작하고 부팅 시 자동 실행 등록
       ansible.builtin.systemd_service:
@@ -159,6 +160,7 @@
     - name: 지표 수집기 설정 변경 적용
       ansible.builtin.meta: flush_handlers
 
+    # 변경을 적용한 후 수집기의 HTTP 응답을 확인해 배포 진행 결과에 반영한다.
     - name: 지표 수집 엔드포인트 응답 확인
       vars:
         albatross_progress_checkpoint: true
@@ -173,7 +175,7 @@
       delay: 2
 
   handlers:
-    - name: Restart metrics collector
+    - name: Telegraf 지표 수집기 재시작
       ansible.builtin.systemd_service:
         name: albatross-telegraf.service
         daemon_reload: true

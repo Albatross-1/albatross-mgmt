@@ -1,5 +1,5 @@
 ---
-- name: Wait for SSH on the enrolled AWS nodes
+- name: 등록된 AWS 노드의 SSH 연결 대기
   hosts: "{{ albatross_prepare_hosts | default('web:api:db:db_restore') }}"
   gather_facts: false
   any_errors_fatal: true
@@ -17,6 +17,7 @@
         path: /usr/bin/cloud-init
       register: cloud_init
 
+    # SSH가 열려도 cloud-init이 패키지를 설치 중일 수 있어 완료까지 기다린다.
     - name: 인스턴스의 최초 부팅 설정 완료 대기
       ansible.builtin.command:
         argv: [timeout, '120', /usr/bin/cloud-init, status, --wait]
@@ -26,7 +27,7 @@
       changed_when: false
       failed_when: first_boot.rc not in [0, 2]
 
-- name: Refresh the package index on Ubuntu and Debian hosts before installation
+- name: 설치 전에 Ubuntu와 Debian의 패키지 목록 갱신
   hosts: "{{ albatross_prepare_hosts | default('web:api:db:db_restore') }}"
   become: true
   any_errors_fatal: true

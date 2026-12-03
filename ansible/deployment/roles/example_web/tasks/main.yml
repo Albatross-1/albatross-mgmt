@@ -20,6 +20,7 @@
     name: "{{ nginx_package }}"
     state: present
 
+# 어느 AZ에서 응답해도 새 HTML이 참조하는 파일을 받을 수 있도록 정적 파일을 두 노드에 먼저 둔다.
 - name: 모든 Web 대상에 정적 파일을 준비한 뒤 새 HTML 게시
   block:
     - name: Web 빌드를 준비할 임시 디렉터리 생성
@@ -102,7 +103,7 @@
     mode: "0644"
     backup: true
     validate: "/usr/sbin/nginx -t -c %s"
-  notify: Reload nginx
+  notify: Nginx 설정 다시 로드
 
 - name: Nginx를 시작하고 부팅 시 자동 실행 등록
   ansible.builtin.systemd_service:

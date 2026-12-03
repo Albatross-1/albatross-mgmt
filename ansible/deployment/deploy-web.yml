@@ -1,5 +1,5 @@
 ---
-- name: Deploy the built React site on the enrolled Web instances
+- name: 등록된 웹 인스턴스에 React 빌드 배포
   hosts: web
   vars:
     albatross_progress_step: nginx

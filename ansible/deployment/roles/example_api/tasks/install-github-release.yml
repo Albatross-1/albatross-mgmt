@@ -49,7 +49,7 @@
         remote_src: true
         owner: albatross-api
         group: albatross-api
-      notify: Restart FastAPI
+      notify: FastAPI 서비스 재시작
 
     - name: 설치한 FastAPI 소스 필수 파일 검증
       ansible.builtin.stat:

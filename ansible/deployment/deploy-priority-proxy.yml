@@ -1,5 +1,5 @@
 ---
-- name: Deploy the private AZ A upstream proxy
+- name: AZ A에 사설 업스트림 프록시 배포
   hosts: web:api
   gather_facts: false
   become: true

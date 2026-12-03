@@ -1,5 +1,5 @@
 ---
-- name: Restart the Albatross priority proxy
+- name: Albatross 우선순위 프록시 재시작
   ansible.builtin.systemd_service:
     name: albatross-priority-proxy.service
     daemon_reload: true

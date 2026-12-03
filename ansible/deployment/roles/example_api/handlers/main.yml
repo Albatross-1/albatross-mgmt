@@ -1,5 +1,5 @@
 ---
-- name: Restart FastAPI
+- name: FastAPI 서비스 재시작
   ansible.builtin.systemd_service:
     name: fastapi.service
     daemon_reload: true

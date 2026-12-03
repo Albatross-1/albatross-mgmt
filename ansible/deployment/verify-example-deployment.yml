@@ -1,5 +1,5 @@
 ---
-- name: Verify the operating system of each enrolled instance
+- name: 등록된 인스턴스별 운영체제 확인
   hosts: all
   any_errors_fatal: true
   gather_facts: false
@@ -15,30 +15,30 @@
           - ansible_facts.distribution == albatross_expected_distribution
           - ansible_facts.distribution_version == albatross_expected_release
 
-- name: Identify the Patroni writer and standby for database verification
+- name: DB 검증에 사용할 Patroni 쓰기 노드와 대기 노드 확인
   hosts: db:db_standby
   any_errors_fatal: true
   gather_facts: false
   become: true
   tags: [postgresql, fastapi]
   tasks:
-    - name: Verify the Patroni DB deployment
+    - name: Patroni DB 배포 상태 검증
       when: groups.get('db_standby', []) | length > 0
       block:
-        - name: Read the observed database roles
+        - name: 현재 DB 노드별 역할 확인
           ansible.builtin.include_tasks:
             file: tasks/read-patroni-db-role.yml
             apply:
               tags: [postgresql, fastapi]
 
-        - name: Confirm one writer and one streaming standby
+        - name: 쓰기 노드 한 대와 스트리밍 대기 노드 한 대 검증
           ansible.builtin.assert:
             that:
               - groups.get('albatross_patroni_writer', []) | length == 1
               - groups.get('albatross_patroni_streaming', []) | length == 1
           run_once: true
 
-- name: Verify a query on the deployed PostgreSQL database
+- name: 배포된 PostgreSQL에서 데이터베이스 조회 검증
   hosts: db:db_standby
   any_errors_fatal: true
   gather_facts: false
@@ -67,7 +67,8 @@
       failed_when: albatross_query.rc != 0 or albatross_query.stdout != '1'
       no_log: true
 
-- name: Verify database reads from each FastAPI process
+# API와 응답에 표시된 DB 식별값을 검증해 현재 쓰기 노드로 연결되는지 확인한다.
+- name: FastAPI 프로세스별 데이터베이스 조회 확인
   hosts: api
   any_errors_fatal: true
   gather_facts: false
@@ -86,7 +87,7 @@
         or albatross_database.x_albatross_node | default('') != (albatross_node_id | hash('sha256'))[:24]
         or albatross_database.x_albatross_database | default('') != (hostvars[writer].ansible_host | hash('sha256'))[:24]
 
-- name: Verify the Nginx response of each enrolled Web instance
+- name: 등록된 웹 인스턴스별 Nginx 응답 확인
   hosts: web
   any_errors_fatal: true
   gather_facts: false

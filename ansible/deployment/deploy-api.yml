@@ -1,5 +1,5 @@
 ---
-- name: Deploy the sample FastAPI on the enrolled API instances
+- name: 등록된 API 인스턴스에 예시 FastAPI 배포
   hosts: api
   vars:
     albatross_progress_step: fastapi

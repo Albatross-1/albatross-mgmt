@@ -1,5 +1,5 @@
 ---
-- name: Take a logical backup of the enrolled primary PostgreSQL
+- name: 등록된 기본 PostgreSQL의 논리 백업 생성
   hosts: db
   gather_facts: false
   become: true
@@ -25,6 +25,7 @@
         group: root
         mode: "0644"
 
+    # 덤프와 매니페스트를 S3에 남겨 복원할 때 백업 출처와 체크섬을 확인할 수 있게 한다.
     - name: 애플리케이션 데이터베이스를 내보내고 백업 매니페스트 업로드
       ansible.builtin.command:
         argv:

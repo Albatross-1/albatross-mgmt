@@ -1,5 +1,5 @@
 ---
-- name: Reload nginx
+- name: Nginx 설정 다시 로드
   ansible.builtin.systemd_service:
     name: "{{ nginx_service }}"
     state: reloaded

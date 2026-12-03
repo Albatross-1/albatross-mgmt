@@ -73,10 +73,10 @@ class ConsoleRecorderTests(TestCase):
     def test_dynamic_labels_and_tool_payloads_are_excluded(self):
         with TemporaryDirectory() as temporary:
             directory = Path(temporary)
-            (directory / "deploy.yml").write_text("- name: Install Nginx\n- name: Set {{ secret }}\n", encoding="utf-8")
+            (directory / "deploy.yml").write_text("- name: Nginx 설치\n- name: 비밀 설정 {{ secret }}\n", encoding="utf-8")
             names = ansible_task_names(directory)
-        self.assertIn("Install Nginx", public_line("ansible", "TASK [Install Nginx] ********", names))
-        self.assertNotIn("dynamic-fixture", public_line("ansible", "TASK [Set dynamic-fixture] ********", names))
+        self.assertIn("Nginx 설치", public_line("ansible", "TASK [Nginx 설치] ********", names))
+        self.assertNotIn("dynamic-fixture", public_line("ansible", "TASK [비밀 설정 dynamic-fixture] ********", names))
         self.assertEqual(public_line("ansible", 'fatal: [web-a]: FAILED! => {"secret":"fixture"}'), "fatal: [web-a]")
         self.assertIsNone(public_line("aws", '{"AccessKeyId":"fixture"}'))
         self.assertEqual(public_line("terraform", 'aws_subnet.web["secret-key"]: Creation complete after 2s [id=secret-id]'),

@@ -1,5 +1,6 @@
 ---
-- name: Read the actual PostgreSQL replication state through the local socket
+# Writer DNS를 거치지 않고 각 DB 인스턴스의 로컬 소켓에서 현재 역할과 복제 상태를 확인한다.
+- name: 로컬 소켓으로 PostgreSQL 복제 상태 조회
   ansible.builtin.command:
     argv:
       - /usr/sbin/runuser
@@ -25,7 +26,7 @@
   delay: 3
   check_mode: false
 
-- name: Group the observed database roles within this run
+- name: 현재 실행에서 관측한 DB 역할별로 노드 분류
   ansible.builtin.group_by:
     key: "albatross_patroni_{{ albatross_patroni_role.stdout }}"
   changed_when: false

@@ -1,5 +1,6 @@
 ---
-- name: Check the staged application before deploying
+# 관리 노드에서 대상 그룹과 배포 파일을 확인해 원격 설치 전에 누락을 발견한다.
+- name: 배포 인벤토리와 애플리케이션 파일 사전 확인
   hosts: localhost
   gather_facts: false
   any_errors_fatal: true
@@ -35,40 +36,47 @@
       register: artifact
       failed_when: not (artifact.stat.isreg | default(false))
 
-- name: Wait for the instances and prepare package repositories
+# 최초 부팅이 끝난 뒤에야 저장소 설정과 소프트웨어 설치를 시작한다.
+- name: 인스턴스 연결을 기다리고 패키지 저장소 준비
   ansible.builtin.import_playbook: prepare-hosts.yml
   vars:
     albatross_prepare_hosts: web:api:db:db_standby:db_restore
 
-- name: Start observing workloads before service deployment
+# 수집기를 먼저 설정하면 배포 중에도 지표 엔드포인트와 실제 서비스 상태를 따로 확인할 수 있다.
+- name: 서비스 배포 전에 Telegraf 지표 수집 설정
   ansible.builtin.import_playbook: deploy-observability.yml
 
-- name: Prepare OpenSCAP on nodes with a registered profile
+# 인벤토리에 SCAP 프로파일이 등록된 노드만 준비한다.
+- name: 프로파일이 등록된 노드에 OpenSCAP 준비
   ansible.builtin.import_playbook: deploy-scap.yml
 
-- name: Deploy PostgreSQL first
+# 단일 DB는 PostgreSQL을 설치한다. Patroni 구성은 기존 클러스터의 현재 쓰기 노드에 앱 DB를 준비한다.
+- name: 단일 DB 구성의 PostgreSQL 먼저 배포
   ansible.builtin.import_playbook: deploy-db.yml
   vars:
     db_deploy_hosts: db
   when: not groups.get('db_standby')
 
-- name: Prepare the application database on the Patroni writer
+- name: Patroni 쓰기 노드에서 애플리케이션 DB 준비
   ansible.builtin.import_playbook: deploy-patroni-app-db.yml
 
-- name: Initialize the application schema and deploy the API
+# API의 DB 읽기까지 확인한 뒤 웹 배포로 넘어간다.
+- name: 애플리케이션 스키마 초기화 및 FastAPI 배포
   ansible.builtin.import_playbook: deploy-api.yml
   vars:
     api_source_dir: "{{ playbook_dir }}/../../../example-be"
     api_prepare_database: true
 
-- name: Deploy the Web entry point after the API is ready
+- name: API 준비 후 Nginx와 웹 화면 배포
   ansible.builtin.import_playbook: deploy-web.yml
   vars:
     web_build_dir: "{{ playbook_dir }}/../../../example-fe/dist"
 
-- name: Prepare the optional AZ A fallback proxy after both services are ready
+# 등록된 AZ A 프록시는 웹과 API 양쪽의 준비 상태를 확인한 뒤 설치한다.
+- name: 웹과 API 준비 후 선택된 AZ A 프록시 배포
   ansible.builtin.import_playbook: deploy-priority-proxy.yml
 
-- name: Store a baseline backup once the deployed API can read its schema
+# 초기 S3 백업은 백업 버킷이 등록된 단일 DB 구성에서 실행한다.
+- name: API의 스키마 조회 확인 후 초기 백업 저장
   ansible.builtin.import_playbook: backup-db.yml
   when: not groups.get('db_standby') and backup_bucket | default('') | length > 0

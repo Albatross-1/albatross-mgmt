@@ -43,7 +43,7 @@
         checksum_algorithm: sha256
       register: uv_installed
 
-    - name: uv이 없거나 체크섬이 다르면 교체
+    - name: uv가 없거나 체크섬이 다르면 교체
       when: uv_installed.stat.checksum | default('') != uv_sha256
       block:
         - name: uv 다운로드 임시 디렉터리 생성
@@ -123,7 +123,7 @@
     - alembic.ini
     - app/
   when: api_github_release is not defined and github_release_socket is not defined
-  notify: Restart FastAPI
+  notify: FastAPI 서비스 재시작
 
 - name: GitHub에서 검증한 API 소스 설치
   ansible.builtin.include_tasks: install-github-release.yml

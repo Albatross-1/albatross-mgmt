@@ -1,5 +1,5 @@
 ---
-- name: Select nodes with a configured SCAP profile
+- name: SCAP 프로파일이 설정된 노드 선택
   hosts: web:api:db:db_restore:vmware
   gather_facts: false
   vars:
@@ -11,7 +11,7 @@
       when: (albatross_scap | default(none)) is not none
       changed_when: false
 
-- name: Install OpenSCAP and identify missing data streams
+- name: OpenSCAP 설치 및 데이터스트림이 필요한 노드 확인
   hosts: albatross_scap_deploy
   vars:
     albatross_progress_step: scap
@@ -50,7 +50,8 @@
       when: ansible_facts.distribution == "Ubuntu" and not albatross_scap_file.stat.exists
       changed_when: false
 
-- name: Stage and upload the Ubuntu 24.04 data stream
+# 관리 노드에서 릴리스를 확인하고 Ubuntu 24.04용 XML만 대상에 전송한다.
+- name: Ubuntu 24.04용 데이터스트림을 준비하고 업로드
   hosts: albatross_scap_ubuntu_missing
   gather_facts: false
   become: true
@@ -122,7 +123,7 @@
           become: false
           run_once: true
 
-- name: Verify the enrolled SCAP profiles on their targets
+- name: 대상 노드에서 등록된 SCAP 프로파일 확인
   hosts: albatross_scap_deploy
   gather_facts: false
   vars:

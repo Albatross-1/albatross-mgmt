@@ -15,7 +15,7 @@
     mode: "0600"
   no_log: true
   when: api_env_file is defined
-  notify: Restart FastAPI
+  notify: FastAPI 서비스 재시작
 
 - name: 인벤토리와 Vault로 DB 연결 및 앱 설정 생성
   ansible.builtin.template:
@@ -26,8 +26,9 @@
     mode: "0600"
   no_log: true
   when: api_env_file is not defined
-  notify: Restart FastAPI
+  notify: FastAPI 서비스 재시작
 
+# 초기화는 첫 API 호스트에서 한 번 실행한 뒤 전체 API 서비스를 시작한다.
 - name: 전체 API 활성화 전에 한 호스트에서 DB 스키마 초기화
   when:
     - api_prepare_database | default(false) | bool
@@ -54,7 +55,7 @@
     owner: root
     group: root
     mode: "0644"
-  notify: Restart FastAPI
+  notify: FastAPI 서비스 재시작
 
 - name: 설치된 API 서비스 시작
   ansible.builtin.systemd_service:

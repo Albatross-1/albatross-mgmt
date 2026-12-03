@@ -1,5 +1,5 @@
 ---
-- name: Restart PostgreSQL
+- name: PostgreSQL 서비스 재시작
   ansible.builtin.systemd_service:
     name: "{{ db_os.service }}"
     state: restarted
