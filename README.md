@@ -19,7 +19,7 @@ cd albatross-mgmt
 ansible-playbook -K deploy/ansible/install.yml -e team_personal_recovery=true
 ```
 
-이미지 업데이트도 같은 설치 명령으로 적용합니다. [팀 업데이트 방법](docs/operations/team-install.md#통합-저장소-업데이트)
+VM마다 수정할 값은 `deploy/.env`에 둡니다. `deploy/compose.yaml`을 사용해 실행하고 `MGMT_IMAGE_TAG`로 팀 이미지 버전을 고릅니다. [VM별 설정과 갱신](docs/operations/team-install.md#vm별로-수정할-설정)
 
 ### 2. 관리 웹 열기
 

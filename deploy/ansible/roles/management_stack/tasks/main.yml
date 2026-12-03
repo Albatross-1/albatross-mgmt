@@ -1,0 +1,19 @@
+---
+- name: 공개 이미지를 사용해 관리 콘솔 기동
+  become: true
+  ansible.builtin.command:
+    argv: [sh, scripts/team-compose.sh, deploy]
+    chdir: "{{ team_root }}"
+  environment:
+    MGMT_DOCKER_CLI: "{{ team_docker_cli }}"
+    MGMT_DOCKER_SUDO: '0'
+  register: team_deployment
+  changed_when: team_deployment.stderr is search('Created|Recreated|Started')
+  when: not ansible_check_mode
+
+- name: 관리 콘솔 접속 위치 표시
+  ansible.builtin.debug:
+    msg:
+      - "VM의 루프백 웹 주소로 접속하세요. 기본 주소는 http://127.0.0.1:8080입니다."
+      - "사용자: albatross. 최초 비밀번호 파일: {{ team_ops }}/secrets/console-auth/initial-password"
+  when: not ansible_check_mode

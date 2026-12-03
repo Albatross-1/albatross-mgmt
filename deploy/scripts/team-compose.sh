@@ -3,122 +3,64 @@ set -eu
 cd "$(dirname "$0")/.."
 
 docker_cli() {
+    bin=${MGMT_DOCKER_CLI:-$(command -v docker)}
     if [ "${MGMT_DOCKER_SUDO:-0}" = 1 ]; then
         if [ -n "${DOCKER_CONFIG:-}" ]; then
             set -- --config "$DOCKER_CONFIG" "$@"
         fi
-        sudo -n "$(command -v docker)" "$@"
+        sudo -n "$bin" "$@"
     else
-        docker "$@"
+        "$bin" "$@"
     fi
-}
-
-team_aws_enabled() {
-    grep -q '^MGMT_TEAM_AWS_CLI_HOST=/' .env 2>/dev/null
-}
-
-personal_recovery_enabled() {
-    case "${MGMT_PERSONAL_RECOVERY:-}" in
-        1) return 0 ;;
-        0) return 1 ;;
-    esac
-    grep -q '^MGMT_PERSONAL_RECOVERY=1$' .env 2>/dev/null
-}
-
-prometheus_ssm_enabled() {
-    case "${MGMT_PROMETHEUS_SSM:-}" in
-        1) return 0 ;;
-        0) return 1 ;;
-    esac
-    grep -q '^MGMT_PROMETHEUS_SSM=1$' .env 2>/dev/null
 }
 
 compose() {
-    export MGMT_ENV=prod
-    if prometheus_ssm_enabled; then
-        set -- -f compose.prometheus-ssm.yaml "$@"
+    if [ -n "${MGMT_IMAGE_ENV_FILE:-}" ]; then
+        set -- --env-file .env --env-file "$MGMT_IMAGE_ENV_FILE" "$@"
     fi
-    if personal_recovery_enabled; then
-        set -- -f compose.personal-recovery.yaml "$@"
-    fi
-    if [ "${MGMT_TERRAFORM_ENABLED:-0}" = 1 ]; then
-        set -- -f compose.terraform.yaml "$@"
-        if [ -n "${MGMT_TERRAFORM_CONFIGURATIONS_HOST:-}" ]; then
-            set -- -f compose.terraform-configurations.yaml "$@"
-        fi
-    fi
-    if team_aws_enabled; then
-        set -- -f compose.team.yaml "$@"
-    fi
-    if [ -n "${MGMT_TERRAFORM_ENV:-}" ]; then
-        set -- --env-file "$MGMT_TERRAFORM_ENV" "$@"
-    fi
-    ansible_env=${MGMT_ANSIBLE_ENV:-}
-    if [ -z "$ansible_env" ] && [ -f .env ]; then
-        team_ops=$(sed -n 's/^MGMT_OPS_DIR=//p' .env | tail -n 1)
-        if [ -f "${team_ops:-./ops}/ansible-team.env" ]; then
-            ansible_env="${team_ops:-./ops}/ansible-team.env"
-        fi
-    fi
-    if [ -n "$ansible_env" ]; then
-        set -- --env-file "$ansible_env" -f compose.ansible.yaml "$@"
-    fi
-    docker_cli compose --env-file .env --env-file "${MGMT_IMAGE_ENV_FILE:-.env.images}" \
-        -f compose.yaml -f compose.ghcr.yaml "$@"
-}
-
-check_terraform_exposure() {
-    if [ "${MGMT_TERRAFORM_ENABLED:-0}" != 1 ] && ! team_aws_enabled; then
-        return
-    fi
-    compose config --format json | jq -e '
-        (.services.gateway.ports | length > 0 and
-          all(.[]; .host_ip == "127.0.0.1" or .host_ip == "::1")) and
-        (.services.api.ports | length == 0)
-    ' >/dev/null || {
-        printf 'Terraform execution and team AWS setup require a loopback gateway and no published API port.\n' >&2
-        exit 1
-    }
+    docker_cli compose "$@"
 }
 
 lock() {
     umask 077
-    mkdir -p ops
-    exec 9>ops/.team-compose.lock
+    ops_dir=$(python3.12 scripts/compose_settings.py --ops-path)
+    mkdir -p "$ops_dir"
+    exec 9>"$ops_dir/.team-compose.lock"
     flock 9
 }
 
-check_bind_sources() {
+check_project() {
     config=$(compose config --format json)
-    sources=$(printf '%s\n' "$config" | jq -r '[.services[].volumes[]? | select(.type == "bind") | .source] | unique[]')
-    printf '%s\n' "$sources" | while IFS= read -r source; do
-        if [ ! -e "$source" ]; then
-            printf 'Bind source does not exist: %s\n' "$source" >&2
+    printf '%s\n' "$config" | jq -e '
+        (.services.gateway.ports | length == 1 and all(.[]; .host_ip == "127.0.0.1"))
+        and ((.services.api.ports // []) | length == 0)
+        and (.services["personal-recovery-ingress"] as $recovery |
+             $recovery == null or
+             ($recovery.environment.MGMT_RECOVERY_BACKEND_PORT != $recovery.environment.MGMT_RECOVERY_PORT))
+    ' >/dev/null || {
+        printf '%s\n' '게이트웨이는 루프백을 사용하고 API는 내부 포트만 사용해야 합니다. 개인 복구 포트와 게이트웨이 포트는 서로 달라야 합니다.' >&2
+        exit 1
+    }
+
+    mounts=$(printf '%s\n' "$config" | jq -r '[.services[].volumes[]? | select(.type == "bind") | .source] | unique[]')
+    printf '%s\n' "$mounts" | while IFS= read -r source; do
+        if [ -n "$source" ] && [ ! -e "$source" ]; then
+            printf '마운트 원본이 없습니다. %s\n' "$source" >&2
             exit 1
         fi
     done
-}
 
-check_project_ownership() {
-    config=$(compose config --format json)
     project=$(printf '%s\n' "$config" | jq -er '.name')
-    database_bind=$(printf '%s\n' "$config" | jq -er '
-        .services.postgres.volumes[] |
-        select(.type == "bind" and .target == "/run/secrets/db_password") |
-        .source')
+    password_path=$(printf '%s\n' "$config" | jq -er '.services.postgres.volumes[] |
+        select(.type == "bind" and .target == "/run/secrets/db_password") | .source')
+    test -f "$password_path"
     databases=$(docker_cli ps --all --quiet \
         --filter "label=com.docker.compose.project=$project" \
         --filter "label=com.docker.compose.service=postgres")
     for container in $databases; do
-        current_bind=$(docker_cli inspect --format '
-            {{- range .Mounts -}}
-              {{- if eq .Destination "/run/secrets/db_password" -}}
-                {{- .Source -}}
-              {{- end -}}
-            {{- end -}}' "$container")
-        if [ -z "$current_bind" ] ||
-            [ "$(realpath -- "$current_bind")" != "$(realpath -- "$database_bind")" ]; then
-            printf 'Project %s uses a different database password file. Pick a different Compose project for a fresh install.\n' "$project" >&2
+        current_bind=$(docker_cli inspect --format '{{range .Mounts}}{{if eq .Destination "/run/secrets/db_password"}}{{.Source}}{{end}}{{end}}' "$container")
+        if [ -z "$current_bind" ] || [ "$(realpath -- "$current_bind")" != "$(realpath -- "$password_path")" ]; then
+            printf '기존 프로젝트 %s의 DB 비밀번호 파일 경로가 다릅니다. 기존 MGMT_OPS_DIR을 확인하세요.\n' "$project" >&2
             exit 1
         fi
     done
@@ -127,43 +69,24 @@ check_project_ownership() {
 case "${1:-}" in
     init)
         if [ "$(id -u)" -eq 0 ]; then
-            printf 'Run init as the operator account.\n' >&2
+            printf '%s\n' '초기화는 일반 운영자 계정으로 실행하세요.' >&2
             exit 1
         fi
         lock
-        if [ ! -e .env ]; then
-            sed -e "s/^MGMT_UID=.*/MGMT_UID=$(id -u)/" \
-                -e "s/^MGMT_GID=.*/MGMT_GID=$(id -g)/" \
-                -e 's|^MGMT_AUDIT_REPO_DIR=.*|MGMT_AUDIT_REPO_DIR=./ops/ansible|' \
-                .env.example > .env
-        fi
         sh init.sh
-        mkdir -p ops/ansible ops/inventory/ansible-progress
-        if [ ! -e .env.images ]; then
-            cp images.team.env .env.images
-        fi
+        python3.12 scripts/compose_settings.py >/dev/null
+        ;;
+    check)
+        check_project
         ;;
     deploy)
         lock
-        check_bind_sources
-        check_project_ownership
-        check_terraform_exposure
-        compose pull --policy missing
-        compose up --detach --no-build --pull never --wait --wait-timeout 180
-        project=$(compose config --format json | jq -er '.name')
-        if [ "${MGMT_DOCKER_SUDO:-0}" = 1 ]; then
-            set -- sudo -n "$(command -v docker)"
-            if [ -n "${DOCKER_CONFIG:-}" ]; then
-                set -- "$@" --config "$DOCKER_CONFIG"
-            fi
-        else
-            set -- docker
-        fi
-        sh scripts/remove-local-monitoring.sh "$project" "$@"
+        check_project
+        compose up --detach --no-build --wait --wait-timeout 180
         ;;
     access|pull-interactive|deploy-interactive)
-        if [ "$(id -u)" -eq 0 ] || [ ! -f .env ] || [ ! -f .env.images ]; then
-            printf 'Run init first as the operator account.\n' >&2
+        if [ "$(id -u)" -eq 0 ] || [ ! -f .env ]; then
+            printf '%s\n' '먼저 운영자 계정으로 초기화하세요.' >&2
             exit 1
         fi
         if [ "$1" = access ]; then
@@ -172,7 +95,7 @@ case "${1:-}" in
         exec python3.12 scripts/configure-personal-access.py "$1"
         ;;
     '')
-        printf 'Usage: %s init|access|pull-interactive|deploy-interactive|deploy|<docker compose arguments>\n' "$0" >&2
+        printf '사용법: %s init|check|deploy|access|pull-interactive|deploy-interactive|<docker compose 인수>\n' "$0" >&2
         exit 1
         ;;
     *) compose "$@" ;;

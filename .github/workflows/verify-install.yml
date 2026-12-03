@@ -35,7 +35,7 @@ jobs:
             test -f /opt/albatross/team-terraform-source/ubuntu/network.tf
             python -c "import os; from app.terraform_configurations import catalogue; assert os.environ[\"CATALOGUE_TEST_CONFIGURATION\"] in catalogue()"
           '
-          grep -Fxq "MGMT_ANSIBLE_DIR=$PWD/ansible/audit" deploy/.env
+          test "$(find deploy -maxdepth 1 -name 'compose*.yaml' -type f | wc -l)" -eq 1
           ansible-playbook -i localhost, --syntax-check ansible/deployment/deploy.yml
           ansible-playbook -i localhost, --syntax-check ansible/management/configure-ssm-paths.yml
       - name: Sign in and confirm both stacks are registered
@@ -58,7 +58,7 @@ jobs:
               assert json.load(response)["connected"] is False
           with opener.open(origin + "/api/stacks", timeout=15) as response:
               stacks = json.load(response)["stacks"]
-              assert {stack["stack_id"] for stack in stacks} == {"amazon", "ubuntu"}
+              assert {stack["stack_id"] for stack in stacks} == {"amazon", "ubuntu", "target-v2-ubuntu"}
           PY
       - name: Validate both Terraform stacks
         run: |

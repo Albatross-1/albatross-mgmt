@@ -1,206 +1,320 @@
-x-management-build: &management-build
-  build:
-    context: ../api
-    args:
-      MGMT_UID: ${MGMT_UID:-1000}
-      MGMT_GID: ${MGMT_GID:-1000}
+name: albatross-mgmt # 기본 Compose 프로젝트 이름. 기존 설치는 COMPOSE_PROJECT_NAME을 유지합니다.
 
-x-live-service: &live-service
-  extends:
-    file: compose.${MGMT_ENV:-prod}.yaml
-    service: live
+x-api-image: &api-image # 관리 API·스키마·기본 워커가 사용합니다.
+  image: "${MGMT_API_IMAGE:-ghcr.io/albatross-1/albatross-mgmt-api:${MGMT_IMAGE_TAG:-latest}}" # 공통 배포 태그 또는 개별 이미지 핀
+  pull_policy: "${MGMT_IMAGE_PULL_POLICY:-missing}" # 기본은 로컬 이미지 재사용. latest는 Compose가 다시 확인합니다.
 
-x-database-env: &database-env
-  MGMT_DB_HOST: postgres
-  MGMT_DB_NAME: ${MGMT_DB_NAME:-albatross}
-  MGMT_DB_USER: ${MGMT_DB_USER:-albatross}
-  MGMT_DB_PASSWORD_FILE: /run/secrets/db_password
+x-api-runtime: &api-runtime # 이미지에서 운영자 UID/GID로 전환합니다.
+  user: "0:0" # 진입점이 UID/GID를 맞춘 후 비루트로 실행합니다.
+  entrypoint: [/usr/local/bin/albatross-entrypoint] # 이미지에 포함된 사용자 전환 진입점
 
-x-audit-env: &audit-env
-  MGMT_AUDIT_REPO: /srv/audit-checkout
-  MGMT_AUDIT_REVISION: ${MGMT_AUDIT_REVISION:-}
-  MGMT_AUDIT_NODES: ${MGMT_AUDIT_NODES_FILE:-/etc/albatross/audit-aws.json}
-  MGMT_AUDIT_VMWARE_NODES: /etc/albatross/vmware.json
-  MGMT_AUDIT_KNOWN_HOSTS: /etc/albatross/ssh-known-hosts
+x-runtime-env: &runtime-env # 운영 계정과 앱 실행 모드
+  ALBATROSS_RUNTIME_UID: "${MGMT_UID:-1000}" # VM 운영자의 숫자 UID
+  ALBATROSS_RUNTIME_GID: "${MGMT_GID:-1000}" # VM 운영자의 숫자 GID
+  MGMT_ENV: "${MGMT_ENV:-prod}" # dev는 별도 데모 프로젝트에서만 사용합니다.
 
-x-aws-env: &aws-env
-  AWS_REGION: ${AWS_REGION:-}
-  AWS_PROFILE: ${AWS_PROFILE:-default}
-  AWS_CONFIG_FILE: /run/aws/config
-  AWS_SHARED_CREDENTIALS_FILE: /run/aws/credentials
-  AWS_EC2_METADATA_DISABLED: ${AWS_EC2_METADATA_DISABLED:-true}
+x-db-env: &db-env # 관리 DB 공통 연결
+  MGMT_DB_HOST: postgres # 프로젝트 내부 PostgreSQL 서비스 이름
+  MGMT_DB_NAME: "${MGMT_DB_NAME:-albatross}" # 기존 관리 DB 이름
+  MGMT_DB_USER: "${MGMT_DB_USER:-albatross}" # 기존 관리 DB 사용자
+  MGMT_DB_PASSWORD_FILE: /run/secrets/db_password # 컨테이너의 DB 비밀번호 파일
 
-services:
-  postgres:
-    extends:
-      file: compose.${MGMT_ENV:-prod}.yaml
-      service: postgres
-    image: postgres:18.6
-    restart: unless-stopped
-    environment:
-      POSTGRES_DB: ${MGMT_DB_NAME:-albatross}
-      POSTGRES_USER: ${MGMT_DB_USER:-albatross}
-      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
-    secrets: [db_password]
-    healthcheck:
-      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
-      interval: 5s
-      timeout: 3s
-      retries: 20
+x-auth-env: &auth-env # 동일 출처 로그인과 개인 복구 공통 설정
+  MGMT_AUTH_ORIGIN: "${MGMT_AUTH_ORIGIN:-${MGMT_HTTP_ORIGIN:-http://127.0.0.1:8080}}" # 브라우저 주소. SSH 포워딩은 호스트 쪽 주소를 사용합니다.
+  MGMT_AUTH_COOKIE_SECURE: "${MGMT_AUTH_COOKIE_SECURE:-false}" # HTTPS로 접근할 때 true
 
-  schema:
-    <<: *management-build
-    image: albatross/management-api:schema
-    extends:
-      file: compose.${MGMT_ENV:-prod}.yaml
-      service: schema
-    environment:
-      <<: *database-env
-    volumes:
-      - type: bind
-        source: ${MGMT_DB_SQL_DIR:-../db/sql}
-        target: /run/mgmt-sql
-        read_only: true
-        bind:
-          create_host_path: false
-    secrets: [db_password]
-    depends_on:
-      postgres:
-        condition: service_healthy
-    restart: "no"
+x-audit-env: &audit-env # CCE 인벤토리와 점검 소스
+  MGMT_AUDIT_REPO: /srv/audit-checkout # 컨테이너의 점검 Git 작업 공간
+  MGMT_AUDIT_REVISION: "${MGMT_AUDIT_REVISION:-}" # 승인된 점검 소스의 전체 Git SHA
+  MGMT_AUDIT_NODES: "${MGMT_AUDIT_NODES_FILE:-/etc/albatross/audit-aws.json}" # 스택 등록을 끈 단일 환경의 AWS 점검 인벤토리
+  MGMT_AUDIT_VMWARE_NODES: /etc/albatross/vmware.json # VMware 점검 인벤토리
+  MGMT_AUDIT_KNOWN_HOSTS: /etc/albatross/ssh-known-hosts # 검증한 SSH 호스트 키
+  MGMT_STACKS_FILE: "${MGMT_STACKS_FILE:-}" # 스택 등록 파일. 빈 값은 기존 단일 환경입니다.
 
-  api:
-    <<: *management-build
-    image: albatross/management-api:local
-    extends:
-      file: compose.${MGMT_ENV:-prod}.yaml
-      service: api
-    restart: unless-stopped
-    environment:
-      <<: [*database-env, *audit-env, *aws-env]
-      MGMT_ENV: ${MGMT_ENV:-prod}
-      MGMT_AWS_PROJECT: ${MGMT_AWS_PROJECT:-}
-      MGMT_ALB_PROBE_ORIGIN: ${MGMT_ALB_PROBE_ORIGIN:-}
-      MGMT_ALB_PROBE_NAME: ${MGMT_ALB_PROBE_NAME:-}
-      MGMT_ALB_PROBE_PATHS: ${MGMT_ALB_PROBE_PATHS:-}
-      MGMT_DB_RECOVERY_STATUS_FILE: /etc/albatross/database-recovery-status.json
-      MGMT_ANSIBLE_PROGRESS_DIR: /etc/albatross/ansible-progress
-      MGMT_PROMETHEUS_URL: ${MGMT_PROMETHEUS_URL:-}
-      MGMT_PROMETHEUS_NODE_LABEL: instance_id
-      MGMT_PROMETHEUS_PROJECT_LABEL: project
-      MGMT_METRICS_DISPLAY_FILE: /run/monitoring/metrics-display.json
-      MGMT_PROMETHEUS_HEALTH_METRIC: albatross_service_health
-      MGMT_PROMETHEUS_SERVICE_LABEL: service
-      MGMT_HOST_PROC_DIR: /run/albatross-host
-      GIT_SSH_COMMAND: ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -o UserKnownHostsFile=/run/git-auth/known_hosts -i /run/git-auth/deploy_key
-    volumes:
-      # Kernel files already have their host labels. Never relabel /proc.
-      - type: bind
-        source: /proc/stat
-        target: /run/albatross-host/stat
-        read_only: true
-        bind:
-          create_host_path: false
-      - type: bind
-        source: /proc/meminfo
-        target: /run/albatross-host/meminfo
-        read_only: true
-        bind:
-          create_host_path: false
-    secrets: [db_password]
-    depends_on:
-      schema:
-        condition: service_completed_successfully
-    healthcheck:
-      test: [CMD, python, -c, 'from urllib.request import urlopen; urlopen("http://127.0.0.1:8001/api/health", timeout=2).close()']
-      interval: 5s
-      timeout: 3s
-      retries: 10
+x-aws-env: &aws-env # AWS 자격 증명은 VM의 운영 디렉터리에서 읽습니다.
+  AWS_REGION: "${AWS_REGION:-ap-northeast-2}" # 기본 AWS 조회 리전
+  AWS_PROFILE: "${AWS_PROFILE:-albatross-team}" # 팀 웹 로그인 프로필. 수동 CLI 연결은 default를 사용할 수 있습니다.
+  AWS_CONFIG_FILE: /run/aws/config # 컨테이너의 AWS CLI 설정
+  AWS_SHARED_CREDENTIALS_FILE: /run/aws/credentials # 수동 프로필을 쓰는 경우의 자격 증명 파일
+  AWS_EC2_METADATA_DISABLED: "${AWS_EC2_METADATA_DISABLED:-true}" # VM 밖 EC2 메타데이터 조회 차단
 
-  worker:
-    <<: [*management-build, *live-service]
-    image: albatross/management-api:worker
-    command: [python, -m, app.audit_worker]
-    restart: unless-stopped
-    environment:
-      <<: [*database-env, *audit-env]
-      MGMT_AUDIT_SSH_KEY: ${MGMT_AUDIT_SSH_KEY:-/run/audit-auth/node_key}
-      MGMT_STACKS_FILE: ${MGMT_STACKS_FILE:-}
-    volumes:
-      - ${MGMT_AUDIT_REPO_DIR:-./ops/ansible}:/srv/audit-checkout:ro
-      - ${MGMT_OPS_DIR:-./ops}/inventory:/etc/albatross:ro
-      - ${MGMT_OPS_DIR:-./ops}/ssh:/run/audit-auth:ro
-    secrets: [db_password]
-    depends_on:
-      schema:
-        condition: service_completed_successfully
+x-db-password: &db-password # 관리 서비스의 공유 DB 비밀번호 파일
+  type: bind # VM에 준비한 파일을 직접 연결
+  source: "${MGMT_OPS_DIR:-./ops}/secrets/db_password" # 기존 DB와 연결된 비밀번호 파일
+  target: /run/secrets/db_password # 컨테이너의 비밀번호 파일 위치
+  read_only: true # 앱에서 비밀번호 파일을 수정하지 못하도록 제한
+  bind: # 파일 바인드 설정
+    create_host_path: false # 초기화 전 비밀번호 이름으로 빈 디렉터리를 만들지 않음
+    selinux: z # SELinux 환경에서 관리 서비스들이 읽을 수 있는 공유 레이블
+x-inventory: &inventory "${MGMT_OPS_DIR:-./ops}/inventory:/etc/albatross:ro,z" # 호스트 스택·점검 인벤토리 읽기 전용
+x-audit-ssh: &audit-ssh "${MGMT_OPS_DIR:-./ops}/ssh:/run/audit-auth:ro,z" # 호스트 점검용 SSH 파일 읽기 전용
+x-web-image: &web-image # 웹 게이트웨이와 개인 복구 진입점이 같은 이미지를 사용합니다.
+  image: "${MGMT_FE_IMAGE:-ghcr.io/albatross-1/albatross-mgmt-web:${MGMT_IMAGE_TAG:-latest}}" # 공통 배포 태그 또는 FE 이미지 핀
+  pull_policy: "${MGMT_IMAGE_PULL_POLICY:-missing}" # 공통 이미지 가져오기 정책
 
-  db-recovery:
-    <<: *management-build
-    image: albatross/management-api:db-recovery
-    extends:
-      file: compose.${MGMT_ENV:-prod}.yaml
-      service: db-recovery
-    command:
-      - python
-      - -m
-      - app.db_recovery
-      - --config
-      - ${MGMT_RECOVERY_INVENTORY_DIR:-/etc/albatross}/database-recovery.json
-      - --inventory
-      - ${MGMT_RECOVERY_INVENTORY_DIR:-/etc/albatross}/deployment.json
-      - --variables
-      - /run/recovery/workloads.vault.yml
-      - --vault-password-file
-      - /run/recovery/vault-password
-      - --playbook-dir
-      - /srv/mgmt-ansible
-      - --ssh-key
-      - /run/audit-auth/node_key
-      - --known-hosts
-      - ${MGMT_RECOVERY_INVENTORY_DIR:-/etc/albatross}/ssh-known-hosts
-      - --latest
-      - --watch
-      - --apply
-    restart: "no"
-    environment:
-      <<: [*aws-env, *database-env]
-      MGMT_ENV: ${MGMT_ENV:-prod}
-      MGMT_DR_RTO_SECONDS: ${MGMT_DR_RTO_SECONDS:-}
-      MGMT_DR_RPO_SECONDS: ${MGMT_DR_RPO_SECONDS:-}
-      MGMT_ANSIBLE_PROGRESS_DIR: /etc/albatross/ansible-progress
-    volumes:
-      - ${MGMT_OPS_DIR:-./ops}/inventory:/etc/albatross
-      - ${MGMT_OPS_DIR:-./ops}/aws:/run/aws:ro
-      - ${MGMT_OPS_DIR:-./ops}/ssh:/run/audit-auth:ro
-      - ${MGMT_OPS_DIR:-./ops}/recovery:/run/recovery:ro
-      - ${MGMT_ANSIBLE_DIR:-../ansible/audit}:/srv/mgmt-ansible:ro
-    secrets: [db_password]
-    depends_on:
-      schema:
-        condition: service_completed_successfully
+services: # 기본 5개 서비스와 선택 프로필
+  postgres: # 관리 콘솔 PostgreSQL
+    image: postgres:18.6 # 지원하는 관리 DB 버전
+    restart: unless-stopped # 관리자가 중지하기 전까지 자동 복구
+    environment: # 새 볼륨을 초기화할 때 사용하는 값
+      POSTGRES_DB: "${MGMT_DB_NAME:-albatross}" # 초기 관리 DB 이름
+      POSTGRES_USER: "${MGMT_DB_USER:-albatross}" # 초기 관리 DB 사용자
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password # VM 파일에서 초기 비밀번호 읽기
+    volumes: # 기존 데이터 볼륨과 비밀번호 파일
+      - database:/var/lib/postgresql # 기존 알바트로스 프로젝트의 database 볼륨을 재사용합니다.
+      - *db-password # 호스트 DB 비밀번호 읽기 전용
+    healthcheck: # DB가 연결을 받을 때까지 대기합니다.
+      test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"'] # 컨테이너 내부 연결 점검
+      interval: 5s # 점검 주기
+      timeout: 3s # 한 번의 점검 제한 시간
+      retries: 20 # 비정상 판정 전 실패 횟수
 
-  gateway:
-    build:
-      context: ../web
-      args:
-        MGMT_ENV: ${MGMT_ENV:-prod}
-    restart: unless-stopped
-    ports:
-      - "${MGMT_HTTP_BIND:-127.0.0.1}:${MGMT_HTTP_PORT:-8080}:80"
-    depends_on:
-      api:
-        condition: service_healthy
-    healthcheck:
-      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1/"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
+  schema: # API·워커 시작 전에 한 번 실행하는 DB 초기화
+    <<: *api-image # 같은 버전의 FastAPI 이미지 사용
+    command: # 일반 운영 SQL 또는 별도 프로젝트의 데모 데이터 적용
+      - /bin/sh # 초기화 모드 선택에 사용할 셸
+      - -ec # 명령 실행 중 오류가 발생하면 종료
+      - | # 실행 모드에 맞는 초기화 모듈 선택
+        case "$$MGMT_ENV" in
+          prod) exec python -m scripts.apply_prod_sql ;;
+          dev)
+            test "$$MGMT_COMPOSE_PROJECT" = albatross-mgmt-demo
+            exec python -m app.demo_data /run/mgmt-sql
+            ;;
+          *) echo 'MGMT_ENV must be prod or dev' >&2; exit 2 ;;
+        esac
+    environment: # 관리 DB에 연결하고 초기화 모드 지정
+      <<: *db-env # PostgreSQL 연결 설정
+      MGMT_ENV: "${MGMT_ENV:-prod}" # 설치는 prod
+      MGMT_COMPOSE_PROJECT: "${COMPOSE_PROJECT_NAME:-albatross-mgmt}" # 운영 프로젝트에 데모 데이터를 넣지 않도록 확인
+    volumes: # SQL과 마이그레이션 모듈은 Git 체크아웃에서 제공합니다.
+      - *db-password # 호스트 DB 비밀번호 읽기 전용
+      - "${MGMT_DB_SQL_DIR:-../db/sql}:/run/mgmt-sql:ro,z" # 관리 DB SQL
+      - ./scripts:/srv/mgmt/scripts:ro,z # SQL 적용 스크립트
+    depends_on: # 시작 순서 조건
+      postgres: # 관리 DB
+        condition: service_healthy # DB 연결 확인 후 초기화
+    restart: "no" # 완료한 작업을 재시작하지 않습니다.
 
-volumes:
-  database:
-  demo-database:
+  api: # FastAPI 관리 API. 컨테이너의 포트를 호스트에 게시하지 않습니다.
+    <<: [*api-image, *api-runtime] # 이미지와 VM 사용자 설정
+    command: [python, -m, uvicorn, "${MGMT_API_APP:-app.team_setup:app}", --host, 0.0.0.0, --port, "8001"] # 팀 AWS 연결 또는 수동 AWS 프로필용 진입점
+    restart: unless-stopped # 관리자가 중지하기 전까지 자동 복구
+    environment: # 팀원마다 바꾸는 값은 .env에서 전달합니다.
+      <<: [*runtime-env, *db-env, *auth-env, *audit-env, *aws-env] # 공통 설정
+      MGMT_AUTH_BOOTSTRAP_USERNAME: albatross # 처음 생성할 관리 계정
+      MGMT_AUTH_BOOTSTRAP_PASSWORD_FILE: /run/secrets/console-auth/initial-password # 초기 비밀번호는 VM 파일에서 읽습니다.
+      MGMT_AUTH_INTERNAL_TOKEN_FILE: /run/secrets/console-metrics-token # 내부 지표 요청용 토큰 파일
+      MGMT_TEAM_AWS_ACCOUNT_ID: "${MGMT_TEAM_AWS_ACCOUNT_ID:-}" # 지정 시 팀 웹에서 연결 가능한 AWS 계정 제한
+      MGMT_TEAM_AWS_SIGNIN_REGION: "${MGMT_TEAM_AWS_SIGNIN_REGION:-us-east-1}" # AWS 로그인 엔드포인트 리전
+      MGMT_TEAM_EDGE_IPV4_CIDRS: "${MGMT_TEAM_EDGE_IPV4_CIDRS:-}" # 팀 Terraform에 넘기는 ALB 접속 허용 IPv4 CIDR
+      MGMT_AWS_PROJECT: "${MGMT_AWS_PROJECT:-}" # 단일 환경의 기본 AWS Project 태그
+      MGMT_ALB_PROBE_ORIGIN: "${MGMT_ALB_PROBE_ORIGIN:-}" # 선택 ALB 상태 확인 URL
+      MGMT_ALB_PROBE_NAME: "${MGMT_ALB_PROBE_NAME:-}" # 선택 ALB 이름
+      MGMT_ALB_PROBE_PATHS: "${MGMT_ALB_PROBE_PATHS:-}" # 선택 ALB 상태 확인 경로
+      MGMT_DB_RECOVERY_STATUS_FILE: /etc/albatross/database-recovery-status.json # 단일 환경의 DB 복구 상태 파일
+      MGMT_ANSIBLE_PROGRESS_DIR: /etc/albatross/ansible-progress # 노드별 Ansible 진행 기록
+      MGMT_ANSIBLE_WEB_STACKS: "${MGMT_ANSIBLE_WEB_STACKS:-amazon,ubuntu}" # 웹에서 배포 가능한 스택 ID
+      MGMT_ANSIBLE_DEPLOY_REVISION: "${MGMT_ANSIBLE_DEPLOY_REVISION:-}" # 승인된 Ansible 배포 소스 지문
+      MGMT_ANSIBLE_WORKTREE_DIR: "${MGMT_ANSIBLE_WORKTREE_DIR:-}" # Git 작업 트리 배포를 켜는 API 내부 소스 경로
+      MGMT_ANSIBLE_WEB_STATE_DIR: "${MGMT_ANSIBLE_WEB_STATE_HOST:+/var/lib/albatross-ansible-web}" # 호스트 작업 공간을 지정하면 활성화
+      MGMT_PROMETHEUS_URL: "${MGMT_PROMETHEUS_URL:-}" # 단일 Prometheus를 사용하는 경우의 URL
+      MGMT_PROMETHEUS_SSM_DIR: "${MGMT_PROMETHEUS_SSM_HOST:+/run/albatross-prometheus-ssm}" # 호스트 소켓 경로를 지정하면 AZ별 조회 사용
+      MGMT_PROMETHEUS_NODE_LABEL: instance_id # EC2 ID 라벨
+      MGMT_PROMETHEUS_PROJECT_LABEL: project # 프로젝트 라벨
+      MGMT_METRICS_DISPLAY_FILE: /run/monitoring/metrics-display.json # 지표 표시 규칙
+      MGMT_PROMETHEUS_HEALTH_METRIC: albatross_service_health # 서비스 상태 지표
+      MGMT_PROMETHEUS_SERVICE_LABEL: service # 서비스 이름 라벨
+      MGMT_HOST_PROC_DIR: /run/albatross-host # VM CPU·RAM을 읽는 커널 파일 위치
+      MGMT_TERRAFORM_ORIGIN: "${MGMT_TERRAFORM_BROWSER_ORIGIN:-${MGMT_AUTH_ORIGIN:-${MGMT_HTTP_ORIGIN:-http://127.0.0.1:8080}}}" # Terraform 실행을 허용할 브라우저 주소
+      MGMT_TERRAFORM_TARGETS_FILE: "${MGMT_TERRAFORM_TARGETS_FILE-/srv/team-terraform/targets.json}" # 팀 실행 등록 파일. 외부 실행기는 /run/terraform-targets.json
+      MGMT_TERRAFORM_RUN_DIR: "${MGMT_TERRAFORM_RUN_DIR:-/srv/team-terraform/runs}" # 기본 실행 기록 또는 외부 실행 기록 경로
+      MGMT_TERRAFORM_WORKTREE_DIR: /opt/albatross/team-terraform-source # Git 작업 트리 Terraform 구성
+      MGMT_TERRAFORM_CONFIGURATIONS_DIR: /etc/albatross-terraform-configurations # 사용자 지정 구성 목록
+      GIT_SSH_COMMAND: ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -o UserKnownHostsFile=/run/git-auth/known_hosts -i /run/git-auth/deploy_key # 점검 Git 리포지터리에 승인된 키로 접속
+    volumes: # VM의 상태를 데이터 위치별로 연결합니다.
+      - *db-password # 호스트 DB 비밀번호
+      - *inventory # 스택과 점검 인벤토리
+      - "${MGMT_OPS_DIR:-./ops}/secrets/console-auth:/run/secrets/console-auth:ro,z" # 콘솔 초기 인증 파일
+      - "${MGMT_OPS_DIR:-./ops}/secrets/console-metrics-token:/run/secrets/console-metrics-token:ro,z" # 내부 지표 인증 토큰
+      - "${MGMT_AUDIT_REPO_DIR:-${MGMT_OPS_DIR:-./ops}/ansible}:/srv/audit-checkout:rw,z" # 점검 Git 동기화 디렉터리
+      - "${MGMT_OPS_DIR:-./ops}/aws:/run/aws:rw,z" # 팀 로그인으로 갱신하는 AWS 로컬 세션
+      - "${MGMT_OPS_DIR:-./ops}/git:/run/git-auth:ro,z" # 점검 소스용 Git SSH 키와 알려진 호스트
+      - ./monitoring/metrics-display.json:/run/monitoring/metrics-display.json:ro,z # 지표 표시 설정
+      - ./ansible/files/team_setup.py:/srv/mgmt/app/team_setup.py:ro,z # 팀 AWS 로그인 API
+      - ./ansible/files/team_terraform.py:/srv/mgmt/app/team_terraform.py:ro,z # 팀 Terraform 실행 API
+      - "${MGMT_OPS_DIR:-./ops}/terraform:/srv/team-terraform:rw,z" # 팀 Terraform 상태와 실행 작업 공간
+      - "${MGMT_OPS_DIR:-./ops}/ssh/team-terraform.pub:/opt/albatross/team-terraform.pub:ro,z" # 팀 워크로드에 등록할 공개 키
+      - "${MGMT_TERRAFORM_WORKTREE_HOST:-../terraform}:/opt/albatross/team-terraform-source:ro,z" # 승인된 Git 작업 트리
+      - "${MGMT_TERRAFORM_CONFIGURATIONS_HOST:-${MGMT_TERRAFORM_WORKTREE_HOST:-../terraform}}:/etc/albatross-terraform-configurations:ro,z" # 별도 구성 카탈로그 또는 기본 작업 트리
+      - "${MGMT_TERRAFORM_TARGETS_HOST:-${MGMT_OPS_DIR:-./ops}/terraform/targets.json}:/run/terraform-targets.json:ro,z" # 기존 외부 실행 대상 등록 파일
+      - "${MGMT_TERRAFORM_RUN_HOST:-${MGMT_OPS_DIR:-./ops}/terraform/runs}:/var/lib/albatross-terraform:rw,z" # 기존 외부 작업 기록과 실행 잠금
+      - "${MGMT_TERRAFORM_AMAZON_HOST:-${MGMT_OPS_DIR:-./ops}/terraform/amazon}:/srv/terraform/amazon:rw,z" # 기존 외부 Amazon 작업 루트
+      - "${MGMT_TERRAFORM_UBUNTU_HOST:-${MGMT_OPS_DIR:-./ops}/terraform/ubuntu}:/srv/terraform/ubuntu:rw,z" # 기존 외부 Ubuntu 작업 루트
+      - "${MGMT_ANSIBLE_WEB_STATE_HOST:-${MGMT_OPS_DIR:-./ops}/ansible-workspace}:/var/lib/albatross-ansible-web:rw,z" # 호스트 Ansible 작업 공간
+      - "${MGMT_ANSIBLE_WORKTREE_HOST:-../ansible/deployment}:/opt/albatross/team-ansible-source:ro,z" # 팀 서비스 배포 플레이북
+      - "${MGMT_TEAM_AWS_CLI_HOST:-${MGMT_OPS_DIR:-./ops}/empty}:/opt/albatross/aws-cli:ro,z" # 설치기가 준비한 AWS CLI
+      - type: bind # AZ별 모니터링 서비스의 상태 파일과 Unix 소켓
+        source: "${MGMT_PROMETHEUS_SSM_HOST:-${MGMT_OPS_DIR:-./ops}/empty}" # 호스트 관측 경로 또는 로컬 빈 디렉터리
+        target: /run/albatross-prometheus-ssm # API 소켓 접근 위치
+        read_only: true # 호스트 소켓과 상태 파일 수정 금지
+        bind: # 호스트 경로 확인 옵션
+          create_host_path: false # 호스트 준비 없이 빈 경로를 만들지 않음
+      - type: bind # Linux 관리 VM CPU 통계
+        source: /proc/stat # 호스트 커널 CPU 통계 파일
+        target: /run/albatross-host/stat # API가 읽는 CPU 통계 파일
+        read_only: true # 커널 파일 읽기 전용
+        bind: # 커널 파일 연결 옵션
+          create_host_path: false # 커널 원본 경로 유지
+      - type: bind # Linux 관리 VM 메모리 통계
+        source: /proc/meminfo # 호스트 커널 메모리 통계 파일
+        target: /run/albatross-host/meminfo # API가 읽는 메모리 통계 파일
+        read_only: true # 커널 파일 읽기 전용
+        bind: # 커널 파일 연결 옵션
+          create_host_path: false # 커널 원본 경로 유지
+    depends_on: # 앱 시작 순서 조건
+      schema: # DB 초기화 작업
+        condition: service_completed_successfully # 초기화 정상 종료 후 시작
+    healthcheck: # 게이트웨이가 API 준비 상태를 기다립니다.
+      test: [CMD, python, -c, 'from urllib.request import urlopen; urlopen("http://127.0.0.1:8001/api/health", timeout=2).close()'] # API 상태 응답
+      interval: 5s # 점검 주기
+      timeout: 3s # 한 번의 점검 제한 시간
+      retries: 10 # 비정상 판정 전 실패 횟수
 
-secrets:
-  db_password:
-    file: ${MGMT_OPS_DIR:-./ops}/secrets/db_password
+  worker: # 관리 DB의 CCE 점검 작업 처리
+    <<: [*api-image, *api-runtime] # 관리 API와 같은 런타임
+    image: "${MGMT_WORKER_IMAGE:-${MGMT_API_IMAGE:-ghcr.io/albatross-1/albatross-mgmt-api:${MGMT_IMAGE_TAG:-latest}}}" # 별도 핀이 없으면 API 이미지 사용
+    command: [python, -m, app.audit_worker] # CCE 워커 프로세스
+    restart: unless-stopped # 관리자가 중지하기 전까지 자동 복구
+    environment: # CCE 소스·SSH·관리 DB 연결
+      <<: [*runtime-env, *db-env, *audit-env] # 공통 설정
+      MGMT_AUDIT_SSH_KEY: "${MGMT_AUDIT_SSH_KEY:-/run/audit-auth/node_key}" # 대상 EC2에 등록한 공개 키와 짝인 VM 키 파일
+    volumes: # 점검 과정에서 운영 파일은 읽기만 합니다.
+      - *db-password # 호스트 DB 비밀번호
+      - *inventory # 스택과 점검 인벤토리
+      - *audit-ssh # SSH 인증 파일
+      - "${MGMT_AUDIT_REPO_DIR:-${MGMT_OPS_DIR:-./ops}/ansible}:/srv/audit-checkout:ro,z" # 승인된 점검 소스
+    depends_on: # 워커 시작 순서 조건
+      schema: # DB 초기화 작업
+        condition: service_completed_successfully # 초기화 정상 종료 후 시작
+
+  gateway: # 사용자 웹과 동일 출처 /api 프록시
+    <<: *web-image # FE 이미지와 가져오기 정책
+    entrypoint: [/bin/sh, /opt/albatross/team-gateway.sh] # 팀 AWS 콜백을 추가하는 진입점
+    command: [nginx, -g, daemon off;] # Nginx를 포그라운드에서 실행
+    restart: unless-stopped # 관리자가 중지하기 전까지 자동 복구
+    ports: # 관리 웹은 VM 루프백에서만 접근할 수 있습니다.
+      - "127.0.0.1:${MGMT_GATEWAY_PORT:-${MGMT_HTTP_PORT:-8080}}:80" # 개인 복구에서는 MGMT_GATEWAY_PORT를 별도 내부 포트로 지정
+    volumes: # 팀 AWS 로그인 화면과 콜백 설정
+      - ./ansible/files/team-gateway.sh:/opt/albatross/team-gateway.sh:ro,z # 게이트웨이 시작 스크립트
+      - ./ansible/files/aws-callback.conf:/etc/nginx/team-aws-callback.conf:ro,z # AWS 로그인 콜백 라우팅
+      - ./ansible/files/aws-setup:/usr/share/nginx/html/setup/aws:ro,z # AWS 연결 정적 UI
+    depends_on: # 게이트웨이 시작 순서 조건
+      api: # 관리 API
+        condition: service_healthy # API 상태 확인 통과 후 시작
+    healthcheck: # 웹 루트 상태 확인
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1/"] # 컨테이너 내부 웹 응답 확인
+      interval: 5s # 점검 주기
+      timeout: 3s # 한 번의 점검 제한 시간
+      retries: 20 # 비정상 판정 전 실패 횟수
+
+  personal-recovery: # 개인 VM의 Unix 소켓 전용 비밀번호 복구
+    profiles: [personal-recovery] # 명시적으로 활성화한 VM에서만 사용
+    <<: *api-image # 복구 모듈이 있는 FastAPI 이미지
+    user: "0:0" # 복구 소켓 디렉터리의 소유자를 맞추고 비루트로 전환
+    entrypoint: # Unix 소켓 디렉터리 초기화 후 복구 모듈 시작
+      - /bin/sh # 준비 명령을 실행하는 셸
+      - -ec # 명령 실행 중 오류가 발생하면 종료
+      - | # 프로세스 권한과 소켓 디렉터리 소유권 설정
+        install -d -m 0700 -o "$$ALBATROSS_RUNTIME_UID" -g "$$ALBATROSS_RUNTIME_GID" /run/albatross-recovery
+        exec /usr/local/bin/albatross-entrypoint "$$@"
+      - personal-recovery # 셸에 전달하는 프로세스 이름
+    command: [python, -m, app.auth_recovery, --socket, /run/albatross-recovery/password.sock] # TCP 대신 내부 Unix 소켓을 엽니다.
+    environment: # 관리 DB와 브라우저 출처 설정
+      <<: [*runtime-env, *db-env, *auth-env] # 공통 설정
+    volumes: # DB 비밀번호와 내부 복구 소켓
+      - *db-password # 호스트 DB 비밀번호 읽기 전용
+      - personal-recovery-socket:/run/albatross-recovery # 복구 소켓을 만들 볼륨
+    depends_on: # 복구 서비스 시작 순서 조건
+      api: # 관리 API
+        condition: service_healthy # 기존 인증 API 준비 후 시작
+    restart: unless-stopped # 관리자가 중지하기 전까지 자동 복구
+
+  personal-recovery-ingress: # VM 네트워크의 루프백 전용 진입점
+    profiles: [personal-recovery] # 개인 VM에서 명시적으로 사용
+    <<: *web-image # Nginx가 들어 있는 FE 이미지
+    network_mode: host # VM 호스트 루프백에서 직접 수신
+    user: "${MGMT_UID:-1000}:${MGMT_GID:-1000}" # 운영자에 대응하는 비루트 UID와 GID
+    read_only: true # 컨테이너 루트 파일시스템을 읽기 전용으로 제한
+    cap_drop: [ALL] # 추가 Linux 권한 제거
+    security_opt: [no-new-privileges:true] # 실행 중 추가 권한 획득 차단
+    entrypoint: [/bin/sh, /opt/albatross-recovery/start.sh] # 검증된 포트로 개인 복구 프록시 실행
+    environment: # 복구 프록시가 수신할 포트와 전달할 포트
+      MGMT_RECOVERY_PORT: "${MGMT_HTTP_PORT:-8080}" # 루프백 접속 포트
+      MGMT_RECOVERY_BACKEND_PORT: "${MGMT_GATEWAY_PORT:-${MGMT_HTTP_PORT:-8080}}" # gateway의 별도 루프백 포트. 같은 포트면 진입점이 시작을 거부합니다.
+      MGMT_RECOVERY_ORIGIN: "${MGMT_AUTH_ORIGIN:-${MGMT_HTTP_ORIGIN:-http://127.0.0.1:8080}}" # 로그인을 검증할 브라우저 출처
+    volumes: # 프록시 템플릿과 복구 소켓은 읽기 전용
+      - ./scripts/personal-recovery-ingress.sh:/opt/albatross-recovery/start.sh:ro,z # 프록시 시작 스크립트
+      - ./scripts/personal-recovery-nginx.conf.template:/opt/albatross-recovery/nginx.conf.template:ro,z # 루프백 Nginx 구성
+      - personal-recovery-socket:/run/albatross-recovery:ro # 복구 API 소켓 읽기 전용
+    tmpfs: [/tmp:mode=1777] # 프록시가 설정을 렌더링하는 메모리 임시 경로
+    depends_on: # 복구 진입점의 시작 순서 조건
+      gateway: # 일반 요청을 전달할 웹
+        condition: service_healthy # 웹 상태 확인 통과 후 시작
+      personal-recovery: # 비밀번호 복구 모듈
+        condition: service_started # 복구 모듈 시작 후 프록시 시작
+    healthcheck: # 루프백 복구 경로가 준비됐는지 확인
+      test: # 등록된 Host 헤더로 복구 상태 조회
+        - CMD-SHELL # 컨테이너 환경 변수 치환
+        - >- # 루프백의 복구 상태 경로 호출
+          wget -q -O /dev/null --header="Host: $${MGMT_RECOVERY_ORIGIN#*://}"
+          "http://127.0.0.1:$$MGMT_RECOVERY_PORT/api/auth/password/recovery"
+      interval: 5s # 점검 주기
+      timeout: 3s # 한 번의 점검 제한 시간
+      retries: 12 # 비정상 판정 전 실패 횟수
+    restart: unless-stopped # 관리자가 중지하기 전까지 자동 복구
+
+  db-recovery: # AWS 워크로드 DB의 선택적 복구 서비스
+    profiles: [db-recovery] # 감시·실복구를 승인한 스택에서만 명시적으로 사용
+    <<: [*api-image, *api-runtime] # 관리 API 기반 이미지와 운영자 UID/GID
+    command: # 선택 스택의 인벤토리·Vault로 워크로드 DB 복구 감시
+      - python # 복구 모듈 실행 환경
+      - -m # 모듈 이름으로 실행
+      - app.db_recovery # 워크로드 DB 복구 모듈
+      - --config # 복구 설정 파일 인수
+      - "${MGMT_RECOVERY_INVENTORY_DIR:-/etc/albatross}/database-recovery.json" # 선택한 복구 설정
+      - --inventory # 배포 인벤토리 인수
+      - "${MGMT_RECOVERY_INVENTORY_DIR:-/etc/albatross}/deployment.json" # 복구 대상 인벤토리
+      - --variables # Vault 변수 파일 인수
+      - /run/recovery/workloads.vault.yml # 워크로드 Vault
+      - --vault-password-file # Vault 암호 파일 인수
+      - /run/recovery/vault-password # VM에 보관하는 Vault 암호
+      - --playbook-dir # 복구 플레이북 디렉터리 인수
+      - /srv/mgmt-ansible # 컨테이너의 플레이북 경로
+      - --ssh-key # SSH 키 파일 인수
+      - /run/audit-auth/node_key # 작업 대상 인증 키
+      - --known-hosts # 검증된 호스트 키 인수
+      - "${MGMT_RECOVERY_INVENTORY_DIR:-/etc/albatross}/ssh-known-hosts" # 선택 스택의 호스트 키
+      - --latest # 가능한 최신 백업
+      - --watch # 복구 대상 지속 감시
+      - --apply # 감시 조건에 맞으면 실제 복구 적용
+    restart: "no" # 종료 후 운영자 확인 전까지 재시작하지 않음
+    environment: # 복구 작업의 DB 연결과 시간 목표
+      <<: [*runtime-env, *aws-env, *db-env] # 공통 설정
+      MGMT_DR_RTO_SECONDS: "${MGMT_DR_RTO_SECONDS:-}" # 목표 복구 시간(초)
+      MGMT_DR_RPO_SECONDS: "${MGMT_DR_RPO_SECONDS:-}" # 목표 데이터 손실 시간(초)
+      MGMT_ANSIBLE_PROGRESS_DIR: /etc/albatross/ansible-progress # 복구 진행 기록
+    volumes: # 복구 프로세스가 접근할 파일
+      - *db-password # 호스트 DB 비밀번호
+      - *audit-ssh # 대상에 사용할 SSH 키
+      - "${MGMT_OPS_DIR:-./ops}/inventory:/etc/albatross:rw,z" # 인벤토리와 복구 상태 기록
+      - "${MGMT_OPS_DIR:-./ops}/aws:/run/aws:ro,z" # AWS 자격 증명 읽기 전용
+      - "${MGMT_RECOVERY_HOST:-${MGMT_OPS_DIR:-./ops}/recovery}:/run/recovery:ro,z" # 선택한 스택의 Vault 디렉터리
+      - "${MGMT_ANSIBLE_DIR:-../ansible/audit}:/srv/mgmt-ansible:ro,z" # 복구 플레이북
+    depends_on: # 복구 서비스 시작 순서 조건
+      schema: # 관리 DB 초기화 작업
+        condition: service_completed_successfully # 정상 종료 후 시작
+
+volumes: # Compose 프로젝트 이름과 함께 사용하는 로컬 보관소
+  database: # 관리 DB 데이터. 데모는 albatross-mgmt-demo 프로젝트로 구분합니다.
+  personal-recovery-socket: # 개인 복구 서비스와 루프백 프록시가 공유할 Unix 소켓

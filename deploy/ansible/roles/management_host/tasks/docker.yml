@@ -1,5 +1,5 @@
 ---
-- name: Create directories for Docker Engine and Compose
+- name: Docker Engine과 Compose 디렉터리 생성
   ansible.builtin.file:
     path: "{{ item }}"
     state: directory
@@ -8,14 +8,14 @@
     - "{{ team_docker_home }}"
     - /usr/local/lib/docker/cli-plugins
 
-- name: Unpack the verified Docker Engine
+- name: 검증된 Docker Engine 압축 해제
   ansible.builtin.unarchive:
     src: "{{ team_tools_cache }}/{{ team_artifacts.docker.file }}"
     dest: "{{ team_tools_cache }}"
     remote_src: true
     creates: "{{ team_tools_cache }}/docker/dockerd"
 
-- name: Install Docker Engine binaries
+- name: Docker Engine 실행 파일 설치
   ansible.builtin.copy:
     src: "{{ team_tools_cache }}/docker/"
     dest: "{{ team_docker_home }}/"
@@ -23,52 +23,52 @@
     mode: '0755'
   register: team_docker_binaries
 
-- name: Check the SELinux label on Docker's binary directory
+- name: Docker 실행 파일 디렉터리의 SELinux 레이블 확인
   ansible.builtin.command:
     argv: [semanage, fcontext, -l, -C]
   register: team_docker_fcontext
   changed_when: false
   when: ansible_facts.distribution == 'Rocky'
 
-- name: Register Docker binaries with SELinux
+- name: Docker 실행 파일 경로를 SELinux에 등록
   ansible.builtin.command:
     argv: [semanage, fcontext, -a, -e, /usr/bin, "{{ team_docker_home }}"]
   changed_when: true
   register: team_docker_relabel_rule
   when: ansible_facts.distribution == 'Rocky' and team_docker_home not in team_docker_fcontext.stdout
 
-- name: Apply the SELinux file contexts
+- name: SELinux 파일 컨텍스트 적용
   ansible.builtin.command:
     argv: [restorecon, -RF, "{{ team_docker_home }}"]
   changed_when: true
   when: ansible_facts.distribution == 'Rocky' and (team_docker_binaries.changed or team_docker_relabel_rule.changed)
 
-- name: Install the Docker command link
+- name: Docker 명령의 심볼릭 링크 설치
   ansible.builtin.file:
     src: "{{ team_docker_home }}/docker"
     dest: /usr/local/bin/docker
     state: link
 
-- name: Install the verified Compose plugin
+- name: 검증된 Compose 플러그인 설치
   ansible.builtin.copy:
     src: "{{ team_tools_cache }}/{{ team_artifacts.compose.file }}"
     dest: /usr/local/lib/docker/cli-plugins/docker-compose
     remote_src: true
     mode: '0755'
 
-- name: Create the Docker socket group
+- name: Docker 소켓용 그룹 생성
   ansible.builtin.group:
     name: docker
     system: true
 
-- name: Install the managed Docker service
+- name: 팀에서 관리하는 Docker 서비스 설치
   ansible.builtin.template:
     src: albatross-docker.service.j2
     dest: /etc/systemd/system/albatross-docker.service
     mode: '0644'
   register: team_docker_unit
 
-- name: Start the managed Docker service
+- name: 팀에서 관리하는 Docker 서비스 시작
   ansible.builtin.systemd_service:
     name: albatross-docker.service
     daemon_reload: "{{ team_docker_unit.changed }}"

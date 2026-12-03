@@ -1,23 +1,18 @@
 ---
-- name: Install the Albatross management console
+- name: Albatross 관리 콘솔 설치
   hosts: localhost
   connection: local
   gather_facts: true
   vars_files:
-    - versions.yml
+    - roles/management_host/vars/versions.yml
   vars:
     team_root: "{{ (playbook_dir ~ '/..') | realpath }}"
     team_checkout: "{{ (team_root ~ '/..') | realpath }}"
-    team_db_sql: "{{ team_checkout }}/db/sql"
-    team_images_file: "{{ team_root }}/images.team.env"
     team_operator: "{{ ansible_facts.user_id }}"
     team_home: "{{ ansible_facts.env.HOME }}"
-    team_aws_region: ap-northeast-2
-    team_amazon_project: albatross-amazon
-    team_ubuntu_project: albatross-ubuntu
 
-  tasks:
-    - name: Check installer prerequisites
+  pre_tasks:
+    - name: 설치에 필요한 환경 확인
       ansible.builtin.assert:
         that:
           - ansible_facts.user_uid | int != 0
@@ -26,16 +21,13 @@
             (ansible_facts.distribution == 'Rocky' and ansible_facts.distribution_major_version in ['8', '9'])
           - team_root is match('^/[a-zA-Z0-9_./-]+$')
           - team_home is match('^/[a-zA-Z0-9_./-]+$')
-          - team_aws_region is match('^[a-z][a-z0-9-]+$')
-          - team_amazon_project is match('^[a-z][a-z0-9-]{1,22}$')
-          - team_ubuntu_project is match('^[a-z][a-z0-9-]{1,22}$')
-          - team_amazon_project != team_ubuntu_project
-        fail_msg: Run as the normal operator on an Ubuntu 24.04 or Rocky 8/9 x86-64 VM.
+        fail_msg: Ubuntu 24.04 또는 Rocky Linux 8/9 x86-64 VM에서 일반 운영자 계정으로 실행하세요.
 
-    - name: Verify the bundled database and deployment files
+    - name: 설치에 포함된 DB 및 배포 파일 확인
       ansible.builtin.stat:
         path: "{{ team_checkout }}/{{ item }}"
       loop:
+        - deploy/compose.yaml
         - db/sql/00_audit_schema.sql
         - db/sql/01_incident_schema.sql
         - terraform/amazon/.terraform.lock.hcl
@@ -43,19 +35,13 @@
         - terraform/target-v2-ubuntu/.terraform.lock.hcl
         - ansible/deployment/deploy.yml
         - ansible/audit/recover-db.yml
-        - ansible/management/configure-ssm-paths.yml
       register: team_bundled_files
       failed_when: not (team_bundled_files.stat.isreg | default(false))
 
-    - name: Prepare management VM
-      ansible.builtin.import_tasks: tasks/host.yml
+  roles:
+    - role: management_host
       tags: [bootstrap]
-
-    - name: Prepare management state and Compose settings
-      ansible.builtin.import_tasks: tasks/setup.yml
-
-    - name: Prepare AWS connection settings without signing in
-      ansible.builtin.import_tasks: tasks/aws.yml
-
-    - name: Deploy the team images and verify web service health
-      ansible.builtin.import_tasks: tasks/compose.yml
+    - role: management_settings
+      tags: [settings]
+    - role: management_stack
+      tags: [deploy]

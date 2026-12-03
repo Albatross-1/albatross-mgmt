@@ -1,5 +1,5 @@
 ---
-- name: Seed the Compose environment for a new VM
+- name: 새 VM의 Compose 환경 설정 초기화
   ansible.builtin.copy:
     src: "{{ team_root }}/.env.example"
     dest: "{{ team_root }}/.env"
@@ -8,40 +8,46 @@
     mode: '0600'
   register: team_env_seed
 
-- name: Read the local Compose settings
+- name: 로컬 Compose 설정 읽기
   ansible.builtin.slurp:
-    src: "{{ team_root }}/.env"
+    src: "{{ team_root }}/{{ '.env.example' if ansible_check_mode and team_env_seed.changed else '.env' }}"
   register: team_env_file
   no_log: true
 
-- name: Resolve the existing operations directory and AWS inventory scope
+- name: 이전 이미지와 기능 설정을 단일 환경 파일로 이전
+  ansible.builtin.command:
+    argv: >-
+      {{ ['python3.12', 'scripts/compose_settings.py']
+         + (['--personal-recovery', 'true' if team_personal_recovery | bool else 'false']
+            if team_personal_recovery is defined else []) }}
+    chdir: "{{ team_root }}"
+  register: team_settings_migration
+  changed_when: team_settings_migration.stdout | int > 0
+  when: not ansible_check_mode
+
+- name: 기존 운영 디렉터리의 실제 경로 읽기
+  ansible.builtin.command:
+    argv: [python3.12, scripts/compose_settings.py, --ops-path]
+    chdir: "{{ team_root }}"
+  register: team_resolved_ops
+  changed_when: false
+  check_mode: false
+
+- name: 운영 디렉터리와 AWS 인벤토리 범위 설정
   ansible.builtin.set_fact:
-    team_ops_value: "{{ (team_env_file.content | b64decode | regex_findall('(?m)^MGMT_OPS_DIR=(.+)$')
-      | last | default('./ops')) | trim }}"
-    team_effective_region: "{{ (team_env_file.content | b64decode | regex_findall('(?m)^AWS_REGION=([a-z0-9-]+)$')
-      | last | default(team_aws_region)) }}"
-    team_existing_project: "{{ (team_env_file.content | b64decode | regex_findall('(?m)^MGMT_AWS_PROJECT=([a-z0-9-]+)$')
-      | last | default('')) }}"
-    team_existing_recovery: "{{ (team_env_file.content | b64decode | regex_findall('(?m)^MGMT_PERSONAL_RECOVERY=([01])$')
-      | last | default('0')) }}"
-    team_prometheus_ssm_enabled: "{{ (team_env_file.content | b64decode | regex_findall('(?m)^MGMT_PROMETHEUS_SSM=1$'))
-      | length > 0 }}"
+    team_ops: "{{ team_resolved_ops.stdout }}"
+    team_effective_region: "{{ (team_env_file.content | b64decode | regex_findall('(?m)^AWS_REGION=([a-z0-9-]+)'))
+      | last | default(team_aws_region) }}"
+    team_existing_project: "{{ (team_env_file.content | b64decode | regex_findall('(?m)^MGMT_AWS_PROJECT=([a-z0-9-]+)'))
+      | last | default('') }}"
   no_log: true
 
-- name: Resolve whether to install the personal loopback recovery ingress
-  ansible.builtin.set_fact:
-    team_recovery_enabled: "{{ team_personal_recovery | default(team_existing_recovery) | bool }}"
-
-- name: Resolve the operations directory on disk
-  ansible.builtin.set_fact:
-    team_ops: "{{ (team_ops_value if team_ops_value.startswith('/') else team_root ~ '/' ~ team_ops_value) | realpath }}"
-
-- name: Check the operations directory shape
+- name: 운영 디렉터리 경로 형식 확인
   ansible.builtin.assert:
     that: team_ops is match('^/[a-zA-Z0-9_./-]+$')
     fail_msg: The existing MGMT_OPS_DIR must be an absolute or repository-relative path without spaces.
 
-- name: Create private installation directories
+- name: 접근을 제한한 설치 디렉터리 생성
   ansible.builtin.file:
     path: "{{ team_ops }}/{{ item }}"
     state: directory
@@ -49,6 +55,8 @@
   loop:
     - ''
     - ansible
+    - ansible-workspace
+    - empty
     - aws
     - git
     - inventory
@@ -59,28 +67,38 @@
     - ssh
     - terraform
     - terraform/runs
+    - terraform/amazon
+    - terraform/ubuntu
 
-- name: Preserve or seed the team Terraform target registry
+- name: Compose 배포 잠금 파일 권한 준비
+  ansible.builtin.file:
+    path: "{{ team_ops }}/.team-compose.lock"
+    state: touch
+    mode: '0600'
+    access_time: preserve
+    modification_time: preserve
+
+- name: 기존 팀 Terraform 대상 등록 유지 또는 초기화
   ansible.builtin.copy:
     content: "[]\n"
     dest: "{{ team_ops }}/terraform/targets.json"
     force: false
     mode: '0600'
 
-- name: Generate this VM's workload SSH key
+- name: 이 VM에서 워크로드에 접속할 SSH 키 생성
   ansible.builtin.command:
     argv: [ssh-keygen, -q, -t, ed25519, -N, '', -f, "{{ team_ops }}/ssh/team-terraform"]
     creates: "{{ team_ops }}/ssh/team-terraform"
   no_log: true
 
-- name: Recover the workload public key if needed
+- name: 필요할 때 워크로드 SSH 공개 키 복원
   ansible.builtin.command:
     argv: [ssh-keygen, -y, -f, "{{ team_ops }}/ssh/team-terraform"]
   register: team_workload_public_key
   changed_when: false
   when: not ansible_check_mode
 
-- name: Preserve or install the workload public key
+- name: 워크로드 SSH 공개 키 유지 또는 설치
   ansible.builtin.copy:
     content: "{{ team_workload_public_key.stdout }}\n"
     dest: "{{ team_ops }}/ssh/team-terraform.pub"
@@ -88,18 +106,18 @@
     mode: '0644'
   when: not ansible_check_mode
 
-- name: Locate the Target v2 Amazon Terraform configuration
+- name: Target v2 Amazon Terraform 구성 위치 확인
   ansible.builtin.stat:
     path: "{{ team_checkout }}/terraform/target-v2-amazon"
   register: team_amazon_target_v2
 
-- name: Prepare the Target v2 Amazon SSH input
+- name: Target v2 Amazon의 SSH 입력 준비
   ansible.builtin.include_tasks: target-v2-amazon-key.yml
   when:
     - not ansible_check_mode
     - team_amazon_target_v2.stat.isdir | default(false)
 
-- name: Preserve or generate installation secrets
+- name: 설치 시크릿 유지 또는 생성
   ansible.builtin.copy:
     content: "{{ lookup('ansible.builtin.password', '/dev/null', chars=['ascii_letters', 'digits'], length=32) }}"
     dest: "{{ team_ops }}/secrets/{{ item.file }}"
@@ -111,7 +129,7 @@
     - { file: console-metrics-token, mode: '0444' }
   no_log: true
 
-- name: Preserve or seed inventory files
+- name: 인벤토리 파일 유지 또는 초기화
   ansible.builtin.copy:
     content: "{{ item.content }}"
     dest: "{{ team_ops }}/inventory/{{ item.file }}"
@@ -122,7 +140,7 @@
     - { file: vmware.json, content: "{}\n" }
     - { file: ssh-known-hosts, content: "" }
 
-- name: Preserve or register Amazon Linux and Ubuntu inventory scopes
+- name: Amazon Linux와 Ubuntu의 인벤토리 범위 유지 또는 등록
   ansible.builtin.copy:
     content: "{{ {'default_stack_id': ('ubuntu' if team_existing_project.endswith('ubuntu') else 'amazon'),
                   'stacks': team_default_stacks} | to_nice_json }}\n"
@@ -144,13 +162,13 @@
                      team_existing_project != team_amazon_project else team_ubuntu_project }}"
         region: "{{ team_effective_region }}"
 
-- name: Read the registered stack scopes
+- name: 등록된 스택 범위 읽기
   ansible.builtin.slurp:
     src: "{{ team_ops }}/inventory/stacks.json"
   register: team_stack_scopes
   when: not ansible_check_mode
 
-- name: Register a separate Ubuntu v2 stack
+- name: Ubuntu v2를 별도 스택으로 등록
   when: not ansible_check_mode
   vars:
     registry: "{{ team_stack_scopes.content | b64decode | from_json }}"
@@ -161,35 +179,34 @@
       project: albatross-ubuntu-v2
       region: "{{ team_effective_region }}"
   block:
-    - name: Reject a project collision with another registered stack
+    - name: 등록된 다른 스택과 프로젝트 값이 겹치는지 확인
       ansible.builtin.assert:
         that: >-
           registry.stacks | rejectattr('stack_id', 'equalto', ubuntu_v2.stack_id)
           | selectattr('project', 'equalto', ubuntu_v2.project) | list | length == 0
       when: ubuntu_v2.stack_id not in (registry.stacks | map(attribute='stack_id') | list)
 
-    - name: Append Ubuntu v2 while preserving existing stack settings
+    - name: 기존 스택 설정을 유지하면서 Ubuntu v2 추가
       ansible.builtin.copy:
         content: "{{ registry | combine({'stacks': registry.stacks + [ubuntu_v2]}) | to_nice_json }}\n"
         dest: "{{ team_ops }}/inventory/stacks.json"
         mode: '0600'
       when: ubuntu_v2.stack_id not in (registry.stacks | map(attribute='stack_id') | list)
 
-- name: Write installation settings for the registered Compose project
+- name: 관리 VM에 필요한 값의 기본 설정 채우기
   ansible.builtin.lineinfile:
     path: "{{ team_root }}/.env"
     regexp: "^{{ item.key }}="
     line: "{{ item.key }}={{ item.value }}"
     mode: '0600'
   loop:
-    - { key: MGMT_OPS_DIR, value: "{{ team_ops }}" }
     - { key: MGMT_UID, value: "{{ ansible_facts.user_uid }}" }
     - { key: MGMT_GID, value: "{{ ansible_facts.user_gid }}" }
     - { key: MGMT_STACKS_FILE, value: /etc/albatross/stacks.json }
-    - { key: MGMT_DB_SQL_DIR, value: "{{ team_db_sql }}" }
-    - { key: MGMT_PERSONAL_RECOVERY, value: "{{ '1' if team_recovery_enabled else '0' }}" }
-    - { key: MGMT_ANSIBLE_DIR, value: "{{ team_checkout }}/ansible/audit" }
     - { key: MGMT_TEAM_AWS_CLI_HOST, value: "{{ team_tools_cache }}/aws/dist" }
     - { key: AWS_REGION, value: "{{ team_effective_region }}" }
-    - { key: MGMT_AUDIT_REPO_DIR, value: "{{ team_ops }}/ansible" }
-  when: item.key != 'MGMT_AUDIT_REPO_DIR' or team_env_seed.changed
+  when: >-
+    not ansible_check_mode and
+    (team_env_file.content | b64decode | regex_search('(?m)^' ~ item.key ~ '=[^\r\n]+')) is none
+    and (item.key != 'MGMT_STACKS_FILE'
+         or (team_env_file.content | b64decode | regex_search('(?m)^MGMT_STACKS_FILE=')) is none)

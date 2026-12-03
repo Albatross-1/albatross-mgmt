@@ -1,19 +1,27 @@
-# Per-machine configuration and generated data
+# VM별 환경과 운영 파일. 설치 예시는 함께 배포합니다.
 .env
 .env.*
 !.env.example
-/.local/
 /deploy/ops/
+/.local/
+
+# 개인 인증, Terraform 상태와 실행 계획
+.aws/
+.ssh/
+.ansible/
 .pki/
 *.pem
 *.key
+*.dpapi
+.terraform/
 *.tfstate
 *.tfstate.*
 *.tfplan
-*.dpapi
-.terraform/
 
-# Build outputs and local caches
+# DB 백업, 로그와 빌드 캐시
+*.dump
+*.backup
+*.log
 node_modules/
 dist/
 .venv/
@@ -22,11 +30,8 @@ __pycache__/
 .ruff_cache/
 *.py[cod]
 *.tsbuildinfo
-*.log
-*.dump
-*.backup
 
-# Local editors
+# 로컬 편집기 설정
 .idea/
 .vscode/
 .DS_Store

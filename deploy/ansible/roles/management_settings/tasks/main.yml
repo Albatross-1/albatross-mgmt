@@ -1,0 +1,15 @@
+---
+- name: 팀 환경의 기본 AWS 등록 값 확인
+  ansible.builtin.assert:
+    that:
+      - team_aws_region is match('^[a-z][a-z0-9-]+$')
+      - team_amazon_project is match('^[a-z][a-z0-9-]{1,22}$')
+      - team_ubuntu_project is match('^[a-z][a-z0-9-]{1,22}$')
+      - team_amazon_project != team_ubuntu_project
+    fail_msg: AWS 리전과 Amazon·Ubuntu의 서로 다른 프로젝트 태그를 확인하세요.
+
+- name: 운영 디렉터리와 팀 설정 준비
+  ansible.builtin.import_tasks: prepare.yml
+
+- name: 팀 AWS 로그인 프로필 준비
+  ansible.builtin.import_tasks: aws.yml

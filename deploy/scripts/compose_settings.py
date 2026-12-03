@@ -1,0 +1,137 @@
+"""Move supported settings from older Compose installations into deploy/.env."""
+
+import argparse
+import os
+from pathlib import Path
+import re
+from tempfile import NamedTemporaryFile
+
+
+ASSIGNMENT = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
+IMAGES = {
+    "MGMT_FE_IMAGE": "ghcr.io/albatross-1/albatross-mgmt-web:latest",
+    "MGMT_API_IMAGE": "ghcr.io/albatross-1/albatross-mgmt-api:latest",
+    "MGMT_WORKER_IMAGE": "ghcr.io/albatross-1/albatross-mgmt-api:latest",
+}
+ANSIBLE_KEYS = {
+    "MGMT_ANSIBLE_WEB_STATE_HOST", "MGMT_ANSIBLE_WEB_STACKS",
+    "MGMT_ANSIBLE_DEPLOY_REVISION", "MGMT_ANSIBLE_WORKTREE_DIR",
+}
+TERRAFORM_KEYS = {
+    "MGMT_TERRAFORM_TARGETS_HOST", "MGMT_TERRAFORM_RUN_HOST",
+    "MGMT_TERRAFORM_AMAZON_HOST", "MGMT_TERRAFORM_UBUNTU_HOST",
+    "MGMT_TERRAFORM_CONFIGURATIONS_HOST", "MGMT_TERRAFORM_BROWSER_ORIGIN",
+}
+
+
+def entries(text):
+    return {match[1]: match[2].strip() for line in text.splitlines()
+            if (match := ASSIGNMENT.fullmatch(line))}
+
+
+def value(raw):
+    if len(raw) > 1 and raw[0] in "'\"":
+        closing = raw.find(raw[0], 1)
+        if closing != -1:
+            return raw[1:closing]
+    return re.split(r"\s+#", raw, maxsplit=1)[0].strip()
+
+
+def read(path):
+    return entries(path.read_text(encoding="utf-8")) if path and path.is_file() else {}
+
+
+def ops_path(path, settings):
+    configured = os.environ.get("MGMT_OPS_DIR") or value(settings.get("MGMT_OPS_DIR", "./ops"))
+    return (path.parent / configured).resolve()
+
+
+def write_private(path, content):
+    with NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete=False) as file:
+        temporary = Path(file.name)
+        try:
+            file.write(content)
+            file.close()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def update(path, args):
+    old = path.read_text(encoding="utf-8")
+    settings = entries(old)
+    ops = ops_path(path, settings)
+    incoming = {}
+
+    for key, raw in read(args.legacy_images or path.with_name(".env.images")).items():
+        if key in IMAGES and value(raw) not in ("", IMAGES[key]):
+            incoming[key] = raw
+
+    for legacy, keys in (
+        (args.legacy_ansible or ops / "ansible-team.env", ANSIBLE_KEYS),
+        (args.legacy_terraform, TERRAFORM_KEYS),
+    ):
+        incoming.update({key: raw for key, raw in read(legacy).items() if key in keys and value(raw)})
+
+    if value(settings.get("MGMT_PROMETHEUS_SSM", "")) == "1":
+        incoming["MGMT_PROMETHEUS_SSM_HOST"] = "/run/albatross-prometheus-ssm"
+    if value(settings.get("MGMT_TERRAFORM_TARGETS_HOST", incoming.get("MGMT_TERRAFORM_TARGETS_HOST", ""))):
+        incoming["MGMT_TERRAFORM_TARGETS_FILE"] = "/run/terraform-targets.json"
+        incoming["MGMT_TERRAFORM_RUN_DIR"] = "/var/lib/albatross-terraform"
+
+    changes = {key: raw for key, raw in incoming.items() if key not in settings}
+    if "MGMT_IMAGE_TAG" not in settings:
+        changes["MGMT_IMAGE_TAG"] = "latest"
+        if value(settings.get("MGMT_TEAM_AWS_CLI_HOST", "")).startswith("/") and (
+            "MGMT_API_APP" not in settings and value(settings.get("AWS_PROFILE", "")) in ("", "default")
+        ):
+            changes["AWS_PROFILE"] = "albatross-team"
+    profiles = value(settings.get("COMPOSE_PROFILES", "")).split(",")
+    profiles = [profile.strip() for profile in profiles if profile.strip()]
+    remove = set()
+    recovery = args.personal_recovery
+    if recovery is None and "COMPOSE_PROFILES" not in settings:
+        if value(settings.get("MGMT_PERSONAL_RECOVERY", "")) == "1":
+            recovery = "true"
+    if recovery is not None:
+        if recovery == "false" and "personal-recovery" in profiles and "MGMT_GATEWAY_PORT" in settings:
+            remove.add("MGMT_GATEWAY_PORT")
+        profiles = [profile for profile in profiles if profile != "personal-recovery"]
+        if recovery == "true":
+            profiles.append("personal-recovery")
+        new_profiles = ",".join(profiles)
+        if "COMPOSE_PROFILES" not in settings or new_profiles != value(settings["COMPOSE_PROFILES"]):
+            changes["COMPOSE_PROFILES"] = new_profiles
+
+    if "personal-recovery" in profiles and "MGMT_GATEWAY_PORT" not in settings:
+        changes["MGMT_GATEWAY_PORT"] = value(settings.get("MGMT_PERSONAL_BACKEND_PORT", "18087"))
+
+    if (changes or remove) and not args.check:
+        updated = [line for line in old.splitlines()
+                   if not ((match := ASSIGNMENT.fullmatch(line)) and match[1] in (changes.keys() | remove))]
+        updated.extend(f"{key}={raw}" for key, raw in changes.items())
+        backup = path.with_name(".env.before-single-compose")
+        if not backup.exists():
+            write_private(backup, old)
+        write_private(path, "\n".join(updated) + "\n")
+    return len(changes) + len(remove)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--file", type=Path, default=Path(".env"))
+    parser.add_argument("--legacy-images", type=Path)
+    parser.add_argument("--legacy-ansible", type=Path)
+    parser.add_argument("--legacy-terraform", type=Path)
+    parser.add_argument("--personal-recovery", choices=("true", "false"))
+    parser.add_argument("--check", action="store_true")
+    parser.add_argument("--ops-path", action="store_true")
+    args = parser.parse_args()
+    if args.ops_path:
+        print(ops_path(args.file.resolve(), read(args.file)))
+    else:
+        print(update(args.file, args))
+
+
+if __name__ == "__main__":
+    main()

@@ -20,6 +20,22 @@ Windows의 8080 포트를 이미 쓰고 있다면 포워딩의 첫 번째 포트
 
 개인 VM에서 비밀번호 초기화를 켜려면 복구 기능이 포함된 이미지로 설치할 때 `-e team_personal_recovery=true`를 추가합니다. 이후 설치 갱신에도 설정이 유지됩니다. VM 루프백 또는 SSH 포워딩으로 접속한 경우 로그인 화면의 비밀번호 초기화에서 새 비밀번호를 설정할 수 있습니다. [복구 경로와 배포 설정](api.md#개인-vm-비밀번호-복구)
 
+## VM별로 수정할 설정
+
+값은 모두 `deploy/.env`에 둡니다. 처음 설치할 때는 [설정 예시](../../deploy/.env.example)를 복사하고, 이후에는 VM의 기존 파일을 사용합니다.
+
+| 설정 | 언제 수정하는가 |
+| --- | --- |
+| `COMPOSE_PROJECT_NAME`, `MGMT_OPS_DIR` | 동일 VM의 기존 DB·운영 파일을 재사용할 때는 실제 기존 값을 사용합니다. |
+| `MGMT_HTTP_PORT`, `MGMT_AUTH_ORIGIN` | VM 접속 포트나 Windows 브라우저 출처가 기본과 다를 때 지정합니다. |
+| `MGMT_IMAGE_TAG`, `MGMT_FE_IMAGE`, `MGMT_API_IMAGE` | 팀 태그나 특정 다이제스트를 선택할 때 지정합니다. |
+| `COMPOSE_PROFILES`, `MGMT_GATEWAY_PORT` | 개인 복구를 켤 때 `personal-recovery`와 별도 게이트웨이 포트를 설정합니다. |
+| `MGMT_PROMETHEUS_SSM_HOST` | 준비된 호스트 Prometheus·Loki SSM 경로를 연결합니다. |
+| `MGMT_ANSIBLE_WEB_STATE_HOST`, `MGMT_AUDIT_REVISION` | 웹 서비스 배포 또는 CCE를 사용할 VM에서 설정합니다. |
+| `MGMT_TERRAFORM_CONFIGURATIONS_HOST`, `MGMT_TERRAFORM_*_HOST` | 별도 구성 목록 또는 외부 실행 상태가 있는 VM에서 지정합니다. |
+
+설치용 `.env.example`, `compose.yaml`, Ansible 역할과 템플릿은 Git에 포함합니다. 실제 `.env`, `ops/`, 로컬 Galaxy 다운로드인 `.ansible/`, Terraform 상태는 VM에서 보관합니다. 경로 하나가 무시되는 이유는 `git check-ignore -v --no-index -- <경로>`로 확인할 수 있습니다.
+
 ### 3. 내 AWS 계정 연결
 
 홈, 운영 현황, AWS 비용 중 하나에서 **AWS 로그인**을 누릅니다. 연결 팝업에서 공식 AWS 로그인과 필요한 MFA를 마치면 원래 보고 있던 화면의 AWS 정보가 갱신됩니다. 팝업을 차단한 브라우저에서는 같은 탭으로 진행할 수 있습니다. 연결이 만료되면 같은 버튼으로 다시 로그인합니다.
@@ -70,14 +86,17 @@ ansible-playbook -K deploy/ansible/install.yml
 
 운영자용 구성과 배포 절차는 [운영 설정](management.md)을 참고합니다.
 
-## 같은 Git 체크아웃에서 수정하고 웹에서 시험하기
+## 개발 이미지 사용
 
-팀원 VM에서 진행 중인 작업을 마친 뒤 기존 `albatross-mgmt` 체크아웃의 루트에서 실행합니다. 이 옵션은 VM에서 현재 체크아웃의 API 이미지를 빌드하고 기존 Docker Compose와 관리 데이터를 그대로 사용합니다.
+개발자가 아직 발행되지 않은 API 소스를 확인하려면 VM에서 명시적으로 빌드합니다. 설치 플레이북은 사전에 발행한 이미지를 사용합니다. 테스트 VM의 `deploy/.env`에 아래 태그를 `MGMT_API_IMAGE`로 지정하면 표준 워커도 같은 이미지를 사용합니다.
 
 ```sh
-git pull --ff-only
-ansible-playbook -K deploy/ansible/install.yml -e team_build_checkout_api=true
+sudo "$(command -v docker)" build -t albatross-local/albatross-mgmt-api:dev api
+cd deploy
+sudo "$(command -v docker)" compose up -d --wait
 ```
+
+팀 기본 운영 이미지로 복귀하려면 테스트용 `MGMT_API_IMAGE` 값을 지우고 같은 Compose 명령을 실행합니다.
 
 - Terraform은 `terraform/amazon/` 또는 `terraform/ubuntu/`에서 수정합니다. **인프라 구성 → Git 작업 트리 → 계획 확인**을 선택하면 커밋하지 않은 `.tf` 수정과 추가도 Plan에 반영됩니다. 실행 계정의 입력과 state는 `deploy/ops/terraform/`의 등록된 디렉터리에서 읽습니다.
 - 별도 구성을 선택하려면 같은 체크아웃에 `terraform/newtf/main.tf`처럼 폴더를 추가합니다. **인프라 구성** 창을 다시 열면 `newtf`가 선택지에 나타납니다. [구성 폴더와 실행 범위](lifecycle.md#웹에서-별도-terraform-구성-선택)

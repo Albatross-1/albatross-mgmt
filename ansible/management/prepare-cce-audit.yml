@@ -1,0 +1,9 @@
+---
+- name: 관리 VM의 CCE 점검 준비
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    cce_checkout: "{{ (playbook_dir ~ '/../..') | realpath }}"
+  roles:
+    - cce_audit

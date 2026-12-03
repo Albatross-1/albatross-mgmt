@@ -1,0 +1,20 @@
+# 팀 VM에서 CCE 점검 준비
+
+관리 VM에서 설치와 AWS 스택 등록을 먼저 마칩니다. 현재 공개 `v0.1.5`의 API와 워커는 통합 저장소 `ansible/audit/`의 CCE 소스를 읽을 수 있습니다. 관리 VM에서 점검 파일을 직접 배포하는 이미지를 빌드할 필요는 없습니다.
+
+1. [팀 설치](team-install.md)로 관리 웹을 기동하고, AWS에서 CCE 대상으로 쓸 스택을 등록합니다.
+2. SSH 경로가 필요한 VM에는 기존 호스트 워커의 설정과 스택 범위를 준비하고 `ansible-playbook -K -i localhost, ansible/management/configure-ssm-paths.yml --tags install`을 실행합니다. [SSM 연결](lifecycle.md#호스트-워커와-ssm-연결)
+3. 같은 설치 계정의 VM에서 아래 명령으로 CCE 준비를 먼저 검사하고 적용합니다.
+
+```sh
+ansible-playbook -i localhost, ansible/management/prepare-cce-audit.yml --check --diff
+ansible-playbook -i localhost, ansible/management/prepare-cce-audit.yml
+cd deploy
+MGMT_DOCKER_SUDO=1 sh scripts/team-compose.sh deploy
+```
+
+기본 리비전은 현재 Git 체크아웃의 `HEAD`입니다. 검토된 다른 커밋을 지정하려면 `-e cce_audit_revision=<전체-SHA>`를 사용합니다. 승인한 커밋 객체는 VM의 로컬 점검 Git 저장소로 가져오고 로컬 태그로 유지합니다.
+
+기본 설정은 `deploy/.env`의 `MGMT_OPS_DIR`에 있는 `terraform/*/terraform.tfstate`와 `ssh/team-terraform`을 사용합니다. 외부 상태는 `cce_terraform_state_files` 변수에 절대 경로 목록으로 넘깁니다. 적용된 EC2에 연결된 공개 키의 기록을 검증한 뒤에만 `ssh/node_key`를 준비합니다. 키가 이미 있으면 유지하고 일치 여부를 확인합니다. 스택별 `audit_nodes_file`에 이미 값이 있으면 그대로 사용합니다. 호스트 SSM의 게시 ID가 다르면 `cce_inventory_stack_ids`에 해당 매핑을 넣습니다. 예를 들어 등록 ID가 `amazon`이고 게시 ID가 `albatross-amazon`이면 `-e '{"cce_inventory_stack_ids":{"amazon":"albatross-amazon"}}'`을 사용합니다.
+
+배포 뒤 `-e cce_verify_running=true`를 지정하면 API 컨테이너의 읽기 경로에서 커밋 객체도 확인합니다. 로그인한 관리 콘솔의 CCE 화면에서 `GET /api/audit/catalog?stack_id=amazon`의 준비 상태와 등록 대상이 표시되는지 확인합니다. 새 워커 코드가 필요한 경우 호환 GHCR 태그가 발행된 뒤 이미지를 갱신합니다. 미발행 소스를 검증할 때는 [개발 이미지 사용](team-install.md#개발-이미지-사용) 절차를 따릅니다.

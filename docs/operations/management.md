@@ -6,20 +6,21 @@ VMware의 Linux MGMT에서 Nginx 관리 화면, FastAPI, CCE 워커와 관리 Po
 
 ## 배포 버전 호환성
 
-팀 설치는 [고정 이미지 조합](../../deploy/images.team.env)과 같은 Git 리비전의 `db/sql`을 사용합니다. 운영 DB에는 `00_audit_schema.sql`과 `01_incident_schema.sql`이 필요합니다. 기존 단일 환경은 `MGMT_STACKS_FILE`을 비워 두고 `AWS_REGION`, `MGMT_AWS_PROJECT`와 호스트 인벤토리 설정을 사용할 수 있습니다.
+팀 설치는 [`deploy/.env`의 이미지 설정](../../deploy/.env.example)과 같은 Git 리비전의 `db/sql`을 사용합니다. 운영 DB에는 `00_audit_schema.sql`과 `01_incident_schema.sql`이 필요합니다. 기존 단일 환경은 `MGMT_STACKS_FILE`을 비워 두고 `AWS_REGION`, `MGMT_AWS_PROJECT`와 호스트 인벤토리 설정을 사용할 수 있습니다.
 
 ## 데모 실행
 
 통합 저장소의 `deploy/`에서 실행합니다.
 
 ```sh
-sh init.sh
-MGMT_ENV=dev docker compose up -d --build --wait
+MGMT_OPS_DIR=./ops/demo sh init.sh
+docker build --build-arg MGMT_ENV=dev -t albatross-local/albatross-mgmt-web:demo ../web
+MGMT_ENV=dev MGMT_OPS_DIR=./ops/demo MGMT_API_APP=app.main:app MGMT_FE_IMAGE=albatross-local/albatross-mgmt-web:demo docker compose -p albatross-mgmt-demo up -d --wait postgres schema api gateway
 ```
 
 기본 주소는 `http://127.0.0.1:8080`입니다. PostgreSQL이 준비되면 `schema` 서비스가 `db/sql`의 데모 시드를 적용합니다. **장애 타임라인**에서 시드 사고를 열고 **사고 보고서 보기**로 이동할 수 있습니다. 타임라인과 보고서는 FastAPI의 `/api/incidents`에서 조회합니다.
 
-데모는 `demo-database` 볼륨을 사용합니다. 시드가 재실행되면 누락된 문서를 추가하고 이미 저장된 문서를 보존합니다. 현재 시드 상태는 `MGMT_ENV=dev docker compose logs schema`에서 확인합니다.
+데모는 `albatross-mgmt-demo` 프로젝트의 별도 DB 볼륨을 사용합니다. 시드가 재실행되면 누락된 문서를 추가하고 이미 저장된 문서를 보존합니다. 현재 시드 상태는 `docker compose -p albatross-mgmt-demo logs schema`에서 확인합니다.
 
 ## 운영 시작
 
@@ -27,10 +28,10 @@ MGMT_ENV=dev docker compose up -d --build --wait
 
 ```sh
 sh init.sh
-MGMT_ENV=prod docker compose up -d --build --wait
+docker compose up -d --wait
 ```
 
-`init.sh`는 비어 있는 등록 파일과 로컬 암호를 처음 한 번 생성합니다. `.env`의 `MGMT_UID`와 `MGMT_GID`는 Linux MGMT에서 인벤토리와 Git 체크아웃을 읽는 계정의 숫자 ID에 맞춥니다. 네트워크로 연결할 때는 `MGMT_HTTP_BIND`를 관리망 IP로 지정하고 `MGMT_HTTP_ORIGIN`에 관리자가 실제로 접속하는 주소를 지정합니다. 초기값은 로컬 접속용입니다.
+`init.sh`는 비어 있는 등록 파일과 로컬 암호를 처음 한 번 생성합니다. `.env`의 `MGMT_UID`와 `MGMT_GID`는 Linux MGMT에서 인벤토리와 Git 체크아웃을 읽는 계정의 숫자 ID에 맞춥니다. 게이트웨이는 VM 루프백에서 열립니다. Windows에서는 기존 SSH 포워딩을 사용하고 `MGMT_HTTP_ORIGIN`에 브라우저 주소를 지정합니다.
 
 기존 서버를 재현할 때는 `docker compose ls`로 기존 프로젝트 이름을 확인하고 `.env`의 `COMPOSE_PROJECT_NAME`에 넣습니다. `albatross-mgmt` 프로젝트는 같은 이름으로 실행해야 기존 DB 볼륨에 연결됩니다. 호스트 포트를 바꿀 때는 `MGMT_HTTP_PORT`와 `MGMT_HTTP_ORIGIN`을 함께 맞춥니다.
 
@@ -111,11 +112,11 @@ docker compose --env-file .env --env-file ops/inventory/terraform.env logs -f db
 
 감시를 먼저 멈추거나 호스트에서 별도 복구 명령을 실행해야 할 때는 `docker compose stop db-recovery`를 사용합니다. 감시와 수동 복구 명령은 같은 인벤토리에서 하나씩 실행됩니다.
 
-AWS 작업 노드의 Telegraf는 같은 AZ의 Prometheus에 등록되어야 합니다. AZ별 조회를 설치한 관리 VM은 `deploy/.env`에서 `MGMT_PROMETHEUS_SSM=1`을 지정합니다. API는 호스트 서비스가 제공하는 `/run/albatross-prometheus-ssm`의 상태와 Unix 소켓을 읽기 전용으로 받습니다. 기본 설치에서는 관리 VM의 지표와 콘솔을 사용할 수 있으며, AWS 지표 경로는 운영자가 별도로 등록합니다.
+AWS 작업 노드의 Telegraf는 같은 AZ의 Prometheus에 등록되어야 합니다. AZ별 조회를 설치한 관리 VM은 `deploy/.env`에서 `MGMT_PROMETHEUS_SSM_HOST=/run/albatross-prometheus-ssm`을 지정합니다. API는 호스트 서비스가 제공하는 `/run/albatross-prometheus-ssm`의 상태와 Unix 소켓을 읽기 전용으로 받습니다. 기본 설치에서는 관리 VM의 지표와 콘솔을 사용할 수 있으며, AWS 지표 경로는 운영자가 별도로 등록합니다.
 
 `monitoring/metrics-display.json`에서 수집 지표의 표시 이름, 단위와 기본 차트 위치를 지정할 수 있습니다. `match`에 적은 라벨에 일치하는 시계열에만 적용됩니다. 다른 지표도 화면의 차트 선택기와 원본 표에서 볼 수 있습니다.
 
 
 ```sh
-docker compose up -d --build --force-recreate --wait
+docker compose up -d --force-recreate --wait
 ```

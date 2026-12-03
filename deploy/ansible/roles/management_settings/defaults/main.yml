@@ -1,0 +1,5 @@
+---
+# 신규 설치기의 기본 등록 값. 최초 설치한 뒤 운영 값은 deploy/.env와 stacks.json에서 변경합니다.
+team_aws_region: ap-northeast-2
+team_amazon_project: albatross-amazon
+team_ubuntu_project: albatross-ubuntu

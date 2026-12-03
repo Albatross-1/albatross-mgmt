@@ -1,5 +1,5 @@
 ---
-- name: Configure the API to read the AWS CLI session on demand
+- name: API가 필요할 때 AWS CLI 세션을 읽도록 설정
   ansible.builtin.blockinfile:
     path: "{{ team_ops }}/aws/config"
     create: true

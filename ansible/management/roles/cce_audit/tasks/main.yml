@@ -1,0 +1,49 @@
+---
+- name: VM의 운영 디렉터리 확인
+  ansible.builtin.command:
+    argv: [python3.12, "{{ cce_checkout }}/deploy/scripts/compose_settings.py", --file, "{{ cce_environment_file }}", --ops-path]
+  register: cce_ops_path
+  check_mode: false
+  changed_when: false
+
+- name: CCE Git 리비전과 Terraform 공개 키 검증 후 준비
+  ansible.builtin.command:
+    argv: >-
+      {{ ['python3.12', role_path ~ '/files/prepare.py', '--checkout', cce_checkout,
+          '--env-file', cce_environment_file, '--ops', cce_ops_path.stdout, '--revision', cce_audit_revision,
+          '--states', cce_terraform_state_files | to_json, '--stack-map', cce_inventory_stack_ids | to_json]
+         + (['--check'] if ansible_check_mode else []) }}
+  register: cce_preparation
+  check_mode: false
+  changed_when: cce_preparation.rc == 0 and (cce_preparation.stdout | from_json).changed
+
+- name: CCE 점검 소스와 인벤토리 준비 상태 표시
+  ansible.builtin.debug:
+    msg: >-
+      Git 리비전 {{ (cce_preparation.stdout | from_json).revision }} ·
+      스택 {{ (cce_preparation.stdout | from_json).stacks | join(', ') }} ·
+      Terraform에 기록된 공개 키와 일치합니다.
+      Compose에서 설정을 반영한 후 로그인된 콘솔의 CCE 카탈로그를 확인하세요.
+
+- name: 실행 중인 API의 점검 마운트에서 Git 커밋 확인
+  ansible.builtin.command:
+    argv:
+      - sh
+      - scripts/team-compose.sh
+      - exec
+      - -T
+      - api
+      - git
+      - -c
+      - safe.directory=/srv/audit-checkout
+      - -C
+      - /srv/audit-checkout
+      - cat-file
+      - -e
+      - "{{ (cce_preparation.stdout | from_json).revision }}^{commit}"
+    chdir: "{{ cce_checkout }}/deploy"
+  environment:
+    MGMT_DOCKER_SUDO: "{{ '1' if cce_docker_sudo | bool else '0' }}"
+  check_mode: false
+  changed_when: false
+  when: cce_verify_running | bool and not ansible_check_mode

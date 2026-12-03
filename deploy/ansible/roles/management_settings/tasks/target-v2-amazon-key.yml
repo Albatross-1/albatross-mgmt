@@ -1,33 +1,33 @@
 ---
-- name: Set up the local Target v2 Amazon public key input
+- name: Target v2 Amazon의 로컬 공개 키 입력 설정
   vars:
     team_amazon_target_dir: "{{ team_checkout }}/terraform/target-v2-amazon"
     team_amazon_tfvars_path: "{{ team_amazon_target_dir }}/terraform.tfvars"
     team_amazon_user_key: "{{ team_home }}/.ssh/albatross-amazon"
     team_amazon_copy_relative: .pki/albatross-amazon.pub
   block:
-    - name: Check the existing Target v2 Amazon inputs
+    - name: 기존 Target v2 Amazon 입력 파일 확인
       ansible.builtin.stat:
         path: "{{ team_amazon_tfvars_path }}"
         follow: false
         get_checksum: false
       register: team_amazon_tfvars
 
-    - name: Read existing Target v2 Amazon inputs
+    - name: 기존 Target v2 Amazon 입력 값 읽기
       ansible.builtin.slurp:
         src: "{{ team_amazon_tfvars_path }}"
       register: team_amazon_existing_inputs
       no_log: true
       when: team_amazon_tfvars.stat.isreg | default(false)
 
-    - name: Seed the local SSH input unless the operator chose one
+    - name: 운영자가 지정하지 않은 경우 로컬 SSH 입력 초기화
       when:
         - not team_amazon_tfvars.stat.exists or (team_amazon_tfvars.stat.isreg | default(false))
         - >-
           (team_amazon_existing_inputs.content | default('') | b64decode)
           is not search('(?m)^[ \t]*ssh_public_key(?:_file)?[ \t]*=')
       block:
-        - name: Check that the generated Terraform files are locally ignored
+        - name: 생성할 Terraform 파일이 로컬 Git 무시 대상인지 확인
           ansible.builtin.command:
             argv: [git, check-ignore, --quiet, --, "{{ item }}"]
             chdir: "{{ team_checkout }}"
@@ -36,7 +36,7 @@
             - "{{ team_amazon_tfvars_path }}"
             - "{{ team_amazon_target_dir }}/{{ team_amazon_copy_relative }}"
 
-        - name: Locate the operator's Amazon SSH key files
+        - name: 운영자의 Amazon SSH 키 파일 위치 확인
           ansible.builtin.stat:
             path: "{{ item }}"
             follow: true
@@ -47,13 +47,13 @@
             - "{{ team_amazon_user_key }}.pub"
             - "{{ team_amazon_user_key }}"
 
-        - name: Read the operator's Amazon SSH public key
+        - name: 운영자의 Amazon SSH 공개 키 읽기
           ansible.builtin.slurp:
             src: "{{ team_amazon_user_key }}.pub"
           register: team_amazon_user_public
           when: team_amazon_user_key_files.results[0].stat.isreg | default(false)
 
-        - name: Extract the public half of the operator's Amazon SSH key
+        - name: 운영자의 Amazon SSH 키에서 공개 키 추출
           ansible.builtin.command:
             argv: [ssh-keygen, -y, -P, '', -f, "{{ team_amazon_user_key }}"]
           register: team_amazon_derived_public
@@ -62,31 +62,31 @@
             - not (team_amazon_user_key_files.results[0].stat.isreg | default(false))
             - team_amazon_user_key_files.results[1].stat.isreg | default(false)
 
-        - name: Select the Amazon SSH public key
+        - name: 사용할 Amazon SSH 공개 키 선택
           ansible.builtin.set_fact:
             team_amazon_public_key: >-
               {{ (team_amazon_user_public.content | b64decode if team_amazon_user_public.content is defined
                   else team_amazon_derived_public.stdout | default(team_workload_public_key.stdout)) | trim }}
 
-        - name: Check the Amazon SSH public key format
+        - name: Amazon SSH 공개 키 형식 확인
           ansible.builtin.assert:
             that: team_amazon_public_key is match('^ssh-(ed25519|rsa) [A-Za-z0-9+/]+={0,2}([ \t]+[^\r\n]*)?$')
             fail_msg: The Amazon SSH public key must be a single OpenSSH Ed25519 or RSA key.
 
-        - name: Prepare the ignored Terraform key directory
+        - name: Git에서 무시하는 Terraform 키 디렉터리 준비
           ansible.builtin.file:
             path: "{{ team_amazon_target_dir }}/.pki"
             state: directory
             mode: '0700'
 
-        - name: Preserve or copy the Amazon SSH public key
+        - name: Amazon SSH 공개 키 유지 또는 복사
           ansible.builtin.copy:
             content: "{{ team_amazon_public_key }}\n"
             dest: "{{ team_amazon_target_dir }}/{{ team_amazon_copy_relative }}"
             mode: '0644'
             force: false
 
-        - name: Set the SSH public key path in the local Terraform inputs
+        - name: 로컬 Terraform 입력에 SSH 공개 키 경로 설정
           ansible.builtin.lineinfile:
             path: "{{ team_amazon_tfvars_path }}"
             line: "ssh_public_key_file = {{ team_amazon_copy_relative | to_json }}"

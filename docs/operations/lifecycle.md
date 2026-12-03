@@ -23,11 +23,11 @@
 
 팀 Compose는 관리 VM의 `albatross-mgmt/terraform/`을 API에 읽기 전용으로 마운트합니다. `terraform/newtf/main.tf`처럼 이 경로 바로 아래에 프로젝트 폴더를 두고 **인프라 구성** 창을 다시 열면 `newtf`가 선택지에 나타납니다. 폴더 안에는 `.tf` 또는 `.tf.json`이 하나 이상 있어야 합니다. 폴더를 추가할 때 컨테이너 재시작은 필요 없습니다. 기존 Amazon·Ubuntu 스택의 등록 입력으로 Plan을 만들려면 **Git 작업 트리**를 선택합니다.
 
-별도 디렉터리를 구성 목록으로 쓰는 배포에서는 `compose.terraform-configurations.yaml`을 추가합니다. `MGMT_TERRAFORM_CONFIGURATIONS_HOST`를 Compose 실행 환경에 설정하면 API는 해당 위치를 읽기 전용으로 받습니다.
+별도 구성 디렉터리는 `deploy/.env`에 `MGMT_TERRAFORM_CONFIGURATIONS_HOST`를 지정합니다. API는 해당 경로를 읽기 전용으로 받습니다.
 
 ```sh
 mkdir -p "$HOME/albatross-terraform-configurations"
-export MGMT_TERRAFORM_CONFIGURATIONS_HOST="$HOME/albatross-terraform-configurations"
+MGMT_TERRAFORM_CONFIGURATIONS_HOST="$HOME/albatross-terraform-configurations"
 ```
 
 별도 디렉터리를 처음 연결할 때는 위 환경 변수와 기존 `MGMT_TERRAFORM_ENV`, `MGMT_ANSIBLE_ENV`를 전달해 Compose를 다시 실행합니다.
@@ -62,9 +62,7 @@ export MGMT_TERRAFORM_CONFIGURATIONS_HOST="$HOME/albatross-terraform-configurati
 
    sudo -v
    export MGMT_DOCKER_SUDO=1
-   export MGMT_TERRAFORM_ENABLED=1
-   export MGMT_TERRAFORM_ENV=ops/terraform-team.env
-   export MGMT_ANSIBLE_ENV=ops/ansible-team.env
+   python3.12 scripts/compose_settings.py --legacy-terraform ops/terraform-team.env
    sh scripts/team-compose.sh config -q && sh scripts/team-compose.sh deploy
    ```
 
@@ -76,7 +74,7 @@ export MGMT_TERRAFORM_CONFIGURATIONS_HOST="$HOME/albatross-terraform-configurati
 
 Ansible은 위의 호스트 워커 준비를 한 뒤 워커 JSON에서 `ansible_source`를 해당 VM의 `albatross-mgmt/ansible/deployment/` 절대경로로 지정하고 `"worktree": true`를 추가합니다. 기존 스택의 SSM, SSH 키, Vault, 테스트 인벤토리와 공유 디렉터리는 같은 값을 유지합니다.
 
-VM의 `deploy/ops/ansible-team.env`에는 다음 값을 설정합니다. `MGMT_OPS_DIR`을 바꾼 설치는 해당 디렉터리에 둡니다. 설치기는 이 파일이 있을 때 Ansible Compose 설정을 포함합니다.
+VM의 `deploy/ops/ansible-team.env`에는 다음 값을 설정합니다. `MGMT_OPS_DIR`을 바꾼 설치는 해당 디렉터리에 둡니다. 새 설치는 같은 항목을 `deploy/.env`에 직접 지정합니다. 이전 파일이 있으면 설치 과정에서 기존 값을 이전합니다.
 
 ```dotenv
 MGMT_ANSIBLE_WEB_STACKS=amazon,ubuntu

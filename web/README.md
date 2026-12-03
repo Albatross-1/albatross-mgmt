@@ -14,8 +14,9 @@ Albatross의 AWS·VMware 서버와 서비스 상태, 서버 지표, 장애 기�
 
    ```sh
    cd deploy
-   sh init.sh
-   MGMT_ENV=dev docker compose up -d --build --wait
+   MGMT_OPS_DIR=./ops/demo sh init.sh
+   docker build --build-arg MGMT_ENV=dev -t albatross-local/albatross-mgmt-web:demo ../web
+   MGMT_ENV=dev MGMT_OPS_DIR=./ops/demo MGMT_API_APP=app.main:app MGMT_FE_IMAGE=albatross-local/albatross-mgmt-web:demo docker compose -p albatross-mgmt-demo up -d --wait postgres schema api gateway
    ```
 
 3. 브라우저에서 [데모 화면](http://127.0.0.1:8080)을 엽니다. **운영 현황**에서 예시 구성도를 확인하고 **CCE 점검**이나 **보고서**에서 데모를 이어갈 수 있습니다.
@@ -48,8 +49,8 @@ node --test tests/*.test.mjs
 
 ## 화면이 안 열리거나 비어 있을 때
 
-- 데모 주소가 열리지 않으면 `deploy/`에서 `MGMT_ENV=dev docker compose ps --all`로 실행 상태를 봅니다. API는 [상태 확인 주소](http://127.0.0.1:8080/api/health)에서 `"status":"ok"`와 `"environment":"dev"`를 반환합니다.
-- API는 정상인데 예시 데이터가 안 보이면 `MGMT_ENV=dev docker compose logs schema`로 데모 DB 초기화가 끝났는지 확인하세요.
+- 데모 주소가 열리지 않으면 `deploy/`에서 `docker compose -p albatross-mgmt-demo ps --all`로 실행 상태를 봅니다. API는 [상태 확인 주소](http://127.0.0.1:8080/api/health)에서 `"status":"ok"`와 `"environment":"dev"`를 반환합니다.
+- API는 정상인데 예시 데이터가 안 보이면 `docker compose -p albatross-mgmt-demo logs schema`로 데모 DB 초기화가 끝났는지 확인하세요.
 - 새 VMware에서 운영 화면을 실행하려면 [팀 설치 가이드](../docs/operations/team-install.md)와 [FastAPI 설정](../api/README.md)을 참고합니다.
 
 운영 홈에서는 등록된 계정의 AWS 리소스와 공개 요금표를 봅니다. **사용량 조회**를 누르면 이번 달 무료 한도와 Free Tier 크레딧 잔액을 갱신합니다. 운영 현황에서 VPC를 고른 뒤 구성도의 서버를 누르면 지표와 로그가 열립니다. [화면 요구사항과 API](../docs/development/web-requirements.md) · [운영 현황 예시 화면](docs/screenshots/01-overview.png)

@@ -1,5 +1,5 @@
 ---
-- name: Check Docker Buildx availability
+- name: Docker Buildx 사용 가능 여부 확인
   ansible.builtin.command:
     argv: ["{{ team_docker_cli }}", buildx, version]
   register: team_buildx_probe
@@ -7,16 +7,16 @@
   failed_when: false
   check_mode: false
 
-- name: Install verified Docker Buildx when missing
+- name: Docker Buildx가 없으면 검증된 버전 설치
   when: team_buildx_probe.rc != 0
   block:
-    - name: Ensure the Docker CLI plugin directory exists
+    - name: Docker CLI 플러그인 디렉터리 준비
       ansible.builtin.file:
         path: /usr/local/lib/docker/cli-plugins
         state: directory
         mode: '0755'
 
-    - name: Download the verified Docker Buildx plugin
+    - name: 검증된 Docker Buildx 플러그인 내려받기
       ansible.builtin.get_url:
         url: "{{ team_buildx_artifact.url }}"
         dest: /usr/local/lib/docker/cli-plugins/docker-buildx
@@ -24,7 +24,7 @@
         mode: '0755'
         timeout: 60
 
-    - name: Verify the installed Docker Buildx plugin
+    - name: 설치된 Docker Buildx 플러그인 확인
       ansible.builtin.command:
         argv: ["{{ team_docker_cli }}", buildx, version]
       changed_when: false

@@ -1,0 +1,40 @@
+---
+- name: 이전 브리지 덮어쓰기 내용 확인
+  ansible.builtin.slurp:
+    src: "{{ ssm_override.path }}"
+  register: ssm_override_content
+  no_log: true
+
+- name: 현재 브리지와 다른 설정을 복구 가능한 경로로 이전
+  vars:
+    bridge_args: "{{ (ssm_override_content.content | b64decode) | regex_findall('--bridge(?:\\s+|=)[\"\\x27]?([A-Za-z0-9_.-]+)') }}"
+    backup_dir: /etc/albatross/ssm-paths-dropin-backups
+    backup_suffix: "{{ (ssm_override_content.content | b64decode | hash('sha256'))[:12] }}"
+  when: bridge_args | difference([ssm_bridge_result.stdout_lines[0]]) | length > 0
+  block:
+    - name: 기존 브리지 설정의 백업 디렉터리 준비
+      ansible.builtin.file:
+        path: "{{ backup_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+
+    - name: 기존 브리지 설정 백업
+      ansible.builtin.copy:
+        src: "{{ ssm_override.path }}"
+        dest: "{{ backup_dir }}/{{ ssm_override.path | basename }}.{{ backup_suffix }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: '0600'
+        force: false
+      when: not ansible_check_mode
+      diff: false
+      no_log: true
+
+    - name: 백업한 브리지 덮어쓰기 파일 비활성화
+      ansible.builtin.file:
+        path: "{{ ssm_override.path }}"
+        state: absent
+      notify: 등록된 SSM 경로 서비스 재시작

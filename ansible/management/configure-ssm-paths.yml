@@ -1,5 +1,5 @@
 ---
-- name: Manage the Albatross controller SSM routes
+- name: Albatross 관리 VM의 SSM 경로 설정
   hosts: localhost
   connection: local
   gather_facts: false
@@ -9,14 +9,22 @@
     stack_names: [amazon, ubuntu]
     terraform_parent: /home/user1/albatross-class-2az
     controller_registry: "{{ (playbook_dir ~ '/../../deploy/ops/inventory/stacks.json') | realpath }}"
+    ssm_ops: "{{ controller_registry | dirname | dirname }}"
+    ssm_ansible_config: "{{ ssm_ops }}/ansible-web.json"
+    ssm_compose_project: albatross-mgmt
+    ssm_docker: /usr/local/bin/docker
+    ssm_worker_settings: {}
+    ssm_api_source: "{{ (playbook_dir ~ '/../../api') | realpath }}"
+    ssm_worker_pythonpath: "{{ ssm_api_source }}:{{ ssm_api_source }}/.venv/lib/python3.12/site-packages"
     ssm_source_dir: "{{ (playbook_dir ~ '/../../deploy/scripts') | realpath }}"
   handlers:
-    - name: Restart registered SSM paths
+    - name: 등록된 SSM 경로 서비스 재시작
       ansible.builtin.systemd_service:
         name: albatross-ssm-paths.service
         daemon_reload: true
         state: restarted
         enabled: true
+      when: not ansible_check_mode
   tasks:
     - name: SSM 전용 경로 서비스 설치
       tags: install
@@ -37,7 +45,105 @@
             group: root
             mode: "0644"
           loop: [ssm-private-paths.py, ssm-transport.py]
-          notify: Restart registered SSM paths
+          notify: 등록된 SSM 경로 서비스 재시작
+
+        - name: 현재 Compose 프로젝트의 기본 브리지 확인
+          ansible.builtin.command:
+            argv: ["{{ ssm_docker }}", network, ls, --filter, driver=bridge,
+                   --filter, "label=com.docker.compose.project={{ ssm_compose_project }}",
+                   --filter, label=com.docker.compose.network=default, --format, "{{ '{{.Name}}' }}"]
+          register: ssm_bridge_result
+          changed_when: false
+          check_mode: false
+
+        - name: 해당 프로젝트의 브리지가 하나인지 확인
+          ansible.builtin.assert:
+            that:
+              - ssm_bridge_result.stdout_lines | length == 1
+              - ssm_bridge_result.stdout_lines[0] is match('^[a-zA-Z0-9_.-]+$')
+            fail_msg: 관리 Compose를 먼저 기동하고 기존 프로젝트 이름과 ssm_docker 경로를 확인하세요.
+
+        - name: 관리 호스트 설정 디렉터리 준비
+          ansible.builtin.file:
+            path: /etc/albatross
+            state: directory
+            owner: root
+            group: root
+            mode: '0755'
+
+        - name: 기존 호스트 워커의 설정 확인
+          ansible.builtin.stat:
+            path: "{{ ssm_ansible_config }}"
+          register: ssm_ansible_config_existing
+
+        - name: SSM 워커가 읽을 스택 및 운영 경로 확인
+          ansible.builtin.slurp:
+            src: "{{ ssm_ansible_config }}"
+          register: ssm_existing_worker_settings
+          when: ssm_ansible_config_existing.stat.isreg | default(false)
+          no_log: true
+
+        - name: 스택별 실제 경로가 포함된 워커 설정 검증
+          ansible.builtin.assert:
+            that:
+              - ssm_effective_settings.ops | default('') == ssm_ops
+              - ssm_effective_settings.controller_user | default('') | length > 0
+              - ssm_effective_settings.stacks | default({}) | length > 0
+              - ssm_effective_settings.docker | default('') | length > 0
+            fail_msg: 현재 ops에 맞는 ansible-web.json을 준비하거나 ssm_worker_settings에 검토한 계정·Terraform 경로·스택 설정을 전달하세요.
+          vars:
+            ssm_effective_settings: >-
+              {{ ssm_worker_settings if ssm_worker_settings | length > 0 else
+                 (ssm_existing_worker_settings.content | default('e30=') | b64decode | from_json) }}
+          when: not ansible_check_mode or ssm_worker_settings | length > 0 or ssm_ansible_config_existing.stat.isreg | default(false)
+
+        - name: 전달받은 워커 설정으로 누락되거나 이전된 스택 구성 배치
+          ansible.builtin.copy:
+            content: "{{ ssm_worker_settings | to_nice_json }}\n"
+            dest: "{{ ssm_ansible_config }}"
+            owner: root
+            group: root
+            mode: '0600'
+            backup: true
+          when: ssm_worker_settings | length > 0
+          diff: false
+          no_log: true
+          notify: 등록된 SSM 경로 서비스 재시작
+
+        - name: 호스트 서비스에 현재 체크아웃의 워커와 설정 경로 연결
+          ansible.builtin.lineinfile:
+            path: /etc/albatross/ansible-web.env
+            regexp: '^{{ item.key }}='
+            line: '{{ item.key }}={{ item.value }}'
+            owner: root
+            group: root
+            mode: '0600'
+            create: true
+            backup: true
+          loop:
+            - { key: ALBATROSS_ANSIBLE_WORKER, value: "{{ ssm_source_dir }}/ansible-web-worker.py" }
+            - { key: ALBATROSS_ANSIBLE_CONFIG, value: "{{ ssm_ansible_config }}" }
+            - { key: PYTHONPATH, value: "{{ ssm_worker_pythonpath }}" }
+          diff: false
+          no_log: true
+          notify: 등록된 SSM 경로 서비스 재시작
+          when: not ansible_check_mode or ssm_ansible_config_existing.stat.isreg | default(false)
+
+        - name: 이전 브리지 설정을 덮어쓰는 systemd 설정 파일 찾기
+          ansible.builtin.find:
+            paths: /etc/systemd/system/albatross-ssm-paths.service.d
+            patterns: '*.conf'
+            file_type: file
+            contains: '--bridge[=\s]'
+            read_whole_file: true
+          register: ssm_bridge_overrides
+
+        - name: 잘못된 브리지를 지정한 설정만 백업
+          ansible.builtin.include_tasks: tasks/backup-ssm-bridge-override.yml
+          loop: "{{ ssm_bridge_overrides.files }}"
+          loop_control:
+            loop_var: ssm_override
+            label: "{{ ssm_override.path | basename }}"
 
         - name: 관리 VM의 Docker 네트워크에 SSM 서비스 등록
           ansible.builtin.copy:
@@ -59,7 +165,7 @@
               RuntimeDirectoryMode=0700
               ExecStart=/usr/bin/python3.12 {{ ssm_runtime }}/ssm-private-paths.py \
                 --worker ${ALBATROSS_ANSIBLE_WORKER} --config ${ALBATROSS_ANSIBLE_CONFIG} \
-                --runtime /run/albatross-ssm-paths --publish-inventory
+                --bridge {{ ssm_bridge_result.stdout_lines[0] }} --runtime /run/albatross-ssm-paths --publish-inventory
               UMask=0077
               TimeoutStopSec=90
               Restart=on-failure
@@ -67,20 +173,7 @@
 
               [Install]
               WantedBy=multi-user.target
-          notify: Restart registered SSM paths
-
-        - name: 스택별 DB 복구 Vault를 연결하는 Compose 설정 설치
-          ansible.builtin.copy:
-            dest: "/etc/albatross/db-recovery-{{ item }}.yaml"
-            owner: root
-            group: root
-            mode: "0644"
-            content: |
-              services:
-                db-recovery:
-                  volumes:
-                    - {{ controller_registry | dirname | dirname }}/recovery/{{ item }}:/run/recovery:ro,z
-          loop: "{{ stack_names }}"
+          notify: 등록된 SSM 경로 서비스 재시작
 
       rescue:
         - name: 설치 실패 단계 표시
@@ -96,6 +189,7 @@
         name: albatross-ssm-paths.service
         state: started
         enabled: true
+      when: not ansible_check_mode
       tags: install
 
     - name: SSM 전용 라우팅 테이블 준비 확인

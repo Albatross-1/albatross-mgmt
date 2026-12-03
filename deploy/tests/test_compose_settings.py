@@ -1,0 +1,74 @@
+import importlib.util
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "compose_settings.py"
+SPEC = importlib.util.spec_from_file_location("compose_settings", SCRIPT)
+settings = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(settings)
+
+
+class ComposeSettingsTests(unittest.TestCase):
+    def test_migrates_pins_and_optional_paths_without_replacing_operator_values(self):
+        with TemporaryDirectory() as folder, patch.dict("os.environ", {"MGMT_OPS_DIR": ""}):
+            base = Path(folder)
+            env = base / ".env"
+            original = (
+                "COMPOSE_PROJECT_NAME=custom\nAWS_PROFILE=default\n"
+                "MGMT_TEAM_AWS_CLI_HOST=/opt/aws-cli\nMGMT_OPS_DIR=./private\n"
+                "MGMT_PERSONAL_RECOVERY=1\nMGMT_PERSONAL_BACKEND_PORT=18088\n"
+                "MGMT_PROMETHEUS_SSM=1\nMGMT_FE_IMAGE=existing/web:pin\n"
+            )
+            env.write_text(original, encoding="utf-8")
+            (base / ".env.images").write_text(
+                "MGMT_FE_IMAGE=old/web:pin\nMGMT_API_IMAGE=old/api:pin\nIGNORED=secret\n", encoding="utf-8"
+            )
+            ops = base / "private"
+            ops.mkdir()
+            (ops / "ansible-team.env").write_text("MGMT_ANSIBLE_WEB_STATE_HOST=/srv/work\n", encoding="utf-8")
+            legacy_tf = base / "terraform.env"
+            legacy_tf.write_text("MGMT_TERRAFORM_TARGETS_HOST=/srv/targets.json\n", encoding="utf-8")
+            args = SimpleNamespace(legacy_images=None, legacy_ansible=None, legacy_terraform=legacy_tf,
+                                   personal_recovery=None, check=True)
+
+            self.assertGreater(settings.update(env, args), 0)
+            self.assertEqual(env.read_text(encoding="utf-8"), original)
+            self.assertFalse(env.with_name(".env.before-single-compose").exists())
+            args.check = False
+            self.assertGreater(settings.update(env, args), 0)
+            self.assertEqual(env.with_name(".env.before-single-compose").read_text(encoding="utf-8"), original)
+            result = settings.read(env)
+            self.assertEqual(result["COMPOSE_PROJECT_NAME"], "custom")
+            self.assertEqual(result["AWS_PROFILE"], "albatross-team")
+            self.assertEqual(result["MGMT_FE_IMAGE"], "existing/web:pin")
+            self.assertEqual(result["MGMT_API_IMAGE"], "old/api:pin")
+            self.assertNotIn("IGNORED", result)
+            self.assertEqual(result["COMPOSE_PROFILES"], "personal-recovery")
+            self.assertEqual(result["MGMT_GATEWAY_PORT"], "18088")
+            self.assertEqual(result["MGMT_PROMETHEUS_SSM_HOST"], "/run/albatross-prometheus-ssm")
+            self.assertEqual(result["MGMT_ANSIBLE_WEB_STATE_HOST"], "/srv/work")
+            self.assertEqual(result["MGMT_TERRAFORM_TARGETS_FILE"], "/run/terraform-targets.json")
+            self.assertEqual(settings.update(env, args), 0)
+
+    def test_explicitly_disabling_recovery_returns_gateway_to_public_loopback_port(self):
+        with TemporaryDirectory() as folder:
+            env = Path(folder) / ".env"
+            env.write_text(
+                "MGMT_IMAGE_TAG=stable\nCOMPOSE_PROFILES=personal-recovery,db-recovery\n"
+                "MGMT_GATEWAY_PORT=18087\nMGMT_HTTP_PORT=8080\n",
+                encoding="utf-8",
+            )
+            args = SimpleNamespace(legacy_images=None, legacy_ansible=None,
+                                   legacy_terraform=None, personal_recovery="false", check=False)
+            settings.update(env, args)
+            result = settings.read(env)
+            self.assertEqual(result["COMPOSE_PROFILES"], "db-recovery")
+            self.assertNotIn("MGMT_GATEWAY_PORT", result)
+            self.assertEqual(settings.update(env, args), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,125 +1,52 @@
-# 팀원 VMware 초기 설정과 GHCR 배포
+# 관리 VM 배포와 업데이트
 
-처음 설치할 때는 [README의 Ansible 설치](team-install.md)를 사용합니다. 아래에는 수동 설치와 운영 절차가 있습니다.
+팀 기본 설치는 [팀 설치 가이드](team-install.md)를 사용합니다. VM별 환경값은 [`.env.example`](../../deploy/.env.example)을 참고해 `deploy/.env`에 둡니다. 서비스와 마운트는 [`compose.yaml`](../../deploy/compose.yaml)에 있습니다. DB 암호, 콘솔 비밀번호, AWS 세션, SSH 키, Terraform 상태는 VM의 `MGMT_OPS_DIR`에서 보관합니다.
 
-지원 환경은 인터넷과 sudo를 사용할 수 있는 x86-64 Ubuntu 24.04, Rocky Linux 8, Rocky Linux 9입니다. FE와 FastAPI 이미지는 조직 GHCR에서 받습니다. PostgreSQL에는 이 저장소의 `db/sql/`을 적용하고 Ansible Core는 FastAPI와 같은 이미지에서 실행합니다.
+## 실행과 버전 선택
 
-## 운영 이미지 선택과 배포
-
-팀 설치 플레이북과 수동 `init`은 [팀 이미지 목록](../../deploy/images.team.env)에서 공개 GHCR의 `latest`를 읽습니다. 운영자가 특정 조합을 검증하거나 배포할 때는 `.env.images`에 다이제스트를 지정하고 수동 배포 절차를 사용합니다.
-
-공개 관리 이미지는 로그인 없이 받습니다. 비공개 운영 패키지를 쓰는 환경은 `read:packages` 권한이 있는 GitHub 클래식 토큰으로 인증합니다. 조직이 SSO를 사용하면 토큰도 승인합니다. [GitHub Container Registry 인증](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry)
+기존 설치의 `deploy/`에서 실행합니다. Docker를 sudo로 설치했다면 이 가이드의 Docker 명령에도 같은 권한을 사용하세요.
 
 ```sh
-sh scripts/team-compose.sh access
-python3.12 scripts/prepare-console-auth.py ops/secrets --generate
-sh scripts/team-compose.sh deploy
+cd ~/albatross-mgmt/deploy
+sudo "$(command -v docker)" compose config -q
+sudo "$(command -v docker)" compose config --images
+sudo "$(command -v docker)" compose up -d --wait
+sudo "$(command -v docker)" compose ps --all
 ```
 
-`access`는 운영 연동에 필요한 다음 항목을 받습니다. 빈 VM에서 관리 화면 설치만 확인하려면 Enter를 눌러 건너뜁니다. 다시 실행할 때 비워 둔 항목은 기존 설정을 유지합니다.
+`MGMT_IMAGE_TAG=latest`는 조직에서 검증해 승격한 이미지 조합을 받습니다. 특정 릴리스나 이전 버전을 쓰려면 `MGMT_IMAGE_TAG=v0.1.5`와 같이 지정합니다. `MGMT_FE_IMAGE`, `MGMT_API_IMAGE`, `MGMT_WORKER_IMAGE`를 다이제스트로 지정하면 해당 이미지가 공통 태그보다 우선합니다. 이미지 변경 전에 현재 이미지와 DB 볼륨을 기록하고 진행 중인 Terraform·Ansible 작업을 마칩니다.
 
-- AWS를 연동할 팀원은 VM에서 회사 계정으로 `aws configure sso --profile albatross`와 `aws sso login --profile albatross`를 실행합니다. 조직에서 개인 IAM 키를 발급했다면 `aws configure --profile albatross`로 프로필을 준비합니다. `access`에서 프로필 이름을 선택하면 Compose가 읽는 로컬 자격 파일을 생성합니다. SSO·역할의 임시 세션은 표시된 만료 시각 전에 다시 로그인하고 `access`를 실행한 뒤 `sh scripts/team-compose.sh up -d --force-recreate api`로 갱신합니다. [AWS CLI 프로필 자격 증명 내보내기](https://docs.aws.amazon.com/cli/latest/reference/configure/export-credentials.html)
-- `stacks.json`은 팀에서 승인한 프로젝트와 리전 설정을 지정합니다. 템플릿은 `stacks.example.json`이며 `project`가 AWS `Project` 태그와 일치해야 합니다. Terraform이 내보낸 스택별 인벤토리와 수집 포트 접근은 [운영 설정](management.md#인벤토리와-권한)을 따릅니다.
-- CCE나 운영 자동화가 필요한 팀원은 본인이 관리하는 전용 SSH 키 파일 경로와 검증한 `known_hosts` 파일 경로를 입력합니다. 워크로드 SSH와 Git 동기화 SSH는 각각 지정할 수 있습니다. 팀에서 해당 공개 키를 대상에 등록해야 합니다. 자동화용 개인 키에는 팀의 운영 권한 범위를 적용합니다.
+공개 이미지는 인증 없이 받을 수 있습니다. 비공개 레지스트리를 쓰는 VM에서는 읽기 권한으로 `docker login ghcr.io`를 사용합니다. 일회성 로그인은 `sh scripts/team-compose.sh pull-interactive`로 지원합니다. [GitHub Container Registry 인증](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry)
 
-비공개 이미지에 일회성 인증이 필요하면 `deploy-interactive`를 사용합니다. 토큰을 가린 입력으로 받고 배포 중에만 임시 Docker 설정을 씁니다. AWS 자격 파일과 SSH 키는 Git에서 제외된 VM의 `ops`에 권한 `0600`으로 저장합니다.
+`MGMT_DOCKER_SUDO=1 sh scripts/team-compose.sh deploy`도 같은 파일을 사용하며, 실행 전 마운트 원본과 기존 프로젝트의 DB 비밀번호 경로를 대조합니다. `MGMT_IMAGE_ENV_FILE`에 별도 이미지 핀 파일을 지정하면 한 번의 배포에만 적용됩니다.
 
-`deploy`는 마운트 경로를 확인하고 필요한 이미지를 받은 뒤 기존 볼륨에 연결해 기동합니다. 관리 DB의 운영 SQL(`0x_*.sql`)은 API 기동 전에 순서대로 적용됩니다. 별도 위치의 SQL은 `MGMT_DB_SQL_DIR`로 지정합니다. 모드와 프로젝트 이름 기본값은 각각 `prod`, `albatross-mgmt`입니다. 기존 운영 Compose 볼륨을 이어 쓸 때는 기존 컨테이너의 `com.docker.compose.project` 라벨과 볼륨을 먼저 확인하고 `.env`의 `COMPOSE_PROJECT_NAME`을 기존 이름에 맞춥니다.
+## 기존 설치 전환
 
-```sh
-sh scripts/team-compose.sh ps --all
-curl -fsS http://127.0.0.1:8080/ >/dev/null
-curl -fsS http://127.0.0.1:8080/api/health
-sh scripts/team-compose.sh exec -T postgres pg_isready
-sh scripts/team-compose.sh run --rm --no-deps worker ansible localhost -i localhost, -c local -m ansible.builtin.ping
-```
+1. 현재 Compose 프로젝트명, PostgreSQL 볼륨, 운영 `ops`, 포워딩 호스트 포트, 이전 이미지 핀을 기록합니다. 스키마가 바뀌면 DB도 백업합니다.
+2. 기존 `deploy/.env`에서 `COMPOSE_PROJECT_NAME`, `MGMT_OPS_DIR`, `MGMT_DB_NAME`, `MGMT_DB_USER`, `MGMT_HTTP_PORT`와 브라우저 출처를 유지합니다.
+3. `deploy/`에서 `python3.12 scripts/compose_settings.py`를 실행하면 예전 `.env.images`, `ops/ansible-team.env`와 개인 복구·SSM 설정을 `.env`로 이전합니다. 기존 값이 있으면 유지하며, 최초 변경 전 파일은 `.env.before-single-compose`에 백업합니다. 외부 Terraform 설정 파일은 `--legacy-terraform /absolute/path/to/terraform.env`로 전달합니다. 별도 Ansible 설정 파일은 `--legacy-ansible`로 전달합니다.
+4. 기존 VM에서 아직 없는 기본 디렉터리는 `ansible-playbook -K deploy/ansible/install.yml --tags settings`로 준비합니다. 새 설치와 동일한 프로젝트로 다시 배포하고 관리 DB 볼륨 이름, 웹 로그인과 `/api/health`를 확인합니다.
 
-서비스 배포와 복구 플레이북은 [Ansible 디렉터리](../../ansible/README.md)에 있습니다. CCE 점검을 쓰는 팀은 승인한 점검 체크아웃과 리비전을 `.env`의 `MGMT_AUDIT_REPO_DIR`과 `MGMT_AUDIT_REVISION`에 설정합니다. Terraform에서 내보낸 변수는 `MGMT_TERRAFORM_ENV=ops/inventory/terraform.env sh scripts/team-compose.sh deploy`로 적용합니다. 초기 설치에서는 AWS 인벤토리와 등록 키 없이도 관리 스택과 Ansible 로컬 실행을 확인할 수 있습니다. [인벤토리와 권한](management.md#인벤토리와-권한)
+기존 VM을 별도 Git 체크아웃에서 검증할 때는 `MGMT_OPS_DIR`에 이전 운영 디렉터리의 절대 경로를 사용합니다. 이전 설정을 사용해야 한다면 기록해 둔 이미지 핀과 Compose 소스로 복귀합니다. 이미지 버전 변경으로 DB 스키마나 데이터가 이전 상태로 돌아가지는 않습니다.
 
-## 업데이트와 이전 이미지 선택
+## 옵션
 
-1. 현재 배포에 쓰인 웹·API의 다이제스트와 DB SQL 리비전을 기록합니다. 정식 배포에서 `latest`에 지정한 다이제스트는 `Promote team images` 실행 요약에서 확인합니다. 스키마가 바뀌면 적용 전에 DB를 백업하고 이전 앱과 호환되는지 확인합니다.
-2. `.env.images`에 새 태그 또는 다이제스트를 적고 `sh scripts/team-compose.sh deploy`로 갱신합니다. 위 헬스체크를 반복합니다.
-3. 이전 버전으로 돌아갈 때는 기록한 호환 태그 또는 다이제스트를 다시 적고 같은 명령으로 기동합니다. 이미지 선택으로 PostgreSQL의 스키마나 레코드가 이전 상태로 돌아가지는 않습니다.
+- 개인용 비밀번호 복구는 `COMPOSE_PROFILES=personal-recovery`와 `MGMT_GATEWAY_PORT=18087`을 함께 지정합니다. 게이트웨이 내부 포트는 `MGMT_HTTP_PORT`와 달라야 합니다. 접속은 루프백 또는 SSH 포워딩을 사용합니다.
+- AZ별 Prometheus·Loki는 호스트 서비스가 준비된 VM의 `MGMT_PROMETHEUS_SSM_HOST=/run/albatross-prometheus-ssm`으로 연결합니다.
+- 호스트 Ansible 배포는 `MGMT_ANSIBLE_WEB_STATE_HOST`에 기존 워커 작업 공간을 지정합니다. Terraform 외부 작업 루트와 사용자 구성 디렉터리도 같은 `.env`에서 지정합니다. [실습 스택 등록](lifecycle.md)
+- CCE에서 승인된 점검 소스의 Git SHA, 인벤토리, 점검 키 준비는 [CCE 점검 준비](cce-audit.md)를 사용합니다.
+- AWS 워크로드 DB 자동 복구는 선택할 스택의 `MGMT_RECOVERY_INVENTORY_DIR`, `MGMT_RECOVERY_HOST`를 확인한 뒤 `db-recovery` 프로필을 명시적으로 실행합니다. 운영 관리 DB는 기본 서비스 `postgres`입니다.
 
-같은 Compose 프로젝트와 PostgreSQL 볼륨을 사용합니다. 전환 후 설치기와 `deploy`는 같은 프로젝트의 `grafana`, `prometheus`, `monitoring-config` 컨테이너만 정리합니다. 기존 Grafana 데이터와 Prometheus 데이터·설정 볼륨은 보관합니다.
+## VMware에서 Windows 접속
 
-## 운영 VM에서 이미지 교체와 Windows 접속
-
-운영 VM의 관리 저장소에서 `deploy/`로 이동합니다. 261201-mgmt의 실행 경로는 `/home/user1/albatross-mgmt/deploy`입니다. 기존 `.env`와 `ops/`를 사용하고, 현재 Compose 프로젝트와 DB 볼륨 이름을 확인합니다. `MGMT_OPS_DIR`, `MGMT_AUDIT_REPO_DIR`, `MGMT_DB_SQL_DIR`의 기존 경로와 `MGMT_STACKS_FILE=/etc/albatross/stacks.json` 설정으로 운영 데이터와 인벤토리에 연결합니다. 팀 설치의 `compose.team.yaml`은 같은 Git 체크아웃의 `terraform/`를 API에 읽기 전용으로 마운트합니다. SSM으로 지표를 조회하는 VM은 `.env`에 `MGMT_PROMETHEUS_SSM=1`을 유지합니다.
-
-검증한 FE·FastAPI 이미지 참조를 `.env.images`에 지정합니다. 비공개 운영 패키지를 쓰는 VM은 `sudo /usr/local/bin/docker login ghcr.io`의 암호 프롬프트에 조직 패키지를 읽을 수 있는 토큰을 입력합니다. DB 스키마가 바뀌면 배포 전에 DB를 백업합니다.
-
-```sh
-cd /home/user1/albatross-mgmt/deploy
-export MGMT_DOCKER_SUDO=1
-sh scripts/team-compose.sh config -q
-sh scripts/team-compose.sh deploy
-```
-
-GHCR 태그의 새 이미지를 먼저 받을 때는 `sh scripts/team-compose.sh pull --policy always gateway api`를 실행합니다. `pull`만 실행하면 실행 중인 컨테이너는 유지됩니다. `sudo docker login`으로 저장한 로그인 상태는 다음 배포에도 사용할 수 있습니다. 일회성 인증에는 `pull-interactive`를 사용합니다. 토큰을 가린 입력으로 받아 내려받기가 끝나면 임시 Docker 설정을 정리합니다.
-
-### 검증된 GHCR 릴리스로 기동
-
-`deploy/compose.vmware-entry.yaml`을 `albatross-mgmt/`와 `terraform.env`가 있는 상위 디렉터리에 `compose.yaml`로 복사합니다. 그 디렉터리에서 실행하면 Compose가 GHCR의 `mgmt-compose-release:verified`에서 FE·FastAPI 다이제스트를 읽습니다. Compose는 `up`마다 이미지를 확인하고 기존 `albatross-mgmt` 프로젝트의 PostgreSQL 볼륨을 재사용합니다. 릴리스 패키지가 비공개라면 VM에 읽기 권한을 설정합니다.
-
-```sh
-sudo /usr/local/bin/docker compose up -d --wait
-```
-
-새 FE·FastAPI 조합을 운영과 같은 구성에서 검증한 뒤, 패키지 게시 권한이 있는 운영자가 두 다이제스트를 하나의 릴리스로 등록합니다. FE만 바뀌면 그 FE와 함께 검증한 FastAPI 다이제스트를 전달합니다.
-
-```sh
-MGMT_DOCKER_SUDO=1 sh albatross-mgmt/deploy/scripts/publish-verified-release.sh "$FE_DIGEST" "$FASTAPI_DIGEST"
-```
-
-직전 검증 다이제스트 두 개를 다시 게시하면 다음 `up`에서 그 조합을 사용합니다. GHCR을 조회할 수 없는 경우에는 `albatross-mgmt/deploy/.env.images`에 보관한 고정 참조와 VM에 적재된 이미지를 사용합니다.
-
-Windows에서 VM 게이트웨이에 접근할 때는 VM의 `MGMT_HTTP_BIND=127.0.0.1`과 기존 포트(예시 `18082`)를 유지합니다. 브라우저 주소에 맞춰 `MGMT_HTTP_ORIGIN=http://127.0.0.1:8080`을 설정합니다. Windows에서 기존 OpenSSH 호스트로 연결할 수 있는 계정으로 예약 작업을 등록합니다.
+VM 게이트웨이는 루프백에서만 수신합니다. Windows에서 기존 SSH 호스트와 포트를 사용합니다.
 
 ```powershell
-.\scripts\windows-mgmt-tunnel.ps1 -SshHost albatross-mgmt -LocalPort 8080 -GuestPort 18082
+.\scripts\windows-mgmt-tunnel.ps1 -SshHost albatross-mgmt -LocalPort 8080 -GuestPort 8080
 ```
 
-`Albatross MGMT SSH Tunnel` 작업은 Windows 로그인 후 포워딩을 시작하고, SSH가 끊기면 다시 연결합니다. 터널이 연결되면 `http://127.0.0.1:8080/`, `/api/health`, `/api/stacks`를 확인합니다.
+Windows 브라우저 포트가 VM의 포트와 다르면 `MGMT_AUTH_ORIGIN`을 브라우저 주소로 설정합니다. 포워딩 확인 후 웹과 `/api/health`에 접속합니다.
 
-## Terraform 실행 연결
+## 릴리스 발행
 
-실제 환경에서 쓰는 Amazon Linux 2023과 Ubuntu 24.04의 Terraform 루트를 각각 준비합니다. 두 루트에는 설치한 Linux 공급자, 입력 파일과 서로 다른 lineage의 기본 로컬 `terraform.tfstate`가 있어야 합니다. 실행기는 같은 Compose의 읽기 전용 AWS 프로필을 사용합니다. 검토한 AWS 구성에 리전, 프로젝트 태그와 `allowed_account_ids`를 고정합니다.
-
-API 이미지에서 `python -m app.terraform_execution digest <루트>`로 루트 구성의 다이제스트를 구하고, `terraform.tfstate`에서 lineage를 읽습니다. 실행 대상 JSON 배열의 각 항목에 등록된 `stack_id`, `project`, `region`, 컨테이너의 `root`(`/srv/terraform/amazon` 또는 `/srv/terraform/ubuntu`), `lineage`, `configuration_sha256`, `aws_account_id`를 지정합니다. 파일을 검토한 운영자만 변경할 수 있도록 관리합니다. 구성이나 입력을 변경할 때는 다시 검토한 뒤 다이제스트를 갱신합니다.
-
-별도의 운영 환경 파일에 `MGMT_TERRAFORM_TARGETS_HOST`, `MGMT_TERRAFORM_AMAZON_HOST`, `MGMT_TERRAFORM_UBUNTU_HOST`와 `MGMT_TERRAFORM_RUN_HOST`를 절대 경로로 설정합니다. 실행 디렉터리는 API UID가 읽고 쓸 수 있는 모드 0700 디렉터리로 준비합니다. 브라우저 루프백 주소는 기본적으로 `MGMT_HTTP_ORIGIN`을 사용합니다. SSH 포워딩을 사용해 브라우저 포트가 다르면 `MGMT_TERRAFORM_BROWSER_ORIGIN`을 지정합니다.
-
-```sh
-export MGMT_TERRAFORM_ENABLED=1
-export MGMT_TERRAFORM_ENV=/absolute/path/to/terraform-deployment.env
-sh scripts/team-compose.sh run --no-deps --rm api python -m app.terraform_execution check amazon
-sh scripts/team-compose.sh run --no-deps --rm api python -m app.terraform_execution check ubuntu
-sh scripts/team-compose.sh deploy
-```
-
-확인 명령은 상태 식별자, AWS 계정, Terraform 구성을 읽고 검증합니다. 운영 전환에서는 기존 PostgreSQL과 Compose 설정, 이미지 태그를 보관합니다. 동일 Terraform 상태를 수정하는 작업과 앱 재배포는 실행이 완료된 뒤 진행합니다.
-
-## 조직 릴리스 발행
-
-후보 커밋에 `v1.2.3-rc.1` 같은 태그를 푸시하면 [이미지 발행 워크플로](../../.github/workflows/publish-images.yml)가 웹과 API 이미지를 각각 빌드합니다. 후보 검증을 마치면 정식 태그 `v1.2.3`을 푸시하고, 같은 버전의 이미지 두 개가 GHCR에 올라온 뒤 GitHub Release를 `Latest`로 공개합니다.
-
-[팀 이미지 갱신 워크플로](../../.github/workflows/promote-team-images.yml)는 정식 릴리스의 두 이미지 다이제스트를 확인한 뒤 API, 웹 순서로 `latest`를 갱신합니다. 두 태그가 갱신되는 동안 기존 웹도 새 API와 동작하도록 API 계약을 유지합니다. 실행 요약에 적용한 다이제스트가 남습니다.
-
-전체 설치 검증이 필요할 때는 GitHub Actions에서 **Verify team installation**을 수동으로 실행합니다.
-
-워크플로를 추가하기 전에 만든 태그를 팀에 배포하려면 정식 릴리스로 공개한 뒤 기본 브랜치에서 **Promote team images**를 수동으로 실행합니다.
-
-## 버전 기준
-
-| 실행 위치 | `albatross-mgmt`에서 확인한 버전 | 팀원 VM 설치 기준 |
-| --- | --- | --- |
-| Rocky Linux 8.10 호스트 | Docker Engine 29.10.1, Compose 5.8.1, Docker 내장 containerd 2.4.2 및 runc 1.5.3 | 세 OS에서 같은 공식 바이너리 버전 사용. Rocky의 Podman과 OS runc는 별도로 유지 |
-| 호스트 운영 도구 | Terraform 1.17.2, AWS CLI 2.42.1, GitHub CLI 2.106.0, Git 2.43.7, jq 1.6, rsync 3.1.3, OpenSSH 8.0p1 | Terraform·AWS CLI·GitHub CLI는 같은 버전. Git·jq·rsync·OpenSSH 등은 배포판 패키지 |
-| 호스트 Python/Ansible | 시스템 Python 3.6.8, 별도 Python 3.12.14, Ansible Core 2.16.3 | 세 OS에서 배포판 Python 3.12로 `python3.12 sync-terraform.py` 실행. Ansible은 컨테이너에서 실행 |
-| FastAPI·워커 컨테이너 | Python 3.12.16, uv 0.10.7, Ansible Core 2.19.15, Git 2.39.5 | Python 3.12와 uv 0.10.7 Dockerfile, `uv.lock`의 Ansible과 앱 의존성 |
-| FE 빌드/실행 | Dockerfile Node.js 24 빌드, 실행 중인 Nginx 1.30.8 | Dockerfile Node.js 24와 `package-lock.json`, Nginx 1.30 런타임 |
-| 관리 DB 컨테이너 | PostgreSQL 18.6 | Compose의 동일 버전 |
-
-부트스트랩은 바이너리 버전을 고정하고 다운로드의 SHA-256을 비교합니다. Docker Engine·Compose의 보안 업데이트는 검증한 버전과 체크섬을 스크립트에 함께 반영해 배포합니다. [Docker Engine 공식 바이너리](https://docs.docker.com/engine/install/binaries/)
+[이미지 발행 워크플로](../../.github/workflows/publish-images.yml)는 같은 버전 태그에서 Web과 API를 빌드합니다. 검증한 정식 릴리스는 [팀 이미지 승격 워크플로](../../.github/workflows/promote-team-images.yml)에서 두 이미지의 다이제스트를 확인해 `latest`를 갱신합니다. 개발자가 VM에서 소스를 빌드할 때는 [개발 이미지 사용 절차](team-install.md#개발-이미지-사용)를 사용합니다.

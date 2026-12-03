@@ -1,0 +1,8 @@
+---
+# 이 플레이북은 운영자 계정에서 실행합니다. 기본값은 현재 체크아웃과 deploy/.env입니다.
+cce_audit_revision: HEAD
+cce_environment_file: "{{ cce_checkout }}/deploy/.env"
+cce_terraform_state_files: []
+cce_inventory_stack_ids: {}
+cce_verify_running: false
+cce_docker_sudo: true
