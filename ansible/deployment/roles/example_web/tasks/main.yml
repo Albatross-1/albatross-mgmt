@@ -20,18 +20,78 @@
     name: "{{ nginx_package }}"
     state: present
 
-- name: 사이트 파일 설치
-  ansible.builtin.copy:
-    src: "{{ web_build_dir }}/"
-    dest: /var/www/albatross/
-    mode: "u=rwX,g=rX,o=rX"
-  when: web_github_release is not defined and github_release_socket is not defined
+- name: 모든 Web 대상에 정적 파일을 준비한 뒤 새 HTML 게시
+  block:
+    - name: Web 빌드를 준비할 임시 디렉터리 생성
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: albatross-web-stage-
+      register: web_stage
+      changed_when: false
 
-- name: GitHub에서 빌드한 사이트 설치
-  ansible.builtin.include_tasks: install-github-release.yml
-  vars:
-    web_github_download: "{{ web_github_response.json | default(web_github_release) }}"
-  when: web_github_release is defined or github_release_socket is defined
+    - name: 로컬 빌드를 준비 디렉터리에 전송
+      ansible.builtin.copy:
+        src: "{{ web_build_dir }}/"
+        dest: "{{ web_stage.path }}/"
+        mode: "u=rwX,g=rX,o=rX"
+      when: web_github_release is not defined and github_release_socket is not defined
+      changed_when: false
+
+    - name: GitHub에서 검증한 빌드를 준비 디렉터리에 배치
+      ansible.builtin.include_tasks: install-github-release.yml
+      vars:
+        web_github_download: "{{ web_github_response.json | default(web_github_release) }}"
+      when: web_github_release is defined or github_release_socket is defined
+
+    - name: 새 HTML 파일 확인
+      ansible.builtin.stat:
+        path: "{{ web_stage.path }}/index.html"
+      register: web_index
+      failed_when: not (web_index.stat.isreg | default(false))
+
+    - name: Web 문서 루트 준비
+      ansible.builtin.file:
+        path: /var/www/albatross
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: HTML 외 정적 파일과 디렉터리 조회
+      ansible.builtin.find:
+        paths: "{{ web_stage.path }}"
+        file_type: any
+        excludes: [index.html]
+      register: web_assets
+
+    - name: 새 HTML이 참조할 파일을 양쪽 Web 대상에 먼저 설치
+      ansible.builtin.copy:
+        src: "{{ item.path }}{{ '/' if item.isdir else '' }}"
+        dest: "/var/www/albatross/{{ item.path | basename }}{{ '/' if item.isdir else '' }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: "u=rwX,g=rX,o=rX"
+      loop: "{{ web_assets.files | sort(attribute='path') }}"
+      loop_control:
+        label: "{{ item.path | basename }}"
+
+    - name: 양쪽 Web 대상의 파일 준비 후 새 HTML 게시
+      ansible.builtin.copy:
+        src: "{{ web_stage.path }}/index.html"
+        dest: /var/www/albatross/index.html
+        remote_src: true
+        owner: root
+        group: root
+        mode: "0644"
+  when: not ansible_check_mode
+  always:
+    - name: Web 빌드 준비 디렉터리 정리
+      ansible.builtin.file:
+        path: "{{ web_stage.path }}"
+        state: absent
+      when: web_stage.path is defined
+      changed_when: false
 
 - name: 사이트와 상태 확인 응답 설정
   ansible.builtin.template:
@@ -54,8 +114,6 @@
   ansible.builtin.meta: flush_handlers
 
 - name: Web 준비 상태와 인스턴스 식별값 확인
-  vars:
-    albatross_progress_checkpoint: true
   ansible.builtin.uri:
     url: http://127.0.0.1/healthz
     status_code: 200
@@ -64,3 +122,11 @@
   failed_when: >
     readiness.status | default(-1) != 200
     or readiness.x_albatross_node | default('') != (albatross_node_id | hash('sha256'))[:24]
+
+- name: API 경로를 Web의 SPA로 응답하지 않는지 확인
+  vars:
+    albatross_progress_checkpoint: true
+  ansible.builtin.uri:
+    url: http://127.0.0.1/api/v1/utils/health-check/
+    status_code: 404
+    use_proxy: false

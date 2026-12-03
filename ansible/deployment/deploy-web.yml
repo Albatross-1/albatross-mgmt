@@ -3,7 +3,7 @@
   hosts: web
   vars:
     albatross_progress_step: nginx
-  serial: 1
+  strategy: linear
   become: true
   any_errors_fatal: true
   roles:

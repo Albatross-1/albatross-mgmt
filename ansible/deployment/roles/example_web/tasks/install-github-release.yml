@@ -42,36 +42,14 @@
       retries: 2
       delay: 2
 
-    - name: Web 문서 루트 준비
-      ansible.builtin.file:
-        path: /var/www/albatross
-        state: directory
-        owner: root
-        group: root
-        mode: "0755"
-
     - name: 검증한 Nginx 화면 아카이브 압축 해제
       ansible.builtin.unarchive:
         src: "{{ web_release_stage.path }}/release.tar.gz"
-        dest: /var/www/albatross
+        dest: "{{ web_stage.path }}"
         remote_src: true
         owner: root
         group: root
 
-    - name: Nginx가 문서 루트와 화면 파일을 읽게 권한 정리
-      ansible.builtin.file:
-        path: /var/www/albatross
-        state: directory
-        recurse: true
-        owner: root
-        group: root
-        mode: "u=rwX,g=rX,o=rX"
-
-    - name: 설치한 Nginx 화면 필수 파일 검증
-      ansible.builtin.stat:
-        path: /var/www/albatross/index.html
-      register: web_release_installed
-      failed_when: not (web_release_installed.stat.isreg | default(false))
   always:
     - name: 다운로드 임시 디렉터리 정리
       ansible.builtin.file:
