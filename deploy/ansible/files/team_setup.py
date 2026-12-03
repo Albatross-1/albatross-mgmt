@@ -29,7 +29,6 @@ AWS_CLI = "/opt/albatross/aws-cli/aws"
 PROFILE = "albatross"
 REGION = os.environ.get("AWS_REGION") or "ap-northeast-2"
 SIGNIN_REGION = os.environ.get("MGMT_TEAM_AWS_SIGNIN_REGION") or REGION
-EXPECTED_ACCOUNT = os.environ.get("MGMT_TEAM_AWS_ACCOUNT_ID")
 ATTEMPT_TIMEOUT = 300
 CALLBACK_PATH = "/oauth/callback"
 router = APIRouter(prefix="/api/team-setup/aws", route_class=AuthRoute)
@@ -168,13 +167,8 @@ async def expire(current: LoginAttempt) -> None:
             shutil.rmtree(current.home, ignore_errors=True)
 
 
-def activate(home: Path, account: str) -> None:
-    if EXPECTED_ACCOUNT and account != EXPECTED_ACCOUNT:
-        raise HTTPException(409, "이 설치에 지정된 AWS 계정으로 다시 로그인하세요.")
+def activate(home: Path) -> None:
     previous = ACTIVE_HOME.resolve() if ACTIVE_HOME.is_symlink() else None
-    if previous and (previous / ".account").read_text().strip() != account:
-        raise HTTPException(409, "처음 연결한 AWS 계정으로 다시 로그인하세요.")
-    (home / ".account").write_text(account + "\n")
     pending = ROOT / (".active-" + secrets.token_hex(8))
     try:
         pending.symlink_to(home.name, target_is_directory=True)
@@ -283,7 +277,7 @@ async def finish_aws_login(body: LoginCallback, request: Request):
             account = await account_id(current.home) if current.process.returncode == 0 else None
             if account is None:
                 raise HTTPException(400, "AWS 연결을 완료하지 못했습니다. 다시 로그인하세요.")
-            activate(current.home, account)
+            activate(current.home)
         except TimeoutError:
             raise HTTPException(504, "AWS 응답이 늦어졌습니다. 다시 시도하세요.") from None
         except (OSError, HTTPClientError):

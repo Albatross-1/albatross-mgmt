@@ -1,0 +1,45 @@
+---
+- name: 호스트에 Terraform 격리 실행기 준비
+  become: true
+  block:
+    - name: Bubblewrap 설치
+      ansible.builtin.package:
+        name: bubblewrap
+        state: present
+
+    - name: Terraform 호스트 실행기 설치
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../scripts/terraform-sandbox.py"
+        dest: /usr/local/libexec/albatross-terraform-sandbox.py
+        mode: '0644'
+      register: terraform_sandbox_script
+
+    - name: Terraform 호스트 서비스 등록
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/albatross-terraform-sandbox.service
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Albatross Terraform workspace isolation
+          After=network.target
+
+          [Service]
+          User={{ ansible_facts.user_id }}
+          RuntimeDirectory=albatross-terraform
+          RuntimeDirectoryMode=0755
+          RuntimeDirectoryPreserve=restart
+          UMask=0077
+          NoNewPrivileges=true
+          ExecStart=/usr/bin/python3.12 /usr/local/libexec/albatross-terraform-sandbox.py --socket /run/albatross-terraform/runner.sock --deploy {{ (playbook_dir ~ '/..') | realpath }} --ca {{ '/etc/pki/tls/certs/ca-bundle.crt' if ansible_facts.os_family == 'RedHat' else '/etc/ssl/certs/ca-certificates.crt' }}
+          Restart=on-failure
+
+          [Install]
+          WantedBy=multi-user.target
+      register: terraform_sandbox_unit
+
+    - name: Terraform 호스트 서비스 시작
+      ansible.builtin.systemd_service:
+        name: albatross-terraform-sandbox.service
+        daemon_reload: "{{ terraform_sandbox_unit.changed }}"
+        enabled: true
+        state: "{{ 'restarted' if terraform_sandbox_script.changed or terraform_sandbox_unit.changed else 'started' }}"

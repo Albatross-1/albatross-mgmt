@@ -128,7 +128,7 @@ class AuthAndScopeTests(TestCase):
                 self.assertEqual((response.status_code, response.json()["detail"]["code"]),
                                  (503, "FREE_TIER_ACCOUNT_UNCONFIGURED"))
             load.assert_not_called()
-            registry.write_text(json.dumps([{"aws_account_id": ACCOUNT}, {"aws_account_id": ACCOUNT}]))
+            registry.write_text(json.dumps([{"aws_account_id": ACCOUNT}, {"workload_aws_account_id": ACCOUNT}]))
             load.return_value = {"billing_month": "2026-11", "status": "not_collected"}
             self.assertEqual(client.get(USAGE).status_code, 200)
             self.assertEqual(load.call_args.args[0], ACCOUNT)

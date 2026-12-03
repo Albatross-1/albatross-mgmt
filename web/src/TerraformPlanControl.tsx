@@ -1,12 +1,16 @@
 import { Clock3, LoaderCircle } from 'lucide-react'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ManagedStack } from './stackScope'
-import { postTerraform, readTerraform, TerraformRequestError } from './terraformActionApi'
+import {
+  canRetryTerraformPlanRead, postTerraform, readTerraform, TerraformRequestError,
+  terraformExecutionBlocked, terraformPlanInvalidated,
+} from './terraformActionApi'
 import type { TerraformConfigurationPlan, TerraformConfigurations, TerraformPlan, TerraformVariables } from './terraformPlanState'
 import { activeConfiguration, canApprovePlan, configurationChangeCounts, hasPlanChanges, matchesConfigurationPlan,
   planDeadline, planInput, terraformChangeLabels } from './terraformPlanState'
 import type { TerraformRun } from './terraformProgressState'
 import { formatTime } from './time'
+import { TerraformConfigurationSelect } from './TerraformConfigurationSelect'
 
 type Mode = 'configuration' | 'variables'
 type ReviewedPlan = TerraformPlan | TerraformConfigurationPlan
@@ -14,22 +18,19 @@ type ReviewedPlan = TerraformPlan | TerraformConfigurationPlan
 function requestMessage(error: unknown) {
   if (error instanceof TerraformRequestError) {
     if (error.status === 410) return '계획이 만료됐습니다. 계획을 다시 확인하세요.'
-    if (error.code === 'state_busy') return '다른 Terraform 작업이 진행 중입니다. 끝난 뒤 다시 확인하세요.'
-    if (error.status === 409) return '설정 또는 계획이 바뀌었습니다. 계획을 다시 확인하세요.'
     return error.message
   }
   return 'Terraform 응답을 불러오지 못했습니다. 다시 시도하세요.'
 }
 
-export function TerraformPlanControl({ root, stack, active, enabled, variableEditing, onRun, onApplyPending, onBusyChange, onViewConsole }: {
+export function TerraformPlanControl({ root, stack, active, enabled, variableEditing, onRun, onApplyPending, onBusyChange, onViewConsole, onExecutionBlocked }: {
   root: string; stack: ManagedStack; active: boolean; enabled: boolean; variableEditing: boolean
   onRun: (run: TerraformRun) => void; onApplyPending: (pending: boolean) => void
-  onBusyChange: (busy: boolean) => void; onViewConsole: () => void
+  onBusyChange: (busy: boolean) => void; onViewConsole: () => void; onExecutionBlocked: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const request = useRef<AbortController | null>(null)
   const planVersion = useRef(0)
-  const selectId = useId()
   const [open, setOpen] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [mode, setMode] = useState<Mode>('configuration')
@@ -115,7 +116,7 @@ export function TerraformPlanControl({ root, stack, active, enabled, variableEdi
       } catch (error) {
         if (controller.signal.aborted || version !== planVersion.current) return
         setPlanError(requestMessage(error))
-        if (error instanceof TerraformRequestError && [401, 403, 404, 409, 410].includes(error.status)) {
+        if (!canRetryTerraformPlanRead(error)) {
           setPlan(undefined)
           pollAgain = false
         }
@@ -164,8 +165,12 @@ export function TerraformPlanControl({ root, stack, active, enabled, variableEdi
       await action(controller.signal)
     } catch (error) {
       if (!controller.signal.aborted) {
-        if (error instanceof TerraformRequestError && [401, 403, 404, 409, 410].includes(error.status)) setPlan(undefined)
-        setPlanError(requestMessage(error))
+        if (terraformPlanInvalidated(error)) setPlan(undefined)
+        if (terraformExecutionBlocked(error)) onExecutionBlocked()
+        if (!useCatalog && error instanceof TerraformRequestError && error.code === 'revision_conflict') {
+          setConfiguration(undefined)
+          setLoadError(requestMessage(error))
+        } else setPlanError(requestMessage(error))
       }
     } finally {
       if (stage === 'confirm') onApplyPending(false)
@@ -226,15 +231,11 @@ export function TerraformPlanControl({ root, stack, active, enabled, variableEdi
       onClose={() => { setOpen(false); discard() }}>
       <h3 id="terraform-plan-title">인프라 구성 계획</h3>
       <p><strong>{stack.display_name}</strong> · {stack.project} · {stack.region}</p>
-      {useCatalog && catalog && <div className="console-plan-configuration">
-        <label htmlFor={selectId}>Terraform 구성</label>
-        <select id={selectId} value={selected} disabled={busy} onChange={(event) => {
+      {useCatalog && catalog && <TerraformConfigurationSelect configurations={catalog.configurations} value={selected}
+        disabled={busy} onChange={(id) => {
           discard()
-          setSelected(event.currentTarget.value)
-        }}>
-          {catalog.configurations.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
-        </select>
-      </div>}
+          setSelected(id)
+        }} />}
       {!useCatalog && configuration && <div className="console-plan-variables">
         {configuration.variables.length ? configuration.variables.map((variable, index) => {
           const field = `terraform-variable-${index}`
@@ -258,7 +259,11 @@ export function TerraformPlanControl({ root, stack, active, enabled, variableEdi
       </div>}
       {loadError && <p className="console-destroy-state is-error" role="alert">{loadError}</p>}
       {planError && <p className="console-destroy-state is-error" role="alert">{planError}</p>}
-      {plan?.status === 'failed' && <p className="console-destroy-state is-error" role="alert">계획을 만들지 못했습니다. 실행 콘솔을 확인하세요.</p>}
+      {plan?.status === 'failed' && <p className="console-destroy-state is-error" role="alert">
+        {plan.error === 'apply_destructive'
+          ? '삭제·교체·가져오기 또는 리소스 이동이 포함된 계획은 이 화면에서 적용할 수 없습니다. 실행 콘솔에서 변경을 확인하세요.'
+          : '계획을 만들지 못했습니다. 실행 콘솔을 확인하세요.'}
+      </p>}
       {plan?.status === 'no_changes' && <div className="console-destroy-result" role="status">
         <p><strong>변경 없음</strong></p>
         <p>{configurationChangeCounts(plan.changes)}</p>

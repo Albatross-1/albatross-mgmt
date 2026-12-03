@@ -58,10 +58,8 @@ class StateFingerprint(BaseModel):
 class SavedVariablePlan(BaseModel):
     preview: VariablePlanPreview
     draft: VariablePlanRequest
-    draft_digest: str = Field(pattern=SHA256_PATTERN)
     state: StateFingerprint
     plan_digest: str | None = Field(default=None, pattern=SHA256_PATTERN)
-    artifacts: dict[str, str] = Field(default_factory=dict)
 
 
 class AppliedVariables(BaseModel):

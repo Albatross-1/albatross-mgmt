@@ -36,7 +36,7 @@ Windows의 8080 포트를 이미 쓰고 있다면 포워딩의 첫 번째 포트
 
 홈, 운영 현황, AWS 비용 중 하나에서 **AWS 로그인**을 누릅니다. 연결 팝업에서 공식 AWS 로그인과 필요한 MFA를 마치면 원래 보고 있던 화면의 AWS 정보가 갱신됩니다. 팝업을 차단한 브라우저에서는 같은 탭으로 진행할 수 있습니다. 연결이 만료되면 같은 버튼으로 다시 로그인합니다.
 
-AWS 로그인 기본 리전은 `us-east-1`이고, 기본 인벤토리와 실습 인프라는 서울(`ap-northeast-2`)의 `albatross-amazon`, `albatross-ubuntu`를 기준으로 합니다. 특정 AWS 계정만 연결할 VM은 `.env`에 `MGMT_TEAM_AWS_ACCOUNT_ID`를 지정합니다.
+AWS 로그인 기본 리전은 `us-east-1`이고, 기본 인벤토리와 실습 인프라는 서울(`ap-northeast-2`)의 `albatross-amazon`, `albatross-ubuntu`를 기준으로 합니다.
 
 ### 4. 같은 웹에서 AWS 인프라 구성
 
@@ -54,7 +54,7 @@ Amazon v2를 쓰려면 **인프라 구성**에서 `target-v2-amazon`을 선택�
 
 EC2 시작 오류가 `VcpuLimitExceeded`이면 선택한 리전에서 On-Demand 표준 인스턴스의 vCPU 할당량과 기존 사용량을 확인합니다. 기본 구성은 스택마다 `t3.small` 5대를 시작합니다. 실행 기록에서 상세 오류를 찾기 어려우면 AWS CloudTrail의 `RunInstances` 이벤트를 확인합니다. [EC2 서비스 할당량](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-resource-limits.html)
 
-중간에 실패한 경우에도 VPC, NAT 게이트웨이, ALB가 남을 수 있습니다. 실습을 중단하려면 같은 스택에서 **인프라 삭제**를 누르고 삭제 계획을 확인한 뒤 **삭제 실행**을 누릅니다. 작업이 완료되면 실행 기록과 AWS 구성도에서 결과를 확인합니다.
+중간에 실패한 경우에도 VPC, NAT 게이트웨이, ALB가 남을 수 있습니다. 실습을 중단하려면 같은 스택에서 **인프라 삭제**를 한 번 눌러 삭제를 시작합니다. 작업이 완료되면 실행 기록과 AWS 구성도에서 결과를 확인합니다.
 
 ## 기존 팀 VM 전환
 
@@ -74,7 +74,15 @@ EC2 시작 오류가 `VcpuLimitExceeded`이면 선택한 리전에서 On-Demand 
 MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update
 ```
 
-명령 하나로 Git 소스와 `deploy/.env`에 설정된 이미지를 갱신하고 Compose 변경을 적용합니다. 기존 관리 DB 볼륨, AWS 연결 설정, Terraform 상태를 사용합니다. 단일 Compose로 처음 전환하는 VM은 [기존 설치 전환](team-deploy.md#기존-설치-전환)을 먼저 진행합니다.
+Git 소스와 `deploy/.env`에 설정된 이미지를 갱신하고 Compose 변경을 적용합니다. 기존 관리 DB 볼륨, AWS 연결 설정, Terraform 상태를 사용합니다. 단일 Compose로 처음 전환하는 VM은 [기존 설치 전환](team-deploy.md#기존-설치-전환)을 먼저 진행합니다.
+
+Terraform 격리 실행기를 처음 받는 기존 VM은 저장소 루트에서 `git pull --ff-only`를 먼저 실행한 뒤 위 업데이트 명령을 실행합니다. 새 업데이트 스크립트가 호스트 실행기를 준비한 뒤 이미지에 반영합니다. 호스트 실행기만 따로 설치할 때는 아래 명령을 사용합니다.
+
+```sh
+ansible-playbook -i localhost, -K deploy/ansible/configure-terraform-sandbox.yml
+```
+
+기존 적용본에 외부 모듈이나 지원 목록 밖의 공급자가 있으면 웹 삭제의 호환성을 확인한 뒤 전환하세요. 새 실행기는 해당 구성을 거부하고 마지막 적용 스냅샷과 state를 보존합니다. 해당 구성의 정리는 등록된 state와 마지막 적용본을 확인한 운영자가 VM의 기존 Terraform 작업 절차에서 진행합니다.
 
 이전 팀 설치에서 실행 대상을 준비한 뒤 **인프라 구성**이 계속 비활성화돼 있으면 [AWS 연결 화면](http://127.0.0.1:8080/setup/aws/)에서 **Terraform 실행 대상 준비**를 누르고 운영 현황을 다시 엽니다.
 
@@ -83,12 +91,14 @@ MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update
 ## 개발 변경 확인
 
 - 웹은 [Vite 개발 화면](../../web/README.md#화면-코드-수정)에서 수정 결과를 확인합니다. API는 [로컬 실행](../../api/README.md#api만-실행하기)과 `api/`에서 `uv run --locked python -m unittest discover -s tests`로 확인합니다.
-- Terraform은 같은 체크아웃의 `terraform/`에서 수정하고 **인프라 구성 → Git 작업 트리 → 계획 확인**으로 변경을 봅니다. 별도 루트 구성은 [Terraform 구성 목록](lifecycle.md#웹에서-별도-terraform-구성-선택)을 참고하세요.
+- **Terraform 파일**에서 같은 체크아웃의 `terraform/`에 파일을 만들거나 저장합니다. **인프라 구성**에서 같은 구성을 골라 계획 확인을 누릅니다. 별도 루트 구성은 [Terraform 구성 목록](lifecycle.md#웹에서-별도-terraform-구성-선택)을 참고하세요.
 - Ansible은 `ansible/deployment/`에서 수정하고 [호스트 워커 작업 트리](lifecycle.md#개인-팀-vm의-git-작업-트리-사용)를 사용할 때 개인 테스트 스택에서 확인합니다.
 - 실제 컨테이너 이미지를 시험할 때는 테스트 VM에 빌드한 이미지를 [한 번의 배포에만 지정](team-deploy.md#테스트-vm에서-로컬-이미지-확인)할 수 있습니다. 팀에서 승격한 이미지는 [한 줄 업데이트](../../README.md#기존-vm-업데이트)로 받습니다.
 
 ## AWS 인벤토리가 비어 있을 때
 
-인증 오류가 뜨면 관리 웹에서 **AWS 로그인**을 다시 누릅니다. 조회에 성공했는데 목록이 비어 있으면 AWS 계정과 리전, VPC의 `Project` 태그가 선택한 스택과 맞는지 확인합니다.
+웹 로그인으로 연결한 VM에서 세션이 만료되면 관리 웹의 **AWS 로그인**으로 같은 계정에 다시 연결합니다. CLI 방식으로 연결한 VM은 `deploy/.env`의 `AWS_PROFILE`이 그 VM에서 준비한 프로필과 일치하는지 확인합니다. 이전 버전이 수동 `[default]` 프로필을 `albatross-team`으로 바꾼 경우에는 `AWS_PROFILE=default`로 복원합니다.
+
+업데이트와 수동 배포는 각 VM에 명시한 프로필을 유지합니다. 프로필 설정이 비어 있으면 기존 웹 로그인 디렉터리 또는 수동 `[default]` 설정을 확인합니다. 조회에 성공했는데 목록이 비어 있으면 AWS 계정과 리전, VPC의 `Project` 태그가 선택한 스택과 맞는지 확인합니다.
 
 기존 CLI 방식은 VM에서 `aws sts get-caller-identity --profile albatross`로 세션을 확인한 뒤 관리 API의 자격 증명을 갱신합니다. 임시 자격 증명을 파일에 복사하는 구성에서는 CLI보다 그 파일이 먼저 만료될 수 있습니다. 개인 VM에서 갱신을 자동화하려면 로컬 타이머로 만료 시각이 포함된 임시 자격 증명을 받고 `credential_process`로 읽도록 구성할 수 있습니다. CLI 세션이 끝나면 다시 로그인해야 합니다. [운영 이미지와 AWS 프로필 설정](team-deploy.md#실행과-버전-선택) · [AWS 자격 증명 프로세스](https://docs.aws.amazon.com/sdkref/latest/guide/feature-process-credentials.html)

@@ -14,12 +14,15 @@ READY = {"not_deployed", "stopped", "running", "partial"}
 
 
 def service_store(stack_id: str) -> DeploymentStore | None:
-    if stack_id not in os.getenv("MGMT_ANSIBLE_WEB_STACKS", "").split(","):
+    directory = os.getenv("MGMT_ANSIBLE_WEB_STATE_DIR")
+    # The team Compose emits an empty state directory when the host worker is disabled.
+    if directory == "" or stack_id not in os.getenv("MGMT_ANSIBLE_WEB_STACKS", "").split(","):
         return None
+    if directory is None:
+        raise ExecutionError("service_state_unavailable")
     try:
-        directory = os.environ["MGMT_ANSIBLE_WEB_STATE_DIR"]
         return DeploymentStore(directory)
-    except (KeyError, OSError, SQLiteError):
+    except (OSError, SQLiteError):
         raise ExecutionError("service_state_unavailable") from None
 
 
@@ -38,7 +41,7 @@ def current_observation(store: DeploymentStore, stack_id: str, state_digest: str
     return None
 
 
-def guard_terraform(runner: TerraformExecutor, *, destroy: bool = False, preview_only: bool = False):
+def guard_terraform(runner: TerraformExecutor, *, destroy: bool = False):
     """Call under execution.lock, including immediately before a destroy."""
     stack_id = runner.target.stack_id
     store = service_store(stack_id)
@@ -50,14 +53,12 @@ def guard_terraform(runner: TerraformExecutor, *, destroy: bool = False, preview
         if destroy:
             observation = current_observation(store, stack_id, terraform_state(runner).digest)
             if not observation or observation["state"] == "unknown":
-                # A freshly destroyed state has no nodes left for the worker to observe.
-                # Permit the read-only preview; the actual destroy still needs a valid observation.
-                if preview_only:
-                    resources = json.loads((runner.root / "terraform.tfstate").read_bytes()).get("resources")
-                    if isinstance(resources, list) and all(
-                        isinstance(resource, dict) and resource.get("mode") == "data" for resource in resources
-                    ):
-                        return
+                # Empty states have no service nodes to observe.
+                resources = json.loads((runner.root / "terraform.tfstate").read_bytes()).get("resources")
+                if isinstance(resources, list) and all(
+                    isinstance(resource, dict) and resource.get("mode") == "data" for resource in resources
+                ):
+                    return
                 raise ExecutionError("service_state_unavailable")
             if observation["state"] not in STOPPED:
                 raise ExecutionError("service_stop_required")

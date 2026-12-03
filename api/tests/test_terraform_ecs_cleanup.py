@@ -1,6 +1,5 @@
 import json
 import sys
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -11,7 +10,7 @@ from uuid import uuid4
 from botocore.exceptions import ClientError, ReadTimeoutError
 
 from app.terraform_ecs_cleanup import JOURNAL, queue_task_definitions, read_journal, sweep_task_definitions
-from app.terraform_execution import ExecutionError, Preview, TerraformExecutor, TerraformTarget, configuration_digest, file_digest
+from app.terraform_execution import TerraformExecutor, TerraformTarget
 
 ACCOUNT = "123456789012"
 REGION = "ap-northeast-2"
@@ -21,11 +20,9 @@ def task_arn(project, revision=2):
     return f"arn:aws:ecs:{REGION}:{ACCOUNT}:task-definition/{project}-ingress:{revision}"
 
 
-def plan_change(project, *, arn=None, actions=None):
-    return {
-        "mode": "managed", "type": "aws_ecs_task_definition", "address": "aws_ecs_task_definition.ingress[0]",
-        "change": {"actions": actions or ["delete"], "before": {"family": f"{project}-ingress", "arn": arn or task_arn(project)}},
-    }
+def task_resource(project, *, arn=None):
+    return {"mode": "managed", "type": "aws_ecs_task_definition",
+            "instances": [{"attributes": {"family": f"{project}-ingress", "arn": arn or task_arn(project)}}]}
 
 
 def ecs_state(arn, resource_type="aws_ecs_task_definition"):
@@ -46,10 +43,10 @@ class EcsCleanupTests(TestCase):
         self.run_id = uuid4()
         self.path = self.runner.runtime / JOURNAL
         self.ecs = Mock()
-        sts = patch.object(TerraformExecutor, "verify_account")
+        sts = patch.object(TerraformExecutor, "aws_session")
         self.addCleanup(sts.stop)
-        self.verify_account = sts.start()
-        self.verify_account.return_value.client.return_value = self.ecs
+        self.aws_session = sts.start()
+        self.aws_session.return_value.client.return_value = self.ecs
 
     def make_runner(self, project):
         root = self.root / project
@@ -57,7 +54,7 @@ class EcsCleanupTests(TestCase):
         (root / "core.tf").write_text("# trusted fixture\n")
         runner = TerraformExecutor(TerraformTarget(
             stack_id=project, project=project, region=REGION, root=root, lineage=uuid4(),
-            configuration_sha256=configuration_digest(root), aws_account_id=ACCOUNT,
+            aws_account_id=ACCOUNT,
         ), self.runtime, "/unused/terraform")
         self.state(runner)
         return runner
@@ -70,7 +67,7 @@ class EcsCleanupTests(TestCase):
 
     def queue(self, *changes):
         with self.runner.reserve():
-            return queue_task_definitions(self.runner, self.run_id, {"resource_changes": changes})
+            return queue_task_definitions(self.runner, self.run_id, list(changes))
 
     def describe(self, status):
         self.ecs.describe_task_definition.return_value = {"taskDefinition": {"taskDefinitionArn": self.arn, "status": status}}
@@ -83,18 +80,17 @@ class EcsCleanupTests(TestCase):
     def test_receipt_is_deduplicated_and_never_crosses_stack_boundaries(self):
         amazon = self.runner.target.project
         ubuntu = self.make_runner("albatross-ubuntu")
-        self.assertEqual(self.queue(plan_change(amazon), plan_change(ubuntu.target.project),
-                                    plan_change(amazon, actions=["no-op"])), 1)
+        self.assertEqual(self.queue(task_resource(amazon), task_resource(ubuntu.target.project),
+                                    task_resource(amazon)), 1)
         first = self.path.read_bytes()
         self.run_id = uuid4()
-        self.assertEqual(self.queue(plan_change(amazon)), 0)
+        self.assertEqual(self.queue(task_resource(amazon)), 0)
         self.assertEqual(self.path.read_bytes(), first)
         self.assertFalse((ubuntu.runtime / JOURNAL).exists())
-        with self.assertRaises(ExecutionError):
-            self.queue(plan_change(amazon, arn=task_arn(ubuntu.target.project)))
+        self.assertEqual(self.queue(task_resource(amazon, arn=task_arn(ubuntu.target.project))), 0)
 
     def test_active_or_still_referenced_revision_is_not_deleted(self):
-        self.queue(plan_change(self.runner.target.project))
+        self.queue(task_resource(self.runner.target.project))
         self.state(self.runner, ecs_state(self.arn, "aws_ecs_service"))
         sweep_task_definitions(self.runner)
         self.ecs.describe_task_definition.assert_not_called()
@@ -105,7 +101,7 @@ class EcsCleanupTests(TestCase):
         self.assertIn(self.arn, read_journal(self.path))
 
     def test_accepted_deletion_is_not_resubmitted_after_restart_and_missing_finishes(self):
-        self.queue(plan_change(self.runner.target.project))
+        self.queue(task_resource(self.runner.target.project))
         self.describe("INACTIVE")
         self.accept()
         sweep_task_definitions(self.runner)
@@ -124,7 +120,7 @@ class EcsCleanupTests(TestCase):
         self.ecs.delete_task_definitions.assert_called_once()
 
     def test_denied_request_stays_queued_until_rechecked(self):
-        self.queue(plan_change(self.runner.target.project))
+        self.queue(task_resource(self.runner.target.project))
         self.describe("INACTIVE")
         self.ecs.delete_task_definitions.side_effect = ClientError(
             {"Error": {"Code": "AccessDeniedException", "Message": "denied"}}, "DeleteTaskDefinitions",
@@ -138,7 +134,7 @@ class EcsCleanupTests(TestCase):
         self.assertEqual(self.ecs.delete_task_definitions.call_count, 2)
 
     def test_timeout_after_aws_acceptance_is_reconciled_before_retrying(self):
-        self.queue(plan_change(self.runner.target.project))
+        self.queue(task_resource(self.runner.target.project))
         self.describe("INACTIVE")
         self.ecs.delete_task_definitions.side_effect = ReadTimeoutError(endpoint_url="https://ecs.example.test")
         sweep_task_definitions(self.runner)
@@ -147,25 +143,17 @@ class EcsCleanupTests(TestCase):
         self.assertEqual(read_journal(self.path)[self.arn].phase, "requested")
         self.ecs.delete_task_definitions.assert_called_once_with(taskDefinitions=[self.arn])
 
-    def test_approved_destroy_writes_receipt_before_terraform_applies(self):
+    def test_destroy_records_exact_state_revision_before_terraform_runs(self):
         runner = self.runner
-        self.state(runner, ecs_state(self.arn))
-        plan = {"resource_changes": [plan_change(runner.target.project)]}
-        runner.plan_path.write_bytes(b"fixture plan")
-        runner.preview_path.touch()
-        preview = Preview(plan_id=self.run_id, status="ready", resources=runner.inspect_plan(plan, "destroy"),
-                          expires_at=datetime.now(UTC) + timedelta(minutes=1))
-        approved = {"state_digest": runner.verified_state().digest, "destroy_digest": runner.destroy_digest(plan),
-                    "plan_digest": file_digest(runner.plan_path)}
+        self.state(runner, task_resource(runner.target.project))
         run = SimpleNamespace(run_id=self.run_id)
 
-        def execute(*_args, **_kwargs):
+        def execute(_lock, *args, **_kwargs):
+            self.assertEqual(args[:2], ("destroy", "-auto-approve"))
             self.assertEqual(read_journal(self.path)[self.arn].run_id, self.run_id)
             self.state(runner)
 
-        with (patch.object(runner, "read_preview", return_value=(preview, approved)),
-              patch.object(runner, "plan", return_value=plan), patch.object(runner, "command", side_effect=execute) as command,
-              patch.object(runner, "update", return_value=run) as update):
-            runner.execute(runner.reserve(), Mock(), run, "destroy")
+        with patch.object(runner, "command", side_effect=execute) as command:
+            with runner.reserve() as lock:
+                runner.destroy(lock, run, console=None)
         command.assert_called_once()
-        self.assertEqual(update.call_args.args[2:4], ("destroy", "succeeded"))

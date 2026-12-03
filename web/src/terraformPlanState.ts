@@ -49,8 +49,10 @@ export function activeConfiguration(catalog: TerraformConfigurations) {
   if (!Array.isArray(catalog.configurations) || !catalog.configurations.every((option) =>
     typeof option?.id === 'string' && option.id && typeof option.label === 'string' && option.label)
     || new Set(catalog.configurations.map(({ id }) => id)).size !== catalog.configurations.length
-    || !catalog.configurations.some(({ id }) => id === 'default')) return undefined
-  return catalog.configurations.find(({ id }) => id === catalog.active_configuration_id)?.id ?? 'default'
+    || catalog.configurations.length === 0) return undefined
+  return catalog.configurations.find(({ id }) => id === catalog.active_configuration_id)?.id
+    ?? catalog.configurations.find(({ id }) => id === 'default')?.id
+    ?? catalog.configurations[0].id
 }
 
 export function matchesConfigurationPlan(plan: TerraformConfigurationPlan, configurationId: string) {

@@ -16,7 +16,6 @@
     "amazon": {
       "project": "albatross-amazon",
       "region": "ap-northeast-2",
-      "aws_account_id": "<registered-account-id>",
       "lineage": "<registered-state-lineage>",
       "terraform_root": "/srv/albatross/terraform/amazon",
       "execution_lock": "/srv/albatross/terraform-runs/<registered-state-lineage>/execution.lock",
@@ -35,7 +34,6 @@
     "ubuntu": {
       "project": "albatross-ubuntu",
       "region": "ap-northeast-2",
-      "aws_account_id": "<registered-account-id>",
       "lineage": "<registered-state-lineage>",
       "terraform_root": "/srv/albatross/terraform/ubuntu",
       "execution_lock": "/srv/albatross/terraform-runs/<registered-state-lineage>/execution.lock",

@@ -1,0 +1,13 @@
+---
+- name: VM의 Terraform 실행 격리 설정
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  tasks:
+    - name: 운영자 UID로 설치하는지 확인
+      ansible.builtin.assert:
+        that: ansible_facts.user_uid | int != 0
+        fail_msg: Terraform 격리 실행기는 VM의 일반 운영자 계정으로 설치하세요.
+
+    - name: Terraform 격리 실행기 설치
+      ansible.builtin.import_tasks: roles/management_host/tasks/terraform-sandbox.yml

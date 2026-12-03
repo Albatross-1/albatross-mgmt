@@ -1,8 +1,7 @@
 # Ubuntu 24.04 LTS용 예제입니다. 로컬 복사본을 만든 뒤 예시 값을 채웁니다.
 # 아래 계정 ID, AMI, SSH 공개 키, 접속 IP 예시를 본인 값으로 바꿉니다.
 
-# AWS 배포 대상 계정 ID. 로그인한 CLI에서 `aws sts get-caller-identity --query Account --output text`로 확인합니다.
-aws_account_id = "000000000000"
+# AWS 자격 증명은 VM의 AWS_PROFILE에서 읽습니다.
 aws_region     = "ap-northeast-2"
 
 # 관리 화면에 등록한 Project 태그와 같은 값입니다. 계정을 공유하면 팀원마다 다른 태그를 사용합니다.

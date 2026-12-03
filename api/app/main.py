@@ -21,9 +21,11 @@ from botocore.config import Config
 from botocore.exceptions import (
     BotoCoreError,
     ClientError,
+    CredentialRetrievalError,
     NoCredentialsError,
     PartialCredentialsError,
     ProfileNotFound,
+    SSOTokenLoadError,
     UnauthorizedSSOTokenError,
 )
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
@@ -604,7 +606,11 @@ def aws_read_errors(describe_access: str, operation: str):
         yield
     except MultipleProjectVpcs:
         raise error(409, "AWS_VPC_AMBIGUOUS", "같은 Project 태그를 가진 VPC가 둘 이상 있어 대상을 선택할 수 없습니다.") from None
-    except (NoCredentialsError, PartialCredentialsError, ProfileNotFound, UnauthorizedSSOTokenError):
+    except ProfileNotFound:
+        raise error(503, "AWS_CREDENTIALS", "관리 VM에 설정된 AWS 프로필을 찾을 수 없습니다. VM의 AWS_PROFILE과 AWS 설정을 확인하세요.") from None
+    except (CredentialRetrievalError, SSOTokenLoadError, UnauthorizedSSOTokenError):
+        raise error(503, "AWS_CREDENTIALS", "AWS 자격 증명을 불러오지 못했습니다. 팀 웹 로그인을 다시 하거나 VM의 AWS 프로필을 확인하세요.") from None
+    except (NoCredentialsError, PartialCredentialsError):
         raise error(503, "AWS_CREDENTIALS", auth_message) from None
     except ClientError as exc:
         code = exc.response["Error"]["Code"]

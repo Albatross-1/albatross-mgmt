@@ -1,6 +1,5 @@
 """Trusted Terraform roots placed in the operator's configuration directory."""
 
-import hashlib
 import json
 import os
 import re
@@ -13,7 +12,8 @@ import hcl2
 from lark.exceptions import LarkError
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-from .terraform_variables import PlannedResourceChange, SHA256_PATTERN, StateFingerprint
+from .terraform_source_policy import GENERATED_DIRS, validate_execution_source
+from .terraform_variables import PlannedResourceChange, StateFingerprint
 
 
 DEFAULT = "default"
@@ -21,6 +21,7 @@ WORKTREE = "worktree"
 APPROVAL = "approved_configuration_plan"
 CONFIGURATION_ID = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
 ROOT_FILES = (".tf", ".tf.json")
+LEGACY_ACCOUNT_GUARD = b"  allowed_account_ids = var.aws_account_id == null ? null : [var.aws_account_id]"
 
 
 class ConfigurationChoice(BaseModel):
@@ -50,10 +51,12 @@ class AppliedConfiguration(BaseModel):
 class SavedConfigurationPlan(BaseModel):
     preview: ConfigurationPlan
     state: StateFingerprint
-    revision: str = Field(pattern=SHA256_PATTERN)
-    source_digest: str | None = Field(default=None, pattern=SHA256_PATTERN)
-    plan_digest: str | None = Field(default=None, pattern=SHA256_PATTERN)
-    artifacts: dict[str, str] = Field(default_factory=dict)
+    isolated: bool = False
+
+
+class ConfigurationApplyAttempt(BaseModel):
+    configuration: AppliedConfiguration
+    before: StateFingerprint
 
 
 def catalog_source() -> Path | None:
@@ -76,32 +79,56 @@ def catalogue() -> dict[str, Path]:
     if root is None:
         return {}
     return {path.name: path for path in sorted(root.iterdir())
-            if path.name != DEFAULT and re.fullmatch(CONFIGURATION_ID, path.name)
+            if path.name not in {DEFAULT, WORKTREE} and re.fullmatch(CONFIGURATION_ID, path.name)
             and not path.is_symlink() and path.is_dir() and has_root_files(path)}
+
+
+def parse_configuration(content: bytes, *, json_format: bool):
+    return json.loads(content) if json_format else hcl2.loads(content.decode().replace("\r\n", "\n"))
+
+
+def without_legacy_account_guard(content: bytes) -> bytes:
+    return b"".join(line for line in content.splitlines(keepends=True) if line.rstrip(b"\r\n") != LEGACY_ACCOUNT_GUARD)
 
 
 def validate_backend(name: str, content: bytes):
     if not name.endswith(ROOT_FILES):
         return
-    parsed = json.loads(content) if name.endswith(".json") else hcl2.loads(content.decode().replace("\r\n", "\n"))
-    blocks = parsed.get("terraform", [])
-    for block in blocks if isinstance(blocks, list) else [blocks]:
-        if "backend" in block or "cloud" in block:
-            raise ValueError("The stack uses its registered local state")
+    try:
+        parsed = parse_configuration(content, json_format=name.endswith(".json"))
+        blocks = parsed.get("terraform", [])
+        for block in blocks if isinstance(blocks, list) else [blocks]:
+            if "backend" in block or "cloud" in block:
+                raise ValueError("The stack uses its registered local state")
+    except (LarkError, UnicodeError, RecursionError, AttributeError, TypeError) as exc:
+        raise ValueError("Invalid Terraform source") from exc
 
 
-def source_digest(source: Path, destination: Path | None = None, *, worktree: bool = False) -> str:
+def validate_sandbox_root(root: Path):
+    for directory, folders, names in os.walk(root, followlinks=False):
+        current = Path(directory)
+        folders[:] = [folder for folder in folders if folder not in GENERATED_DIRS]
+        for name in names:
+            if name.endswith(ROOT_FILES):
+                content = (current / name).read_bytes()
+                if current == root and name == "variables.tf":
+                    content = without_legacy_account_guard(content)
+                parsed = parse_configuration(content, json_format=name.endswith(".json"))
+                validate_execution_source(parsed, current, root)
+
+
+def snapshot_source(source: Path, destination: Path, *, worktree: bool = False):
     """Copy the source without state, installed dependencies, or external links."""
     if source.resolve(strict=True) != source or not has_root_files(source):
         raise ValueError("Invalid Terraform root")
-    checksums = []
+    copied = 0
     total = 0
 
     def failed(error: OSError):
         raise error
 
     for directory, folders, files in os.walk(source, followlinks=False, onerror=failed):
-        excluded = {".git", ".terraform", "terraform.tfstate.d"}
+        excluded = set(GENERATED_DIRS)
         if worktree:
             excluded.add(".pki")
         folders[:] = sorted(name for name in folders if name not in excluded)
@@ -109,7 +136,7 @@ def source_digest(source: Path, destination: Path | None = None, *, worktree: bo
             if (Path(directory) / name).is_symlink():
                 raise ValueError("Symbolic link in Terraform root")
         for name in sorted(files):
-            if name == ".git" or ".tfstate" in name or name.endswith((".tfplan", ".tfplan.json")):
+            if name.startswith(".albatross-source-") or name == ".git" or ".tfstate" in name or name.endswith((".tfplan", ".tfplan.json")):
                 continue
             if worktree and name.endswith((".tfvars", ".tfvars.json")):
                 continue
@@ -122,20 +149,15 @@ def source_digest(source: Path, destination: Path | None = None, *, worktree: bo
                 if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or path.is_symlink():
                     raise ValueError("Non-regular Terraform source file")
                 remaining = 32 * 1024 * 1024 - total
-                if len(checksums) >= 1024 or info.st_size > remaining:
+                if copied >= 1024 or info.st_size > remaining:
                     raise ValueError("Terraform configuration is too large")
                 content = reader.read(remaining + 1)
                 total += len(content)
                 if len(content) > remaining:
                     raise ValueError("Terraform configuration is too large")
-            checksums.append((relative, hashlib.sha256(content).hexdigest()))
-            if destination is not None:
-                try:
-                    validate_backend(relative, content)
-                except (LarkError, UnicodeError, RecursionError, AttributeError, TypeError) as exc:
-                    raise ValueError("Invalid Terraform source") from exc
-                target = destination / relative
-                target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                target.write_bytes(content)
-                target.chmod(0o600)
-    return hashlib.sha256(json.dumps(sorted(checksums), separators=(",", ":")).encode()).hexdigest()
+            validate_backend(relative, content)
+            target = destination / relative
+            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            target.write_bytes(content)
+            target.chmod(0o600)
+            copied += 1

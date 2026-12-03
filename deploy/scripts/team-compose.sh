@@ -127,6 +127,21 @@ deploy_services() {
     compose up --detach --no-build --wait --wait-timeout 180 "$@"
 }
 
+ensure_terraform_sandbox() {
+    if systemctl is-active --quiet albatross-terraform-sandbox &&
+        [ -S /run/albatross-terraform/runner.sock ] &&
+        cmp -s scripts/terraform-sandbox.py /usr/local/libexec/albatross-terraform-sandbox.py; then
+        return
+    fi
+    check_idle
+    if sudo -n true 2>/dev/null; then
+        ansible-playbook -i localhost, ansible/configure-terraform-sandbox.yml
+    else
+        ansible-playbook -i localhost, -K ansible/configure-terraform-sandbox.yml
+    fi
+    test -S /run/albatross-terraform/runner.sock
+}
+
 case "${1:-}" in
     init)
         if [ "$(id -u)" -eq 0 ]; then
@@ -143,6 +158,8 @@ case "${1:-}" in
     deploy)
         lock
         prepare_mount_dirs
+        ensure_terraform_sandbox
+        python3.12 scripts/compose_settings.py --aws-profile-only >/dev/null
         check_project
         deploy_services
         ;;
@@ -161,9 +178,12 @@ case "${1:-}" in
         fi
         lock
         prepare_mount_dirs
-        check_project existing
         check_idle
+        ensure_terraform_sandbox
+        check_project existing
         git pull --ff-only
+        python3.12 scripts/compose_settings.py --aws-profile-only >/dev/null
+        ensure_terraform_sandbox
         check_project existing
         compose pull --policy always
         check_idle

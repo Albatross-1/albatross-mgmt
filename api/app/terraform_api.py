@@ -10,8 +10,10 @@ from pydantic import BaseModel, ConfigDict
 from .database_settings import database_dsn
 from .service_lifecycle import guard_terraform
 from .stacks import selected_stack
-from .terraform_configurations import APPROVAL as CONFIGURATION_APPROVAL, DEFAULT, ConfigurationPlan, ConfigurationPlanRequest
-from .terraform_execution import ExecutionError, Operation, Preview, SOURCE, TerraformExecutor, configured_origin, load_runner
+from .terraform_configurations import (
+    APPROVAL as CONFIGURATION_APPROVAL, DEFAULT, ConfigurationPlan, ConfigurationPlanRequest, catalog_source,
+)
+from .terraform_execution import ExecutionError, Operation, SOURCE, TerraformExecutor, configured_origin, load_runner
 from .terraform_runs import TerraformEvent, TerraformRunDetail, TerraformRunStore
 from .terraform_variables import APPROVED_PLAN_EVIDENCE, EditableVariables, VariablePlanPreview, VariablePlanRequest
 
@@ -24,9 +26,10 @@ ERROR_MESSAGES = {
     "configuration_not_found": "선택한 Terraform 구성 폴더를 찾을 수 없습니다.",
     "configuration_unavailable": "Terraform 구성 폴더와 파일 또는 사용할 수 있는 로컬 state 설정을 확인하세요.",
     "configuration_init_failed": "Terraform 구성의 모듈과 공급자를 준비하지 못했습니다.",
+    "configuration_unsafe": "웹 실행에서 지원하는 공급자, 로컬 모듈, Terraform 블록만 사용하세요.",
+    "sandbox_unavailable": "VM의 Terraform 격리 실행기를 확인하세요.",
+    "sandbox_aws_unavailable": "VM의 AWS 로그인 상태를 확인하세요.",
     "state_changed": "등록된 Terraform 상태가 없거나 변경되었습니다.",
-    "aws_credentials": "실행기의 AWS 자격 증명을 확인하세요.",
-    "aws_account_mismatch": "실행기의 AWS 계정이 등록 대상과 일치하지 않습니다.",
     "state_busy": "이 Terraform 상태에서 다른 작업이 진행 중입니다.",
     "service_busy": "이 스택의 서비스 가동 또는 중지가 진행 중입니다.",
     "service_stop_required": "이 스택의 서비스를 중지하고 확인한 뒤 인프라를 삭제하세요.",
@@ -88,7 +91,7 @@ def runner_and_store(stack_id: str) -> tuple[TerraformExecutor, TerraformRunStor
         raise error("runner_disabled")
     try:
         runner = load_runner(stack)
-        runner.verify_configuration()
+        runner.verified_state()
         return runner, TerraformRunStore(database_dsn())
     except ExecutionError as exc:
         raise error(exc.code) from None
@@ -105,6 +108,9 @@ def reserve(runner: TerraformExecutor, store: TerraformRunStore) -> IO[bytes]:
         raise error("runner_error") from None
     try:
         runner.reconcile(store)
+    except ExecutionError as exc:
+        lock.close()
+        raise error(exc.code) from None
     except (OSError, ValueError, TypeError):
         lock.close()
         raise error("runner_error") from None
@@ -139,14 +145,10 @@ def schedule_run(runner: TerraformExecutor, store: TerraformRunStore, run_id: UU
             runner.verify_variable_plan(run_id, runner.verified_state())
         elif approval == CONFIGURATION_APPROVAL:
             runner.verify_configuration_plan(run_id, runner.verified_state())
-        elif operation == "destroy":
-            preview, _ = runner.read_preview(run_id)
-            if preview.status != "ready" or not preview.resources:
-                raise ExecutionError("plan_not_ready")
         now = datetime.now(UTC)
         run = TerraformRunDetail(
             run_id=run_id, stack_id=stack_id, source=SOURCE, external_run_id=str(run_id),
-            revision=runner.target.configuration_sha256, status="queued", updated_at=now,
+            revision=runner.verified_state().digest, status="queued", updated_at=now,
             events=[TerraformEvent(seq=1, source=SOURCE, step=operation, status="queued", observed_at=now,
                                    evidence=approval)],
         )
@@ -185,7 +187,7 @@ def execution_status(stack_id: str):
                 if pending_work:
                     runner.reconcile(store)
             try:
-                guard_terraform(runner, destroy=True, preview_only=True)
+                guard_terraform(runner, destroy=True)
             except ExecutionError as exc:
                 if exc.code not in {"service_stop_required", "service_state_unavailable"}:
                     raise
@@ -211,7 +213,7 @@ def execution_status(stack_id: str):
 def apply(stack_id: str, body: ApplyRequest, background: BackgroundTasks):
     runner, store = runner_and_store(stack_id)
     active = runner.applied_configuration()
-    if runner.target.variable_editing_enabled or (active and active.configuration_id != DEFAULT):
+    if runner.target.variable_editing_enabled or (active and active.configuration_id != DEFAULT) or catalog_source():
         raise error("plan_approval_required")
     return schedule_run(runner, store, body.request_id, "apply", background)
 
@@ -347,44 +349,8 @@ def confirm_configuration_plan(stack_id: str, plan_id: UUID, _body: EmptyRequest
     return schedule_run(runner, store, plan_id, "apply", background, approval=CONFIGURATION_APPROVAL)
 
 
-@router.post("/destroy-plans", status_code=202, response_model=Preview,
+@router.post("/destroy", status_code=202, response_model=TerraformRunDetail,
              dependencies=[Depends(same_origin), Depends(no_cache)])
-def prepare_destroy(stack_id: str, _body: EmptyRequest, background: BackgroundTasks):
+def destroy(stack_id: str, background: BackgroundTasks):
     runner, store = runner_and_store(stack_id)
-    lock = reserve(runner, store)
-    try:
-        guard_terraform(runner, destroy=True, preview_only=True)
-        preview = Preview(plan_id=uuid4(), status="planning")
-        runner.invalidate_preview()
-        runner.write_preview(preview)
-        background.add_task(runner.prepare_destroy, lock, preview.plan_id)
-        return preview
-    except ExecutionError as exc:
-        lock.close()
-        raise error(exc.code) from None
-    except BaseException:
-        lock.close()
-        raise
-
-
-@router.get("/destroy-plans/{plan_id}", response_model=Preview, dependencies=[Depends(no_cache)])
-def destroy_plan(stack_id: str, plan_id: UUID):
-    runner, store = runner_and_store(stack_id)
-    try:
-        preview, _ = runner.read_preview(plan_id)
-        if preview.status == "planning":
-            with reserve(runner, store):
-                preview, _ = runner.read_preview(plan_id)
-    except HTTPException as exc:
-        if exc.status_code != 409:
-            raise
-    except ExecutionError as exc:
-        raise error(exc.code) from None
-    return preview
-
-
-@router.post("/destroy-plans/{plan_id}/confirm", status_code=202, response_model=TerraformRunDetail,
-             dependencies=[Depends(same_origin), Depends(no_cache)])
-def confirm_destroy(stack_id: str, plan_id: UUID, _body: EmptyRequest, background: BackgroundTasks):
-    runner, store = runner_and_store(stack_id)
-    return schedule_run(runner, store, plan_id, "destroy", background)
+    return schedule_run(runner, store, uuid4(), "destroy", background)

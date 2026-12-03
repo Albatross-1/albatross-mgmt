@@ -40,3 +40,5 @@ curl -fsS http://127.0.0.1:8001/api/health
 - 헬스체크는 정상인데 데모 데이터가 없으면 `MGMT_DB_DSN`에 설정된 PostgreSQL에 데모 SQL을 적용했는지 확인하세요. [데모 DB 설정](../docs/operations/api.md#데모)
 
 운영 설정과 점검·복구 명령은 [운영 가이드](../docs/operations/api.md)에 있습니다. API 응답과 동작 조건은 [PRD](../docs/development/api-requirements.md)에서 확인하세요.
+
+Terraform 통합 테스트는 Linux에서 Terraform과 Bubblewrap이 PATH에 있으면 임시 디렉터리에 격리 실행기를 띄웁니다. PostgreSQL이 필요한 테스트를 함께 실행하려면 운영과 분리된 DB의 DSN을 `ALBATROSS_TERRAFORM_TEST_DSN`으로 지정하세요.

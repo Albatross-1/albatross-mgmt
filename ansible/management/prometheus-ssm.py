@@ -74,10 +74,12 @@ def unique_entry(path, stack, key=None):
 def registered_scope(ops, stack):
     entry = unique_entry(ops / "inventory/stacks.json", stack, "stacks")
     target = unique_entry(ops / "terraform/targets.json", stack)
-    scope = Scope(stack, entry["project"], entry["region"], target["aws_account_id"], target["lineage"])
+    account = target.get("workload_aws_account_id", target.get("aws_account_id"))
+    if not isinstance(account, str) or not re.fullmatch(r"[0-9]{12}", account):
+        raise Unavailable("stack_registration_mismatch")
+    scope = Scope(stack, entry["project"], entry["region"], account, target["lineage"])
     if (not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", scope.project)
             or not re.fullmatch(r"[a-z]{2}(?:-[a-z0-9]+)+-[0-9]+", scope.region)
-            or not re.fullmatch(r"[0-9]{12}", scope.account)
             or not isinstance(scope.lineage, str) or not scope.lineage
             or (scope.project, scope.region) != (target["project"], target["region"])):
         raise Unavailable("stack_registration_mismatch")

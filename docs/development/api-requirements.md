@@ -22,7 +22,8 @@
 | `GET /api/stacks/{stack_id}/expected-topology` | 공개용 Terraform 기대 구성과 논리 키·AWS ID 매핑을 반환한다. |
 | `GET /api/stacks/{stack_id}/database-backup` | 검증한 Terraform 상태로 스택 VPC와 백업 대상 버킷을 확인한다. S3 매니페스트의 원본 EC2·프로젝트·백업 ID와 실제 덤프 크기가 일치하면 최신 백업 시각과 원본 EC2를 제공한다. 등록된 타이머 관측이 같은 VPC와 운영 DB EC2에 속하면 `schedule`도 제공한다. 미구성·백업 없음·조회 불가를 구분한다. |
 | `GET /api/stacks/{stack_id}/terraform/runs`, `GET /api/stacks/{stack_id}/terraform/runs/{run_id}` | 관리 DB에 적재한 Terraform 실행과 순서가 보존된 이벤트를 조회한다. |
-| `GET /api/stacks/{stack_id}/terraform/source`, `POST .../terraform/source/plans`, `GET .../terraform/source/plans/{plan_id}` | 등록한 Terraform 원본을 트리용 상대경로와 함께 조회한다. 루트 파일의 편집 초안을 격리 환경에서 계획하고 Terraform 출력과 파일·줄 진단을 반환한다. |
+| `GET`, `PUT /api/stacks/{stack_id}/terraform/source` | 같은 구성 목록의 VM 작업 트리에서 Terraform 원문을 조회하고 생성 또는 저장한다. |
+| `POST /api/stacks/{stack_id}/terraform/destroy` | 별도 계획·승인 없이 등록 state와 마지막 적용 구성을 사용하여 삭제를 예약한다. |
 | `GET /api/stacks/{stack_id}/terraform/variables`, `POST .../plans`, `GET .../plans/{plan_id}`, `POST .../plans/{plan_id}/confirm` | 허용 변수 값을 편집하고 서버가 저장한 계획을 검토·승인한다. |
 | `GET /api/stacks/{stack_id}/service-logs?service=web\|api\|db\|proxy` | 인증된 운영자가 등록 스택의 서비스별 로그 스냅샷을 조회한다. |
 | `GET /api/stacks/{stack_id}/nodes/{node_id}/logs` | 인증된 운영자가 AWS 노드의 실제 AZ에 등록된 Loki에서 최근 로그를 읽는다. |
@@ -57,13 +58,12 @@
 - ALB의 스킴·상태·서브넷·리스너 ARN과 대상 그룹·등록 대상은 선택 VPC의 AWS 응답으로 제공한다. 구성도는 배포 중 확인된 리소스와 연결선부터 채운다. Terraform 기대 구성은 논리 키와 AWS ID의 매핑에 사용한다. Terraform 실행 상태, AWS 리소스 관측, 서비스 준비는 각 출처의 근거를 따른다.
 - 노드 개요는 선택한 EC2 한 대의 동일 시각축에서 CPU·메모리 `%`와 RX/TX `B/s`를 제공한다. 측정값이 없으면 `null`이며 관측·누락·조회 불가 상태를 구분한다. 전체 탭은 이 노드의 CPU·메모리·같은 시각의 RX+TX를 겹쳐 표시한다. 네트워크 비율 기준은 실측 링크 용량이며, 용량 정보가 없으면 표시 구간 최고값을 썼음을 화면에 명시한다.
 - Terraform 실행과 이벤트는 신뢰한 실행기의 공개용 자료를 관리 DB에 적재한다. 스택·외부 실행 식별자, 실행 UUID와 이벤트 시퀀스로 이력을 분리하고 재전송을 처리한다. FE는 진행을 5초마다 조회하고 새로고침 시 서버 이력에서 복원한다. 연결 오류 시 같은 스택·VPC의 마지막 정상 응답과 관측 시각을 표시한다.
-- 기대 구성 파일이 없는 등록 AWS 실행기는 검증된 로컬 상태에서 화면이 대조할 리소스 ID와 서브넷의 라우팅 테이블 연결을 반환한다. 각 항목은 해당 스택과 등록 구성 지문에 속한다. Terraform 상태 파일 원문, 출력값, 다른 속성은 응답에 포함하지 않는다.
-- `GET /api/stacks/{stack_id}/terraform/execution`에서 실행기 등록·진행 상태와 `variable_editing_enabled`를 조회한다. 변수 편집 스택은 `POST .../apply` 대신 저장 계획 승인으로 적용한다. 기존 스택은 요청 UUID를 받는 Apply 흐름을 유지한다. 삭제는 기존 `.../destroy-plans` 생성·조회·승인 흐름을 사용한다.
-- 허용 변수는 `ingress_desired_count` 정수 2~4이며 기본값은 2다. 등록된 HCL과 운영 state를 그대로 사용하고 초안 값만 고정 Terraform 인자로 넘긴다. 스택·계정·리전·구성 지문·state lineage와 serial 및 파일 지문·변수 초안·계획 파일과 관련 로컬 아티팩트 지문이 일치하고 5분 안에 승인한 저장 계획만 적용한다. 확인 요청을 재전송해도 같은 실행이 반환된다. 성공한 변수 값은 스택 lineage의 영속 실행 디렉터리에 남긴다.
+- 기대 구성 파일이 없는 등록 AWS 실행기는 검증된 로컬 상태에서 화면이 대조할 리소스 ID와 서브넷의 라우팅 테이블 연결을 반환한다. 각 항목은 해당 스택과 검증한 state에 속한다. Terraform 상태 파일 원문, 출력값, 다른 속성은 응답에 포함하지 않는다.
+- `GET /api/stacks/{stack_id}/terraform/execution`에서 실행기 등록·진행 상태, 삭제 가능 여부와 `variable_editing_enabled`를 조회한다. 운영 웹은 저장 Plan을 승인해 적용하고 삭제는 한 번에 요청한다.
+- 허용 변수는 `ingress_desired_count` 정수 2~4이며 기본값은 2다. 등록된 루트와 state로 계획한다. 5분 안에 승인한 같은 저장 Plan을 적용한다. 확인 요청을 재전송하면 같은 실행이 반환된다. 성공한 변수 값은 기존 스택 실행 디렉터리에 남긴다.
 - 구성 계획은 `planning`, `ready`, `failed`를 구분한다. 준비된 계획에는 만료 시각과 공개 가능한 리소스 주소·동작 목록을 제공한다. 변경 없는 계획은 빈 목록이며 명시적으로 확인할 수 있다. 계획 생성은 인프라 수정이나 실행 성공을 의미하지 않는다. 승인 후에는 반환된 실행 UUID로 기존 실행 이력과 콘솔을 조회한다.
-- 구성 계획에 삭제, 교체, 리소스 이전이나 가져오기가 포함되면 실행을 막는다. 삭제는 계획 작성 후 5분 안에 승인할 수 있다. 적용 전에 스택 등록, 상태, AWS 계정, 계획 파일 해시와 최신 삭제 계획을 대조한다. 실행 경로와 계획 원문은 API에서 제공하지 않는다.
+- 구성 계획에 삭제, 교체, 리소스 이전이나 가져오기가 포함되면 실행을 막는다. 삭제는 계획 작성 후 5분 안에 승인할 수 있다. 적용 전에 스택 등록, 상태, AWS 계정, 계획 파일 해시와 최신 삭제 계획을 대조한다. 새로 조회한 HTTP 데이터 소스의 응답 `Date` 헤더만 달라졌다면 이전 계획을 유효하게 본다. 응답 내용, 다른 헤더, 리소스 변경은 계속 대조한다. 실행 경로와 계획 원문은 API에서 제공하지 않는다.
 - 원본 조회는 등록한 루트와 하위 폴더의 `.tf`·`.tf.json` 원문과 루트 기준 상대경로를 제공한다. 루트 파일에만 `editable: true`를 반환하며 편집 기준 리비전과 초안 계획은 해당 파일을 기준으로 구성한다. 하위 파일만 있는 스택은 원문을 읽을 수 있다. 로컬 소스가 없을 때만 고정 원격과 운영자가 등록한 ref를 임시 디렉터리에서 조회한다. 숨김 디렉터리와 심볼릭 링크를 따라가지 않으며 운영 state, 실제 tfvars, SSH 키와 인증서 파일은 원본 목록 밖에 둔다.
-- 원문 초안은 별도 소켓 워커의 임시 루트에서 고정 제공자 미러, 합성 입력, 네트워크 격리 조건으로 실제 `terraform plan -refresh=false`를 실행한다. 화면은 현재 AWS와 비교하지 않는 계획임을 표시하고, Terraform stdout/stderr와 파일·줄 정보를 보존한다. 초안 계획은 승인 Apply에서 사용할 수 없으며 등록된 운영 루트는 기존 변수 계획 승인과 삭제 계약으로 관리한다.
 
 ### 관리 VM과 AWS AZ별 모니터링
 
@@ -77,11 +77,13 @@
 
 ### 호스트 Terraform 구성 폴더와 재실행 결과
 
-- 선택된 등록 스택의 `GET /api/stacks/{stack_id}/terraform/configurations`는 기본 구성, 운영자가 지정한 로컬 디렉터리의 직접 하위 Terraform 폴더, 현재 적용에 사용한 구성 ID를 반환한다. 스택과 VPC 추가 등록은 포함하지 않는다.
+- `GET .../terraform/configurations`는 VM의 `terraform/` 아래 구성과 기본 선택 ID를 반환한다. 파일 창과 인프라 구성에서 같은 선택지를 쓴다. 원문 GET은 `configuration_id` 쿼리를 받는다. PUT은 `{configuration_id,path,content,create}`를 받고 같은 원문 응답을 돌려준다. `create: true`는 새 파일만, `false`는 기존 파일만 저장한다. 기존 폴더의 `.tf`와 `.tf.json`만 허용한다. 등록 state와 자격 증명 및 비밀 입력은 파일 창의 범위 밖이다.
 - `POST .../configuration-plans`는 `{configuration_id}`로 해당 스택의 현재 state와 AWS를 읽는 Plan을 만들고, `GET .../configuration-plans/{plan_id}`는 `planning`, `ready`, `no_changes`, `failed`와 공개용 주소·동작을 반환한다. `ready` 계획은 `POST .../configuration-plans/{plan_id}/confirm`에서 승인하며 같은 요청은 동일 실행을 반환한다.
-- 폴더, 적용 입력, state lineage·내용, 계획 바이너리와 만료 시각을 대조한다. 커스텀 소스는 전용 작업 디렉터리에 보관하며 스택의 등록 state와 공유 잠금을 사용한다. Apply에 삭제·교체·가져오기·리소스 이동을 허용하지 않는다. 선택된 구성의 결과가 반영된 뒤 삭제도 같은 구성과 state를 사용한다.
-- `no_changes`와 삭제 대상이 없는 Plan은 콘솔에 결과를 남긴다. Ansible은 실행 시각에 다시 관측해 이미 가동 또는 중지 상태이면 `already_running` 또는 `already_stopped`로 마치고 변경 명령을 보내지 않는다. 실행 중의 작업 충돌 차단과 실제 삭제 확인을 유지한다.
-- 팀 Compose의 `worktree` 구성은 읽기 전용으로 마운트된 현재 Git 체크아웃에서 선택 스택의 소스를 스냅샷으로 만든다. 등록된 VM의 변수·state를 사용하며, 저장 Plan 승인 전 소스와 state 변경을 검사한다.
+- 서버가 Plan을 만든 구성 스냅샷과 등록 state 및 공유 잠금을 사용한다. 승인 요청은 같은 UUID의 저장 Plan을 적용한다. state 변경 충돌, 계획 만료, 구성 작업에서의 삭제·교체·가져오기·이동 차단을 유지한다. 삭제는 마지막 적용 구성과 등록 state로 `terraform destroy -auto-approve`를 실행한다.
+- 웹에서 선택 가능한 구성은 호스트의 Terraform 격리 실행기를 사용한다. 관리 API의 비밀 마운트와 다른 스택의 state는 실행기에 전달하지 않는다. 지원하지 않는 공급자, 외부 모듈, provisioner와 Terraform action은 초기화 전에 `configuration_unsafe`로 차단한다. 호스트 실행기에 연결할 수 없으면 `sandbox_unavailable`, AWS 프로필을 열 수 없으면 `sandbox_aws_unavailable`을 반환한다.
+- Apply가 상태를 쓰기 전에 실패하면 기존 적용 구성을 유지한다. 부분 적용으로 state가 바뀌면 해당 실행의 구성으로 삭제할 수 있도록 남긴다. API가 중단되면 다음에 같은 스택 잠금을 획득한 시점에 확인한다.
+- `no_changes`와 삭제 대상 없음은 콘솔에 표시한다. 구성·삭제·서비스 작업이 공유 잠금에서 겹치면 스택별로 `state_busy` 또는 `service_busy`를 반환한다. 실행과 콘솔을 기존 이력에서 조회한다.
+- 팀 Compose의 `worktree`는 두 창이 공유하는 읽기·쓰기 마운트의 스택 폴더다. 웹에서 저장한 파일은 다음 Plan 생성 시 포함된다. 등록 변수와 state는 기존 운영 경로에서 읽는다.
 - 개인 VM에서 Ansible 작업 트리를 명시적으로 켜면 같은 배포 엔드포인트가 요청할 때의 소스를 실행 기록에 고정한다. 호스트 워커는 일치하는 스냅샷으로 가동하고, 주기 점검은 설치된 커밋의 프로브를 사용한다. 고정 지문을 사용하는 기존 배포는 기존 흐름을 유지한다.
 
 ## Ansible 배포와 복원 진행
@@ -103,7 +105,7 @@
 
 - `GET /ansible/deployments`는 기존 실행 이력과 함께 `lifecycle`의 상태, 확인 시각, VPC, 가동·중지 가능 여부와 근거 코드를 반환한다. `POST /ansible/deployments`는 `action=start|stop`을 받으며 이전 클라이언트의 기본값은 `start`다. 멱등성은 스택, 요청 ID, 작업과 재시도 대상에 적용한다.
 - 인증된 서비스 요청은 Terraform과 같은 스택 잠금에서 현재 state와 배포 대상의 관측을 확인한 뒤 예약한다. 실행 중이거나 대기 중인 작업이 있으면 같은 스택의 다른 변경을 거부한다.
-- 삭제 계획과 승인, Terraform 삭제 직전에 최신 관측을 확인한다. 등록 대상 없음, 미설치 또는 중지를 확인한 경우 기존 삭제 승인 흐름을 사용한다. 실행 중이거나 관측이 오래되거나 실패한 경우 차단한다. Terraform의 백업 버킷 `BucketNotEmpty` 오류는 버킷 이름과 함께 실행 결과에 기록한다.
+- Ansible 작업공간을 연결한 스택은 삭제 접수와 실행 직전에 최신 서비스 관측을 확인한다. 서비스 가동·중지 작업이 진행 중이거나 서비스 중지를 확인할 수 없으면 삭제를 차단한다. 관리 리소스가 없는 state에서는 삭제 대상 없음 결과를 볼 수 있다. 백업 버킷 `BucketNotEmpty` 오류는 버킷 이름과 함께 기록한다.
 
 - `MGMT_ANSIBLE_PROGRESS_DIR`에서 Ansible이 원자적으로 갱신한 `<run_id>.json`을 읽는다. Compose의 경로는 `/etc/albatross/ansible-progress`이며 호스트의 `ops/inventory/ansible-progress`에 대응한다. 경로 설정, 디렉터리 또는 일치하는 실행이 없으면 `runs`는 빈 배열이다.
 - 실행에는 `run_id`(UUID), `kind`(`deploy`, `recovery`), `vpc_id`, `inventory_set`(실제 프로젝트 식별자), `status`(`running`, `succeeded`, `failed`), `updated_at`, `incident_id`(ID 또는 `null`), `events`를 제공한다. VPC ID는 정확히 일치해야 하며 실행별 기록을 최신 갱신순으로 반환한다.

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { canRetryTerraformPlanRead, TerraformRequestError, terraformExecutionBlocked, terraformPlanInvalidated } from '../src/terraformActionApi.ts'
 import { activeConfiguration, canApprovePlan, configurationChangeCounts, matchesConfigurationPlan, planInput } from '../src/terraformPlanState.ts'
 
 const variables = [{ name: 'ingress_desired_count', label: 'HAProxy 태스크 수', type: 'integer', value: 2, minimum: 2, maximum: 4 }]
@@ -29,7 +30,9 @@ test('the configuration selector uses the server selection and only accepts a ca
   const custom = { id: 'custom', label: '커스텀 구성' }
   assert.equal(activeConfiguration({ configurations: [standard, custom], active_configuration_id: 'custom' }), 'custom')
   assert.equal(activeConfiguration({ configurations: [standard], active_configuration_id: 'retired' }), 'default')
-  assert.equal(activeConfiguration({ configurations: [custom], active_configuration_id: 'custom' }), undefined)
+  assert.equal(activeConfiguration({ configurations: [custom], active_configuration_id: 'custom' }), 'custom')
+  assert.equal(activeConfiguration({ configurations: [custom], active_configuration_id: 'retired' }), 'custom')
+  assert.equal(activeConfiguration({ configurations: [], active_configuration_id: 'retired' }), undefined)
   assert.equal(activeConfiguration({ configurations: [standard, standard], active_configuration_id: 'default' }), undefined)
 })
 
@@ -56,4 +59,22 @@ test('counts masked plan entries separately and keeps zero totals visible', () =
   ]
   assert.equal(configurationChangeCounts(changes), '생성 2개 · 수정 1개 · 삭제 1개')
   assert.equal(configurationChangeCounts([]), '생성 0개 · 수정 0개 · 삭제 0개')
+})
+
+test('only expired or unusable plans lose approval, while guard conflicts refresh execution eligibility', () => {
+  for (const code of ['stale_plan', 'revision_conflict', 'plan_not_ready']) {
+    const error = new TerraformRequestError(409, code, code)
+    assert.equal(terraformPlanInvalidated(error), true, code)
+    assert.equal(terraformExecutionBlocked(error), false, code)
+    assert.equal(canRetryTerraformPlanRead(error), false, code)
+  }
+  for (const code of ['state_busy', 'service_busy', 'service_stop_required', 'service_state_unavailable']) {
+    const error = new TerraformRequestError(409, code, code)
+    assert.equal(terraformPlanInvalidated(error), false, code)
+    assert.equal(terraformExecutionBlocked(error), true, code)
+    assert.equal(canRetryTerraformPlanRead(error), code.endsWith('_busy'), code)
+  }
+  assert.equal(terraformPlanInvalidated(new TerraformRequestError(410, 'plan_expired', 'expired')), true)
+  assert.equal(terraformPlanInvalidated(new TerraformRequestError(404, 'plan_not_found', 'missing')), true)
+  assert.equal(canRetryTerraformPlanRead(new TerraformRequestError(503, 'runner_error', 'unavailable')), true)
 })

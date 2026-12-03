@@ -81,7 +81,7 @@ def account_scope() -> str:
     if not configured and (registry := os.getenv("MGMT_TERRAFORM_TARGETS_FILE")):
         try:
             rows = json.loads(Path(registry).read_bytes())
-            accounts = {row.get("aws_account_id") for row in rows}
+            accounts = {row.get("workload_aws_account_id", row.get("aws_account_id")) for row in rows}
             if len(accounts) == 1:
                 account = next(iter(accounts))
                 if isinstance(account, str) and ACCOUNT_ID.fullmatch(account):

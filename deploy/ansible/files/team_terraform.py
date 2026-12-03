@@ -15,7 +15,6 @@ from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
 from .stacks import load_stack_registry
-from .terraform_execution import configuration_digest
 
 ROOT = Path("/srv/team-terraform")
 REGISTRY = ROOT / "targets.json"
@@ -141,8 +140,8 @@ def prepare_stack(stack, inputs: dict) -> dict:
     if root.exists() or root.is_symlink():
         # An interruption between the final rename and registry update leaves an intact copy.
         saved = json.loads((root / "terraform.tfvars.json").read_bytes())
-        if any(saved[key] != inputs[key] for key in ("aws_account_id", "aws_region", "project")):
-            raise ValueError("The existing target belongs to a different AWS scope")
+        if any(saved[key] != inputs[key] for key in ("aws_region", "project")):
+            raise ValueError("The existing target uses a different region or project")
         state = json.loads((root / "terraform.tfstate").read_bytes())
         if state.get("resources"):
             raise ValueError("An existing state needs explicit registration")
@@ -168,8 +167,7 @@ def prepare_stack(stack, inputs: dict) -> dict:
 
     return {
         "stack_id": stack.stack_id, "project": stack.project, "region": stack.region, "root": str(root),
-        "lineage": lineage, "configuration_sha256": configuration_digest(root),
-        "aws_account_id": inputs["aws_account_id"], "variable_editing_enabled": True,
+        "lineage": lineage, "workload_aws_account_id": inputs["aws_account_id"], "variable_editing_enabled": True,
     }
 
 
@@ -179,17 +177,13 @@ def prepare_targets(account: str) -> dict[str, str]:
         return {}
     targets = json.loads(REGISTRY.read_bytes())
     session = boto3.Session()
-    if session.client("sts", config=AWS_CONFIG).get_caller_identity()["Account"] != account:
-        raise ValueError("The connected AWS account changed")
     results = {}
     for stack in registry.stacks:
         if stack.stack_id not in PROFILES:
             continue
         current = next((item for item in targets if item["stack_id"] == stack.stack_id), None)
         if current:
-            if (current["aws_account_id"], current["project"], current["region"]) != (
-                account, stack.project, stack.region
-            ):
+            if (current["project"], current["region"]) != (stack.project, stack.region):
                 results[stack.stack_id] = "different_scope"
                 continue
             if current["root"] == str(ROOT / stack.stack_id) and "variable_editing_enabled" not in current:

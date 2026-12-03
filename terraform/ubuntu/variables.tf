@@ -17,8 +17,7 @@ terraform {
 }
 
 provider "aws" {
-  region              = var.aws_region
-  allowed_account_ids = var.aws_account_id == null ? null : [var.aws_account_id]
+  region = var.aws_region
 
   default_tags {
     tags = {
@@ -30,7 +29,7 @@ provider "aws" {
 
 variable "aws_account_id" {
   type        = string
-  description = "배포를 허용할 AWS 계정 ID입니다. 지정하면 다른 계정에서는 실행을 중단합니다."
+  description = "기존 입력 파일 호환을 위한 AWS 계정 ID입니다."
   default     = null
 }
 

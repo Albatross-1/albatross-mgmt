@@ -13,9 +13,10 @@ from fastapi.testclient import TestClient
 
 from app.ansible_workflow import DeploymentStore
 from app.main import app
-from tests import isolate_management_endpoint
+from tests import isolate_management_endpoint, start_terraform_sandbox
 from app.stacks import selected_stack
-from app.terraform_execution import TerraformExecutor, configuration_digest, load_runner
+from app.terraform_configurations import AppliedConfiguration, ConfigurationApplyAttempt
+from app.terraform_execution import ExecutionError, TerraformExecutor, load_runner, write_runtime_json
 from app.terraform_runs import TerraformRunStore
 from app.terraform_variables import VariablePlanRequest
 
@@ -46,8 +47,7 @@ class TerraformExecutionTests(TestCase):
                 "lineage": lineage, "outputs": {}, "resources": [],
             }))
             scope = {"stack_id": stack, "project": stack, "region": "ap-northeast-2"}
-            self.targets.append(dict(**scope, root=str(work), lineage=lineage,
-                                     configuration_sha256=configuration_digest(work)))
+            self.targets.append(dict(**scope, root=str(work), lineage=lineage))
             scopes.append(dict(**scope, display_name=stack))
         (self.root / "stacks.json").write_text(json.dumps({"default_stack_id": self.stacks[0], "stacks": scopes}))
         self.write_targets()
@@ -55,7 +55,7 @@ class TerraformExecutionTests(TestCase):
             "MGMT_ENV": "prod", "MGMT_DB_DSN": TEST_DSN,
             "MGMT_STACKS_FILE": str(self.root / "stacks.json"), "MGMT_TERRAFORM_ORIGIN": ORIGIN,
             "MGMT_TERRAFORM_TARGETS_FILE": str(self.root / "targets.json"),
-            "MGMT_TERRAFORM_RUN_DIR": str(self.root / "runtime"), "MGMT_TERRAFORM_ALLOW_LOCAL": "1",
+            "MGMT_TERRAFORM_RUN_DIR": str(self.root / "runtime"),
         })
         env.start()
         self.addCleanup(env.stop)
@@ -84,19 +84,10 @@ class TerraformExecutionTests(TestCase):
         self.assertEqual(response.status_code, 202, response.text)
         return self.client.get(self.route("runs/" + request_id, index)).json()
 
-    def preview(self):
-        response = self.post("destroy-plans")
+    def destroy(self):
+        response = self.client.post(self.route("destroy"), headers={**HEADERS, "Content-Type": "application/json"})
         self.assertEqual(response.status_code, 202, response.text)
-        plan_id = response.json()["plan_id"]
-        status = self.client.get(self.route("destroy-plans/" + plan_id))
-        self.assertEqual(status.status_code, 200, status.text)
-        self.assertEqual(status.json()["resources"], ["terraform_data.fixture"])
-        return plan_id
-
-    def confirm(self, plan_id):
-        response = self.post(f"destroy-plans/{plan_id}/confirm")
-        self.assertEqual(response.status_code, 202, response.text)
-        return self.client.get(self.route("runs/" + plan_id)).json()
+        return self.client.get(self.route("runs/" + response.json()["run_id"])).json()
 
     def state(self, index=0):
         return json.loads((self.root / self.stacks[index] / "terraform.tfstate").read_bytes())
@@ -118,11 +109,10 @@ class TerraformExecutionTests(TestCase):
             url = f"/api/stacks/{stack}/ansible/deployments"
             request = {**HEADERS, "X-Albatross-Ansible": "1", "Idempotency-Key": str(uuid4())}
             self.assertEqual(self.client.post(url, json={}, headers=request).json()["detail"]["code"], "service_not_ready")
-            self.assertEqual(self.post("destroy-plans").json()["detail"]["code"], "service_state_unavailable")
+            self.assertEqual(self.post("destroy").json()["detail"]["code"], "service_state_unavailable")
             store.observe(stack, digest, "vpc-test", "stopped", "services_observed")
-            plan_id = self.preview()
             store.observe(stack, digest, "vpc-test", "running", "services_observed")
-            self.assertEqual(self.post(f"destroy-plans/{plan_id}/confirm").json()["detail"]["code"], "service_stop_required")
+            self.assertEqual(self.post("destroy").json()["detail"]["code"], "service_stop_required")
             with runner.reserve():
                 self.assertEqual(self.client.post(url, json={"action": "stop"}, headers=request)
                                  .json()["detail"]["code"], "state_busy")
@@ -138,13 +128,9 @@ class TerraformExecutionTests(TestCase):
             claimed = store.claim_deployment(stack)
             store.observe(stack, digest, "vpc-test", "stopped", "services_observed")
             store.record(claimed["run_id"], "deployment", "succeeded", "deployment_succeeded", finished="succeeded")
-            self.assertEqual(self.confirm(plan_id)["status"], "succeeded")
+            self.assertEqual(self.destroy()["status"], "succeeded")
             self.assertTrue(self.client.get(self.route("execution")).json()["destroy_allowed"])
-            empty = self.post("destroy-plans")
-            self.assertEqual(empty.status_code, 202, empty.text)
-            empty_id = empty.json()["plan_id"]
-            self.assertEqual(self.client.get(self.route(f"destroy-plans/{empty_id}")).json()["resources"], [])
-            self.assertEqual(self.post(f"destroy-plans/{empty_id}/confirm").status_code, 409)
+            self.assertEqual(self.destroy()["status"], "succeeded")
 
     def enable_variables(self):
         for target in self.targets:
@@ -153,7 +139,6 @@ class TerraformExecutionTests(TestCase):
                 'variable "ingress_desired_count" {\n  type = number\n  default = 2\n}\n'
                 'resource "terraform_data" "fixture" {\n  input = var.ingress_desired_count\n}\n'
             )
-            target["configuration_sha256"] = configuration_digest(work)
             target["variable_editing_enabled"] = True
         self.write_targets()
 
@@ -221,7 +206,7 @@ class TerraformExecutionTests(TestCase):
         self.assertEqual(self.approve_plan(no_change).status_code, 202)
         self.assertEqual(self.client.get(self.route(f"runs/{no_change}")).json()["status"], "succeeded")
 
-    def test_variable_plan_rejects_expired_superseded_and_changed_inputs(self):
+    def test_variable_plan_rejects_expired_superseded_and_changed_state(self):
         self.enable_variables()
         with patch("app.terraform_execution.PLAN_TTL", timedelta(seconds=-1)):
             expired = self.plan()
@@ -231,30 +216,12 @@ class TerraformExecutionTests(TestCase):
         replacement = self.plan(4)
         self.assertEqual(self.approve_plan(first).status_code, 404)
         runner = load_runner(selected_stack(self.stacks[0]))
-        stored = json.loads(runner.variable_preview_path.read_bytes())
-        stored["draft"]["values"]["ingress_desired_count"] = 3
-        runner.variable_preview_path.write_text(json.dumps(stored))
-        self.assertEqual(self.approve_plan(replacement).json()["detail"]["code"], "stale_plan")
-        binary = self.plan()
-        with runner.variable_plan_path.open("ab") as plan:
-            plan.write(b"changed")
-        self.assertEqual(self.approve_plan(binary).json()["detail"]["code"], "stale_plan")
+        self.assertEqual(self.get_plan(replacement).json()["status"], "ready")
         serial = self.plan()
         state = self.state()
         state["serial"] += 1
         (runner.root / "terraform.tfstate").write_text(json.dumps(state))
         self.assertEqual(self.approve_plan(serial).json()["detail"]["code"], "stale_plan")
-        revision = self.plan()
-        source = runner.root / "main.tf"
-        source.write_text(source.read_text() + "\n# New approved root revision\n")
-        self.targets[0]["configuration_sha256"] = configuration_digest(runner.root)
-        self.write_targets()
-        self.assertEqual(self.approve_plan(revision).json()["detail"]["code"], "stale_plan")
-        helper = runner.root / "az_priority.py"
-        helper.write_text("# Approved auxiliary source")
-        auxiliary = self.plan()
-        helper.write_text("# Changed auxiliary source")
-        self.assertEqual(self.approve_plan(auxiliary).json()["detail"]["code"], "stale_plan")
         self.assertEqual(self.state()["resources"], [])
         self.assertEqual(self.variables()["variables"][0]["value"], 2)
 
@@ -284,7 +251,6 @@ class TerraformExecutionTests(TestCase):
         source = work / "main.tf"
         original = source.read_text()
         source.write_text(original.split('resource "terraform_data"', 1)[0])
-        self.targets[0]["configuration_sha256"] = configuration_digest(work)
         self.write_targets()
         destructive = self.plan(4)
         status = self.get_plan(destructive).json()
@@ -293,10 +259,8 @@ class TerraformExecutionTests(TestCase):
         self.assertEqual(self.variables()["variables"][0]["value"], 3)
 
         source.write_text(original)
-        self.targets[0]["configuration_sha256"] = configuration_digest(work)
         self.write_targets()
-        destroy = self.preview()
-        self.assertEqual(self.confirm(destroy)["status"], "succeeded")
+        self.assertEqual(self.destroy()["status"], "succeeded")
         self.assertEqual(self.state()["resources"], [])
 
     def test_origin_and_body_and_same_state_lock(self):
@@ -320,25 +284,21 @@ class TerraformExecutionTests(TestCase):
         self.assertEqual(self.state(), first_state)
         self.assertEqual(self.post("apply", body, index=1).status_code, 409)
 
-    def test_cross_stack_expiry_and_changed_destroy_then_retry(self):
-        self.assertEqual(self.apply()["status"], "succeeded")
-        with patch("app.terraform_execution.PLAN_TTL", timedelta(seconds=-1)):
-            expired = self.post("destroy-plans").json()["plan_id"]
-        self.assertEqual(self.post(f"destroy-plans/{expired}/confirm").status_code, 410)
-        plan_id = self.preview()
-        self.assertEqual(self.post(f"destroy-plans/{plan_id}/confirm", index=1).status_code, 404)
-        path = self.root / self.stacks[0] / "terraform.tfstate"
-        current = self.state()
-        current["serial"] += 1
-        path.write_text(json.dumps(current))
-        stale = self.confirm(plan_id)
-        self.assertEqual((stale["status"], stale["events"][-1]["evidence"]), ("failed", "stale_plan"))
-        self.assertEqual(len(self.state()["resources"]), 1)
-        retry = self.preview()
-        self.assertEqual(self.confirm(retry)["status"], "succeeded")
-        self.assertEqual(self.confirm(retry)["status"], "succeeded")
+    def test_direct_destroy_respects_the_stack_lock_and_records_every_run(self):
+        applied = self.apply()
+        self.assertEqual(applied["status"], "succeeded")
+        runner = load_runner(selected_stack(self.stacks[0]))
+        with runner.reserve():
+            response = self.post("destroy")
+            self.assertEqual(response.status_code, 409, response.text)
+            self.assertEqual(response.json()["detail"]["code"], "state_busy")
+            self.assertEqual(self.apply(index=1)["status"], "succeeded")
+        self.assertEqual(self.post("destroy-plans").status_code, 404)
+        self.assertEqual(self.destroy()["status"], "succeeded")
+        self.assertEqual(self.destroy()["status"], "succeeded")
         self.assertEqual(self.state()["resources"], [])
-        self.assertEqual(self.state(1)["serial"], 0)
+        self.assertEqual(len(self.state(1)["resources"]), 1)
+        self.assertEqual(self.client.get(self.route("runs/" + applied["run_id"])).json()["status"], "succeeded")
 
     def test_apply_rejects_deletion_and_replacement(self):
         self.assertEqual(self.apply()["status"], "succeeded")
@@ -348,12 +308,172 @@ class TerraformExecutionTests(TestCase):
         original = source.read_text()
         for revision in (original.replace('"old"', '"replacement"'), "# Resource removed\n"):
             source.write_text(revision)
-            self.targets[0]["configuration_sha256"] = configuration_digest(work)
             self.write_targets()
             failed = self.apply()
             self.assertEqual((failed["status"], failed["events"][-1]["evidence"]), ("failed", "apply_destructive"))
             self.assertEqual(self.state(), before)
         source.write_text(original)
-        self.targets[0]["configuration_sha256"] = configuration_digest(work)
         self.write_targets()
         self.assertEqual(self.apply()["status"], "succeeded")
+
+    def test_web_save_plan_apply_and_direct_destroy(self):
+        start_terraform_sandbox(self, self.root)
+        catalog = self.root / "terraform"
+        folder = catalog / self.stacks[0]
+        folder.mkdir(parents=True)
+        (folder / "main.tf").write_text('locals { original = true }\n')
+        (folder / "modules").mkdir()
+        state_file = self.root / self.stacks[0] / "terraform.tfstate"
+        secret = folder / "local.auto.tfvars.json"
+        secret.write_text("{}")
+        (folder / "linked.tf").symlink_to(state_file)
+        (folder / "hard.tf").hardlink_to(secret)
+        route = self.route("source")
+
+        def save(path, content="", *, create=True, headers=HEADERS):
+            return self.client.put(route, headers=headers, json={
+                "configuration_id": "worktree", "path": path, "content": content, "create": create,
+            })
+
+        with patch.dict(os.environ, MGMT_TERRAFORM_CONFIGURATIONS_DIR=str(catalog)):
+            listed = self.client.get(self.route("configurations")).json()
+            self.assertEqual(listed["active_configuration_id"], "worktree")
+            initial = state_file.read_bytes()
+            self.assertEqual([f["path"] for f in self.client.get(route).json()["files"]], ["main.tf"])
+            for path in ("../leave.tf", "/leave.tf", ".terraform/leave.tf", "terraform.tfstate",
+                         "local.auto.tfvars.json", "linked.tf", "hard.tf"):
+                self.assertEqual(save(path, "bad").status_code, 400, path)
+            # Remove the rejected links so the Terraform snapshot can copy the fixture.
+            (folder / "linked.tf").unlink()
+            (folder / "hard.tf").unlink()
+            self.assertEqual(save("missing/new.tf").status_code, 404)
+            self.assertEqual(save("main.tf").status_code, 409)
+            self.assertEqual(save("missing.tf", create=False).status_code, 404)
+            self.assertEqual(save("new.tf", headers={}).status_code, 403)
+            self.assertEqual(save("modules/nested.tf.json", '{"locals":{"nested":"value"}}').status_code, 200)
+            source = 'resource "terraform_data" "web_saved" { input = "reviewed" }\n'
+            saved = save("added.tf", source)
+            self.assertEqual(saved.status_code, 200, saved.text)
+            self.assertTrue(saved.json()["writable"])
+            self.assertEqual(saved.json()["configuration_id"], "worktree")
+            self.assertEqual((folder / "added.tf").read_text(), source)
+            self.assertEqual(secret.read_text(), "{}")
+            self.assertEqual(state_file.read_bytes(), initial)
+
+            response = self.post("configuration-plans", {"configuration_id": "worktree"})
+            self.assertEqual(response.status_code, 202, response.text)
+            plan_id = response.json()["plan_id"]
+            plan = self.client.get(self.route(f"configuration-plans/{plan_id}")).json()
+            self.assertEqual(plan["status"], "ready", plan)
+            self.assertEqual([item["address"] for item in plan["changes"]], ["terraform_data.web_saved"])
+            self.assertEqual(save("added.tf", source.replace("reviewed", "new edit"), create=False).status_code, 200)
+            response = self.post(f"configuration-plans/{plan_id}/confirm")
+            self.assertEqual(response.status_code, 202, response.text)
+            run = self.client.get(self.route("runs/" + plan_id)).json()
+            self.assertEqual(run["status"], "succeeded", run)
+            resource = self.state()["resources"][0]
+            self.assertEqual(resource["instances"][0]["attributes"]["input"]["value"], "reviewed")
+
+            runner = load_runner(selected_stack(self.stacks[0]))
+            with runner.reserve():
+                self.assertEqual(save("busy.tf").status_code, 409)
+                self.assertEqual(self.post("destroy").status_code, 409)
+            destroy = self.destroy()
+            self.assertEqual(destroy["status"], "succeeded", destroy)
+            self.assertEqual(json.loads(state_file.read_bytes())["resources"], [])
+            self.assertEqual(self.client.get(self.route("runs/" + plan_id)).json()["status"], "succeeded")
+
+    def test_failed_saved_apply_keeps_last_successful_destroy_configuration(self):
+        start_terraform_sandbox(self, self.root)
+        catalog = self.root / "terraform"
+        for name, content in (
+            ("first", 'resource "terraform_data" "working" { input = "first" }\n'),
+            ("second", 'resource "terraform_data" "working" { input = "second" }\n'),
+        ):
+            folder = catalog / name
+            folder.mkdir(parents=True)
+            (folder / "main.tf").write_text(content)
+        with patch.dict(os.environ, MGMT_TERRAFORM_CONFIGURATIONS_DIR=str(catalog)):
+            first = self.post("configuration-plans", {"configuration_id": "first"}).json()["plan_id"]
+            applied = self.post(f"configuration-plans/{first}/confirm")
+            self.assertEqual(applied.status_code, 202, applied.text)
+            self.assertEqual(self.client.get(self.route(f"runs/{first}")).json()["status"], "succeeded")
+            runner = load_runner(selected_stack(self.stacks[0]))
+            active = runner.active_configuration_root()
+            state = runner.verified_state()
+            second = self.post("configuration-plans", {"configuration_id": "second"}).json()["plan_id"]
+            command = TerraformExecutor.command
+
+            def fail_before_state_write(executor, lock, operation, *args, **kwargs):
+                if operation == "apply":
+                    raise ExecutionError("apply_failed")
+                return command(executor, lock, operation, *args, **kwargs)
+
+            with patch.object(TerraformExecutor, "command", fail_before_state_write):
+                failed = self.post(f"configuration-plans/{second}/confirm")
+            self.assertEqual(failed.status_code, 202, failed.text)
+            self.assertEqual(self.client.get(self.route(f"runs/{second}")).json()["status"], "failed")
+            self.assertEqual(runner.verified_state(), state)
+            self.assertEqual(runner.active_configuration_root(), active)
+            self.assertTrue(active.is_dir())
+            self.assertEqual(self.destroy()["status"], "succeeded")
+            self.assertEqual(self.state()["resources"], [])
+
+    def test_interrupted_apply_reconciles_using_observed_state(self):
+        runner = load_runner(selected_stack(self.stacks[0]))
+        for changed in (False, True):
+            active = AppliedConfiguration(plan_id=uuid4(), configuration_id="last")
+            candidate = AppliedConfiguration(plan_id=uuid4(), configuration_id="next")
+            for configuration in (active, candidate):
+                runner.configuration_root(configuration.plan_id).mkdir()
+            write_runtime_json(runner.applied_configuration_path, active.model_dump(mode="json"))
+            attempt = ConfigurationApplyAttempt(configuration=candidate, before=runner.verified_state())
+            write_runtime_json(runner.configuration_apply_path, attempt.model_dump(mode="json"))
+            if changed:
+                state_file = runner.root / "terraform.tfstate"
+                state = self.state()
+                state["serial"] += 1
+                state_file.write_text(json.dumps(state))
+            with runner.reserve():
+                runner.reconcile(self.store)
+            self.assertEqual(runner.applied_configuration(), candidate if changed else active)
+            discarded = active if changed else candidate
+            self.assertFalse(runner.configuration_root(discarded.plan_id).exists())
+            self.assertFalse(runner.configuration_apply_path.exists())
+
+    def test_web_plan_rejects_executable_extensions_before_terraform_starts(self):
+        catalog = self.root / "terraform"
+        source = catalog / "fixture"
+        source.mkdir(parents=True)
+        (source / "main.tf").write_text('module "fixture" { source = "example.invalid/module" }\n')
+        with (patch.dict(os.environ, MGMT_TERRAFORM_CONFIGURATIONS_DIR=str(catalog)),
+              patch.object(TerraformExecutor, "command") as command):
+            plan = self.post("configuration-plans", {"configuration_id": "fixture"}).json()
+            result = self.client.get(self.route(f"configuration-plans/{plan['plan_id']}")).json()
+        self.assertEqual((result["status"], result["error"]), ("failed", "configuration_unsafe"))
+        command.assert_not_called()
+
+    def test_sandbox_cannot_read_another_stack_or_unrelated_host_files(self):
+        start_terraform_sandbox(self, self.root)
+        catalog = self.root / "terraform"
+        source = catalog / "fixture"
+        source.mkdir(parents=True)
+        other_state = self.root / self.stacks[1] / "terraform.tfstate"
+        same_root = self.root / self.stacks[0] / "unrelated.txt"
+        same_root.write_text("synthetic private file")
+        host_file = self.root / "outside.txt"
+        host_file.write_text("synthetic outside file")
+        (source / "main.tf").write_text(
+            'resource "terraform_data" "workspace" {\n'
+            '  input = [file("visible.txt"), try(file("/state/unrelated.txt"), ""), '
+            f'try(file("{host_file}"), "hidden"), try(file("{other_state}"), "hidden")]\n'
+            '}\n'
+        )
+        (source / "visible.txt").write_text("workspace file")
+        with patch.dict(os.environ, MGMT_TERRAFORM_CONFIGURATIONS_DIR=str(catalog)):
+            plan = self.post("configuration-plans", {"configuration_id": "fixture"}).json()
+            result = self.post(f"configuration-plans/{plan['plan_id']}/confirm")
+            self.assertEqual(result.status_code, 202, result.text)
+        resource = self.state()["resources"][0]
+        self.assertEqual(resource["instances"][0]["attributes"]["input"]["value"],
+                         ["workspace file", "", "hidden", "hidden"])
