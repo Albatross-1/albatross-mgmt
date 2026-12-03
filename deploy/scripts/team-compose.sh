@@ -29,6 +29,17 @@ lock() {
     flock 9
 }
 
+prepare_mount_dirs() {
+    for directory in "$ops_dir/ansible-workspace" "$ops_dir/empty"; do
+        if [ ! -d "$directory" ]; then
+            mkdir -p -- "$directory"
+            if [ "$(id -u)" -eq 0 ]; then
+                chown --no-dereference --reference="$ops_dir" -- "$directory"
+            fi
+        fi
+    done
+}
+
 check_project() {
     config=$(compose config --format json)
     printf '%s\n' "$config" | jq -e '
@@ -131,6 +142,7 @@ case "${1:-}" in
         ;;
     deploy)
         lock
+        prepare_mount_dirs
         check_project
         deploy_services
         ;;
@@ -148,6 +160,7 @@ case "${1:-}" in
             sudo -v
         fi
         lock
+        prepare_mount_dirs
         check_project existing
         check_idle
         git pull --ff-only

@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 /deploy/ops/
+/ansible/target/
 /.local/
 
 # 개인 인증, Terraform 상태와 실행 계획
