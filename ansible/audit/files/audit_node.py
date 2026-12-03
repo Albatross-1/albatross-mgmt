@@ -11,9 +11,9 @@ from tempfile import TemporaryDirectory
 from xml.etree import ElementTree
 
 if __package__:
-    from .kisa_controls import controls_for, guide_for, supported_linux
+    from .kisa_controls import amazon_linux_2023, controls_for, guide_for, supported_linux
 else:
-    from kisa_controls import controls_for, guide_for, supported_linux
+    from kisa_controls import amazon_linux_2023, controls_for, guide_for, supported_linux
 
 SCAP_AUDIT_CHECKS = (
     ("xccdf_org.ssgproject.content_rule_package_audit_installed", "OpenSCAP", "감사 패키지 설치"),
@@ -131,6 +131,11 @@ def scap_rule_observation(data, check):
 
 
 def scap_findings(platform, datastream, profile):
+    if amazon_linux_2023(platform):
+        return [finding("linux.scap", platform["label"], "OpenSCAP 적용 여부", "unknown",
+                        "Amazon Linux 2023에는 이 배포의 OpenSCAP 데이터스트림을 적용하지 않습니다.",
+                        assessment="not_applicable")]
+
     def unavailable(reason):
         return [finding(*check, "unknown", reason) for check in SCAP_AUDIT_CHECKS]
 
@@ -168,7 +173,7 @@ def collect(scope="auto"):
         findings.extend(controls_for("linux", platform["label"], platform, True, read_command, nginx_finding))
         findings.append({**auditd_finding(platform), "guide": guide_for("linux.auditd.service")})
         datastream = os.getenv("ALBATROSS_SCAP_DATASTREAM")
-        if datastream:
+        if datastream or amazon_linux_2023(platform):
             findings.extend(scap_findings(platform, datastream, os.getenv("ALBATROSS_SCAP_PROFILE", "")))
     for family, label in (("nginx", "Nginx"), ("postgresql", "PostgreSQL")):
         if scope == family or (scope == "auto" and label in names):

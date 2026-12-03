@@ -18,6 +18,10 @@
   become: true
   any_errors_fatal: true
   tasks:
+    - name: Skip OpenSCAP provisioning on Amazon Linux 2023
+      ansible.builtin.meta: end_host
+      when: ansible_facts.distribution == "Amazon" and ansible_facts.distribution_major_version == "2023"
+
     - name: Match the configured data stream to the host platform
       ansible.builtin.assert:
         that:
@@ -27,6 +31,11 @@
             or (ansible_facts.distribution == 'Rocky' and ansible_facts.distribution_major_version == '9'
               and albatross_scap.datastream == '/usr/share/xml/scap/ssg/content/ssg-rl9-ds.xml')
           - albatross_scap.profile is match('^[A-Za-z0-9_.-]+$')
+
+    - name: Select hosts with a supported OpenSCAP data stream
+      ansible.builtin.group_by:
+        key: albatross_scap_verify
+      changed_when: false
 
     - name: Install the operating system's OpenSCAP scanner
       ansible.builtin.package:
@@ -123,7 +132,7 @@
           run_once: true
 
 - name: Verify the enrolled SCAP profiles on their targets
-  hosts: albatross_scap_deploy
+  hosts: albatross_scap_verify
   gather_facts: false
   vars:
     albatross_progress_step: scap

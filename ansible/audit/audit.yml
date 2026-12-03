@@ -4,17 +4,30 @@
   gather_facts: false
   become: true
   tasks:
-    - name: Begin discovering the enrolled node
-      ansible.builtin.include_tasks: tasks/cce-progress.yml
-      vars:
-        cce_stage: discovering
-
     - name: Collect configuration evidence
       block:
-        - name: Stage the pinned check and reference catalog on the host
-          ansible.builtin.include_tasks: tasks/kisa-stage.yml
+        - name: Begin staging the audit archive
+          ansible.builtin.include_tasks: tasks/cce-progress.yml
           vars:
-            kisa_files: [audit_node.py, kisa_controls.py, kisa_controls.json, cce_checks.py]
+            cce_stage: staging
+
+        - name: Create a private location for the assessment files
+          ansible.builtin.tempfile:
+            state: directory
+            prefix: albatross-kisa-
+          register: kisa_stage
+          changed_when: false
+
+        - name: Transfer and extract the audit archive
+          ansible.builtin.unarchive:
+            src: "{{ albatross_cce_archive }}"
+            dest: "{{ kisa_stage.path }}"
+          changed_when: false
+
+        - name: Begin discovering the enrolled node
+          ansible.builtin.include_tasks: tasks/cce-progress.yml
+          vars:
+            cce_stage: discovering
 
         - name: Discover the OS and installed assessment services
           ansible.builtin.command:
@@ -29,21 +42,6 @@
         - name: Select controls from the discovered host profile
           ansible.builtin.set_fact:
             cce_plan: "{{ detection.stdout | trim | from_json }}"
-
-        - name: Begin staging the selected controls
-          ansible.builtin.include_tasks: tasks/cce-progress.yml
-          vars:
-            cce_stage: staging
-
-        - name: Copy the per-control scripts that apply to this host
-          ansible.builtin.copy:
-            src: "{{ playbook_dir }}/{{ item.script }}"
-            dest: "{{ kisa_stage.path }}/{{ item.code }}.sh"
-            mode: '0600'
-          loop: "{{ albatross_cce_scripts | default([]) | selectattr('code', 'in', cce_plan.codes) | list }}"
-          loop_control:
-            label: "{{ item.code }}"
-          changed_when: false
 
         - name: Begin executing the selected controls
           ansible.builtin.include_tasks: tasks/cce-progress.yml

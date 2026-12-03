@@ -3,13 +3,17 @@
   hosts: target
   gather_facts: true
   become: true
+  vars:
+    auditd_rhel_family: >-
+      {{ (ansible_facts.distribution, ansible_facts.distribution_major_version)
+         in [('Rocky', '9'), ('Amazon', '2023')] }}
   tasks:
     - name: Confirm the host uses an approved auditd platform
       ansible.builtin.assert:
         that:
           - >
             (ansible_facts.distribution == "Ubuntu" and ansible_facts.distribution_version.startswith("24.04"))
-            or (ansible_facts.distribution == "Rocky" and ansible_facts.distribution_major_version == "9")
+            or auditd_rhel_family | bool
 
     - name: Read whether auditd is installed or absent
       ansible.builtin.command:
@@ -28,11 +32,11 @@
         cache_valid_time: 3600
       when: ansible_facts.distribution == "Ubuntu" and (auditd_load.stdout | trim) == "not-found"
 
-    - name: Install the audit package on Rocky if the unit is absent
+    - name: Install the audit package on Rocky and Amazon Linux if the unit is absent
       ansible.builtin.dnf:
         name: audit
         state: present
-      when: ansible_facts.distribution == "Rocky" and (auditd_load.stdout | trim) == "not-found"
+      when: auditd_rhel_family | bool and (auditd_load.stdout | trim) == "not-found"
 
     - name: Enable auditd at boot
       ansible.builtin.systemd_service:
@@ -40,11 +44,11 @@
         enabled: true
         daemon_reload: "{{ (auditd_load.stdout | trim) == 'not-found' }}"
 
-    - name: Start auditd on Ubuntu
+    - name: Start auditd on Ubuntu and Amazon Linux
       ansible.builtin.systemd_service:
         name: auditd.service
         state: started
-      when: ansible_facts.distribution == "Ubuntu"
+      when: ansible_facts.distribution in ["Ubuntu", "Amazon"]
 
     - name: Start auditd on Rocky with the audit service wrapper
       when: ansible_facts.distribution == "Rocky"

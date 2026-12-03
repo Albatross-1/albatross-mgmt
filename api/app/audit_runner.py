@@ -9,6 +9,7 @@ import tarfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -51,11 +52,21 @@ class AuditSettings:
             raise AuditUnavailable("설정한 Git 저장소 또는 고정 커밋을 확인하세요.") from None
         return proc.stdout
 
+    @cached_property
+    def audit_tree(self) -> str:
+        subtree = f"{self.revision}:ansible/audit"
+        try:
+            if self.git("cat-file", "-t", subtree).strip() == b"tree":
+                return self.git("rev-parse", subtree).decode("ascii").strip()
+        except AuditUnavailable:
+            pass
+        return self.revision
+
     def audit_files(self) -> tuple[str, ...]:
         present = []
         for path in KISA_FILES:
             try:
-                self.git("cat-file", "-e", f"{self.revision}:{path}")
+                self.git("cat-file", "-e", f"{self.audit_tree}:{path}")
                 present.append(path)
             except AuditUnavailable:
                 continue
@@ -63,9 +74,21 @@ class AuditSettings:
             raise AuditUnavailable("고정 커밋의 KISA 점검 파일 세트가 불완전합니다.")
         return PLAYBOOK_FILES + tuple(present)
 
+    def unix_support_files(self) -> tuple[str, ...]:
+        root = "files/checks/unix"
+        listing = self.git("ls-tree", "-rz", self.audit_tree, "--", f"{root}/lib", f"{root}/cce_result.sh")
+        files = []
+        for entry in listing.split(b"\0"):
+            metadata, _, path = entry.partition(b"\t")
+            if metadata.startswith((b"100644 blob ", b"100755 blob ")) and re.fullmatch(
+                rb"files/checks/unix/(?:cce_result\.sh|lib/[a-z]+\.sh)", path
+            ):
+                files.append(path.decode("ascii"))
+        return tuple(files)
+
     def scan_checks(self) -> list[CceCheck] | None:
         required = (*PLAYBOOK_FILES, *KISA_FILES, *CCE_FILES)
-        listing = self.git("ls-tree", "-rz", self.revision, "--", *required, "files/checks")
+        listing = self.git("ls-tree", "-rz", self.audit_tree, "--", *required, "files/checks")
         paths = set()
         for entry in listing.split(b"\0"):
             metadata, _, path = entry.partition(b"\t")
@@ -79,7 +102,7 @@ class AuditSettings:
         checks = []
         seen = set()
         try:
-            catalog = json.loads(self.git("show", f"{self.revision}:files/kisa_controls.json"))
+            catalog = json.loads(self.git("show", f"{self.audit_tree}:files/kisa_controls.json"))
             for entry in catalog:
                 scope = entry["scope"]
                 if scope not in SCRIPT_GROUPS or entry["method"] != "automatic":
@@ -120,8 +143,8 @@ class AuditSettings:
     def web16_files(self) -> tuple[str, ...]:
         files = self.audit_files()
         if not all(path in files for path in KISA_FILES) or (
-            b"albatross_change_path" not in self.git("show", f"{self.revision}:{WEB16_PLAYBOOK}")
-            or b"--expected-plan" not in self.git("show", f"{self.revision}:{WEB16_SCRIPT}")
+            b"albatross_change_path" not in self.git("show", f"{self.audit_tree}:{WEB16_PLAYBOOK}")
+            or b"--expected-plan" not in self.git("show", f"{self.audit_tree}:{WEB16_SCRIPT}")
         ):
             raise AuditUnavailable("고정 커밋에 WEB-16 계획 및 조치 파일이 필요합니다.")
         return (*files, WEB16_PLAYBOOK, WEB16_SCRIPT)
@@ -232,6 +255,30 @@ def write_inventory(path: Path, run: AuditRun, node: NodeSettings, settings: Aud
     path.write_text(json.dumps(payload), encoding="utf-8")
 
 
+def build_cce_archive(root: Path, scripts: list[dict], unix_support: tuple[str, ...]) -> Path:
+    files = {
+        name: f"files/{name}"
+        for name in ("audit_node.py", "cce_checks.py", "kisa_controls.py", "kisa_controls.json")
+    }
+    files.update({f"{script['code']}.sh": script["script"] for script in scripts})
+    files.update({path.removeprefix("files/checks/unix/"): path for path in unix_support})
+    destination = root / "cce-stage.tar.gz"
+    with tarfile.open(destination, "w:gz") as archive:
+        if any(name.startswith("lib/") for name in files):
+            library = tarfile.TarInfo("lib")
+            library.type = tarfile.DIRTYPE
+            library.mode = 0o700
+            archive.addfile(library)
+        for name, relative in files.items():
+            with (root / relative).open("rb") as source:
+                member = tarfile.TarInfo(name)
+                member.size = os.fstat(source.fileno()).st_size
+                member.mode = 0o600
+                archive.addfile(member, source)
+    destination.chmod(0o600)
+    return destination
+
+
 def run_playbook(
     run: AuditRun, node: NodeSettings, settings: AuditSettings, playbook: str, timeout: int,
     *, expected_plan: str | None = None, on_progress: Callable[[AuditProgress], None] | None = None,
@@ -247,9 +294,15 @@ def run_playbook(
         files_to_archive = settings.web16_files() if web16 else settings.audit_files()
         checks = None if web16 else settings.scan_checks()
         scripts = [check.model_dump() for check in checks or [] if check.script]
+        bundled = checks is not None and b"albatross_cce_archive" in settings.git(
+            "show", f"{settings.audit_tree}:audit.yml"
+        )
+        if bundled and run.audit_scope != "auto":
+            scripts = [script for script in scripts if script["scope"] == run.audit_scope]
         if checks is not None:
-            files_to_archive = (*files_to_archive, *CCE_FILES, *(script["script"] for script in scripts))
-        archive = settings.git("archive", "--format=tar", run.revision, *files_to_archive)
+            unix_support = settings.unix_support_files() if any(script["scope"] == "linux" for script in scripts) else ()
+            files_to_archive = (*files_to_archive, *CCE_FILES, *unix_support, *(script["script"] for script in scripts))
+        archive = settings.git("archive", "--format=tar", settings.audit_tree, *files_to_archive)
         with tarfile.open(fileobj=io.BytesIO(archive)) as files:
             files.extractall(root, filter="data")
         inventory = root / "inventory.yml"
@@ -262,13 +315,21 @@ def run_playbook(
             if expected_plan is not None:
                 variables.update(kisa_apply=True, kisa_expected_plan=expected_plan)
         elif checks is not None:
-            variables = {"albatross_cce_scripts": scripts, "albatross_cce_codes": [check.code for check in checks],
+            variables = {"albatross_cce_codes": [check.code for check in checks],
                          "albatross_progress_path": str(progress_file)}
+            if bundled:
+                variables["albatross_cce_archive"] = str(build_cce_archive(root, scripts, unix_support))
+            else:
+                variables.update(albatross_cce_scripts=scripts, albatross_cce_unix_support=unix_support)
         write_inventory(inventory, run, node, settings, variables)
+        control_directory = root / "ssh"
+        control_directory.mkdir(mode=0o700)
         config = root / "ansible.cfg"
         config.write_text(
             "[defaults]\nhost_key_checking = True\ninterpreter_python = auto_silent\n"
-            "[ssh_connection]\nssh_args = -o ControlMaster=no\n",
+            "[ssh_connection]\npipelining = True\n"
+            "ssh_args = -o ControlMaster=auto -o ControlPersist=120s\n"
+            f"control_path_dir = {control_directory}\n",
             encoding="utf-8",
         )
         env = {

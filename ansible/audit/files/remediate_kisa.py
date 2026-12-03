@@ -248,7 +248,7 @@ def main():
         parser.error("--expected-plan requires WEB-16 --apply")
     try:
         if not supported_linux(os_release()):
-            raise ValueError("조치 스크립트는 Ubuntu 24.04와 Rocky Linux 9용입니다.")
+            raise ValueError("조치 스크립트는 Ubuntu 24.04, Rocky Linux 9, Amazon Linux 2023용입니다.")
         if args.apply:
             lock = os.open("/run/lock/albatross-kisa.lock", os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
             try:
