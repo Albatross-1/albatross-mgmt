@@ -12,6 +12,7 @@ import { Incidents } from './Incidents'
 import { useStackDirectory } from './stackScope'
 import type { ManagedStack } from './stackScope'
 import { StackSelector } from './StackSelector'
+import { StackRegistryControls } from './StackRegistryControls'
 
 const LiveReports = lazy(() => import('./LiveReports').then(({ LiveReports }) => ({ default: LiveReports })))
 
@@ -20,12 +21,18 @@ export default function ProdApp({ account }: { account: ReactNode }) {
   const directory = useStackDirectory()
   const aws = useAwsConnection()
   const awsNotice = <AwsLoginNotice page={page} connection={aws} />
+  const emptyRegistry = directory.registryAvailable && !directory.stacks.length && !directory.loading && !directory.error
   const renderSelector = (inventory?: AwsInventory) =>
-    <StackSelector stacks={directory.stacks} active={directory.active?.stack_id} inventory={inventory} onSelect={directory.select} />
+    <>
+      <StackSelector stacks={directory.stacks} active={directory.active?.stack_id} inventory={inventory} onSelect={directory.select} />
+      {page === 'overview' && directory.registryAvailable && <StackRegistryControls stack={directory.active} empty={emptyRegistry}
+        onSaved={directory.refresh} />}
+    </>
   const views = <ManagementViews stack={directory.active} renderSelector={renderSelector}
-    awsAvailable={aws.available && !directory.loading} awsVersion={aws.version}
+    awsAvailable={aws.available && (Boolean(directory.active) || !directory.registryAvailable && !directory.loading && !directory.error)}
+    awsVersion={aws.version}
     awsNotice={<>{awsNotice}{directory.error && <p role="alert" className="panel-body subtle">{directory.error}{' '}
-      <button type="button" className="btn btn-text ops-button" onClick={directory.refresh}>다시 불러오기</button></p>}</>} />
+      <button type="button" className="btn btn-text ops-button" onClick={() => directory.refresh()}>다시 불러오기</button></p>}</>} />
   return <AppShell page={page} environment="prod" account={account}>
     {page === 'home' ? <ManagementHome stacks={directory.stacks} directoryLoading={directory.loading} directoryError={directory.error}
       awsNotice={awsNotice} awsAvailable={aws.available} awsVersion={aws.version}
@@ -39,7 +46,7 @@ export default function ProdApp({ account }: { account: ReactNode }) {
       : directory.loading ? <p className="panel-body subtle" role="status">AWS 환경 목록을 불러오는 중입니다.</p>
       : directory.error ? <section className="card panel live-waiting" role="alert">
         <p>{directory.error}</p>
-        <button type="button" className="btn btn-outline ops-button" onClick={directory.refresh}>다시 불러오기</button>
+        <button type="button" className="btn btn-outline ops-button" onClick={() => directory.refresh()}>다시 불러오기</button>
       </section> : views}
   </AppShell>
 }
