@@ -1,0 +1,30 @@
+Patroni 도입 후 갱신 필요
+
+# PostgreSQL 백업과 복구
+
+`deploy-db.yml`은 운영 DB와 복구 DB에 PostgreSQL과 애플리케이션 계정을 준비합니다. 운영 DB에만 초기 애플리케이션 DB를 만듭니다. 두 노드에는 같은 DB 이름, 계정 및 암호를 사용합니다. 백업이 설정된 DB에서 AWS CLI를 사용할 수 없으면 Ansible이 공식 Linux 아카이브의 SHA-256을 확인해 설치합니다. 설치 시 패키지 미러와 `awscli.amazonaws.com`에 HTTPS로 연결해야 합니다. S3 요청에는 Terraform이 연결한 인스턴스 역할을 사용합니다.
+
+PostgreSQL에서 새로 저장하는 비밀번호의 기본 방식을 SCRAM-SHA-256으로 맞춥니다. 설정이 다른 경우 PostgreSQL 설정을 다시 불러오고 실제 적용된 값을 확인합니다. [PostgreSQL 비밀번호 저장 설정](https://www.postgresql.org/docs/16/runtime-config-connection.html#GUC-PASSWORD-ENCRYPTION)
+
+Terraform `database_recovery` JSON에 S3 버킷, 리전, 프로젝트와 앱 서브넷 CIDR이 들어 있습니다. DB 사용자 값은 Ansible Vault 변수로 전달합니다.
+
+```bash
+ansible-playbook -i deployment.json deploy-db.yml -e @database-recovery.json -e @db-vault.yml
+ansible-playbook -i deployment.json backup-db.yml -e @database-recovery.json -e @db-vault.yml
+ansible-playbook -i deployment.json restore-db.yml --limit RECOVERY_EC2_ID \
+  -e @database-recovery.json -e @db-vault.yml -e "db_backup_id=BACKUP_ID"
+```
+
+앱 DB 변수는 `db_app_name`, `db_app_role`, `db_app_password`입니다. 백업 작업이 출력한 `backup_id`를 복구에 사용합니다. 복구 작업은 체크섬을 비교하고 새 DB에 트랜잭션으로 복원한 뒤, 같은 앱 계정으로 접속해 데이터 읽기를 확인합니다. 검증이 끝나면 S3에 확인서를 올립니다. 같은 백업을 재실행하면 기존에 복구한 DB의 동일한 식별값과 접속을 확인합니다.
+
+Linux MGMT의 `app.db_recovery --latest --apply`는 최근 완료 백업을 선택하고 `recover-db.yml`을 통해 지정된 복구 EC2에 PostgreSQL 준비와 복원을 실행합니다. 검증이 끝나면 사설 DNS를 전환합니다. [관리 API 복구 명령](../../docs/operations/api.md#복구-노드로-사설-dns-전환)
+
+Compose의 `db-recovery`는 복원 작업의 Ansible 단계를 같은 공유 디렉터리에 사고 ID와 함께 기록합니다. 수동 복원이 시작되는 순간부터 화면에서 대상 EC2를 표시하려면 배포 절차의 진행 기록 환경을 설정하고, 실제 EC2 ID를 두 위치에 같은 값으로 지정합니다.
+
+```sh
+recovery_id=RECOVERY_EC2_ID
+ALBATROSS_PROGRESS_TARGET_ID="$recovery_id" \
+  ansible-playbook -i "$inventory_dir/deployment.json" recover-db.yml --limit "$recovery_id" \
+  --ask-vault-pass -e "@$inventory_dir/database-recovery.json" \
+  -e @/path/to/workloads.vault.yml -e "db_backup_id=BACKUP_ID"
+```

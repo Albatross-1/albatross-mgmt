@@ -1,0 +1,46 @@
+# Web·API 배포
+
+### 첫 배포
+
+`deploy/sync-terraform.py`가 생성한 배포 인벤토리를 사용합니다. 관리 VM에서 대상 서버에 연결할 경로와 검증한 SSH 호스트 키, 배포 키, 대상 아키텍처용 Linux `uv`·Telegraf 바이너리를 준비합니다. 아래 예시에서는 `example-fe`, `example-be`를 `albatross-mgmt` 옆에 내려받았다고 가정합니다. 명령은 `ansible/audit/`에서 실행합니다.
+
+```sh
+(cd ../../../example-fe && npm ci && VITE_API_URL= npm run build)
+ansible-vault create /path/to/workloads.vault.yml
+# 배포에 사용하는 Terraform 상태와 MGMT 인벤토리의 경로를 지정합니다.
+terraform_dir=../../deploy/ops/terraform/amazon
+inventory_dir=../../deploy/ops/inventory
+export ALBATROSS_PROGRESS_DIR="$inventory_dir/ansible-progress"
+export ALBATROSS_PROGRESS_VPC_ID="$(terraform -chdir="$terraform_dir" output -raw vpc_id)"
+export ALBATROSS_PROGRESS_INVENTORY_SET="$(terraform -chdir="$terraform_dir" output -json management_env | python3 -c 'import json, sys; print(json.load(sys.stdin)["MGMT_AWS_PROJECT"])')"
+export ANSIBLE_CALLBACK_PLUGINS="$PWD/callback_plugins${ANSIBLE_CALLBACK_PLUGINS:+:$ANSIBLE_CALLBACK_PLUGINS}"
+export ANSIBLE_CALLBACKS_ENABLED="albatross_progress${ANSIBLE_CALLBACKS_ENABLED:+,$ANSIBLE_CALLBACKS_ENABLED}"
+ansible-playbook -i "$inventory_dir/deployment.json" deploy.yml \
+  --ask-vault-pass -e @/path/to/workloads.vault.yml
+```
+
+관리 화면은 공유 인벤토리 아래의 `ansible-progress/<run_id>.json`에서 실제 단계와 확인 시각을 읽습니다. Rocky와 Ubuntu를 각각 배포할 때 각 Terraform 상태의 VPC 및 프로젝트와 해당 인벤토리를 같이 지정합니다. `--check`는 진행 기록을 만들지 않습니다.
+
+Vault에는 `db_app_name`, `db_app_role`, `db_app_password`, `api_secret_key`, `api_first_superuser`, `api_first_superuser_password`, `api_uv_binary`, `telegraf_binary`를 넣습니다. `api_uv_binary`와 `telegraf_binary`에는 MGMT에서 읽을 수 있는 절대 경로를 지정합니다. `api_first_superuser`에는 예시 앱 로그인에 쓸 이메일을 지정합니다. 인벤토리의 DB DNS와 Vault의 앱 계정을 합쳐 API 환경을 생성합니다.
+
+`deploy.yml`은 SSH 연결과 첫 부팅을 확인하고 **Telegraf → PostgreSQL → FastAPI → Nginx**를 설치합니다. Ubuntu의 기본 공식 APT 저장소는 HTTPS로 연결합니다. 첫 API 노드에서 Alembic과 초기 관리자 생성을 실행한 뒤 API에서 앱 DB 조회까지 확인합니다. Terraform에서 S3 백업을 켰으면 배포 마지막에 초기 백업을 저장하고 `backup_id`를 출력합니다. 앱에 시연 데이터를 입력한 뒤에는 `backup-db.yml`을 다시 실행해 해당 데이터가 포함된 백업을 만듭니다.
+
+첫 배포의 PostgreSQL 설치는 운영 DB에 적용됩니다. 복구 EC2는 Telegraf가 동작하는 대기 상태로 두고, 실제 복구 시 `recover-db.yml`이 PostgreSQL을 설치한 뒤 백업을 복원합니다.
+
+### 서비스별 배포
+
+Terraform의 `deployment_inventory` 출력을 Ansible 인벤토리로 사용합니다. 대상 ID를 별칭으로 확인된 SSH 호스트 키를 등록합니다. `deploy-web.yml`은 빌드된 React 파일과 Nginx 구성을 Web 그룹에 하나씩 배포합니다. `deploy-api.yml`은 잠금 파일이 포함된 예시 API를 API 그룹에 하나씩 배포합니다. 각 서비스는 자기 인스턴스의 응답 식별값을 헬스체크 헤더로 제공합니다.
+
+서비스별 태스크와 핸들러는 `roles/example_web`, `roles/example_api`, `roles/example_db`에 있습니다. 전체 배포와 개별 배포에서 같은 역할을 사용합니다. `recover-db.yml`도 `deploy-db.yml`을 통해 `example_db` 역할을 복구 대상에 적용합니다.
+
+```bash
+ansible-playbook -i deployment.json deploy-web.yml -e "web_build_dir=/path/to/example-fe/dist"
+ansible-playbook -i deployment.json deploy-api.yml \
+  -e "api_source_dir=/path/to/example-be api_env_file=/path/to/example-be.env api_uv_binary=/path/to/linux-uv"
+```
+
+API 배포에는 대상 아키텍처의 Linux uv 바이너리와 예시 API 환경 파일이 필요합니다. 환경 파일에는 서비스가 사용할 PostgreSQL 주소와 예시 API의 필수 값을 넣습니다. 의존 패키지 설치에는 인스턴스에서 HTTPS 연결이 필요합니다. Web은 `/healthz`, API는 `/api/v1/utils/health-check/`에서 준비 상태와 응답 식별값을 반환합니다.
+
+## OpenSCAP 준비
+
+`deploy.yml`은 Terraform에서 `scap`이 지정된 노드에 `deploy-scap.yml`을 실행합니다. Ubuntu 24.04에서 스캐너 설치에 서명된 `universe` 저장소가 필요합니다. 데이터스트림이 필요하면 MGMT에서 ComplianceAsCode 0.1.82 릴리스를 검증하고 해당 XML만 SSH로 전송합니다. Rocky Linux 9에서는 배포판의 `scap-security-guide` 패키지를 사용합니다. 데이터스트림이 이미 있으면 해당 파일을 사용합니다. 마지막에 지정한 프로파일을 읽을 수 있는지 확인합니다. Amazon Linux 2023은 OpenSCAP 설치를 건너뛰고 점검 보고서에 미적용으로 표시합니다. [ComplianceAsCode 0.1.82](https://github.com/ComplianceAsCode/content/releases/tag/v0.1.82)
