@@ -263,7 +263,11 @@ export function TerraformPlanControl({ root, stack, active, enabled, variableEdi
       </div>}
       {loadError && <p className="console-destroy-state is-error" role="alert">{loadError}</p>}
       {planError && <p className="console-destroy-state is-error" role="alert">{planError}</p>}
-      {plan?.status === 'failed' && <p className="console-destroy-state is-error" role="alert">계획을 만들지 못했습니다. 실행 콘솔을 확인하세요.</p>}
+      {plan?.status === 'failed' && <p className="console-destroy-state is-error" role="alert">
+        {plan.error === 'apply_destructive'
+          ? '삭제·교체·가져오기 또는 리소스 이동이 포함된 계획은 이 화면에서 적용할 수 없습니다. 실행 콘솔에서 변경을 확인하세요.'
+          : '계획을 만들지 못했습니다. 실행 콘솔을 확인하세요.'}
+      </p>}
       {plan?.status === 'no_changes' && <div className="console-destroy-result" role="status">
         <p><strong>변경 없음</strong></p>
         <p>{configurationChangeCounts(plan.changes)}</p>
