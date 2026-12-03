@@ -1,0 +1,54 @@
+apiVersion: 1
+
+# Telegram 알림(선택). 봇 토큰과 채팅 ID는 서버 첫 부팅 때 setup.sh 가 AWS Parameter Store에서 읽어
+# /etc/albatross-mon/grafana.env 에 넣고, 아래 $TELEGRAM_BOT_TOKEN / $TELEGRAM_CHAT_ID 로 쓰입니다. 코드·Terraform 상태에는 남지 않습니다.
+# 값이 없으면 이 파일은 켜지지 않습니다(/opt/albatross/telegram.yml 에 그대로 남음).
+#
+# 보내는 규칙
+#  - 알림 레이블 notify=telegram 인 것만 Telegram으로 갑니다(alert-rules.yml 의 albatross-notify 그룹: 서버 다운 4종 + 서버 복구).
+#  - 나머지 알림은 전과 똑같이 복구 프로그램(recovery.py)으로만 갑니다. 서버를 다시 켜는 일은 이 파일과 무관합니다.
+#  - 해결됨(resolved) 메시지는 보내지 않습니다. 복구는 TelegramServerRecovered 알림이 이유와 함께 따로 알려 줍니다.
+contactPoints:
+  - orgId: 1
+    name: Telegram_Alert
+    receivers:
+      - uid: albatross-telegram
+        type: telegram
+        disableResolveMessage: true
+        settings:
+          bottoken: "$TELEGRAM_BOT_TOKEN"
+          chatid: "$TELEGRAM_CHAT_ID"
+          message: '{{ template "albatross_telegram" . }}'
+
+# Telegram 문구: 제목(summary) + 이유(description). 내용은 alert-rules.yml 에서 정합니다.
+templates:
+  - orgId: 1
+    name: albatross_telegram
+    template: |
+      {{ define "albatross_telegram" -}}
+      {{ range .Alerts.Firing -}}
+      {{ .Annotations.summary }}
+      {{ .Annotations.description }}
+
+      {{ end -}}
+      {{- end }}
+
+# 알림 정책 전체(policies.yml 과 같은 기본 + Telegram 길 하나). 두 파일이 함께 켜지지 않도록 setup.sh 가 policies.yml 을 끕니다.
+policies:
+  - orgId: 1
+    receiver: albatross-recovery
+    group_by: ['alertname', 'instance_id']
+    group_wait: 10s
+    group_interval: 30s
+    # 아직 해결되지 않으면 5분 뒤 다시 보내 재시도합니다.
+    repeat_interval: 5m
+    routes:
+      - receiver: Telegram_Alert
+        object_matchers:
+          - ['notify', '=', 'telegram']
+        # 여러 서버가 한꺼번에 내려가면(가용영역 장애 등) 한 메시지에 모아 보냅니다.
+        group_by: ['alertname']
+        group_wait: 15s
+        group_interval: 1m
+        # 서버가 계속 내려가 있어도 Telegram은 12시간 동안 다시 보내지 않습니다.
+        repeat_interval: 12h

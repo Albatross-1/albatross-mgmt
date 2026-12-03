@@ -1,7 +1,11 @@
 # Grafana 알림 규칙. 규칙을 추가하려면 아래 블록 하나를 복사해 uid, title, expr, 임계값(evaluator), for, summary만 바꿉니다.
 #  - 쿼리 A: Prometheus에서 값을 조회  - B: 마지막 값만 사용  - C: 임계값 비교(참이면 알림)
 #  - title(alertname)이 InstanceStopped / InstanceStatusCheckFailed 이고 instance_id 레이블이 있으면 recovery.py가 서버를 조치합니다.
-#  - 설명(annotations)의 $$labels 는 Grafana 환경변수 치환을 피하려고 $$ 로 씁니다.
+#  - 설명(annotations)의 레이블은 {{ .Labels.이름 }} 으로 씁니다. 파일 프로비저닝은 설명의 $ 를 환경변수로 바꾸지 않으므로
+#    $labels 가 아니라 .Labels 로 써야 어느 경우에도 안전합니다. 값은 {{ .Values.B.Value }}.
+#  - Telegram 알림은 아래 albatross-notify 그룹의 규칙(레이블 notify: telegram)만 보냅니다. 서버를 다시 켜는 규칙(albatross-ec2)과
+#    따로 둔 이유: 다시 켜기는 5분마다 재시도해야 하고 Telegram은 12시간에 한 번만 보내야 해서 알림 정책이 달라야 합니다.
+#    Telegram 문구는 summary(제목) + description(이유)이고, 다운 이유(reason)는 recovery.py 가 AWS 기록에서 만들어 줍니다.
 apiVersion: 1
 
 groups:
@@ -19,7 +23,7 @@ groups:
         isPaused: false
         labels: { severity: critical }
         annotations:
-          summary: "{{ $$labels.name }} 서버가 중지됨 (자동 시작 대상)"
+          summary: "{{ .Labels.name }} 서버가 중지됨 (자동 시작 대상)"
         data:
           - refId: A
             relativeTimeRange: { from: 300, to: 0 }
@@ -40,7 +44,7 @@ groups:
         isPaused: false
         labels: { severity: critical }
         annotations:
-          summary: "{{ $$labels.name }} 인스턴스 상태 검사 실패 (자동 재부팅 대상)"
+          summary: "{{ .Labels.name }} 인스턴스 상태 검사 실패 (자동 재부팅 대상)"
         data:
           - refId: A
             relativeTimeRange: { from: 300, to: 0 }
@@ -61,7 +65,7 @@ groups:
         isPaused: false
         labels: { severity: critical }
         annotations:
-          summary: "{{ $$labels.name }} AWS 시스템 상태 검사 실패 (AWS 자동 복구 확인)"
+          summary: "{{ .Labels.name }} AWS 시스템 상태 검사 실패 (AWS 자동 복구 확인)"
         data:
           - refId: A
             relativeTimeRange: { from: 300, to: 0 }
@@ -82,7 +86,7 @@ groups:
         isPaused: false
         labels: { severity: critical }
         annotations:
-          summary: "{{ $$labels.name }} 서버가 삭제됨 (다시 켤 수 없음, Terraform으로 재구성)"
+          summary: "{{ .Labels.name }} 서버가 삭제됨 (다시 켤 수 없음, Terraform으로 재구성)"
         data:
           - refId: A
             relativeTimeRange: { from: 300, to: 0 }
@@ -103,12 +107,143 @@ groups:
         isPaused: false
         labels: { severity: critical }
         annotations:
-          summary: "{{ $$labels.name }} 15분 넘게 중지 상태 - 직접 확인 필요"
+          summary: "{{ .Labels.name }} 15분 넘게 중지 상태 - 직접 확인 필요"
         data:
           - refId: A
             relativeTimeRange: { from: 300, to: 0 }
             datasourceUid: prometheus
             model: { refId: A, datasource: { type: prometheus, uid: prometheus }, editorMode: code, expr: 'albatross_instance_state{state="stopped"}', instant: true, range: false, intervalMs: 1000, maxDataPoints: 43200 }
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last, settings: { mode: dropNN }, datasource: { type: __expr__, uid: __expr__ }, intervalMs: 1000, maxDataPoints: 43200 }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: B, datasource: { type: __expr__, uid: __expr__ }, conditions: [ { type: query, evaluator: { type: gt, params: [0] }, operator: { type: and }, query: { params: [C] }, reducer: { type: last, params: [] } } ], intervalMs: 1000, maxDataPoints: 43200 }
+  - orgId: 1
+    name: albatross-notify
+    folder: Albatross
+    interval: 10s
+    rules:
+      - uid: albatross-notify-stopped
+        title: TelegramServerStopped
+        condition: C
+        for: 30s
+        noDataState: OK
+        execErrState: Error
+        isPaused: false
+        labels: { severity: critical, notify: telegram }
+        annotations:
+          summary: "🔴 서버 다운: {{ .Labels.name }} (중지됨)"
+          description: |-
+            다운 이유: {{ .Labels.reason }}
+            서버: {{ .Labels.instance_id }} / {{ .Labels.az }}
+            자동 복구: {{ .Labels.auto }} (중지되면 서버 시작을 요청함)
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, datasource: { type: prometheus, uid: prometheus }, editorMode: code, expr: 'albatross_instance_state{state="stopped"}', instant: true, range: false, intervalMs: 1000, maxDataPoints: 43200 }
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last, settings: { mode: dropNN }, datasource: { type: __expr__, uid: __expr__ }, intervalMs: 1000, maxDataPoints: 43200 }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: B, datasource: { type: __expr__, uid: __expr__ }, conditions: [ { type: query, evaluator: { type: gt, params: [0] }, operator: { type: and }, query: { params: [C] }, reducer: { type: last, params: [] } } ], intervalMs: 1000, maxDataPoints: 43200 }
+      - uid: albatross-notify-check-failed
+        title: TelegramServerCheckFailed
+        condition: C
+        for: 2m
+        noDataState: OK
+        execErrState: Error
+        isPaused: false
+        labels: { severity: critical, notify: telegram }
+        annotations:
+          summary: "🔴 서버 다운: {{ .Labels.name }} (인스턴스 상태 검사 실패)"
+          description: |-
+            다운 이유: {{ .Labels.reason }}
+            서버: {{ .Labels.instance_id }} / {{ .Labels.az }}
+            자동 복구: {{ .Labels.auto }} (검사 실패가 계속되면 재부팅을 요청함)
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, datasource: { type: prometheus, uid: prometheus }, editorMode: code, expr: 'albatross_instance_status_ok{check="instance"}', instant: true, range: false, intervalMs: 1000, maxDataPoints: 43200 }
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last, settings: { mode: dropNN }, datasource: { type: __expr__, uid: __expr__ }, intervalMs: 1000, maxDataPoints: 43200 }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: B, datasource: { type: __expr__, uid: __expr__ }, conditions: [ { type: query, evaluator: { type: lt, params: [1] }, operator: { type: and }, query: { params: [C] }, reducer: { type: last, params: [] } } ], intervalMs: 1000, maxDataPoints: 43200 }
+      - uid: albatross-notify-system-failed
+        title: TelegramServerSystemFailed
+        condition: C
+        for: 2m
+        noDataState: OK
+        execErrState: Error
+        isPaused: false
+        labels: { severity: critical, notify: telegram }
+        annotations:
+          summary: "🔴 서버 다운: {{ .Labels.name }} (AWS 시스템 상태 검사 실패)"
+          description: |-
+            다운 이유: {{ .Labels.reason }}
+            서버: {{ .Labels.instance_id }} / {{ .Labels.az }}
+            자동 복구: 이 검사는 AWS 쪽 문제라 우리가 조치하지 않음 (AWS가 복구하거나, 계속되면 직접 확인)
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, datasource: { type: prometheus, uid: prometheus }, editorMode: code, expr: 'albatross_instance_status_ok{check="system"}', instant: true, range: false, intervalMs: 1000, maxDataPoints: 43200 }
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last, settings: { mode: dropNN }, datasource: { type: __expr__, uid: __expr__ }, intervalMs: 1000, maxDataPoints: 43200 }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: B, datasource: { type: __expr__, uid: __expr__ }, conditions: [ { type: query, evaluator: { type: lt, params: [1] }, operator: { type: and }, query: { params: [C] }, reducer: { type: last, params: [] } } ], intervalMs: 1000, maxDataPoints: 43200 }
+      - uid: albatross-notify-terminated
+        title: TelegramServerTerminated
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        isPaused: false
+        labels: { severity: critical, notify: telegram }
+        annotations:
+          summary: "🔴 서버 삭제됨: {{ .Labels.name }}"
+          description: |-
+            삭제 이유: {{ .Labels.reason }}
+            서버: {{ .Labels.instance_id }} / {{ .Labels.az }}
+            자동 복구: 불가능 (삭제된 서버는 다시 켤 수 없음, Terraform으로 재구성)
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, datasource: { type: prometheus, uid: prometheus }, editorMode: code, expr: 'albatross_instance_terminated', instant: true, range: false, intervalMs: 1000, maxDataPoints: 43200 }
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last, settings: { mode: dropNN }, datasource: { type: __expr__, uid: __expr__ }, intervalMs: 1000, maxDataPoints: 43200 }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: B, datasource: { type: __expr__, uid: __expr__ }, conditions: [ { type: query, evaluator: { type: gt, params: [0] }, operator: { type: and }, query: { params: [C] }, reducer: { type: last, params: [] } } ], intervalMs: 1000, maxDataPoints: 43200 }
+      - uid: albatross-notify-recovered
+        title: TelegramServerRecovered
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        isPaused: false
+        labels: { severity: info, notify: telegram }
+        annotations:
+          summary: "🟢 서버 복구: {{ .Labels.name }}"
+          description: |-
+            복구 이유: {{ .Labels.way }}
+            다운 이유: {{ .Labels.reason }} ({{ .Labels.was }})
+            다운 시간: 약 {{ printf "%.0f" .Values.B.Value }}초
+            서버: {{ .Labels.instance_id }} / {{ .Labels.az }}
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, datasource: { type: prometheus, uid: prometheus }, editorMode: code, expr: 'albatross_instance_recovered', instant: true, range: false, intervalMs: 1000, maxDataPoints: 43200 }
           - refId: B
             datasourceUid: __expr__
             model: { refId: B, type: reduce, expression: A, reducer: last, settings: { mode: dropNN }, datasource: { type: __expr__, uid: __expr__ }, intervalMs: 1000, maxDataPoints: 43200 }
@@ -129,7 +264,7 @@ groups:
         isPaused: false
         labels: { severity: warning }
         annotations:
-          summary: "{{ $$labels.job }} {{ $$labels.name }} {{ $$labels.instance }} 응답 없음"
+          summary: "{{ .Labels.job }} {{ .Labels.name }} {{ .Labels.instance }} 응답 없음"
         data:
           - refId: A
             relativeTimeRange: { from: 300, to: 0 }

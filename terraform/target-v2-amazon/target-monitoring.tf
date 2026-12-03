@@ -8,13 +8,18 @@ locals {
   loki_image       = "docker.io/grafana/loki:3.7.7"
   loki_retention   = "168h" # 로그 보관 기간(7일). 데이터 디스크(기본 20GiB)를 Prometheus와 나눠 씁니다.
 
+  # 서버에 넣는 설정 파일에서 주석만 있는 줄을 뺍니다. EC2 user data 한도(16KB, 압축 후)가 있어서 주석이 많은 파일의 크기를 줄입니다.
+  # 저장소의 원본 파일은 그대로이고, 서버에 들어가는 사본에서만 빠집니다. 줄 중간의 주석은 남습니다.
+  comment_lines = "/(?m)^[ \\t]*#[^\\n]*\\n/"
+
   monitoring_files = {
     for zone, ip in local.monitoring_ips : zone => {
-      "/opt/albatross/setup.sh" = templatefile("${path.module}/monitoring/setup.sh.tftpl", {
+      "/opt/albatross/setup.sh" = replace(templatefile("${path.module}/monitoring/setup.sh.tftpl", {
         prometheus_image = local.prometheus_image, grafana_image = local.grafana_image, loki_image = local.loki_image
-      })
-      "/opt/albatross/recovery.py" = file("${path.module}/monitoring/recovery.py")
-      "/opt/albatross/status.py"   = file("${path.module}/monitoring/status.py")
+        project          = var.project, region = var.aws_region
+      }), local.comment_lines, "")
+      "/opt/albatross/recovery.py" = replace(file("${path.module}/monitoring/recovery.py"), local.comment_lines, "")
+      "/opt/albatross/status.py"   = replace(file("${path.module}/monitoring/status.py"), local.comment_lines, "")
       "/etc/albatross-mon/prometheus.yml" = templatefile("${path.module}/monitoring/prometheus.yml.tftpl", {
         prometheus_targets = jsonencode([for i in values(local.monitoring_ips) : "${i}:9090"])
         grafana_targets    = jsonencode([for i in values(local.monitoring_ips) : "${i}:3000"])
@@ -28,8 +33,11 @@ locals {
         retention = local.loki_retention
       })
       "/etc/albatross-mon/grafana/provisioning/datasources/datasources.yml"      = file("${path.module}/monitoring/grafana/datasource.yml")
-      "/etc/albatross-mon/grafana/provisioning/alerting/alert-rules.yml"         = file("${path.module}/monitoring/grafana/alert-rules.yml")
-      "/etc/albatross-mon/grafana/provisioning/alerting/contact-points.yml"      = file("${path.module}/monitoring/grafana/contact-points.yml")
+      "/etc/albatross-mon/grafana/provisioning/alerting/alert-rules.yml"         = replace(file("${path.module}/monitoring/grafana/alert-rules.yml"), local.comment_lines, "")
+      "/etc/albatross-mon/grafana/provisioning/alerting/contact-points.yml"      = replace(file("${path.module}/monitoring/grafana/contact-points.yml"), local.comment_lines, "")
+      "/etc/albatross-mon/grafana/provisioning/alerting/policies.yml"            = replace(file("${path.module}/monitoring/grafana/policies.yml"), local.comment_lines, "")
+      # Telegram 설정이 있을 때만 setup.sh 가 provisioning/alerting 으로 복사해 켭니다.
+      "/opt/albatross/telegram.yml" = replace(file("${path.module}/monitoring/grafana/telegram.yml"), local.comment_lines, "")
       "/etc/albatross-mon/grafana/provisioning/dashboards/dashboards.yml"        = file("${path.module}/monitoring/grafana/dashboards.yml")
       "/etc/albatross-mon/grafana/provisioning/dashboard-files/albatross.json"   = replace(file("${path.module}/monitoring/grafana/albatross-dashboard.json"), "__MONITOR__", upper(zone))
       "/etc/systemd/system/albatross-recovery.service" = templatefile("${path.module}/monitoring/albatross-recovery.service.tftpl", {
@@ -45,6 +53,14 @@ locals {
         image = local.loki_image
       })
     }
+  }
+
+  # cloud-init 설정(서버 첫 부팅 때 파일을 쓰고 setup.sh 를 실행). 서버마다 파일이 조금씩 달라 서버별로 만듭니다.
+  monitoring_user_data = {
+    for zone, files in local.monitoring_files : zone => base64gzip(join("\n", ["#cloud-config", yamlencode({
+      write_files = [for path, content in files : { path = path, content = content, permissions = "0644" }]
+      runcmd      = [["bash", "/opt/albatross/setup.sh"]]
+    })]))
   }
 }
 
@@ -64,6 +80,8 @@ resource "aws_iam_role_policy_attachment" "monitoring_ssm" {
 }
 
 # 조회는 전체, 시작·재부팅은 이 프로젝트 태그가 붙은 EC2만 허용합니다. (삭제·생성 권한 없음)
+# 세 번째 문장은 Telegram 설정(봇 토큰·채팅 ID)을 서버 첫 부팅 때 읽는 권한입니다. 읽기 전용이고 /<프로젝트>/telegram/ 아래 값만 가능합니다.
+# 값 자체는 Terraform이 만들지 않고 사람이 aws ssm put-parameter 로 넣어 둡니다(Terraform 상태·서버 설정에 남기지 않기 위해).
 resource "aws_iam_role_policy" "monitoring_recovery" {
   count = local.target_count
   name  = "ec2-recovery"
@@ -81,6 +99,11 @@ resource "aws_iam_role_policy" "monitoring_recovery" {
         Action    = ["ec2:StartInstances", "ec2:RebootInstances"]
         Resource  = "arn:aws:ec2:${var.aws_region}:*:instance/*"
         Condition = { StringEquals = { "aws:ResourceTag/Project" = var.project } }
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["ssm:GetParameter"]
+        Resource = "arn:aws:ssm:${var.aws_region}:*:parameter/${var.project}/telegram/*"
       }
     ]
   })
@@ -105,10 +128,7 @@ resource "aws_instance" "monitoring" {
   associate_public_ip_address = false
   # 설정 파일이 바뀌면 서버를 새로 만들어야 반영됩니다(cloud-init은 첫 부팅에만 파일을 씁니다). 데이터 디스크(EBS)는 유지됩니다.
   user_data_replace_on_change = true
-  user_data_base64 = base64gzip(join("\n", ["#cloud-config", yamlencode({
-    write_files = [for path, content in local.monitoring_files[each.key] : { path = path, content = content, permissions = "0644" }]
-    runcmd      = [["bash", "/opt/albatross/setup.sh"]]
-  })]))
+  user_data_base64            = local.monitoring_user_data[each.key]
 
   metadata_options {
     http_tokens = "required"
@@ -129,6 +149,13 @@ resource "aws_instance" "monitoring" {
   # 최신 AMI가 새로 나와도 이미 만든 서버를 교체하지 않습니다.
   lifecycle {
     ignore_changes = [ami]
+
+    # EC2 user data는 압축 후 16KB(16384바이트)까지입니다. 넘으면 서버를 만드는 단계에서 실패하므로 계획 단계에서 먼저 막습니다.
+    # 21000자(base64) = 약 15750바이트. 설정 파일을 늘렸다면 주석·불필요한 파일을 줄이세요.
+    precondition {
+      condition     = length(local.monitoring_user_data[each.key]) <= 21000
+      error_message = "monitoring user data too large (limit 16KB). Reduce files in monitoring/."
+    }
   }
 
   tags = { Name = "monitoring-${each.key}", Role = "monitoring" }

@@ -2,6 +2,7 @@
 """서버 안에서 모니터링 상태를 짧게 보여줍니다. 사용: status.py check | alerts"""
 import base64
 import json
+import os
 import subprocess
 import sys
 import urllib.request
@@ -47,6 +48,13 @@ def cluster():
     return "%s, 서버 %d대 연결, 연결 실패 %d대" % ("정상" if ok else "확인 필요", values["members"], values.get("failed_peers", 0))
 
 
+def telegram():
+    # setup.sh 가 서버 첫 부팅 때 Parameter Store 에 Telegram 설정이 있으면 이 파일을 켭니다.
+    if os.path.exists("/etc/albatross-mon/grafana/provisioning/alerting/telegram.yml"):
+        return "켜짐 (서버 다운·서버 복구 알림을 보냄)"
+    return "꺼짐 (Parameter Store 에 telegram 설정이 없어 알림 없이 시작함)"
+
+
 def rule_summary():
     found = rules()
     bad = ["%s(%s)" % (r["name"], r.get("health")) for r in found if r.get("health") not in ("ok", "nodata")]
@@ -72,6 +80,7 @@ if sys.argv[1] == "check":
     show("Loki", lambda: get(3100, "/ready").strip())
     show("Grafana 알림 클러스터", cluster)
     show("Grafana 알림 규칙", rule_summary)
+    show("Telegram 알림", telegram)
     show("수집 대상", lambda: ", ".join("%s %s=%s" % (t["labels"]["job"], t["labels"]["instance"], t["health"])
                                      for t in json.loads(get(9090, "/api/v1/targets"))["data"]["activeTargets"]))
     show("EC2 지표", lambda: "조회 성공=%s, 서버 %d대" % (

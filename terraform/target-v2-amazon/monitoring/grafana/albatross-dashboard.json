@@ -51,7 +51,9 @@
               "__name__": true,
               "job": true,
               "instance": true,
-              "instance_id": true
+              "instance_id": true,
+              "reason": true,
+              "auto": true
             },
             "renameByName": {
               "name": "서버",
