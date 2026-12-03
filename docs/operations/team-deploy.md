@@ -4,15 +4,14 @@
 
 ## 실행과 버전 선택
 
-기존 설치의 `deploy/`에서 실행합니다. Docker를 sudo로 설치했다면 이 가이드의 Docker 명령에도 같은 권한을 사용하세요.
+기존 관리 VM의 저장소에서 업데이트합니다.
 
 ```sh
-cd ~/albatross-mgmt/deploy
-sudo "$(command -v docker)" compose config -q
-sudo "$(command -v docker)" compose config --images
-sudo "$(command -v docker)" compose up -d --wait
-sudo "$(command -v docker)" compose ps --all
+cd ~/albatross-mgmt
+MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update
 ```
+
+명령은 기존 DB 볼륨과 운영 경로를 확인한 뒤 추적 중인 Git 브랜치를 fast-forward로 갱신합니다. 이어서 `deploy/.env`가 지정한 이미지를 받고, 기존 프로젝트에서 Compose가 감지한 변경을 적용한 뒤 서비스 상태를 표시합니다. Git 갱신이나 이미지 가져오기가 실패하면 컨테이너 전환 전에 중단합니다. Terraform·서비스 배포·CCE 작업을 마치고 실행하세요.
 
 `MGMT_IMAGE_TAG=latest`는 조직에서 검증해 승격한 이미지 조합을 받습니다. 특정 릴리스나 이전 버전을 쓰려면 `MGMT_IMAGE_TAG=v0.1.5`와 같이 지정합니다. `MGMT_FE_IMAGE`, `MGMT_API_IMAGE`, `MGMT_WORKER_IMAGE`를 다이제스트로 지정하면 해당 이미지가 공통 태그보다 우선합니다. 이미지 변경 전에 현재 이미지와 DB 볼륨을 기록하고 진행 중인 Terraform·Ansible 작업을 마칩니다.
 

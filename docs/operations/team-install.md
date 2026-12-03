@@ -75,12 +75,10 @@ EC2 시작 오류가 `VcpuLimitExceeded`이면 선택한 리전에서 On-Demand 
 진행 중인 Terraform과 서비스 작업이 끝나면, VM의 기존 `albatross-mgmt` 디렉터리에서 실행합니다.
 
 ```sh
-ansible-playbook -K deploy/ansible/install.yml
+MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update
 ```
 
-설치기는 공개 GHCR의 `latest`를 확인하고 이미지가 바뀌면 새 컨테이너를 띄웁니다. 관리 DB 볼륨, AWS 연결 설정, Terraform 상태는 기존 VM의 것을 사용합니다.
-
-`v0.1.2`에서 처음 전환하거나 설치 파일도 바뀐 경우에는 `main`에서 `git pull --ff-only`를 먼저 실행합니다. Git 태그에서 설치한 VM은 먼저 `main`으로 전환합니다.
+명령 하나로 Git 소스와 `deploy/.env`에 설정된 이미지를 갱신하고 Compose 변경을 적용합니다. 기존 관리 DB 볼륨, AWS 연결 설정, Terraform 상태를 사용합니다. 단일 Compose로 처음 전환하는 VM은 [기존 설치 전환](team-deploy.md#기존-설치-전환)을 먼저 진행합니다.
 
 이전 팀 설치에서 실행 대상을 준비한 뒤 **인프라 구성**이 계속 비활성화돼 있으면 [AWS 연결 화면](http://127.0.0.1:8080/setup/aws/)에서 **Terraform 실행 대상 준비**를 누르고 운영 현황을 다시 엽니다.
 
