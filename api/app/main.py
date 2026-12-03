@@ -35,7 +35,7 @@ from .audit_api import router as audit_router
 from .audit_runner import AuditUnavailable, load_settings, vmware_nodes
 from .audit_store import AuditStore
 from .auth import (
-    BOOTSTRAP_FILE_VAR, initialize_console_auth, require_management_access, router as auth_router,
+    BOOTSTRAP_FILE_VAR, initialize_console_auth, require_management_access, require_same_origin, router as auth_router,
     session_is_active,
 )
 from .aws_free_tier import router as free_tier_router
@@ -47,7 +47,9 @@ from .demo_data import DemoDataUnavailable, read_demo_data
 from .deployment_console import MAX_CURSOR, ConsoleSpool, console_directory, spool_path
 from .example_web import example_path, read_example_page
 from .incidents import Incident, IncidentCce, IncidentDetail, IncidentStore, Scope
-from .inventory import AwsInventory, Instance, MultipleProjectVpcs, find_project_vpc, instances_in_vpc, query_inventory
+from .inventory import (
+    AwsInventory, Instance, MultipleProjectVpcs, describe_vpc, find_vpc, instances_in_vpc, query_inventory, tag,
+)
 from .loki_logs import NodeLogs, read_node_logs
 from .management_host import ManagementHostMetrics, ManagementHostSampler
 from .metrics import MetricsSnapshot, ServiceSnapshot, node_metrics, read_metric_display, service_observations
@@ -55,10 +57,12 @@ from .operations import OperationRuns, read_operation_runs
 from .prometheus_ssm import PrometheusRoutes, indexed_stacks
 from .recovery_status import WATCH_FILENAME, RecoveryStatus, RecoveryWatch, read_recovery_status, read_recovery_watch
 from .service_logs import router as service_logs_router
+from .stack_registration import StackCreate, StackUpdate, current_stacks, register_stack, update_stack, vpc_registered
 from .stacks import (
     ExpectedTopology, StackConfig, StackConfigError, StackId, StackList, StackSelection, StackSummary, legacy_stack,
-    load_stack_registry, selected_stack,
+    load_stack_registry, selected_stack, web_registry_path,
 )
+from .terraform_configurations import catalogue, configuration_modes
 from .terraform_runs import TerraformRunDetail, TerraformRunStore, TerraformRuns
 from .terraform_api import router as terraform_router
 from .terraform_ecs_cleanup import observe_ecs_cleanup
@@ -171,16 +175,17 @@ def elb_client(region: str):
 
 
 @lru_cache(maxsize=4)
-def traffic_catalog(region: str, project: str, refresh_slot: int) -> tuple[AwsInventory, list[Edge]]:
-    inventory = query_inventory(ec2_client(region), project)
+def traffic_catalog(region: str, project: str, refresh_slot: int, vpc_id: str | None = None) -> tuple[AwsInventory, list[Edge]]:
+    inventory = query_inventory(ec2_client(region), project, vpc_id=vpc_id)
     return inventory, discover_edges(elb_client(region), inventory.vpc.id) if inventory.vpc else []
 
 
 @lru_cache(maxsize=8)
 def traffic_state(region: str, project: str, slot: int, origin: str, paths: str, name: str,
-                  *, refresh_topology: bool = False, ca_file: str | None = None) -> TrafficSnapshot:
+                  *, refresh_topology: bool = False, ca_file: str | None = None,
+                  vpc_id: str | None = None) -> TrafficSnapshot:
     catalog_slot = slot if refresh_topology else slot - slot % 12
-    inventory, edges = traffic_catalog(region, project, catalog_slot)
+    inventory, edges = traffic_catalog(region, project, catalog_slot, vpc_id)
     return snapshot(elb_client(region), inventory, edges, origin, paths, name, ca_file)
 
 
@@ -204,9 +209,26 @@ def aws_resources(response: Response):
 
 
 @lru_cache(maxsize=16)
-def stack_vpc(region: str, project: str, refresh_slot: int) -> str | None:
-    vpc = find_project_vpc(ec2_client(region), project)
+def stack_vpc(region: str, project: str, refresh_slot: int, vpc_id: str | None = None) -> str | None:
+    vpc = find_vpc(ec2_client(region), project, vpc_id)
     return vpc.id if vpc else None
+
+
+def stack_summary(stack: StackConfig, *, observe: bool) -> StackSummary:
+    summary = StackSummary(
+        stack_id=stack.stack_id, display_name=stack.display_name, os=stack.os, project=stack.project,
+        region=stack.region, vpc_id=stack.vpc_id, vpc_mode=stack.vpc_mode, configuration_id=stack.configuration_id,
+        terraform_available=bool(stack.configuration_id) if stack.vpc_mode else None,
+    )
+    if observe:
+        try:
+            with aws_read_errors("관리 백엔드의 IAM 역할에 VPC 조회 권한이 필요합니다.", "스택 VPC"):
+                observed = stack_vpc(stack.region, stack.project, int(monotonic() // 15), stack.vpc_id)
+                summary.vpc_id = observed or stack.vpc_id
+                summary.vpc_status = "observed" if observed else "unavailable" if stack.vpc_id else "not_created"
+        except HTTPException:
+            summary.vpc_status = "unavailable"
+    return summary
 
 
 @app.get("/api/stacks", response_model=StackList)
@@ -216,20 +238,83 @@ def stacks(response: Response) -> StackList:
     legacy = legacy_stack() if registry is None else None
     configured = registry.stacks if registry else [legacy] if legacy else []
     default_id = registry.default_stack_id if registry else legacy.stack_id if legacy else None
-    summaries = []
-    for stack in sorted(configured, key=lambda item: item.stack_id != default_id):
-        summary = StackSummary(stack_id=stack.stack_id, display_name=stack.display_name, os=stack.os,
-                               project=stack.project, region=stack.region)
-        if environment == "prod":
-            try:
-                with aws_read_errors("관리 백엔드의 IAM 역할에 VPC 조회 권한이 필요합니다.", "스택 VPC"):
-                    summary.vpc_id = stack_vpc(stack.region, stack.project, int(monotonic() // 15))
-                    summary.vpc_status = "observed" if summary.vpc_id else "not_created"
-            except HTTPException:
-                summary.vpc_status = "unavailable"
-        summaries.append(summary)
+    summaries = [stack_summary(stack, observe=environment == "prod")
+                 for stack in sorted(configured, key=lambda item: item.stack_id != default_id)]
     response.headers["Cache-Control"] = "no-store"
     return StackList(stacks=summaries, default_stack_id=default_id)
+
+
+def require_stack_registration(response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    if mode() != "prod" or web_registry_path() is None:
+        raise error(503, "STACK_REGISTRATION_DISABLED", "이 관리 VM의 웹 스택 등록 설정을 확인하세요.")
+    if not os.getenv("MGMT_STACKS_FILE", "").strip() and legacy_stack():
+        raise error(409, "STACK_REGISTRY_REQUIRED", "기존 단일 환경을 스택 목록에 등록한 뒤 VPC를 추가하세요.")
+
+
+@lru_cache(maxsize=8)
+def available_vpc_regions(lookup_region: str, slot: int) -> tuple[str, ...]:
+    with aws_read_errors("관리 AWS 자격 증명의 리전 조회 권한을 확인하세요.", "리전"):
+        regions = ec2_client(lookup_region).describe_regions(AllRegions=False)["Regions"]
+    names = {item["RegionName"] for item in regions}
+    return tuple(sorted(names, key=lambda name: (name != lookup_region, name)))
+
+
+def vpc_regions() -> tuple[str, ...]:
+    return available_vpc_regions(os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION") or "ap-northeast-2",
+                                 int(monotonic() // 60))
+
+
+@app.get("/api/stacks/vpc-regions", dependencies=[Depends(require_stack_registration)])
+def stack_regions():
+    return {"regions": vpc_regions()}
+
+
+@app.get("/api/stacks/vpcs", dependencies=[Depends(require_stack_registration)])
+def stack_vpcs(region: str = Query(pattern=r"^[a-z][a-z0-9-]{1,31}$")):
+    if region not in vpc_regions():
+        raise error(422, "REGION_UNAVAILABLE", "이 계정에서 사용할 수 있는 리전을 선택하세요.")
+    registered = current_stacks()
+    with aws_read_errors("관리 AWS 자격 증명의 VPC 조회 권한을 확인하세요.", "VPC 목록"):
+        pages = ec2_client(region).get_paginator("describe_vpcs").paginate(
+            Filters=[{"Name": "state", "Values": ["available"]}],
+        )
+        choices = [{
+            "vpc_id": item["VpcId"], "name": tag(item, "Name"), "cidr_block": item.get("CidrBlock"),
+            "already_registered": vpc_registered(registered, region, item["VpcId"], tag(item, "Project")),
+        } for page in pages for item in page["Vpcs"] if item["State"] == "available"]
+    return {"vpcs": sorted(choices, key=lambda item: (item["name"] or "", item["vpc_id"]))}
+
+
+@app.get("/api/stacks/templates", dependencies=[Depends(require_stack_registration)])
+def stack_templates():
+    return {"configurations": [
+        {"id": name, "label": name, "vpc_modes": modes}
+        for name, root in catalogue().items() if (modes := configuration_modes(root))
+    ]}
+
+
+@app.post("/api/stacks", status_code=201, response_model=StackSummary,
+          dependencies=[Depends(require_stack_registration), Depends(require_same_origin)])
+def create_stack(body: StackCreate) -> StackSummary:
+    if body.region not in vpc_regions():
+        raise error(422, "REGION_UNAVAILABLE", "이 계정에서 사용할 수 있는 리전을 선택하세요.")
+    project = None
+    if body.vpc_id:
+        with aws_read_errors("관리 AWS 자격 증명의 VPC 조회 권한을 확인하세요.", "VPC"):
+            resource = describe_vpc(ec2_client(body.region), body.vpc_id)
+        if not resource or resource["State"] != "available":
+            raise error(404, "VPC_NOT_FOUND", "선택한 리전에 연결할 수 있는 VPC가 없습니다.")
+        project = tag(resource, "Project")
+    summary = stack_summary(register_stack(body, project), observe=False)
+    summary.vpc_status = "observed" if body.vpc_id else "not_created"
+    return summary
+
+
+@app.patch("/api/stacks/{stack_id}", response_model=StackSummary,
+           dependencies=[Depends(require_stack_registration), Depends(require_same_origin)])
+def patch_stack(stack_id: StackId, body: StackUpdate) -> StackSummary:
+    return stack_summary(update_stack(stack_id, body), observe=False)
 
 
 @app.get("/api/stacks/{stack_id}/console/stream")
@@ -341,7 +426,8 @@ def vmware_targets() -> list[ScrapeTarget]:
     if mode() != "prod":
         return []
     registry = load_stack_registry()
-    project = registry.default.project if registry else os.getenv("MGMT_AWS_PROJECT", "").strip()
+    default = registry.default if registry else None
+    project = default.project if default and default.includes_vmware else os.getenv("MGMT_AWS_PROJECT", "").strip()
     if not project:
         return []
     return scrape_targets(vmware_nodes(), project)
@@ -371,8 +457,8 @@ def prometheus_scope(stack: StackConfig | None = None) -> tuple[str, str, str, s
 
 
 @lru_cache(maxsize=16)
-def monitoring_inventory(client, project: str, refresh_slot: int) -> tuple[str | None, list[Instance]]:
-    vpc = find_project_vpc(client, project)
+def monitoring_inventory(client, project: str, refresh_slot: int, vpc_id: str | None = None) -> tuple[str | None, list[Instance]]:
+    vpc = find_vpc(client, project, vpc_id)
     if vpc is None:
         return None, []
     return vpc.id, instances_in_vpc(client, vpc.id)
@@ -385,7 +471,7 @@ def scoped_az_monitoring(directory: str, stack: StackConfig | None) -> tuple[AzM
     if {node_label, project_label} & {"az", "job"}:
         raise error(503, "METRICS_CONFIG_MISSING", "AZ 지표의 노드·프로젝트 라벨이 수집기 라벨과 중복됩니다.")
     with aws_read_errors("관리 백엔드의 IAM 역할에 EC2 인벤토리 조회 권한이 필요합니다.", "지표 대상 인벤토리"):
-        vpc_id, nodes = monitoring_inventory(ec2_client(stack.region), project, int(monotonic()) // 5)
+        vpc_id, nodes = monitoring_inventory(ec2_client(stack.region), project, int(monotonic()) // 5, stack.vpc_id)
     if vpc_id is None:
         return None, []
     path = Path(directory)
@@ -632,7 +718,7 @@ def aws_inventory(response: Response, stack: StackSelection) -> AwsInventory:
     region, project = aws_scope(stack)
     with aws_read_errors("관리 백엔드의 IAM 역할에 EC2 인벤토리 조회 권한이 필요합니다.", "인벤토리"):
         inventory = query_inventory(ec2_client(region), project, include_gateways=stack is not None,
-                                    include_status_checks=True)
+                                    include_status_checks=True, vpc_id=stack.vpc_id if stack else None)
     response.headers["Cache-Control"] = "no-store"
     if stack:
         inventory.stack_id = stack.stack_id
@@ -647,7 +733,8 @@ def traffic(response: Response, stack: StackSelection) -> TrafficSnapshot:
     region, project = aws_scope(stack)
     with aws_read_errors("관리 백엔드의 IAM 역할에 ALB 리스너와 대상 상태 조회 권한이 필요합니다.", "ALB 대상"):
         traffic = traffic_state(region, project, int(monotonic() // 5), *traffic_probe_settings(stack),
-                                refresh_topology=stack is not None, ca_file=traffic_probe_ca(stack))
+                                refresh_topology=stack is not None, ca_file=traffic_probe_ca(stack),
+                                vpc_id=stack.vpc_id if stack else None)
     response.headers["Cache-Control"] = "no-store"
     return traffic.model_copy(update={"stack_id": stack.stack_id}) if stack else traffic
 

@@ -383,6 +383,45 @@ class TerraformExecutionTests(TestCase):
             self.assertEqual(json.loads(state_file.read_bytes())["resources"], [])
             self.assertEqual(self.client.get(self.route("runs/" + plan_id)).json()["status"], "succeeded")
 
+    def test_new_web_stack_uses_its_own_state_through_saved_plan_and_destroy(self):
+        start_terraform_sandbox(self, self.root)
+        catalog = self.root / "catalog"
+        source = catalog / "fixture-new"
+        source.mkdir(parents=True)
+        (source / "main.tf").write_text(
+            'variable "project" { type = string }\n'
+            'variable "aws_region" { type = string }\n'
+            'resource "terraform_data" "independent" { input = var.project }\n'
+        )
+        old_states = [self.state(0), self.state(1)]
+        with (
+            patch.dict(os.environ, MGMT_WEB_STACKS_FILE=str(self.root / "web-stacks.json"),
+                       MGMT_TERRAFORM_CONFIGURATIONS_DIR=str(catalog), MGMT_AUTH_ORIGIN=ORIGIN),
+            patch("app.main.vpc_regions", return_value=("ap-northeast-2",)),
+        ):
+            created = self.client.post("/api/stacks", headers=HEADERS, json={
+                "display_name": "New fixture", "region": "ap-northeast-2", "vpc_mode": "new",
+                "configuration_id": "fixture-new",
+            })
+            self.assertEqual(created.status_code, 201, created.text)
+            self.stacks.append(created.json()["stack_id"])
+            configurations = self.client.get(self.route("configurations", 2)).json()
+            self.assertEqual(configurations["active_configuration_id"], "fixture-new")
+            plan_id = self.post("configuration-plans", {"configuration_id": "fixture-new"}, index=2).json()["plan_id"]
+            ready = self.client.get(self.route(f"configuration-plans/{plan_id}", 2)).json()
+            self.assertEqual(ready["status"], "ready", ready)
+            result = self.post(f"configuration-plans/{plan_id}/confirm", index=2)
+            self.assertEqual(result.status_code, 202, result.text)
+            run = self.client.get(self.route("runs/" + plan_id, 2)).json()
+            self.assertEqual(run["status"], "succeeded", run)
+            self.assertEqual(self.state(2)["resources"][0]["instances"][0]["attributes"]["input"]["value"], self.stacks[2])
+            done = self.post("destroy", index=2, headers={**HEADERS, "Content-Type": "application/json"})
+            self.assertEqual(done.status_code, 202, done.text)
+            deletion = self.client.get(self.route("runs/" + done.json()["run_id"], 2)).json()
+            self.assertEqual(deletion["status"], "succeeded", deletion)
+            self.assertEqual(self.state(2)["resources"], [])
+        self.assertEqual([self.state(0), self.state(1)], old_states)
+
     def test_failed_saved_apply_keeps_last_successful_destroy_configuration(self):
         start_terraform_sandbox(self, self.root)
         catalog = self.root / "terraform"

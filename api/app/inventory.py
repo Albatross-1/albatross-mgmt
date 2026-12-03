@@ -196,8 +196,27 @@ def find_project_vpc(ec2: BaseClient, project: str) -> Vpc | None:
     if len(project_vpcs) > 1:
         raise MultipleProjectVpcs
 
-    raw_vpc = project_vpcs[0]
-    return Vpc(id=raw_vpc["VpcId"], name=tag(raw_vpc, "Name"), state=raw_vpc["State"], cidrs=cidrs(raw_vpc))
+    return to_vpc(project_vpcs[0])
+
+
+def to_vpc(resource: dict) -> Vpc:
+    return Vpc(id=resource["VpcId"], name=tag(resource, "Name"), state=resource["State"], cidrs=cidrs(resource))
+
+
+def describe_vpc(ec2: BaseClient, vpc_id: str) -> dict | None:
+    try:
+        return next((item for item in ec2.describe_vpcs(VpcIds=[vpc_id])["Vpcs"] if item["VpcId"] == vpc_id), None)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") == "InvalidVpcID.NotFound":
+            return None
+        raise
+
+
+def find_vpc(ec2: BaseClient, project: str, vpc_id: str | None = None) -> Vpc | None:
+    if vpc_id is None:
+        return find_project_vpc(ec2, project)
+    resource = describe_vpc(ec2, vpc_id)
+    return to_vpc(resource) if resource else None
 
 
 def instances_in_vpc(ec2: BaseClient, vpc_id: str) -> list[Instance]:
@@ -254,9 +273,9 @@ def collect_instance_status(ec2: BaseClient, instances: list[Instance]) -> None:
 
 
 def query_inventory(ec2: BaseClient, project: str, *, include_gateways: bool = False,
-                    include_status_checks: bool = False) -> AwsInventory:
+                    include_status_checks: bool = False, vpc_id: str | None = None) -> AwsInventory:
     region = ec2.meta.region_name
-    vpc = find_project_vpc(ec2, project)
+    vpc = find_vpc(ec2, project, vpc_id)
     gateway_status = dict.fromkeys(("internet_gateways", "nat_gateways"), "not_collected")
     if not vpc:
         return AwsInventory(region=region, project=project, collected_at=datetime.now(UTC), vpc=None, subnets=[],

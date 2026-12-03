@@ -2,6 +2,8 @@
 
 이 문서는 `terraform/target-v2-amazon` 폴더를 처음 보는 분을 위한 안내서입니다. 개발 지식이 없어도 읽을 수 있게 썼습니다.
 
+운영 현황에서 **+ VPC 추가**를 누르면 이 디렉터리의 구성을 선택할 수 있습니다. 웹 등록용 구성은 `project`와 `aws_region`을 받으며 새 VPC에는 `Project` 태그를 붙입니다. 기존 VPC용 구성은 `albatross-stack.json`에 `"vpc_modes": ["existing"]`을 명시하고 `existing_vpc_id`를 받습니다. [기존 VPC 연결 예시](existing-vpc-security-group/main.tf) · [팀 설치 가이드](../docs/operations/team-install.md#4-같은-웹에서-aws-인프라-구성)
+
 | 알고 싶은 것 | 볼 곳 |
 |---|---|
 | 이전과 무엇이 달라졌나? | **0장 바뀐 점** |

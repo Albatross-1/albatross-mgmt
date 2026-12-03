@@ -140,58 +140,22 @@
     - { file: vmware.json, content: "{}\n" }
     - { file: ssh-known-hosts, content: "" }
 
-- name: Amazon Linux와 Ubuntu의 인벤토리 범위 유지 또는 등록
+- name: 최초 설치의 빈 스택 목록 또는 기존 단일 프로젝트 준비
   ansible.builtin.copy:
-    content: "{{ {'default_stack_id': ('ubuntu' if team_existing_project.endswith('ubuntu') else 'amazon'),
-                  'stacks': team_default_stacks} | to_nice_json }}\n"
+    content: >-
+      {{ ({'default_stack_id': team_legacy_stack_id, 'stacks': [team_legacy_stack]}
+           if team_existing_project else {'default_stack_id': none, 'stacks': []}) | to_nice_json }}
     dest: "{{ team_ops }}/inventory/stacks.json"
     force: false
     mode: '0600'
   vars:
-    team_default_stacks:
-      - stack_id: amazon
-        display_name: Amazon Linux 2023
-        os: amazon-linux
-        project: "{{ team_existing_project if team_existing_project and not team_existing_project.endswith('ubuntu')
-                     and team_existing_project != team_ubuntu_project else team_amazon_project }}"
-        region: "{{ team_effective_region }}"
-      - stack_id: ubuntu
-        display_name: Ubuntu 24.04
-        os: ubuntu
-        project: "{{ team_existing_project if team_existing_project.endswith('ubuntu') and
-                     team_existing_project != team_amazon_project else team_ubuntu_project }}"
-        region: "{{ team_effective_region }}"
-
-- name: 등록된 스택 범위 읽기
-  ansible.builtin.slurp:
-    src: "{{ team_ops }}/inventory/stacks.json"
-  register: team_stack_scopes
-  when: not ansible_check_mode
-
-- name: Ubuntu v2를 별도 스택으로 등록
-  when: not ansible_check_mode
-  vars:
-    registry: "{{ team_stack_scopes.content | b64decode | from_json }}"
-    ubuntu_v2:
-      stack_id: target-v2-ubuntu
-      display_name: Ubuntu 24.04 v2
-      os: ubuntu
-      project: albatross-ubuntu-v2
+    team_legacy_stack_id: "{{ 'ubuntu' if team_existing_project.endswith('ubuntu') else 'amazon' }}"
+    team_legacy_stack:
+      stack_id: "{{ team_legacy_stack_id }}"
+      display_name: "{{ 'Ubuntu 24.04' if team_legacy_stack_id == 'ubuntu' else 'Amazon Linux 2023' }}"
+      os: "{{ 'ubuntu' if team_legacy_stack_id == 'ubuntu' else 'amazon-linux' }}"
+      project: "{{ team_existing_project }}"
       region: "{{ team_effective_region }}"
-  block:
-    - name: 등록된 다른 스택과 프로젝트 값이 겹치는지 확인
-      ansible.builtin.assert:
-        that: >-
-          registry.stacks | rejectattr('stack_id', 'equalto', ubuntu_v2.stack_id)
-          | selectattr('project', 'equalto', ubuntu_v2.project) | list | length == 0
-      when: ubuntu_v2.stack_id not in (registry.stacks | map(attribute='stack_id') | list)
-
-    - name: 기존 스택 설정을 유지하면서 Ubuntu v2 추가
-      ansible.builtin.copy:
-        content: "{{ registry | combine({'stacks': registry.stacks + [ubuntu_v2]}) | to_nice_json }}\n"
-        dest: "{{ team_ops }}/inventory/stacks.json"
-        mode: '0600'
-      when: ubuntu_v2.stack_id not in (registry.stacks | map(attribute='stack_id') | list)
 
 - name: 관리 VM에 필요한 값의 기본 설정 채우기
   ansible.builtin.lineinfile:

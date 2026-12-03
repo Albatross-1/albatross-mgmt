@@ -8,6 +8,12 @@ DECLARATIONS = {"terraform", "provider", "variable", "locals", "resource", "data
                 "module", "moved", "removed", "import"}
 AWS_DATA = {"aws_ami", "aws_availability_zones", "aws_caller_identity", "aws_iam_policy_document",
             "aws_partition", "aws_region", "aws_ssm_parameter"}
+EXTERNAL_VPC_RESOURCES = {
+    "aws_vpc", "aws_default_vpc", "aws_default_network_acl", "aws_default_route_table",
+    "aws_default_security_group", "aws_default_subnet", "aws_main_route_table_association",
+    "aws_vpc_dhcp_options_association",
+    "aws_vpc_ipv4_cidr_block_association", "aws_vpc_ipv6_cidr_block_association",
+}
 GENERATED_DIRS = {".git", ".terraform", ".albatross-terraform", "terraform.tfstate.d"}
 PROVIDER_REF = re.compile(r"(?:\$\{)?(archive|aws|http|tls)(?:\.[a-zA-Z0-9_-]+)?\}?")
 
@@ -41,7 +47,7 @@ def validate_meta(body):
             raise UnsupportedSource
 
 
-def validate_execution_source(document, directory: Path, root: Path):
+def validate_execution_source(document, directory: Path, root: Path, *, protect_vpc: bool = False):
     if not isinstance(document, dict) or document.keys() - DECLARATIONS:
         raise UnsupportedSource
     for terraform in blocks(document, "terraform"):
@@ -76,6 +82,8 @@ def validate_execution_source(document, directory: Path, root: Path):
         if not (kind == "terraform_data" or kind.startswith(("aws_", "tls_"))):
             raise UnsupportedSource
         validate_meta(body)
+        if protect_vpc and kind in EXTERNAL_VPC_RESOURCES:
+            raise UnsupportedSource
     for name in ("removed", "import"):
         for body in blocks(document, name):
             validate_meta(body)
@@ -88,6 +96,9 @@ def validate_execution_source(document, directory: Path, root: Path):
                                                        "${path.module}/.terraform/az-priority.zip"}
                     or body.get("source") != [{"content": '${file("${path.module}/az_priority.py")}',
                                                "filename": "az_priority.py"}]):
+                raise UnsupportedSource
+        elif kind == "aws_vpc":
+            if not protect_vpc or body != {"id": "${var.existing_vpc_id}"}:
                 raise UnsupportedSource
         elif kind == "http":
             if body.get("url") != "https://checkip.amazonaws.com" or body.keys() - {"url", "count", "lifecycle"}:

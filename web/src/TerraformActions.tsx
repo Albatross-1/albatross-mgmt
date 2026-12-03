@@ -1,5 +1,5 @@
 import { CircleAlert, CircleSlash, Clock3 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { ResourceMark } from './visuals'
 import type { ResourceStatus } from './visuals'
 import type { ManagedStack } from './stackScope'
@@ -37,6 +37,8 @@ export function TerraformActions({ stack, active, run, serviceBusy, onRun, onApp
   serviceBusy: boolean; onBusyChange: (busy: boolean) => void; onViewConsole: () => void
 }) {
   const root = '/api/stacks/' + encodeURIComponent(stack.stack_id) + '/terraform'
+  const destroyDialog = useRef<HTMLDialogElement>(null)
+  const destroyDialogId = useId()
   const destroyRequest = useRef<AbortController | null>(null)
   const [execution, setExecution] = useState<Execution>()
   const [executionRefresh, setExecutionRefresh] = useState(0)
@@ -60,6 +62,9 @@ export function TerraformActions({ stack, active, run, serviceBusy, onRun, onApp
   }, [active, busy, onBusyChange])
 
   useEffect(() => () => destroyRequest.current?.abort(), [])
+  useEffect(() => {
+    if (!active) destroyDialog.current?.close()
+  }, [active])
 
   useEffect(() => {
     if (!active) return
@@ -86,9 +91,10 @@ export function TerraformActions({ stack, active, run, serviceBusy, onRun, onApp
   const deleteDisabled = disabled || planBusy || destroying || execution?.destroy_allowed !== true
 
   async function destroy() {
-    if (deleteDisabled || destroyRequest.current) return
+    if (!destroyDialog.current?.open || deleteDisabled || destroyRequest.current) return
     const controller = new AbortController()
     destroyRequest.current = controller
+    destroyDialog.current.close()
     setDestroying(true)
     setDestroyError('')
     try {
@@ -123,12 +129,28 @@ export function TerraformActions({ stack, active, run, serviceBusy, onRun, onApp
         enabled={!disabled && !destroying} variableEditing={execution?.variable_editing_enabled === true}
         onRun={onRun} onApplyPending={onApplyPending} onBusyChange={setPlanBusy} onViewConsole={onViewConsole}
         onExecutionBlocked={refreshExecution} />
-      <button type="button" className="btn btn-danger ops-button" onClick={() => void destroy()}
+      <button type="button" className="btn btn-danger ops-button" aria-haspopup="dialog"
+        onClick={() => destroyDialog.current?.showModal()}
         aria-busy={destroying} disabled={deleteDisabled}>{destroying ? '삭제 요청 중' : '인프라 삭제'}</button>
       {availability && <ResourceMark status={availability} />}
       {!availability && execution?.destroy_message && <span className="subtle">{execution.destroy_message}</span>}
     </div>
     <span className="visually-hidden" role="status">{availability?.label}</span>
     {destroyError && <p className="console-destroy-state is-error" role="alert">{destroyError}</p>}
+    <dialog ref={destroyDialog} className="console-terraform-dialog" role="alertdialog"
+      aria-labelledby={destroyDialogId} aria-describedby={destroyDialogId + '-description'}>
+      <h3 id={destroyDialogId}>인프라를 삭제할까요?</h3>
+      <div id={destroyDialogId + '-description'}>
+        <p><strong>{stack.display_name}</strong> · {stack.project} · {stack.region}
+          {stack.vpc_id && <> · {stack.vpc_id}</>}
+        </p>
+        <p>선택한 스택에서 Terraform이 관리하는 AWS 리소스를 삭제합니다.</p>
+      </div>
+      <div className="inventory-actions">
+        <button type="button" className="btn btn-outline ops-button" onClick={() => destroyDialog.current?.close()}>취소</button>
+        <button type="button" className="btn btn-danger ops-button" disabled={deleteDisabled}
+          onClick={() => void destroy()}>삭제 실행</button>
+      </div>
+    </dialog>
   </div>
 }

@@ -280,8 +280,9 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
   const [deployment, setDeployment] = useState<DeploymentObservation>()
   const [consoleRequest, setConsoleRequest] = useState(0)
 
-  const terraform = useTerraformRun(stackId, active && awsAvailable)
-  const expected = useExpectedTopology(stackId, active && awsAvailable, terraform.run)
+  const terraformAvailable = stack?.terraform_available !== false
+  const terraform = useTerraformRun(stackId, active && awsAvailable && terraformAvailable)
+  const expected = useExpectedTopology(stackId, active && awsAvailable && terraformAvailable, terraform.run)
   const terraformActive = terraform.run?.status === 'running' || terraform.run?.status === 'queued'
   const traffic = useAlbTraffic(state.inventory?.vpc?.id)
   const [albTimeline, setAlbTimeline] = useState(emptyAlbTimeline)
@@ -426,10 +427,14 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
         <ResourceMark status={{ label: 'AWS 인벤토리 조회 중', tone: 'blue' }} />
         <span className="visually-hidden">AWS 인벤토리 조회 중</span>
       </div>}
-      {awsAvailable && (stack || inventory && (!inventory.vpc || watching)) && <TerraformProgress inventory={inventory} traffic={traffic.snapshot} run={terraform.run} expected={expected}
+      {stack?.vpc_mode === 'existing' && !terraformAvailable && <div className="live-notice">
+        <Cloud size={18} aria-hidden="true" /><div><strong>관측 전용 VPC</strong>
+          <p>이 VPC의 AWS 리소스를 조회합니다. 운영 Plan을 실행하려면 호환되는 Terraform 구성을 연결하세요.</p></div>
+      </div>}
+      {awsAvailable && terraformAvailable && (stack || inventory && (!inventory.vpc || watching)) && <TerraformProgress inventory={inventory} traffic={traffic.snapshot} run={terraform.run} expected={expected}
         disconnected={terraform.error} requesting={applyPending} inventoryError={Boolean(error)} trafficError={Boolean(traffic.error)}
         controls={stack && <TerraformSourceControl key={stack.stack_id} stack={stack} active={active} />}
-        actions={stack && <TerraformActions stack={stack} active={active} run={terraform.run} serviceBusy={serviceBusy}
+        actions={stack && <TerraformActions key={'terraform-actions:' + stack.stack_id} stack={stack} active={active} run={terraform.run} serviceBusy={serviceBusy}
           onRun={terraform.track} onApplyPending={setApplyPending} onBusyChange={setTerraformBusy}
           onViewConsole={() => setConsoleRequest((previous) => previous + 1)} />} />}
       {awsAvailable && (inventory || error) && <StackMonitoring infrastructure={infrastructure} zones={zones}
@@ -470,7 +475,8 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
         </OverviewWorkbench>
       )}
       <div className="console-observation-grid">
-        {stackId && <InfrastructureConsole key={stackId} stackId={stackId} active={active} openRequest={consoleRequest} />}
+        {stackId && <InfrastructureConsole key={'infrastructure-console:' + stackId} stackId={stackId}
+          active={active} openRequest={consoleRequest} />}
         {awsAvailable && stack && <AnsibleDeployment key={stack.stack_id} stackId={stack.stack_id} active={active}
           terraformBusy={terraformBusy || terraformActive || applyPending} onBusyChange={setServiceBusy} onObservation={setDeployment} />}
         {awsAvailable && !stackId && watching && <ProvisioningPanel key={inventory?.vpc?.id} inventory={inventory} services={observedServices} healthAt={serviceHealth.collectedAt} />}

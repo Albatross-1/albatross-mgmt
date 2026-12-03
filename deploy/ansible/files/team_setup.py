@@ -20,7 +20,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, SecretStr
 
 from .auth import AuthRoute, management_origin
-from .main import app, ec2_client, elb_client
+from .main import app, available_vpc_regions, ec2_client, elb_client, stack_vpc, traffic_catalog, traffic_state
 from . import team_terraform
 
 ROOT = Path("/run/aws")
@@ -182,6 +182,10 @@ def activate(home: Path) -> None:
     boto3.DEFAULT_SESSION = None
     ec2_client.cache_clear()
     elb_client.cache_clear()
+    available_vpc_regions.cache_clear()
+    stack_vpc.cache_clear()
+    traffic_catalog.cache_clear()
+    traffic_state.cache_clear()
 
 
 @router.get("")

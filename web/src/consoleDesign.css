@@ -76,6 +76,32 @@ html:has(.console-overview) { scrollbar-gutter: stable; }
 .console-stack-switch strong { font-size: .88rem; }
 .console-stack-switch small { color: var(--muted); font-size: .72rem; }
 .console-stack-scope { text-align: end; }
+.console-stack-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.console-stack-tools > p { flex: 1 1 18rem; margin: 0; }
+.console-stack-tools > p strong { display: block; }
+.console-stack-dialog { inline-size: min(580px, calc(100% - 24px)); }
+.console-stack-fields, .console-vpc-choices { display: grid; gap: 10px; min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.console-stack-fields { gap: 16px; }
+.console-vpc-choices > legend { font-size: inherit; font-weight: 650; margin-block-end: 8px; }
+.console-vpc-modes, .console-stack-fields-identity { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.console-stack-fields-identity > :only-child { grid-column: 1 / -1; }
+.console-stack-field { display: grid; gap: 6px; font-weight: 650; }
+.console-stack-field input, .console-stack-field select {
+  min-inline-size: 0; min-block-size: 42px; padding: 6px 9px; color: var(--ink); background: var(--paper);
+  border: 1px solid var(--line); border-radius: 7px; font-weight: 400;
+}
+.console-vpc-results { display: grid; gap: 6px; max-block-size: 15rem; overflow-y: auto; overscroll-behavior: contain; padding: 2px; }
+.console-vpc-option {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px;
+  min-block-size: 44px; padding: 8px; border: 1px solid var(--line); border-radius: 7px; overflow-wrap: anywhere;
+}
+.console-vpc-option small { display: block; color: var(--muted); }
+.console-vpc-option:has(input:checked) { border-color: var(--blue); }
+.console-vpc-option:has(input:disabled) { background: var(--surface-soft); }
+.console-stack-dialog-actions { justify-content: flex-end; }
+@container (max-width: 400px) {
+  .console-stack-fields-identity { grid-template-columns: minmax(0, 1fr); }
+}
 .console-overview-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: 4px 12px; }
 .console-overview-actions .inventory-updated { color: var(--muted); font-size: .73rem; white-space: nowrap; }
 .console-live-summary .stat { padding-block: 13px; animation: none; }

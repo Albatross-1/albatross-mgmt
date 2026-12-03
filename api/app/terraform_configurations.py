@@ -83,6 +83,21 @@ def catalogue() -> dict[str, Path]:
             and not path.is_symlink() and path.is_dir() and has_root_files(path)}
 
 
+def configuration_modes(root: Path) -> list[str]:
+    descriptor = root / "albatross-stack.json"
+    if descriptor.is_symlink():
+        return []
+    try:
+        modes = json.loads(descriptor.read_bytes())["vpc_modes"]
+    except FileNotFoundError:
+        return ["new"]
+    except (OSError, ValueError, TypeError, KeyError):
+        return []
+    if not isinstance(modes, list) or any(mode not in ("new", "existing") for mode in modes):
+        return []
+    return [mode for mode in ("new", "existing") if mode in modes]
+
+
 def parse_configuration(content: bytes, *, json_format: bool):
     return json.loads(content) if json_format else hcl2.loads(content.decode().replace("\r\n", "\n"))
 
@@ -104,7 +119,7 @@ def validate_backend(name: str, content: bytes):
         raise ValueError("Invalid Terraform source") from exc
 
 
-def validate_sandbox_root(root: Path):
+def validate_sandbox_root(root: Path, *, protect_vpc: bool = False):
     for directory, folders, names in os.walk(root, followlinks=False):
         current = Path(directory)
         folders[:] = [folder for folder in folders if folder not in GENERATED_DIRS]
@@ -114,7 +129,7 @@ def validate_sandbox_root(root: Path):
                 if current == root and name == "variables.tf":
                     content = without_legacy_account_guard(content)
                 parsed = parse_configuration(content, json_format=name.endswith(".json"))
-                validate_execution_source(parsed, current, root)
+                validate_execution_source(parsed, current, root, protect_vpc=protect_vpc)
 
 
 def snapshot_source(source: Path, destination: Path, *, worktree: bool = False):

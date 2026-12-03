@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
 export type ManagedStack = {
   stack_id: string
@@ -7,6 +7,9 @@ export type ManagedStack = {
   project: string
   region: string
   vpc_id: string | null
+  vpc_mode?: 'new' | 'existing' | null
+  terraform_available?: boolean | null
+  configuration_id?: string | null
 }
 
 const selectionEvent = 'albatross:stack'
@@ -47,7 +50,10 @@ export function scopedApi(path: string, stackId = selectedStack()) {
 
 export function useStackDirectory() {
   const selected = useSyncExternalStore(subscribe, selectedStack)
-  const [directory, setDirectory] = useState<{ stacks: ManagedStack[]; loading: boolean; error?: string }>({ stacks: [], loading: true })
+  const [directory, setDirectory] = useState<{ stacks: ManagedStack[]; loading: boolean; registryAvailable: boolean; error?: string }>(
+    { stacks: [], loading: true, registryAvailable: false },
+  )
+  const requestedStack = useRef<string | undefined>(undefined)
   const [attempt, retry] = useState(0)
   useEffect(() => {
     const controller = new AbortController()
@@ -58,7 +64,7 @@ export function useStackDirectory() {
         if (response.status === 404 || response.status === 405) {
           if (!controller.signal.aborted) {
             selectStack()
-            setDirectory({ stacks: [], loading: false })
+            setDirectory({ stacks: [], loading: false, registryAvailable: false })
           }
           return
         }
@@ -70,15 +76,16 @@ export function useStackDirectory() {
           throw new Error('AWS 환경 목록 응답을 확인하세요.')
         }
         if (!controller.signal.aborted) {
-          const current = selectedStack()
+          const current = requestedStack.current ?? selectedStack()
           const initial = registered.find((stack) => stack.stack_id === current)
             ?? registered.find((stack) => stack.stack_id === payload.default_stack_id) ?? registered[0]
+          requestedStack.current = undefined
           selectStack(initial?.stack_id)
-          setDirectory({ stacks: registered, loading: false })
+          setDirectory({ stacks: registered, loading: false, registryAvailable: true })
         }
       } catch (error) {
-        if (!controller.signal.aborted) setDirectory({ stacks: [], loading: false,
-          error: error instanceof Error ? error.message : 'AWS 환경 목록을 불러오지 못했습니다.' })
+        if (!controller.signal.aborted) setDirectory((previous) => ({ ...previous, loading: false,
+          error: error instanceof Error ? error.message : 'AWS 환경 목록을 불러오지 못했습니다.' }))
       }
     }
     void load()
@@ -86,8 +93,9 @@ export function useStackDirectory() {
   }, [attempt])
 
   const active = directory.stacks.find((stack) => stack.stack_id === selected)
-  return { ...directory, active, select: selectStack, refresh: () => {
-    setDirectory((previous) => ({ ...previous, loading: true }))
+  return { ...directory, active, select: selectStack, refresh: (stackId?: string) => {
+    if (stackId) requestedStack.current = stackId
+    setDirectory((previous) => ({ ...previous, loading: true, error: undefined }))
     retry((previous) => previous + 1)
   } }
 }
