@@ -1,14 +1,25 @@
-Patroni 도입 후 갱신 필요
-
 # PostgreSQL 백업과 복구
-
-목표 구성과 다름
 
 ## Primary 역할 전환
 
 Patroni 클러스터의 계획된 Primary 전환은 `patronictl switchover`로만 수행합니다. 이 저장소의 [Ansible DB 역할](../deployment/roles/example_db/tasks/main.yml)은 일반 PostgreSQL과 앱 계정을 준비합니다. 아래 S3 복원 절차는 별도의 대기 EC2에 백업을 복원하는 절차입니다.
 
-## 기존 S3 백업과 복구
+## Patroni의 S3 백업
+
+S3 버킷을 등록한 Patroni 스택은 서비스 가동 마지막에 현재 Primary 한 대에서 `pg_dump`를 실행합니다. 두 DB의 `albatross-db-backup.timer`는 매일 오전 3시(KST)에 실행됩니다. 각 노드는 자신의 Patroni 상태와 PostgreSQL 쓰기 가능 여부를 확인합니다. Standby는 성공적으로 건너뛰고, 장애 전환 후 새 Primary가 다음 예약 실행을 맡습니다.
+
+`backups/<backup_id>/data.dump`를 먼저 올리고, 같은 경로의 `manifest.json`을 마지막에 올립니다. 매니페스트에는 백업을 만든 EC2 ID, 생성 시각, 덤프 크기, SHA-256이 들어갑니다. 덤프 도중 Primary 역할을 잃으면 완료 매니페스트를 올리지 않습니다.
+
+이미 가동 중인 DB에 백업만 등록하려면 저장소 루트에서 아래처럼 실행합니다. 해당 스택의 DB 두 대가 담긴 배포 인벤토리와 그 스택의 Vault 변수 파일을 사용합니다. 인벤토리의 S3 설정으로 초기 백업이 실제 실행됩니다.
+
+```sh
+ansible-playbook -i /path/to/deployment.json ansible/deployment/backup-db.yml \
+  --ask-vault-pass -e @/path/to/workloads.vault.yml
+```
+
+두 DB에서 `systemctl list-timers albatross-db-backup.timer`로 다음 시각을 확인합니다. S3 백업 상세에 표시되는 원본 서버는 완료 매니페스트의 EC2 ID입니다.
+
+## 기존 단일 DB의 S3 백업과 복구
 
 아래 명령은 `ansible/audit/`에서 실행합니다. 복원 진입점은 [restore-db.yml](../audit/restore-db.yml)과 [recover-db.yml](../audit/recover-db.yml)입니다. 전체 배포에서 S3 백업을 설정하면 배포 마지막에 초기 백업을 만들며, 이후 데이터는 별도 백업 실행에 포함합니다.
 

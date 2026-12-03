@@ -14,18 +14,17 @@ from ansible.plugins.callback import CallbackBase
 
 WORKFLOWS = {
     "deploy.yml": (
-        "deploy", ("preflight", "prepare_hosts", "telegraf", "scap", "postgresql", "fastapi", "nginx", "initial_backup"),
+        "deploy", ("preflight", "prepare_hosts", "telegraf", "postgresql", "fastapi", "nginx", "initial_backup"),
     ),
     "recover-db.yml": ("recovery", ("prepare_hosts", "postgresql", "restore")),
     "restore-db.yml": ("recovery", ("restore",)),
 }
-OPTIONAL = {"scap", "initial_backup"}
+OPTIONAL = {"initial_backup"}
 EC2_ID = re.compile(r"i-[a-f0-9]{8,17}")
 CHECKPOINTS = {
     "preflight": "배포 파일과 인벤토리 확인",
     "prepare_hosts": "등록된 SSH 연결과 호스트 준비 확인",
     "telegraf": "Telegraf 메트릭 응답 확인",
-    "scap": "등록한 OpenSCAP 프로파일 확인",
     "postgresql": "PostgreSQL 앱 계정 준비 확인",
     "fastapi": "FastAPI의 앱 DB 조회 확인",
     "nginx": "Nginx 응답과 인스턴스 식별값 확인",

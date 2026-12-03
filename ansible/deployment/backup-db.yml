@@ -1,10 +1,17 @@
 ---
-- name: 등록된 기본 PostgreSQL의 논리 백업 생성
-  hosts: db
+- name: 현재 Primary의 논리 백업과 일일 일정 준비
+  hosts: db:db_standby
   gather_facts: false
   become: true
+  any_errors_fatal: true
   vars:
     albatross_progress_step: initial_backup
+    patroni_backup: "{{ groups.get('db_standby', []) | length > 0 }}"
+    backup_arguments: >-
+      {{ ['backup', '--bucket', backup_bucket, '--region', backup_region, '--project', backup_project,
+          '--instance-id', albatross_node_id, '--database', db_app_name]
+         + (['--patroni-address', ansible_host] if patroni_backup else []) }}
+    backup_script: /usr/local/bin/albatross-postgres-recovery.py
   pre_tasks:
     - name: 데이터베이스 백업 대상 S3 경로 확인
       ansible.builtin.assert:
@@ -20,45 +27,48 @@
     - name: 데이터베이스 복구 도구 설치
       ansible.builtin.copy:
         src: files/postgres_recovery.py
-        dest: /usr/local/bin/albatross-postgres-recovery.py
+        dest: "{{ backup_script }}"
         owner: root
         group: root
         mode: "0644"
 
+    # 앞선 배포 단계의 역할을 재사용하지 않고 백업 직전에 각 DB를 다시 확인한다.
+    - name: 초기 백업을 만들 현재 Primary 확인
+      when: patroni_backup and not ansible_check_mode
+      block:
+        - name: 각 노드의 로컬 PostgreSQL 역할 조회
+          ansible.builtin.include_tasks: tasks/read-patroni-db-role.yml
+
+        - name: 초기 백업 대상이 쓰기 노드 한 대인지 확인
+          ansible.builtin.assert:
+            that:
+              - >-
+                ansible_play_hosts | map('extract', hostvars, ['albatross_patroni_role', 'stdout'])
+                | select('equalto', 'writer') | list | length == 1
+            fail_msg: 초기 S3 백업 전에 Patroni 쓰기 노드 한 대를 확인해야 합니다.
+          run_once: true
+
     # 덤프와 매니페스트를 S3에 남겨 복원할 때 백업 출처와 체크섬을 확인할 수 있게 한다.
     - name: 애플리케이션 데이터베이스를 내보내고 백업 매니페스트 업로드
       ansible.builtin.command:
-        argv:
-          - /usr/sbin/runuser
-          - -u
-          - postgres
-          - --
-          - /usr/bin/python3
-          - /usr/local/bin/albatross-postgres-recovery.py
-          - backup
-          - --bucket
-          - "{{ backup_bucket }}"
-          - --region
-          - "{{ backup_region }}"
-          - --project
-          - "{{ backup_project }}"
-          - --instance-id
-          - "{{ albatross_node_id }}"
-          - --database
-          - "{{ db_app_name }}"
+        argv: "{{ ['/usr/sbin/runuser', '-u', 'postgres', '--', '/usr/bin/python3', backup_script] + backup_arguments }}"
       environment:
         PGHOST: "{{ db_socket_dir | default('/var/run/postgresql') }}"
         PGUSER: postgres
       register: backup
+      when: not ansible_check_mode and (not patroni_backup or albatross_patroni_role.stdout == 'writer')
+      failed_when: backup.rc != 0 or 'backup_id' not in (backup.stdout | from_json)
 
     - name: 완료된 백업의 메타데이터 표시
+      when: backup is not skipped
       vars:
         albatross_progress_checkpoint: true
       ansible.builtin.debug:
         msg: "{{ backup.stdout | from_json }}"
 
-    - name: 기본 PostgreSQL 서버에 일일 백업 예약
-      when: db_backup_daily | default(false) | bool
+    # 두 Patroni 노드에 같은 일정을 설치하고 서비스가 실행 시점에 자신의 역할을 확인한다.
+    - name: 백업 가능한 PostgreSQL 서버에 일일 일정 등록
+      when: patroni_backup or (db_backup_daily | default(false) | bool)
       block:
         - name: 논리 백업 서비스 설치
           ansible.builtin.copy:
@@ -69,17 +79,16 @@
             content: |
               [Unit]
               Description=Back up the primary Albatross PostgreSQL database
-              After=network-online.target postgresql.service
+              After=network-online.target {{ 'patroni' if patroni_backup else 'postgresql' }}.service
               Wants=network-online.target
               [Service]
               Type=oneshot
               User=postgres
               Environment="PGHOST={{ db_socket_dir | default('/var/run/postgresql') }}"
               Environment=PGUSER=postgres
-              ExecStart=/usr/bin/python3 /usr/local/bin/albatross-postgres-recovery.py backup \
-                --bucket {{ backup_bucket }} --region {{ backup_region }} \
-                --project {{ backup_project }} --instance-id {{ albatross_node_id }} \
-                --database {{ db_app_name }}
+              Environment="PATH=/usr/local/bin:/usr/bin:/bin"
+              TimeoutStartSec=30min
+              ExecStart=/usr/bin/python3 {{ backup_script }} {{ backup_arguments | join(' ') }}
 
         - name: 서울 시간 오전 3시에 실행할 백업 타이머 설치
           ansible.builtin.copy:
@@ -97,6 +106,7 @@
               WantedBy=timers.target
 
         - name: 백업 타이머를 시작하고 부팅 시 자동 실행 등록
+          when: not ansible_check_mode
           ansible.builtin.systemd_service:
             name: albatross-db-backup.timer
             daemon_reload: true

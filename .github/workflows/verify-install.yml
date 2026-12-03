@@ -38,7 +38,7 @@ jobs:
           test "$(find deploy -maxdepth 1 -name 'compose*.yaml' -type f | wc -l)" -eq 1
           ansible-playbook -i localhost, --syntax-check ansible/deployment/deploy.yml
           ansible-playbook -i localhost, --syntax-check ansible/management/configure-ssm-paths.yml
-      - name: Sign in and confirm both stacks are registered
+      - name: Sign in and confirm a new installation starts with an empty stack registry
         run: |
           python - <<'PY'
           import json
@@ -57,8 +57,8 @@ jobs:
           with opener.open(origin + "/api/team-setup/aws", timeout=15) as response:
               assert json.load(response)["connected"] is False
           with opener.open(origin + "/api/stacks", timeout=15) as response:
-              stacks = json.load(response)["stacks"]
-              assert {stack["stack_id"] for stack in stacks} == {"amazon", "ubuntu", "target-v2-ubuntu"}
+              listing = json.load(response)
+              assert listing["stacks"] == [] and listing["default_stack_id"] is None
           PY
       - name: Validate both Terraform stacks
         run: |

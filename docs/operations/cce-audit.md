@@ -1,6 +1,6 @@
 # 팀 VM에서 CCE 점검 준비
 
-관리 VM에서 설치와 AWS 스택 등록을 먼저 마칩니다. 현재 공개 `v0.1.5`의 API와 워커는 통합 저장소 `ansible/audit/`의 CCE 소스를 읽을 수 있습니다. 관리 VM에서 점검 파일을 직접 배포하는 이미지를 빌드할 필요는 없습니다.
+관리 VM에서 설치와 AWS 스택 등록을 먼저 마칩니다. 통합 API와 워커는 `ansible/audit/`에서 승인한 Git 커밋의 CCE 소스를 읽습니다. 관리 VM에서 점검 파일만 담은 이미지를 따로 빌드할 필요는 없습니다.
 
 1. [팀 설치](team-install.md)로 관리 웹을 기동하고, AWS에서 CCE 대상으로 쓸 스택을 등록합니다.
 2. SSH 경로가 필요한 VM에는 기존 호스트 워커의 설정과 스택 범위를 준비하고 `ansible-playbook -K -i localhost, ansible/management/configure-ssm-paths.yml --tags install`을 실행합니다. [SSM 연결](lifecycle.md#호스트-워커와-ssm-연결)

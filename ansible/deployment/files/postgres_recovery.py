@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 from datetime import datetime, timezone
+from ipaddress import IPv4Address
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -98,6 +99,22 @@ def checksum(archive):
     return digest.hexdigest()
 
 
+def patroni_primary(address):
+    health = http.client.HTTPConnection(str(address), 8008, timeout=3)
+    try:
+        health.request("GET", "/primary")
+        status = health.getresponse().status
+    finally:
+        health.close()
+    state = sql("postgres", "SELECT pg_is_in_recovery(), current_setting('transaction_read_only')",
+                connection={"PGTARGETSESSIONATTRS": "any"})
+    if status == 200 and state == "f|off":
+        return True
+    if status == 503 and state == "t|on":
+        return False
+    raise ValueError("Patroni and local PostgreSQL could not verify a safe backup role")
+
+
 def build_backup(directory, project, source, database, identity):
     project_slug(project)
     app_database(database)
@@ -114,6 +131,24 @@ def build_backup(directory, project, source, database, identity):
         "archive_sha256": checksum(archive), "archive_bytes": archive.stat().st_size,
     }
     return archive, manifest
+
+
+def upload_backup(args, directory, identity, prefix):
+    if args.patroni_address is not None:
+        if not patroni_primary(args.patroni_address):
+            return {"status": "standby_skipped"}
+        os.environ["PGTARGETSESSIONATTRS"] = "read-write"
+
+    archive, result = build_backup(directory, args.project, args.instance_id, args.database, identity)
+    if args.patroni_address is not None and not patroni_primary(args.patroni_address):
+        raise ValueError("The node lost the Primary role while preparing the backup")
+    manifest = directory / "manifest.json"
+    manifest.write_text(json.dumps(result), encoding="utf-8")
+    s3_copy(args.region, archive, prefix + "/data.dump")
+    if args.patroni_address is not None and not patroni_primary(args.patroni_address):
+        raise ValueError("The node lost the Primary role before the backup could be confirmed")
+    s3_copy(args.region, manifest, prefix + "/manifest.json", json_type=True)
+    return result
 
 
 def verify_database(database, role):
@@ -236,6 +271,7 @@ def main():
     parser.add_argument("--backup-id", type=backup_id)
     parser.add_argument("--source-id", type=instance_id)
     parser.add_argument("--role", type=pg_name)
+    parser.add_argument("--patroni-address", type=IPv4Address)
     parser.add_argument("--create-database", action="store_true")
     parser.add_argument("--verify-only", action="store_true", help="Read the existing restore marker and test application access")
     args = parser.parse_args()
@@ -245,6 +281,8 @@ def main():
         parser.error("restore requires --backup-id and --role")
     if args.action == "backup" and args.backup_id:
         parser.error("a new backup is assigned a unique ID")
+    if args.patroni_address is not None and args.action != "backup":
+        parser.error("--patroni-address applies to backup")
     if args.action != "initialize" and not (args.bucket and args.region and args.project):
         parser.error("backup and restore require --bucket, --region, and --project")
     if args.action == "initialize" and not args.role:
@@ -261,11 +299,7 @@ def main():
     with TemporaryDirectory(prefix="albatross-postgres-") as temporary:
         root = Path(temporary)
         if args.action == "backup":
-            archive, result = build_backup(root, args.project, args.instance_id, args.database, identity)
-            manifest = root / "manifest.json"
-            manifest.write_text(json.dumps(result), encoding="utf-8")
-            s3_copy(args.region, archive, prefix + "/data.dump")
-            s3_copy(args.region, manifest, prefix + "/manifest.json", json_type=True)
+            result = upload_backup(args, root, identity, prefix)
         else:
             archive = root / "data.dump"
             manifest = root / "manifest.json"

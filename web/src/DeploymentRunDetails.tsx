@@ -86,7 +86,7 @@ const stageMarks: Record<string, ResourceStatus> = {
 
 const phases = [
   { label: '배포 준비', Icon: ListChecks, steps: ['source', 'terraform', 'vpn', 'inventory', 'ssh', 'preflight', 'prepare_hosts'] },
-  { label: '서비스 설치', Icon: Package, steps: ['telegraf', 'scap', 'postgresql', 'fastapi', 'nginx', 'initial_backup'] },
+  { label: '서비스 설치', Icon: Package, steps: ['telegraf', 'postgresql', 'fastapi', 'nginx', 'initial_backup'] },
   { label: '응답 확인', Icon: ShieldCheck, steps: ['postgresql_verify', 'fastapi_verify', 'nginx_verify'] },
 ]
 const waitingMark: ResourceStatus = { tone: 'muted', label: '확인 대기' }

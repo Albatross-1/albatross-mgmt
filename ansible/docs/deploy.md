@@ -31,7 +31,7 @@ Vault에는 `db_app_name`, `db_app_role`, `db_app_password`, `api_secret_key`, `
 
 `target-v2-amazon`과 `target-v2-ubuntu`에서 배포 인벤토리에 `db_standby`가 있으면, 전체 배포는 기존 Patroni DB를 사용합니다. DB 두 대에 Patroni 클러스터와 etcd 투표 구성을 먼저 준비하고, 두 DB 노드에서 `postgres` 시스템 계정으로 로컬 PostgreSQL 소켓에 접속할 수 있게 합니다. Terraform이 출력한 `db-writer.*` 주소가 해당 클러스터의 Writer NLB를 가리켜야 합니다.
 
-`deploy.yml`은 쓰기 가능한 DB 한 대와 스트리밍 중인 대기 DB 한 대를 확인합니다. 확인된 쓰기 노드에만 앱 계정과 DB를 준비하고 A/C의 API 두 대와 Nginx 두 대를 배포합니다. API의 DB 연결은 쓰기 가능한 PostgreSQL 세션을 요구합니다. 관리 콘솔의 **서비스 가동**은 갱신된 호스트 워커에서 이 경로를 사용하고, 두 API의 DB 응답 식별값을 점검 시점의 Writer와 대조합니다. 기존 단일 DB의 초기 백업과 타이머는 단일 DB 배포에서 실행합니다.
+`deploy.yml`은 쓰기 가능한 DB 한 대와 스트리밍 중인 대기 DB 한 대를 확인합니다. 확인된 쓰기 노드에만 앱 계정과 DB를 준비하고 A/C의 API 두 대와 Nginx 두 대를 배포합니다. API의 DB 연결은 쓰기 가능한 PostgreSQL 세션을 요구합니다. 관리 콘솔의 **서비스 가동**은 갱신된 호스트 워커에서 이 경로를 사용하고, 두 API의 DB 응답 식별값을 점검 시점의 Writer와 대조합니다. S3 버킷이 등록된 Patroni 구성은 현재 Primary에서 초기 백업을 만들고 두 DB에 매일 오전 3시(KST) 일정을 등록합니다.
 
 공개 ALB가 `/api`와 `/api/*`를 FastAPI로 라우팅하는 구성에서는 Nginx가 이 경로에 404로 응답합니다. Web 배포는 두 AZ에 새 정적 파일을 모두 준비한 뒤 `index.html`을 게시합니다. HTML은 다시 확인하고, Vite 해시가 붙은 `/assets/` 파일은 장기 캐시를 사용합니다.
 
@@ -47,6 +47,6 @@ ansible-playbook -i deployment.json deploy-api.yml \
 
 API 배포에는 대상 아키텍처의 Linux uv 바이너리와 예시 API 환경 파일이 필요합니다. 환경 파일에는 서비스가 사용할 PostgreSQL 주소와 예시 API의 필수 값을 넣습니다. 의존 패키지 설치에는 인스턴스에서 HTTPS 연결이 필요합니다. Web은 `/healthz`, API는 `/api/v1/utils/health-check/`에서 준비 상태와 응답 식별값을 반환합니다.
 
-## OpenSCAP 준비
+## CCE 점검
 
-[deploy-scap.yml](../deployment/deploy-scap.yml)은 인벤토리에 `albatross_scap`이 설정된 Ubuntu 24.04와 Rocky Linux 9 노드에 적용합니다. Ubuntu 24.04에서 스캐너 설치에 서명된 `universe` 저장소가 필요합니다. 데이터스트림이 필요하면 MGMT에서 ComplianceAsCode 0.1.82 릴리스를 검증하고 해당 XML만 SSH로 전송합니다. Rocky Linux 9에서는 배포판의 `scap-security-guide` 패키지를 사용합니다. 데이터스트림이 이미 있으면 해당 파일을 사용합니다. 마지막에 지정한 프로파일을 읽을 수 있는지 확인합니다. OpenSCAP 대상 여부는 인벤토리의 프로파일 지정으로 확인합니다. [ComplianceAsCode 0.1.82](https://github.com/ComplianceAsCode/content/releases/tag/v0.1.82)
+서비스를 가동한 뒤 관리 화면의 **CCE 점검**에서 대상 서버와 점검 범위를 골라 실행합니다. Unix 점검은 등록된 [CCE 셸 스크립트](../audit/files/checks/unix/)를 사용합니다. [점검 절차](../audit/README.md)

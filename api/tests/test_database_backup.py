@@ -40,6 +40,26 @@ class DatabaseBackupTests(TestCase):
         client.return_value.close.assert_called_once_with()
 
     @patch("app.database_backup.boto3.client")
+    @patch("app.database_backup.latest_backup")
+    def test_backup_view_accepts_a_promoted_standby_from_the_registered_state(self, latest, client):
+        _, state = self.state(self.configuration)
+        state["outputs"]["instances"] = {"value": {
+            "db-c": {"id": "i-b", "role": "db_standby"},
+            "unregistered": {"id": "i-x", "role": "db_standby"},
+        }}
+        state["resources"] = [*state["resources"], {
+            "mode": "managed", "type": "aws_instance", "instances": [{"attributes": {"id": "i-b"}}],
+        }]
+        latest.return_value = BackupManifest.model_validate({
+            "schema": 1, "project": "project-a", "source_instance_id": "i-b", "database": "app",
+            "backup_id": "0" * 32, "archive_sha256": "f" * 64,
+        })
+        with patch("app.database_backup.verified_dashboard_state", return_value=("rev", state)):
+            response = read_database_backup(self.stack)
+        self.assertEqual(response.latest_backup.source_instance_id, "i-b")
+        self.assertEqual(latest.call_args.kwargs["enrolled_sources"], {"i-a", "i-b"})
+
+    @patch("app.database_backup.boto3.client")
     def test_blocks_unmatched_scope_before_opening_s3(self, client):
         for configuration, status in ((None, "not_configured"), (self.configuration | {"vpc_id": "vpc-b"}, "unavailable")):
             with patch("app.database_backup.verified_dashboard_state", return_value=self.state(configuration)):

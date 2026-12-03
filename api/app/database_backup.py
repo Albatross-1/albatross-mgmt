@@ -91,13 +91,18 @@ def read_database_backup(stack: StackConfig) -> DatabaseBackup:
     result.destination = BackupDestination(bucket_name=backup.backup_bucket, region=backup.backup_region,
                                            configured_source_instance_id=backup.primary_id)
     result.schedule = read_backup_schedule(stack, backup)
+    instances = state.get("outputs", {}).get("instances", {}).get("value") or {}
+    enrolled_sources = {backup.primary_id}
+    for instance in instances.values():
+        if instance.get("role") == "db_standby" and ("aws_instance", instance.get("id")) in managed_ids:
+            enrolled_sources.add(instance["id"])
 
     try:
         s3 = boto3.client("s3", region_name=backup.backup_region, config=Config(
             connect_timeout=3, read_timeout=5, retries={"mode": "standard", "total_max_attempts": 2},
         ))
         with closing(s3):
-            observed = latest_backup(s3, backup)
+            observed = latest_backup(s3, backup, enrolled_sources=enrolled_sources)
     except CutoverError:
         result.status = "no_backup"
         return result

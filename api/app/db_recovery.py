@@ -44,7 +44,7 @@ RECOVERY_EVENTS: dict[RecoveryPhase, tuple[Phase, str]] = {
 }
 
 
-def latest_backup(s3, config: RecoveryConfig) -> BackupManifest:
+def latest_backup(s3, config: RecoveryConfig, *, enrolled_sources: set[str] | None = None) -> BackupManifest:
     archives = {}
     manifests = []
     pages = s3.get_paginator("list_objects_v2").paginate(Bucket=config.backup_bucket, Prefix="backups/")
@@ -65,7 +65,7 @@ def latest_backup(s3, config: RecoveryConfig) -> BackupManifest:
         if not archives.get(backup_id):
             continue
         try:
-            manifest = source_backup(s3, config, backup_id)
+            manifest = source_backup(s3, config, backup_id, enrolled_sources=enrolled_sources)
         except ValueError:
             continue
         except ClientError as exc:

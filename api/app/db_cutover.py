@@ -129,12 +129,12 @@ def enrolled_databases(ec2, config: RecoveryConfig, target_id: str):
     return vpc, str(target_address)
 
 
-def source_backup(s3, config: RecoveryConfig, backup_id: str) -> BackupManifest:
+def source_backup(s3, config: RecoveryConfig, backup_id: str, *, enrolled_sources: set[str] | None = None) -> BackupManifest:
     if not re.fullmatch(r"[a-f0-9]{32}", backup_id):
         raise CutoverError("백업 작업 ID를 확인하세요.")
     manifest = BackupManifest.model_validate(read_s3_json(s3, config.backup_bucket, f"backups/{backup_id}/manifest.json"))
     if (
-        manifest.source_instance_id != config.primary_id
+        manifest.source_instance_id not in (enrolled_sources if enrolled_sources is not None else {config.primary_id})
         or manifest.project != config.backup_project or manifest.backup_id != backup_id
         or not re.fullmatch(r"[a-f0-9]{64}", manifest.archive_sha256)
     ):
