@@ -3,9 +3,13 @@
 
 자동 조치: 중지됨 -> start, 인스턴스 상태 검사 실패 -> reboot
 하지 않는 것: 삭제된 서버 재생성, 태그 AutoRecover=false 서버 조치
+알림 문구용 정보: 서버가 내려간 이유(reason 레이블)와, 다시 올라온 서버의 복구 기록(albatross_instance_recovered)
 """
+import calendar
+import datetime
 import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -21,11 +25,30 @@ ACTIONS = {"InstanceStopped": "start-instances", "InstanceStatusCheckFailed": "r
 # Telegraf 지표(Prometheus 형식)를 내보내는 서버: 역할(Role 태그)과 포트. Prometheus가 /targets 에서 목록을 읽어 갑니다.
 TELEGRAF_ROLES = set(os.getenv("TELEGRAF_ROLES", "api,db,db_standby").split(","))
 TELEGRAF_PORT = int(os.getenv("TELEGRAF_PORT", "9273"))
+RECOVERED_TTL = int(os.getenv("RECOVERED_SECONDS", "600"))  # 복구 기록을 지표로 보여 주는 시간(알림 1회분)
+
+# AWS가 남기는 중지·삭제 이유 코드(StateReason.Code)를 알림에 쓸 한국어로 바꿉니다. 모르는 코드는 AWS 원문을 그대로 씁니다.
+STATE_CODES = {
+    "Client.UserInitiatedShutdown": "사용자가 중지 또는 종료함",
+    "Client.InstanceInitiatedShutdown": "서버 안에서 shutdown 명령이 실행됨",
+    "Client.UserInitiatedHibernate": "사용자가 최대 절전 모드로 전환함",
+    "Client.InternalError": "서버를 시작하는 중 오류가 남(디스크·암호화 키 확인)",
+    "Client.VolumeLimitExceeded": "디스크 개수 또는 용량 한도를 넘음",
+    "Client.InvalidSnapshot.NotFound": "스냅샷을 찾을 수 없음",
+    "Server.InternalError": "AWS 내부 오류",
+    "Server.ScheduledStop": "AWS 예정 작업으로 중지됨",
+    "Server.SpotInstanceTermination": "스팟 서버가 회수됨",
+    "Server.InsufficientInstanceCapacity": "AWS 서버 용량이 부족함",
+}
 
 lock = threading.Lock()
 snapshot = {"ok": False, "time": 0, "instances": []}
 attempts = {}  # 인스턴스 ID -> 조치 시각 목록
 results = {}   # (id, name, action, result) -> 횟수
+down = {}      # 인스턴스 ID -> 아직 복구되지 않은 서버의 다운 기록(since, kind, reason)
+recovered = {} # 인스턴스 ID -> 방금 복구된 서버의 기록(RECOVERED_TTL 초 동안 지표로 보여 줌)
+alive = set()  # 이 프로그램이 살아 있는 모습을 직접 본 서버 ID (삭제 알림을 '방금 삭제된 서버'로 좁히는 데 씁니다)
+gone = {}      # 인스턴스 ID -> 살아 있다가 삭제된 서버의 기록(목록에서 사라질 때까지)
 
 
 def log(*parts):
@@ -41,6 +64,48 @@ def aws(*args):
     return json.loads(done.stdout or "{}")
 
 
+KST = datetime.timezone(datetime.timedelta(hours=9))
+
+
+def kst(seconds):
+    return datetime.datetime.fromtimestamp(seconds, KST).strftime("%Y-%m-%d %H:%M:%S KST")
+
+
+def transition_kst(transition):
+    """AWS 기록의 '(… GMT)' 시각을 한국 시간으로 바꿉니다. 형식이 다르면 그대로 둡니다."""
+    when = stopped_at(transition)
+    return re.sub(r"\([^()]* GMT\)", "(%s)" % kst(when), transition) if when else transition
+
+
+def stop_reason(code, message, transition):
+    """중지·삭제 이유: AWS가 남긴 이유 코드와 기록(시각 포함)을 한 줄로 합칩니다."""
+    text = STATE_CODES.get(code) or message or "AWS가 이유를 남기지 않음"
+    if code:
+        text += " (%s)" % code
+    return text + (" / AWS 기록: " + transition_kst(transition) if transition else "")
+
+
+def impaired_time(value):
+    try:
+        return kst(datetime.datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp())
+    except ValueError:
+        return str(value)
+
+
+def stopped_at(transition):
+    """AWS 기록 'User initiated (2026-12-03 03:11:22 GMT)' 에서 중지된 시각(초)을 읽습니다. 없으면 None."""
+    found = re.search(r"\((\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) GMT\)", transition or "")
+    return calendar.timegm(time.strptime(found.group(1), "%Y-%m-%d %H:%M:%S")) if found else None
+
+
+def impaired_reason(check, details):
+    """상태 검사 실패 이유. details 는 describe-instance-status 의 Details 목록입니다."""
+    who = "서버 OS 또는 네트워크가 응답하지 않음" if check == "instance" else "AWS 쪽 하드웨어 또는 네트워크 문제"
+    failed = ["%s 검사 실패(시작 %s)" % (d.get("Name", "?"), impaired_time(d.get("ImpairedSince", "?")))
+              for d in details if d.get("Status") == "failed"]
+    return who + (" / " + ", ".join(failed) if failed else "")
+
+
 def collect(instance_id=None):
     """이 프로젝트의 EC2와 상태 검사 결과를 조회합니다."""
     query = ["describe-instances", "--filters", "Name=tag:Project,Values=" + PROJECT]
@@ -50,11 +115,17 @@ def collect(instance_id=None):
     for reservation in aws(*query).get("Reservations", []):
         for item in reservation["Instances"]:
             tags = {t["Key"]: t["Value"] for t in item.get("Tags", [])}
+            state = item["State"]["Name"]
+            why = item.get("StateReason") or {}
             found.append({
                 "id": item["InstanceId"], "name": tags.get("Name", item["InstanceId"]),
-                "az": item["Placement"]["AvailabilityZone"], "state": item["State"]["Name"],
+                "az": item["Placement"]["AvailabilityZone"], "state": state,
                 "ip": item.get("PrivateIpAddress", ""), "role": tags.get("Role", ""),
-                "auto": tags.get("AutoRecover", "true").lower() != "false", "checks": {},
+                "auto": tags.get("AutoRecover", "true").lower() != "false", "checks": {}, "check_reasons": {},
+                "transition": item.get("StateTransitionReason", ""),
+                # 켜져 있는 서버는 '내려간 이유'가 없습니다.
+                "reason": "" if state in ("running", "pending") else stop_reason(
+                    why.get("Code", ""), why.get("Message", ""), item.get("StateTransitionReason", "")),
             })
     running = [i["id"] for i in found if i["state"] == "running"]
     if running:
@@ -67,7 +138,64 @@ def collect(instance_id=None):
                     "instance": status["InstanceStatus"]["Status"] != "impaired",
                     "system": status["SystemStatus"]["Status"] != "impaired",
                 }
+                for check, key in (("instance", "InstanceStatus"), ("system", "SystemStatus")):
+                    if not item["checks"][check]:
+                        item["check_reasons"][check] = impaired_reason(check, status[key].get("Details", []))
     return found
+
+
+def down_kind(item):
+    """서버가 내려가 있는지 판단합니다. 내려갔으면 (유형, 이유), 정상이거나 시작 중이면 (None, '')."""
+    if item["state"] in ("stopped", "stopping"):
+        return "중지됨", item["reason"]
+    if item["state"] == "running":
+        for check in ("instance", "system"):
+            if item["checks"].get(check) is False:
+                return "상태 검사 실패", item["check_reasons"].get(check, "")
+    return None, ""
+
+
+def recovery_way(item, kind):
+    """복구 방법 문장. 두 모니터링 서버가 같은 문장을 만들도록 '설정'만 보고 정합니다(실제 요청 횟수는 대시보드의 자동 조치 기록)."""
+    if not item["auto"]:
+        return "자동 복구 꺼짐(AutoRecover=false 태그) - 사람이 직접 조치함"
+    if kind == "중지됨":
+        return "자동 복구 - 중지를 감지해 서버 시작을 요청함"
+    return "자동 복구 - 상태 검사 실패를 감지해 재부팅을 요청함"
+
+
+def track(found, now):
+    """서버가 내려갔다가 다시 정상이 되는 순간을 찾아 복구 기록을 남깁니다. lock 안에서 부릅니다."""
+    seen = set()
+    for item in found:
+        ident = item["id"]
+        seen.add(ident)
+        if item["state"] in ("shutting-down", "terminated"):
+            if ident in alive:  # 직접 보던 서버가 삭제됨. 이 프로그램이 시작되기 전에 삭제된 옛 서버는 알리지 않습니다.
+                alive.discard(ident)
+                gone[ident] = {"name": item["name"], "az": item["az"], "reason": item["reason"] or "AWS 기록 없음"}
+        else:
+            alive.add(ident)
+        kind, reason = down_kind(item)
+        before = down.get(ident)
+        if kind:
+            since = before["since"] if before else (stopped_at(item["transition"]) if kind == "중지됨" else None) or now
+            down[ident] = {"since": since, "kind": kind, "reason": reason}
+        elif item["state"] in ("shutting-down", "terminated"):
+            down.pop(ident, None)  # 삭제된 서버는 복구할 수 없습니다.
+        elif item["state"] == "running" and before:
+            del down[ident]
+            recovered[ident] = {
+                "name": item["name"], "az": item["az"], "was": before["kind"], "reason": before["reason"],
+                "way": recovery_way(item, before["kind"]), "seconds": max(1, int(now - before["since"])), "time": now,
+            }
+    for ident in [i for i in down if i not in seen]:
+        del down[ident]  # 목록에서 사라진 서버(삭제 후 시간이 지남)
+    alive.intersection_update(seen)
+    for ident in [i for i in gone if i not in seen]:
+        del gone[ident]
+    for ident in [i for i, r in recovered.items() if now - r["time"] > RECOVERED_TTL]:
+        del recovered[ident]
 
 
 def poll_forever():
@@ -76,6 +204,7 @@ def poll_forever():
             found = collect()
             with lock:
                 snapshot.update(ok=True, time=time.time(), instances=found)
+                track(found, snapshot["time"])
         except Exception as error:  # 조회 실패 시 오래된 상태는 내보내지 않습니다.
             log("collect failed:", error)
             with lock:
@@ -95,10 +224,27 @@ def metrics():
                  "# TYPE albatross_instance_state gauge"]
         for i in snapshot["instances"]:
             base = {"instance_id": i["id"], "name": i["name"], "az": i["az"]}
-            lines.append("albatross_instance_state%s 1" % labels(**base, state=i["state"]))
+            # auto, reason 는 알림 문구(Telegram)에 쓰입니다. 같은 값이 두 모니터링 서버에서 똑같이 나와야 알림이 한 번만 갑니다.
+            auto = "켜짐" if i["auto"] else "꺼짐(AutoRecover=false 태그)"
+            why = {"reason": i["reason"]} if i["reason"] else {}
+            lines.append("albatross_instance_state%s 1" % labels(**base, state=i["state"], auto=auto, **why))
             lines.append("albatross_instance_auto_recover%s %d" % (labels(**base), i["auto"]))
             for check, ok in i["checks"].items():
-                lines.append("albatross_instance_status_ok%s %d" % (labels(**base, check=check), ok))
+                detail = {"reason": i["check_reasons"][check]} if check in i["check_reasons"] else {}
+                lines.append("albatross_instance_status_ok%s %d" % (labels(**base, check=check, auto=auto, **detail), ok))
+        # 방금 다시 올라온 서버. 값은 다운 시간(초, 최소 1)이며 RECOVERED_SECONDS 뒤에 사라집니다.
+        lines.append("# TYPE albatross_instance_recovered gauge")
+        for ident, r in recovered.items():
+            lines.append("albatross_instance_recovered%s %d" % (
+                labels(instance_id=ident, name=r["name"], az=r["az"], was=r["was"],
+                       reason=r["reason"] or "AWS 기록 없음", way=r["way"]), r["seconds"]))
+        # 방금 삭제된 서버. 같은 이름의 서버가 다시 만들어져 있으면(Terraform 교체) 알리지 않습니다.
+        lines.append("# TYPE albatross_instance_terminated gauge")
+        live = {i["name"] for i in snapshot["instances"] if i["state"] not in ("shutting-down", "terminated")}
+        for ident, g in gone.items():
+            if g["name"] not in live:
+                lines.append("albatross_instance_terminated%s 1" % labels(
+                    instance_id=ident, name=g["name"], az=g["az"], reason=g["reason"]))
         lines.append("# TYPE albatross_recovery_actions_total counter")
         for (ident, name, action, result), count in results.items():
             lines.append("albatross_recovery_actions_total%s %d"

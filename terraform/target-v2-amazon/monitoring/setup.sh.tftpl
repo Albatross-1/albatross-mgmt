@@ -25,6 +25,36 @@ if [ ! -s /etc/albatross-mon/grafana.env ]; then
   ( umask 077; echo "GF_SECURITY_ADMIN_PASSWORD=$(head -c 64 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 20)" > /etc/albatross-mon/grafana.env )
 fi
 
+# Telegram 알림(선택): 봇 토큰·채팅 ID를 AWS Parameter Store(/${project}/telegram/...)에서 읽습니다.
+# 없으면 알림 없이 그대로 시작하고, 서버를 다시 켜는 복구 기능은 영향이 없습니다. 토큰은 화면·로그에 쓰지 않습니다.
+tg() { aws ssm get-parameter --region ${region} --name "/${project}/telegram/$1" --with-decryption --query Parameter.Value --output text 2>/dev/null; }
+TG_TOKEN=""; TG_CHAT=""
+for i in 1 2 3 4 5 6; do   # 서버 권한(IAM)이 막 만들어졌을 때를 위해 잠시 재시도
+  TG_TOKEN=$(tg bot-token) && TG_CHAT=$(tg chat-id) && break
+  TG_TOKEN=""; TG_CHAT=""; sleep 10
+done
+TG_LIST=$(echo "$TG_CHAT" | tr -d ' ' | tr ',' '\n' | grep -E '^-?[0-9]{5,20}$' | sort -u)
+if [ -n "$TG_TOKEN" ] && [ -n "$TG_LIST" ]; then
+  # 채팅 ID는 쉼표로 여러 개를 쓸 수 있습니다(예: 111,222,-100333). 첫 번째는 환경변수로, 나머지는 받는 사람(receiver)을 더해 보냅니다.
+  # 채팅 ID는 숫자만 받아들이고(비밀이 아닙니다), 토큰은 끝까지 환경변수로만 씁니다.
+  TG_FIRST=$(echo "$TG_LIST" | head -n 1)
+  ( umask 077; printf 'TELEGRAM_BOT_TOKEN=%s\nTELEGRAM_CHAT_ID=%s\n' "$TG_TOKEN" "$TG_FIRST" >> /etc/albatross-mon/grafana.env )
+  A=/etc/albatross-mon/grafana/provisioning/alerting
+  mv $A/policies.yml $A/policies.off    # 기본 정책 대신 telegram.yml 의 정책을 씁니다.
+  cp /opt/albatross/telegram.yml $A/telegram.yml
+  N=1; : > /tmp/tg-extra.yml
+  for C in $(echo "$TG_LIST" | tail -n +2); do
+    N=$((N + 1))
+    printf '      - uid: albatross-telegram-%s\n        type: telegram\n        disableResolveMessage: true\n        settings:\n          bottoken: "$TELEGRAM_BOT_TOKEN"\n          chatid: "%s"\n          message: '"'"'{{ template "albatross_telegram" . }}'"'"'\n' "$N" "$C" >> /tmp/tg-extra.yml
+  done
+  sed -i '/^          message:/r /tmp/tg-extra.yml' $A/telegram.yml
+  rm -f /tmp/tg-extra.yml
+  echo "[완료] Telegram 알림 켜짐 (받는 채팅 $N곳)"
+else
+  echo "[안내] Telegram 설정(/${project}/telegram/bot-token, chat-id)이 없어 알림 없이 시작합니다."
+fi
+unset TG_TOKEN TG_CHAT TG_LIST TG_FIRST
+
 systemctl enable --now docker
 retry docker pull ${prometheus_image}
 retry docker pull ${grafana_image}
