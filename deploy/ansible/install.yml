@@ -40,6 +40,7 @@
         - db/sql/01_incident_schema.sql
         - terraform/amazon/.terraform.lock.hcl
         - terraform/ubuntu/.terraform.lock.hcl
+        - terraform/target-v2-ubuntu/.terraform.lock.hcl
         - ansible/deployment/deploy.yml
         - ansible/audit/recover-db.yml
         - ansible/management/configure-ssm-paths.yml

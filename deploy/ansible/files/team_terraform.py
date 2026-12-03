@@ -21,13 +21,16 @@ ROOT = Path("/srv/team-terraform")
 REGISTRY = ROOT / "targets.json"
 SOURCE = Path("/opt/albatross/team-terraform-source")
 PUBLIC_KEY = Path("/opt/albatross/team-terraform.pub")
+UBUNTU_AMI = "/aws/service/canonical/ubuntu/server/noble/stable/current/amd64/hvm/ebs-gp3/ami-id"
+UBUNTU_V2 = "target-v2-ubuntu"
 PROFILES = {
     "amazon": (40, "ec2-user", "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"),
-    "ubuntu": (91, "ubuntu", "/aws/service/canonical/ubuntu/server/noble/stable/current/amd64/hvm/ebs-gp3/ami-id"),
+    "ubuntu": (91, "ubuntu", UBUNTU_AMI),
+    UBUNTU_V2: (92, "ubuntu", UBUNTU_AMI),
 }
 AWS_CONFIG = Config(connect_timeout=5, read_timeout=10, retries={"total_max_attempts": 2})
-STACK_TEMPLATE_SUFFIXES = (".tf", ".tf.json", ".tftpl")
-STACK_TEMPLATE_FILES = {".terraform.lock.hcl", "az_priority.py"}
+STACK_TEMPLATE_SUFFIXES = (".tf", ".tf.json", ".tftpl", ".py", ".yml")
+STACK_TEMPLATE_FILES = {".terraform.lock.hcl"}
 
 
 def enabled() -> bool:
@@ -67,6 +70,19 @@ def stack_inputs(session, stack, account: str) -> dict | None:
     preferred = [stack.region + "a", stack.region + "c"]
     first, second = (preferred if set(preferred) <= set(candidates) else candidates[:2])
     zone_names = {"a": first, "c": second}
+    roles = [("web", "a"), ("web", "c"), ("api", "a"), ("api", "c"), ("db", "a")]
+    target_architecture = {}
+    if stack.stack_id == UBUNTU_V2:
+        witness = sorted(({item["ZoneName"] for item in zones} & available) - {first, second})
+        if not witness:
+            raise ValueError("Ubuntu v2 needs a third availability zone for the etcd witness")
+        roles.append(("db_standby", "c"))
+        target_architecture = {
+            "witness_availability_zone": witness[0],
+            "witness_db_cidr": f"10.{network}.22.0/24",
+            "monitoring_cidrs": {"a": f"10.{network}.30.0/24", "c": f"10.{network}.31.0/24"},
+            "witness_instance_type": instance_type,
+        }
     ami = session.client("ssm", region_name=stack.region, config=AWS_CONFIG).get_parameter(
         Name=image_parameter,
     )["Parameter"]["Value"]
@@ -97,7 +113,7 @@ def stack_inputs(session, stack, account: str) -> dict | None:
             f"{role}-{zone}": {
                 "role": role, "zone": zone, "ami_id": ami, "instance_type": instance_type, "ssh_user": user,
             }
-            for role, zone in (("web", "a"), ("web", "c"), ("api", "a"), ("api", "c"), ("db", "a"))
+            for role, zone in roles
         },
         "ssh_public_key": PUBLIC_KEY.read_text().strip(),
         "edge_ipv4_cidrs": networks,
@@ -105,6 +121,8 @@ def stack_inputs(session, stack, account: str) -> dict | None:
         "nat_availability_mode": "regional",
         "enable_ssm_management": True,
         "client_vpn": None,
+        **({"target_architecture": {**target_architecture, "ami_id": ami}}
+           if target_architecture else {}),
     }
 
 

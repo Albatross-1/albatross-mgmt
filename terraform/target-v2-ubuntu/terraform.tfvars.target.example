@@ -7,7 +7,7 @@ aws_region     = "ap-northeast-2"
 
 # 관리 화면에 등록한 Project 태그와 같은 값입니다. 계정을 공유하면 팀원마다 다른 태그를 사용합니다.
 project         = "albatross-ubuntu-v2"
-vpc_cidr        = "10.40.0.0/16"
+vpc_cidr        = "10.92.0.0/16"
 internal_domain = "ubuntu-v2.albatross.test"
 
 # 본인 AWS 계정에서 사용할 수 있는 서로 다른 두 가용 영역을 지정합니다.
@@ -15,15 +15,15 @@ internal_domain = "ubuntu-v2.albatross.test"
 zones = {
   a = {
     availability_zone = "ap-northeast-2a"
-    public_cidr       = "10.40.0.0/24"
-    app_cidr          = "10.40.10.0/24"
-    db_cidr           = "10.40.20.0/24"
+    public_cidr       = "10.92.0.0/24"
+    app_cidr          = "10.92.10.0/24"
+    db_cidr           = "10.92.20.0/24"
   }
   c = {
     availability_zone = "ap-northeast-2c"
-    public_cidr       = "10.40.1.0/24"
-    app_cidr          = "10.40.11.0/24"
-    db_cidr           = "10.40.21.0/24"
+    public_cidr       = "10.92.1.0/24"
+    app_cidr          = "10.92.11.0/24"
+    db_cidr           = "10.92.21.0/24"
   }
 }
 
@@ -96,7 +96,7 @@ enable_dedicated_ingress = false
 
 target_architecture = {
   witness_availability_zone = "ap-northeast-2b"
-  witness_db_cidr           = "10.40.22.0/24"
-  monitoring_cidrs          = { a = "10.40.30.0/24", c = "10.40.31.0/24" }
+  witness_db_cidr           = "10.92.22.0/24"
+  monitoring_cidrs          = { a = "10.92.30.0/24", c = "10.92.31.0/24" }
   ami_id                    = "ami-00000000000000000"
 }

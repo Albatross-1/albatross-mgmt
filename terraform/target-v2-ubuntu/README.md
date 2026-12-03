@@ -56,10 +56,9 @@ aws ssm get-parameter --region ap-northeast-2 \
 
 ### Albatross 웹에서 실행
 
-1. 관리 VM에서 [웹의 별도 Terraform 구성 디렉터리](../../docs/operations/lifecycle.md#웹에서-별도-terraform-구성-선택)를 확인하고 그 아래에 `target-v2-ubuntu/`를 둡니다. 별도 마운트를 설정한 설치에서는 그 마운트의 호스트 경로를 사용합니다.
-2. 웹이 읽는 구성 폴더에 실제 값을 채운 `terraform.tfvars` 또는 `terraform.tfvars.json`을 둡니다. `terraform.tfvars.target.example`은 입력 예제입니다. 계정·리전·프로젝트 값은 웹에서 선택할 스택과 맞추세요. 기본 팀 Ubuntu 스택의 프로젝트명은 `albatross-ubuntu`입니다.
-3. 관리 웹에서 **AWS 로그인 → 운영 현황 → Ubuntu 24.04 → 인프라 구성**을 열고 `target-v2-ubuntu`를 선택합니다.
-4. **계획 확인**에서 생성·변경·삭제·교체 내역을 검토합니다. 기존 Ubuntu 스택에 state가 있다면 웹은 그 상태를 기준으로 계획하므로, 의도한 변경인지 확인한 뒤 승인합니다.
+1. 팀 설치에서 등록한 **Ubuntu 24.04 v2** 스택을 선택합니다. 기본 AWS 프로젝트 태그는 `albatross-ubuntu-v2`, VPC 대역은 `10.92.0.0/16`이며 Terraform 상태는 스택 ID `target-v2-ubuntu`에 저장합니다.
+2. **AWS 로그인 → Terraform 실행 대상 준비**를 실행합니다. 연결한 계정과 리전에서 Ubuntu 24.04 AMI와 세 가용 영역을 확인하고, 관리 VM의 워크로드 SSH 공개키를 사용합니다.
+3. **운영 현황 → Ubuntu 24.04 v2 → 인프라 구성**에서 **기본 구성** 또는 **Git 작업 트리**를 선택합니다. **계획 확인**에서 생성·변경·삭제·교체 내역을 검토한 뒤 승인합니다.
 
 ### Terraform CLI에서 실행
 
