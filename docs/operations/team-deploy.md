@@ -19,6 +19,8 @@ MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update
 
 `MGMT_DOCKER_SUDO=1 sh scripts/team-compose.sh deploy`도 같은 파일을 사용하며, 실행 전 마운트 원본과 기존 프로젝트의 DB 비밀번호 경로를 대조합니다. `MGMT_IMAGE_ENV_FILE`에 별도 이미지 핀 파일을 지정하면 한 번의 배포에만 적용됩니다.
 
+웹만 바뀐 버전은 [팀 실행용 이미지 조합](../../deploy/releases/README.md)에서 호환되는 API·워커와 함께 선택할 수 있습니다.
+
 
 ### 테스트 VM에서 로컬 이미지 확인
 
