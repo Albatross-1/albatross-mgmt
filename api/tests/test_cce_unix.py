@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
-from app.audit_runner import AuditSettings
+from app.audit_runner import AuditSettings, build_cce_archive
 
 AUDIT = Path(__file__).resolve().parents[2] / "ansible" / "audit"
 sys.path.insert(0, str(AUDIT / "files"))
@@ -130,7 +130,7 @@ class UnixScriptTests(TestCase):
                              *scripts.values()} <= names)
 
     @skipUnless(shutil.which("ansible-playbook"), "Ansible Core is required for the staging test")
-    def test_playbook_stages_and_removes_unix_support(self):
+    def test_playbook_transfers_one_archive_and_removes_staged_files(self):
         support = ["files/checks/unix/cce_result.sh", "files/checks/unix/lib/load.sh"]
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -154,18 +154,28 @@ class UnixScriptTests(TestCase):
                 'cce_finish pass staged "$0"\n',
                 encoding="utf-8",
             )
+            archive = build_cce_archive(
+                root, [{"code": "U-01", "script": "files/checks/unix/U-01.sh"}], tuple(support)
+            )
+            with tarfile.open(archive) as bundle:
+                members = {item.name: item.mode for item in bundle.getmembers()}
+            self.assertEqual(members, {
+                "lib": 0o700, "lib/load.sh": 0o600, "cce_result.sh": 0o600, "U-01.sh": 0o600,
+                "audit_node.py": 0o600, "cce_checks.py": 0o600,
+                "kisa_controls.py": 0o600, "kisa_controls.json": 0o600,
+            })
             report = root / "report.json"
             inventory = root / "inventory.json"
             inventory.write_text(json.dumps({"all": {"hosts": {"target": {
                 "ansible_connection": "local", "ansible_become": False,
                 "ansible_python_interpreter": sys.executable,
                 "albatross_audit_scope": "linux", "albatross_cce_codes": ["U-01"],
-                "albatross_cce_scripts": [{"code": "U-01", "script": "files/checks/unix/U-01.sh"}],
-                "albatross_cce_unix_support": support, "albatross_report_path": str(report),
+                "albatross_cce_archive": str(archive), "albatross_report_path": str(report),
             }}}}))
             result = subprocess.run(["ansible-playbook", "-i", str(inventory), str(playbook)],
                                     capture_output=True, text=True, timeout=45)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(result.stdout.count("TASK [Transfer and extract the audit archive]"), 1)
             findings = {item["code"]: item for item in json.loads(report.read_text())["findings"]}
             self.assertEqual(findings["U-01"]["status"], "pass")
             self.assertFalse(Path(findings["U-01"]["evidence"]).parent.exists())

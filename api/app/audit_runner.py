@@ -255,6 +255,30 @@ def write_inventory(path: Path, run: AuditRun, node: NodeSettings, settings: Aud
     path.write_text(json.dumps(payload), encoding="utf-8")
 
 
+def build_cce_archive(root: Path, scripts: list[dict], unix_support: tuple[str, ...]) -> Path:
+    files = {
+        name: f"files/{name}"
+        for name in ("audit_node.py", "cce_checks.py", "kisa_controls.py", "kisa_controls.json")
+    }
+    files.update({f"{script['code']}.sh": script["script"] for script in scripts})
+    files.update({path.removeprefix("files/checks/unix/"): path for path in unix_support})
+    destination = root / "cce-stage.tar.gz"
+    with tarfile.open(destination, "w:gz") as archive:
+        if any(name.startswith("lib/") for name in files):
+            library = tarfile.TarInfo("lib")
+            library.type = tarfile.DIRTYPE
+            library.mode = 0o700
+            archive.addfile(library)
+        for name, relative in files.items():
+            with (root / relative).open("rb") as source:
+                member = tarfile.TarInfo(name)
+                member.size = os.fstat(source.fileno()).st_size
+                member.mode = 0o600
+                archive.addfile(member, source)
+    destination.chmod(0o600)
+    return destination
+
+
 def run_playbook(
     run: AuditRun, node: NodeSettings, settings: AuditSettings, playbook: str, timeout: int,
     *, expected_plan: str | None = None, on_progress: Callable[[AuditProgress], None] | None = None,
@@ -270,6 +294,11 @@ def run_playbook(
         files_to_archive = settings.web16_files() if web16 else settings.audit_files()
         checks = None if web16 else settings.scan_checks()
         scripts = [check.model_dump() for check in checks or [] if check.script]
+        bundled = checks is not None and b"albatross_cce_archive" in settings.git(
+            "show", f"{settings.audit_tree}:audit.yml"
+        )
+        if bundled and run.audit_scope != "auto":
+            scripts = [script for script in scripts if script["scope"] == run.audit_scope]
         if checks is not None:
             unix_support = settings.unix_support_files() if any(script["scope"] == "linux" for script in scripts) else ()
             files_to_archive = (*files_to_archive, *CCE_FILES, *unix_support, *(script["script"] for script in scripts))
@@ -286,13 +315,21 @@ def run_playbook(
             if expected_plan is not None:
                 variables.update(kisa_apply=True, kisa_expected_plan=expected_plan)
         elif checks is not None:
-            variables = {"albatross_cce_scripts": scripts, "albatross_cce_codes": [check.code for check in checks],
-                         "albatross_cce_unix_support": unix_support, "albatross_progress_path": str(progress_file)}
+            variables = {"albatross_cce_codes": [check.code for check in checks],
+                         "albatross_progress_path": str(progress_file)}
+            if bundled:
+                variables["albatross_cce_archive"] = str(build_cce_archive(root, scripts, unix_support))
+            else:
+                variables.update(albatross_cce_scripts=scripts, albatross_cce_unix_support=unix_support)
         write_inventory(inventory, run, node, settings, variables)
+        control_directory = root / "ssh"
+        control_directory.mkdir(mode=0o700)
         config = root / "ansible.cfg"
         config.write_text(
             "[defaults]\nhost_key_checking = True\ninterpreter_python = auto_silent\n"
-            "[ssh_connection]\nssh_args = -o ControlMaster=no\n",
+            "[ssh_connection]\npipelining = True\n"
+            "ssh_args = -o ControlMaster=auto -o ControlPersist=120s\n"
+            f"control_path_dir = {control_directory}\n",
             encoding="utf-8",
         )
         env = {
