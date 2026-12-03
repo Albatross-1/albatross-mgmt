@@ -1,5 +1,31 @@
 export class TerraformRequestError extends Error {
-  constructor(readonly status: number, readonly code: string | undefined, message: string) { super(message) }
+  readonly status: number
+  readonly code: string | undefined
+
+  constructor(status: number, code: string | undefined, message: string) {
+    super(message)
+    this.status = status
+    this.code = code
+  }
+}
+
+export function terraformExecutionBlocked(error: unknown) {
+  return error instanceof TerraformRequestError && (
+    error.code === 'state_busy' || error.code === 'service_busy'
+    || error.code === 'service_stop_required' || error.code === 'service_state_unavailable'
+  )
+}
+
+export function terraformPlanInvalidated(error: unknown) {
+  return error instanceof TerraformRequestError && (
+    [401, 403, 404, 410].includes(error.status) || error.code === 'stale_plan'
+    || error.code === 'plan_not_ready' || error.code === 'revision_conflict'
+  )
+}
+
+export function canRetryTerraformPlanRead(error: unknown) {
+  return !(error instanceof TerraformRequestError) || error.status >= 500
+    || error.status === 429 || error.code === 'state_busy' || error.code === 'service_busy'
 }
 
 export async function readTerraform<T>(path: string, init?: RequestInit): Promise<T> {

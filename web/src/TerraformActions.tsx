@@ -1,10 +1,13 @@
 import { CircleAlert, CircleSlash, ClipboardList, Clock3, ListX, LoaderCircle } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ResourceMark } from './visuals'
 import type { ResourceStatus } from './visuals'
 import { formatTime } from './time'
 import type { ManagedStack } from './stackScope'
-import { postTerraform as post, readTerraform as read } from './terraformActionApi'
+import {
+  canRetryTerraformPlanRead, postTerraform as post, readTerraform as read,
+  terraformExecutionBlocked, terraformPlanInvalidated,
+} from './terraformActionApi'
 import { TerraformPlanControl } from './TerraformPlanControl'
 import type { TerraformRun } from './terraformProgressState'
 
@@ -26,8 +29,8 @@ export const executionErrors: Record<string, string> = {
   configuration_changed: '등록한 Terraform 구성과 파일이 일치하지 않습니다.',
   aws_credentials: '실행기의 AWS 자격 증명을 확인하세요.',
   aws_account_mismatch: '실행기의 AWS 계정이 등록 대상과 일치하지 않습니다.',
-  stale_plan: '삭제 계획이 바뀌었습니다. 삭제 계획을 다시 조회하세요.',
-  plan_expired: '삭제 계획이 만료되었습니다. 삭제 계획을 다시 조회하세요.',
+  stale_plan: '계획을 세운 뒤 설정이나 상태가 바뀌었습니다. 새 계획을 확인하세요.',
+  plan_expired: '계획이 만료되었습니다. 새 계획을 확인하세요.',
   plan_unsupported: 'Terraform 계획을 검증할 수 없습니다.',
   plan_failed: 'Terraform 계획을 만들지 못했습니다.',
   apply_failed: 'Terraform 구성을 완료하지 못했습니다. 실행 기록과 현재 상태를 확인하세요.',
@@ -47,6 +50,7 @@ export function TerraformActions({ stack, active, run, serviceBusy, onRun, onApp
 }) {
   const root = '/api/stacks/' + encodeURIComponent(stack.stack_id) + '/terraform'
   const [execution, setExecution] = useState<Execution>()
+  const [executionRefresh, setExecutionRefresh] = useState(0)
   const [statusError, setStatusError] = useState(false)
   const [pending, setPending] = useState(false)
   const [open, setOpen] = useState(false)
@@ -66,6 +70,12 @@ export function TerraformActions({ stack, active, run, serviceBusy, onRun, onApp
   const destroyBusy = pending || open && previewStatus === 'planning'
   const executionBusy = Boolean(execution?.busy)
   const busy = destroyBusy || planBusy || runActive || executionBusy
+  const refreshExecution = useCallback(() => {
+    setExecution((previous) => previous && {
+      ...previous, enabled: false, message: 'Terraform 실행 가능 여부 다시 확인 중',
+    })
+    setExecutionRefresh((previous) => previous + 1)
+  }, [])
 
   useEffect(() => {
     onBusyChange(active && busy)
@@ -91,7 +101,7 @@ export function TerraformActions({ stack, active, run, serviceBusy, onRun, onApp
     }
     void update()
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [active, root, runActive])
+  }, [active, root, runActive, executionRefresh])
 
   useEffect(() => {
     const element = dialog.current
@@ -108,13 +118,21 @@ export function TerraformActions({ stack, active, run, serviceBusy, onRun, onApp
       try {
         const result = await read<Preview>(root + '/destroy-plans/' + encodeURIComponent(requestedId), { signal: controller.signal })
         if (!controller.signal.aborted) {
-          if (result.plan_id !== requestedId) throw new Error('요청한 삭제 계획을 확인하지 못했습니다.')
+          if (result.plan_id !== requestedId) {
+            setPreview(undefined)
+            setPreviewError('요청한 삭제 계획을 확인하지 못했습니다. 다시 확인하세요.')
+            return
+          }
           setPreview(result)
           setPreviewError('')
           if (result.status === 'planning') timer = window.setTimeout(update, 1000)
         }
       } catch (error) {
-        if (!controller.signal.aborted) setPreviewError((error as Error).message)
+        if (!controller.signal.aborted) {
+          setPreviewError(error instanceof Error ? error.message : '삭제 계획을 조회하지 못했습니다.')
+          if (canRetryTerraformPlanRead(error)) timer = window.setTimeout(update, 1000)
+          else setPreview(undefined)
+        }
       }
     }
     timer = window.setTimeout(update, 500)
@@ -127,15 +145,17 @@ export function TerraformActions({ stack, active, run, serviceBusy, onRun, onApp
     return () => window.clearTimeout(timer)
   }, [open, deadline])
 
-  async function act(action: () => Promise<void>, showError: (message: string) => void) {
+  async function act(action: () => Promise<void>) {
     if (pendingRef.current) return
     pendingRef.current = true
     setPending(true)
-    showError('')
+    setPreviewError('')
     try {
       await action()
     } catch (error) {
-      showError((error as Error).message)
+      if (terraformPlanInvalidated(error)) setPreview(undefined)
+      if (terraformExecutionBlocked(error)) refreshExecution()
+      setPreviewError(error instanceof Error ? error.message : '삭제 요청을 처리하지 못했습니다.')
     } finally {
       pendingRef.current = false
       setPending(false)
@@ -147,27 +167,29 @@ export function TerraformActions({ stack, active, run, serviceBusy, onRun, onApp
     setExpired(false)
     setPreview(undefined)
     setOpen(true)
-    void act(async () => setPreview(await post<Preview>(root + '/destroy-plans', {})), setPreviewError)
+    void act(async () => setPreview(await post<Preview>(root + '/destroy-plans', {})))
   }
 
   function confirm() {
-    if (!planId || expired || deadline <= Date.now() || preview?.status !== 'ready' || !preview.resources.length
-      || deleteDisabled || pendingRef.current) return
+    if (!planId || !canConfirm || deadline <= Date.now() || deleteDisabled || pendingRef.current) return
     void act(async () => {
       const destroyRun = await post<TerraformRun>(root + '/destroy-plans/' + encodeURIComponent(planId) + '/confirm', {})
       if (!destroyRun.run_id || destroyRun.stack_id !== stack.stack_id) throw new Error('선택한 스택의 삭제 실행을 확인하지 못했습니다.')
       onRun(destroyRun)
       setOpen(false)
-    }, setPreviewError)
+    })
   }
 
   const disabled = !active || !execution?.enabled || executionBusy || runActive || serviceBusy || statusError
   const deleteDisabled = disabled || planBusy || destroyBusy || execution?.destroy_allowed !== true
-  const canConfirm = preview?.status === 'ready' && Boolean(preview.resources.length) && !expired
+  const missingDeadline = previewStatus === 'ready' && Boolean(preview?.resources.length) && !Number.isFinite(deadline)
+  const canConfirm = preview?.status === 'ready' && Boolean(preview.resources.length) && !expired && !missingDeadline
   const dismissBlocked = pending || previewStatus === 'planning' && !previewError
   const planError = expired ? executionErrors.plan_expired : previewError || (previewStatus === 'failed'
-    ? executionErrors[preview?.error ?? ''] ?? '삭제 계획을 조회하지 못했습니다.' : '')
+    ? executionErrors[preview?.error ?? ''] ?? '삭제 계획을 조회하지 못했습니다.'
+    : missingDeadline ? '삭제 계획의 만료 시각을 확인할 수 없습니다. 다시 확인하세요.' : '')
   const loadingPlan = !planError && (!previewStatus || previewStatus === 'planning')
+  const canReplan = Boolean(planError && (!previewStatus || previewStatus === 'failed' || expired || missingDeadline))
   const availability: ResourceStatus | undefined = statusError ? { label: 'Terraform 실행 가능 여부 조회 실패', tone: 'bad', icon: CircleAlert }
     : !execution ? { label: 'Terraform 실행 가능 여부 조회 중', tone: 'blue' }
     : (executionBusy || serviceBusy) && !runActive && !pending ? { label: execution.message ?? '이 스택에서 다른 작업 실행 중', tone: 'muted', icon: Clock3 }
@@ -178,7 +200,8 @@ export function TerraformActions({ stack, active, run, serviceBusy, onRun, onApp
     <div className="inventory-actions">
       <TerraformPlanControl key={stack.stack_id} root={root} stack={stack} active={active}
         enabled={!disabled && !destroyBusy} variableEditing={execution?.variable_editing_enabled === true}
-        onRun={onRun} onApplyPending={onApplyPending} onBusyChange={setPlanBusy} onViewConsole={onViewConsole} />
+        onRun={onRun} onApplyPending={onApplyPending} onBusyChange={setPlanBusy} onViewConsole={onViewConsole}
+        onExecutionBlocked={refreshExecution} />
       <button ref={deleteButton} type="button" className="btn btn-danger ops-button" onClick={prepare} disabled={deleteDisabled}>인프라 삭제</button>
       {availability && <ResourceMark status={availability} />}
       {!availability && execution?.destroy_message && <span className="subtle">{execution.destroy_message}</span>}
@@ -210,6 +233,8 @@ export function TerraformActions({ stack, active, run, serviceBusy, onRun, onApp
       </div>
       <div className="inventory-actions">
         <button type="button" className="btn btn-outline ops-button" autoFocus disabled={dismissBlocked} onClick={() => setOpen(false)}>닫기</button>
+        {canReplan && <button type="button" className="btn btn-outline ops-button"
+          disabled={deleteDisabled} onClick={prepare}>삭제 계획 다시 확인</button>}
         {previewStatus === 'ready' && preview?.resources.length === 0 && <button type="button" className="btn btn-text ops-button"
           onClick={() => { setOpen(false); onViewConsole() }}>실행 콘솔 보기</button>}
         {canConfirm && <button type="button" className="btn btn-danger ops-button" disabled={deleteDisabled} onClick={confirm}>삭제 실행</button>}

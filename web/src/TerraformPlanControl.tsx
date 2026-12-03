@@ -1,7 +1,10 @@
 import { Clock3, LoaderCircle } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ManagedStack } from './stackScope'
-import { postTerraform, readTerraform, TerraformRequestError } from './terraformActionApi'
+import {
+  canRetryTerraformPlanRead, postTerraform, readTerraform, TerraformRequestError,
+  terraformExecutionBlocked, terraformPlanInvalidated,
+} from './terraformActionApi'
 import type { TerraformConfigurationPlan, TerraformConfigurations, TerraformPlan, TerraformVariables } from './terraformPlanState'
 import { activeConfiguration, canApprovePlan, configurationChangeCounts, hasPlanChanges, matchesConfigurationPlan,
   planDeadline, planInput, terraformChangeLabels } from './terraformPlanState'
@@ -14,17 +17,15 @@ type ReviewedPlan = TerraformPlan | TerraformConfigurationPlan
 function requestMessage(error: unknown) {
   if (error instanceof TerraformRequestError) {
     if (error.status === 410) return '계획이 만료됐습니다. 계획을 다시 확인하세요.'
-    if (error.code === 'state_busy') return '다른 Terraform 작업이 진행 중입니다. 끝난 뒤 다시 확인하세요.'
-    if (error.status === 409) return '설정 또는 계획이 바뀌었습니다. 계획을 다시 확인하세요.'
     return error.message
   }
   return 'Terraform 응답을 불러오지 못했습니다. 다시 시도하세요.'
 }
 
-export function TerraformPlanControl({ root, stack, active, enabled, variableEditing, onRun, onApplyPending, onBusyChange, onViewConsole }: {
+export function TerraformPlanControl({ root, stack, active, enabled, variableEditing, onRun, onApplyPending, onBusyChange, onViewConsole, onExecutionBlocked }: {
   root: string; stack: ManagedStack; active: boolean; enabled: boolean; variableEditing: boolean
   onRun: (run: TerraformRun) => void; onApplyPending: (pending: boolean) => void
-  onBusyChange: (busy: boolean) => void; onViewConsole: () => void
+  onBusyChange: (busy: boolean) => void; onViewConsole: () => void; onExecutionBlocked: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const request = useRef<AbortController | null>(null)
@@ -115,7 +116,7 @@ export function TerraformPlanControl({ root, stack, active, enabled, variableEdi
       } catch (error) {
         if (controller.signal.aborted || version !== planVersion.current) return
         setPlanError(requestMessage(error))
-        if (error instanceof TerraformRequestError && [401, 403, 404, 409, 410].includes(error.status)) {
+        if (!canRetryTerraformPlanRead(error)) {
           setPlan(undefined)
           pollAgain = false
         }
@@ -164,8 +165,12 @@ export function TerraformPlanControl({ root, stack, active, enabled, variableEdi
       await action(controller.signal)
     } catch (error) {
       if (!controller.signal.aborted) {
-        if (error instanceof TerraformRequestError && [401, 403, 404, 409, 410].includes(error.status)) setPlan(undefined)
-        setPlanError(requestMessage(error))
+        if (terraformPlanInvalidated(error)) setPlan(undefined)
+        if (terraformExecutionBlocked(error)) onExecutionBlocked()
+        if (!useCatalog && error instanceof TerraformRequestError && error.code === 'revision_conflict') {
+          setConfiguration(undefined)
+          setLoadError(requestMessage(error))
+        } else setPlanError(requestMessage(error))
       }
     } finally {
       if (stage === 'confirm') onApplyPending(false)
