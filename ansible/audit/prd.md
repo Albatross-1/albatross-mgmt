@@ -27,7 +27,7 @@ Terraform에서 생성한 인벤토리로 AWS와 VMware 노드를 설정한다. 
 
 ## CCE 점검과 조치
 
-- 프로젝트의 평가 범위는 Unix, Web의 Nginx, DBMS의 PostgreSQL이다. 등록한 Ubuntu 24.04와 Rocky Linux 9의 OS 정보 및 서비스 유닛을 확인해 해당 노드의 자동 범위를 선택한다.
+- 프로젝트의 평가 범위는 Unix, Web의 Nginx, DBMS의 PostgreSQL이다. 등록한 Ubuntu 24.04, Rocky Linux 9, Amazon Linux 2023의 OS 정보 및 서비스 유닛을 확인해 해당 노드의 자동 범위를 선택한다.
 - `audit.yml`은 승인된 Git 커밋에서 해당 항목의 스크립트를 준비해 노드로 보내고 읽기 전용 설정 근거를 모은다. OS·서비스 확인, 전송, 실행, 수집의 실제 단계와 항목 코드를 MGMT에 반환한다.
 - 팀이 `CCE-UNIX`, `CCE-WEB`, `CCE-DBMS`에서 작성하는 규칙은 검토한 커밋에서 `files/checks/unix/`, `files/checks/web/`, `files/checks/db/`에 항목 코드로 연결한다. `kisa_controls.json`에 실행 가능한 항목을 등록한다.
 - 결과는 KISA 코드 및 중요도, 판정 근거, 조회 시각, 조치 가이드를 포함한다. 스크립트는 표준 출력에 UTF-8 JSON 한 건과 `pass`, `fail` 또는 `not_applicable`을 쓰며 실행 오류와 수동 확인은 보고서에 별도로 표시한다.

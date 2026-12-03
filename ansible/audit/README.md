@@ -1,6 +1,6 @@
 # Albatross 운영 점검
 
-`audit.yml`은 등록한 노드의 OS와 설치된 systemd 유닛을 확인합니다. 기본 점검은 Ubuntu 24.04와 Rocky Linux 9의 Unix 항목을 선택하고, Nginx와 PostgreSQL을 발견한 노드에는 해당 Web·DB 항목도 적용합니다. MGMT가 노드별로 선택된 스크립트를 보내 실행하고 최신 보고서를 저장합니다.
+`audit.yml`은 등록한 노드의 OS와 설치된 systemd 유닛을 확인합니다. 기본 점검은 Ubuntu 24.04, Rocky Linux 9, Amazon Linux 2023의 Unix 항목을 선택하고, Nginx와 PostgreSQL을 발견한 노드에는 해당 Web·DB 항목도 적용합니다. MGMT가 노드별로 선택된 스크립트를 보내 실행하고 최신 보고서를 저장합니다.
 
 ## 2026 KISA 점검 기준
 
@@ -8,13 +8,13 @@
 
 | 범위 | 자동 점검 |
 | --- | --- |
-| Ubuntu 24.04·Rocky Linux 9 | 로컬 계정과 비밀번호 파일 보호 U-04·05·10 및 표준 파일 메타데이터 U-16·18·19·20·21·22·29 |
+| Unix | 팀 점검 스크립트 U-01~U-67 |
 | Nginx | WEB-04·16·18·19 설정과 로컬 HTTP의 서버 버전 표시 |
 | PostgreSQL | D-08 기본 클러스터의 비밀번호 저장 기본값과 SCRAM 이외 방식의 저장 건수 |
 | Unix 프로젝트 기준 | auditd 유닛의 설치·활성·가동 설정 |
 | OpenSCAP | 등록한 OS 프로파일과 데이터스트림에서 감사 패키지·서비스 두 규칙의 판정 |
 
-현재 기본 구성은 KISA 15개 항목의 설정 근거를 수집합니다. 목록에서 `method: automatic`이고 내장 점검 또는 Git 스크립트가 준비된 항목이 실행 대상에 포함됩니다. KISA 코드, 프로젝트 기준 ID와 OpenSCAP의 CCE ID는 원래 식별자를 사용합니다. WEB-16의 자동 판정은 표준 Nginx 설정과 로컬 HTTP 응답을 검사합니다.
+목록에서 `method: automatic`이고 내장 점검 또는 Git 스크립트가 준비된 항목이 실행 대상에 포함됩니다. KISA 코드, 프로젝트 기준 ID와 OpenSCAP의 CCE ID는 원래 식별자를 사용합니다. WEB-16의 자동 판정은 표준 Nginx 설정과 로컬 HTTP 응답을 검사합니다.
 
 ## 팀 점검 스크립트 등록
 
@@ -34,7 +34,9 @@ files/checks/db/D-08.sh
 {"status":"pass","evidence":"확인한 설정과 기준 기록"}
 ```
 
-잘못된 결과 형식, 0이 아닌 종료 코드, 시간 초과는 해당 항목의 실행 오류로 기록합니다. 팀 파일을 포함한 새 Git 커밋을 `MGMT_AUDIT_REVISION`에 지정하고 화면에서 동기화하면 준비된 항목이 표시됩니다.
+CCE-UNIX 팀 스크립트는 `schema_version`과 항목 코드가 포함된 JSON을 반환합니다. 종료 코드 `0`과 `1`은 JSON의 양호·취약 판정을 사용하고, `2`는 수동 확인으로 표시합니다. 보고서 근거는 요약과 상세 관측값을 합해 최대 1024자로 저장합니다. 형식 오류, 항목 코드 불일치, 시간 초과는 실행 오류로 기록합니다.
+
+Unix 스크립트와 공통 파일은 [CCE-UNIX의 c277a42](https://github.com/Albatross-1/CCE-UNIX/tree/c277a420ab53f0bc6979b928689c888a645121ec/check)에서 가져왔습니다. U-45와 U-49의 RPM 계열 패치 확인은 DNF 캐시와 로그를 쓰지 않도록 수동으로 남깁니다. 팀 파일을 포함한 커밋을 `MGMT_AUDIT_REVISION`에 지정하고 화면에서 동기화하면 준비된 항목이 표시됩니다. `MGMT_AUDIT_REPO_DIR`에는 통합 저장소 또는 플레이북이 저장소 루트에 있는 기존 점검 체크아웃을 사용할 수 있습니다.
 
 ## 항목별 조치
 
@@ -55,13 +57,13 @@ ansible-playbook -i deployment.json remediate-kisa.yml --limit NODE_ID -e kisa_c
 
 작업 출력에서 변경 여부와 선택한 항목의 판정 근거를 확인할 수 있습니다. MGMT에서 **같은 범위 재점검**을 누르면 현재 보고서가 갱신됩니다. 설정 원본을 관리하는 Ansible 템플릿이 있다면 승인한 변경을 그 원본에도 반영합니다.
 
-`recheck.yml`은 auditd가 필요할 때 OS 패키지로 설치하고 부팅 활성화 및 가동 상태를 설정한 뒤 재점검합니다. 관리 API는 Ubuntu 24.04 또는 Rocky Linux 9에서 `allow_auditd_repair`가 설정된 호스트의 직전 Linux 보고서를 확인해 이 작업을 요청합니다.
+`recheck.yml`은 auditd가 필요할 때 OS 패키지로 설치하고 부팅 활성화 및 가동 상태를 설정한 뒤 재점검합니다. 관리 API는 Ubuntu 24.04, Rocky Linux 9, Amazon Linux 2023에서 `allow_auditd_repair`가 설정된 호스트의 직전 Linux 보고서를 확인해 이 작업을 요청합니다.
 
 ## 관리 서버 실행
 
 Ansible Core와 SSH 클라이언트가 설치된 Linux MGMT에서 백엔드 README의 워커를 실행합니다. 플레이북은 `target` 별칭을 사용하며, 워커가 대상의 SSH 설정과 보고서 경로를 작업별로 생성합니다.
 
-`deploy.yml`은 Terraform에서 `scap`이 지정된 노드에 `deploy-scap.yml`을 실행합니다. Ubuntu 24.04에서 스캐너 설치에 서명된 `universe` 저장소가 필요합니다. 데이터스트림이 필요하면 MGMT에서 ComplianceAsCode 0.1.82 릴리스를 검증하고 해당 XML만 SSH로 전송합니다. Rocky Linux 9에서는 배포판의 `scap-security-guide` 패키지를 사용합니다. 데이터스트림이 이미 있으면 해당 파일을 사용합니다. 마지막에 지정한 프로파일을 읽을 수 있는지 확인합니다. [ComplianceAsCode 0.1.82](https://github.com/ComplianceAsCode/content/releases/tag/v0.1.82)
+`deploy.yml`은 Terraform에서 `scap`이 지정된 노드에 `deploy-scap.yml`을 실행합니다. Ubuntu 24.04에서 스캐너 설치에 서명된 `universe` 저장소가 필요합니다. 데이터스트림이 필요하면 MGMT에서 ComplianceAsCode 0.1.82 릴리스를 검증하고 해당 XML만 SSH로 전송합니다. Rocky Linux 9에서는 배포판의 `scap-security-guide` 패키지를 사용합니다. 데이터스트림이 이미 있으면 해당 파일을 사용합니다. 마지막에 지정한 프로파일을 읽을 수 있는지 확인합니다. Amazon Linux 2023은 OpenSCAP 설치를 건너뛰고 점검 보고서에 미적용으로 표시합니다. [ComplianceAsCode 0.1.82](https://github.com/ComplianceAsCode/content/releases/tag/v0.1.82)
 
 ```bash
 ansible-playbook -i 'target,' --syntax-check audit.yml recheck.yml remediate-kisa.yml

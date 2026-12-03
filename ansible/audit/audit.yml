@@ -35,6 +35,24 @@
           vars:
             cce_stage: staging
 
+        - name: Create the private directory for shared Unix check libraries
+          ansible.builtin.file:
+            path: "{{ kisa_stage.path }}/lib"
+            state: directory
+            mode: '0700'
+          when:
+            - "'linux' in cce_plan.scopes"
+            - albatross_cce_unix_support | default([]) | length > 0
+          changed_when: false
+
+        - name: Copy shared Unix check files
+          ansible.builtin.copy:
+            src: "{{ playbook_dir }}/{{ item }}"
+            dest: "{{ kisa_stage.path }}/{{ item | regex_replace('^files/checks/unix/', '') }}"
+            mode: '0600'
+          loop: "{{ albatross_cce_unix_support | default([]) if 'linux' in cce_plan.scopes else [] }}"
+          changed_when: false
+
         - name: Copy the per-control scripts that apply to this host
           ansible.builtin.copy:
             src: "{{ playbook_dir }}/{{ item.script }}"

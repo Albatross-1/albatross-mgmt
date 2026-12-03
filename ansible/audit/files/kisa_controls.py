@@ -36,11 +36,19 @@ PG_COMMAND = (
 )
 
 
+def amazon_linux_2023(platform):
+    return platform.get("id") == "amzn" and platform.get("version") == "2023"
+
+
+def rhel_family_linux(platform):
+    return amazon_linux_2023(platform) or (
+        platform.get("id") == "rocky" and platform.get("version", "").split(".")[0] == "9"
+    )
+
+
 def supported_linux(platform):
     version = platform.get("version", "").split(".")
-    return (platform.get("id") == "ubuntu" and version[:2] == ["24", "04"]) or (
-        platform.get("id") == "rocky" and version[0] == "9"
-    )
+    return rhel_family_linux(platform) or (platform.get("id") == "ubuntu" and version[:2] == ["24", "04"])
 
 
 def describe(code, scope, status, evidence, assessment):
@@ -308,7 +316,7 @@ def controls_for(family, label, platform, service_available, command, nginx_resp
     if not service_available:
         unavailable = "선택한 서비스의 가동 유닛을 확인하지 못했습니다."
     elif not supported_linux(platform):
-        unavailable = "자동 수집 대상 OS는 Ubuntu 24.04와 Rocky Linux 9입니다."
+        unavailable = "자동 수집 대상 OS는 Ubuntu 24.04, Rocky Linux 9, Amazon Linux 2023입니다."
     elif family == "linux":
         observed = account_observations()
         observed.update((code, file_metadata(code)) for code in FILE_CONTROLS)

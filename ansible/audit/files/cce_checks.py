@@ -8,7 +8,7 @@ import signal
 import subprocess
 import time
 from pathlib import Path
-from tempfile import TemporaryFile
+from tempfile import TemporaryDirectory, TemporaryFile
 
 if __package__:
     from . import audit_node, kisa_controls
@@ -49,7 +49,7 @@ def discover(scope, available=None):
     scopes = []
     if not kisa_controls.supported_linux(platform):
         issues.append(audit_node.finding("linux.audit_platform", platform["label"], "점검 운영체제 확인", "unknown",
-                                         "자동 점검 대상은 Ubuntu 24.04와 Rocky Linux 9입니다."))
+                                         "자동 점검 대상은 Ubuntu 24.04, Rocky Linux 9, Amazon Linux 2023입니다."))
     else:
         if scope in {"auto", "linux"}:
             scopes.append("linux")
@@ -75,13 +75,45 @@ def discover(scope, available=None):
             "scopes": [family for family in scopes if family in configured], "codes": codes, "issues": issues}
 
 
+def script_result(result, code, returncode):
+    status, evidence = result["status"], result["evidence"]
+    if "code" in result and result["code"] != code:
+        raise ValueError
+    if not isinstance(evidence, str) or not evidence.strip():
+        raise ValueError
+    if "schema_version" not in result:
+        if returncode != 0 or len(evidence) > 1024:
+            raise ValueError
+    else:
+        if result.get("code") != code or status not in ("pass", "fail"):
+            raise ValueError
+        items = result.get("evidence_items", [])
+        # Lead with incomplete or failed checks so they survive the evidence limit.
+        for item in sorted((item for item in items if isinstance(item, dict)),
+                           key=lambda item: item.get("result") == "pass"):
+            source, observed = item.get("source"), item.get("observed")
+            if isinstance(source, str) and isinstance(observed, str) and observed not in evidence:
+                evidence += f" | {source}: {observed}"
+            if len(evidence) >= 1024:
+                break
+        evidence = evidence[:1024]
+        if returncode == 2:
+            return "unknown", evidence, "manual"
+    if status == "not_applicable":
+        return "unknown", evidence, "not_applicable"
+    if status not in ("pass", "fail"):
+        raise ValueError
+    return status, evidence, "automatic"
+
+
 def script_finding(code, scope, directory, platform, deadline):
     try:
         timeout = min(10, deadline - time.monotonic())
         if timeout <= 0:
             raise TimeoutError
         environment = {**SCRIPT_ENV, "ALBATROSS_OS_ID": platform["id"], "ALBATROSS_OS_VERSION": platform["version"]}
-        with TemporaryFile() as output:
+        with TemporaryDirectory(dir=directory) as scratch, TemporaryFile(dir=scratch) as output:
+            environment["TMPDIR"] = scratch
             with subprocess.Popen(["/bin/bash", str(directory / f"{code}.sh")], cwd=directory,
                                   env=environment, stdin=subprocess.DEVNULL, stdout=output,
                                   stderr=subprocess.DEVNULL, start_new_session=True) as proc:
@@ -93,20 +125,16 @@ def script_finding(code, scope, directory, platform, deadline):
                     except ProcessLookupError:
                         pass
                     raise TimeoutError from None
-            if returncode != 0:
+            if returncode not in (0, 1, 2):
                 raise ValueError
             output.seek(0)
-            result = json.loads(output.read(8193))
-            status, evidence = result["status"], result["evidence"]
-            if status not in ("pass", "fail", "not_applicable") or not isinstance(evidence, str) or not evidence.strip() or len(evidence) > 1024:
-                raise ValueError
+            result = json.loads(output.read(1024 * 1024 + 1))
+            status, evidence, assessment = script_result(result, code, returncode)
     except TimeoutError:
         return kisa_controls.describe(code, scope, "unknown", "점검 스크립트의 실행 시간이 초과되었습니다.", "error")
     except (OSError, TypeError, ValueError, KeyError):
         return kisa_controls.describe(code, scope, "unknown", "점검 스크립트의 종료 코드 또는 JSON 결과를 확인하세요.", "error")
-    if status == "not_applicable":
-        return kisa_controls.describe(code, scope, "unknown", evidence, "not_applicable")
-    return kisa_controls.describe(code, scope, status, evidence, "automatic")
+    return kisa_controls.describe(code, scope, status, evidence, assessment)
 
 
 def scan(plan, directory):
@@ -128,7 +156,7 @@ def scan(plan, directory):
             if "linux.auditd.service" in selected:
                 results.append({**audit_node.auditd_finding(platform), "guide": kisa_controls.guide_for("linux.auditd.service")})
             datastream = os.getenv("ALBATROSS_SCAP_DATASTREAM")
-            if datastream:
+            if datastream or kisa_controls.amazon_linux_2023(platform):
                 results.extend(item for item in audit_node.scap_findings(platform, datastream, os.getenv("ALBATROSS_SCAP_PROFILE", ""))
                                if item["assessment"] != "manual")
     return {"audit_scope": plan["audit_scope"], "platform": platform, "services": services, "findings": results}
