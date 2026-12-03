@@ -113,7 +113,7 @@ function RunDetails({ run, registeredRevision, stages }: { run: Deployment; regi
       {run.vpn_endpoint_id && <div><dt>Client VPN</dt><dd><code>{run.vpn_endpoint_id}</code></dd></div>}
       {run.retry_of && <div><dt>이전 실행</dt><dd><code>{run.retry_of}</code></dd></div>}
     </dl>
-    {stages.length > 0 && <ol className="deployment-stages">
+    {stages.length > 0 && <ol className="deployment-stages" aria-label="실행 단계별 결과">
       {stages.map((stage) => <li key={stage.step}>
         <ResourceMark status={stageMarks[stage.status] ?? waitingMark} />
         <div><strong>{stageLabels[stage.step] ?? stage.step}</strong>

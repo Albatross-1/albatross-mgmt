@@ -88,7 +88,7 @@ export function OperationRunList({ runs, emptyLabel }: { runs: readonly Operatio
 }
 
 export function ServiceDeployPanel({ state }: { state: OperationRunState }) {
-  return <section className="card panel" aria-labelledby="service-deploy-title">
+  return <section className="card panel service-deploy-panel" aria-labelledby="service-deploy-title">
     <header className="panel-heading">
       <h2 id="service-deploy-title">서비스 배포</h2>
       <span className="subtle mono">Ansible · {operationRunPollInterval / 1000}초</span>

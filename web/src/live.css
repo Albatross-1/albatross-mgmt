@@ -63,17 +63,9 @@
 .edge-group ul { display: grid; gap: 4px; }
 .edge-group li { display: flex; gap: 8px; align-items: center; justify-content: space-between; overflow-wrap: anywhere; }
 
-.alb-flow-panel .panel-heading { flex-wrap: wrap; gap: 8px; }
 .alb-flow-panel h2 { display: flex; gap: 7px; align-items: center; }
-.alb-flow-switch { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.alb-flow-switch button { min-height: 36px; }
-.alb-flow-switch button[aria-pressed='true'] {
-  border-color: var(--blue-border);
-  background: var(--blue-bg);
-  color: var(--blue-dark);
-}
-.alb-flow-scenario, .alb-flow-edge { display: grid; gap: 10px; min-width: 0; font-size: .8125rem; }
-.alb-flow-scenario { padding: 14px 16px 16px; }
+.alb-flow-body, .alb-flow-edge { display: grid; gap: 10px; min-width: 0; font-size: .8125rem; }
+.alb-flow-body { padding: 14px 16px 16px; }
 .alb-flow-routes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 350px), 1fr)); gap: 10px; }
 .alb-flow-card { display: grid; gap: 9px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
 .alb-flow-card > header, .alb-flow-card > header > div { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }

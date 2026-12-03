@@ -32,6 +32,7 @@
 }
 
 .ansible-deploy-button { display: inline-flex; align-items: center; gap: 5px; }
+.ansible-deployment { container: service-runs / inline-size; }
 .deployment-summary {
   display: grid;
   gap: 8px;
@@ -128,6 +129,19 @@
 .deployment-stages { display: grid; gap: 6px; }
 .deployment-stages li { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 8px; }
 .deployment-stages li p { color: var(--muted); }
+
+@container service-runs (min-width: 46rem) {
+  .deployment-details:has(> .deployment-stages) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    align-items: start;
+    gap: 16px;
+  }
+  .deployment-details:has(> .deployment-stages) > dl { grid-template-columns: minmax(0, 1fr); }
+}
+
+@container service-runs (min-width: 58rem) {
+  .deployment-stages { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; }
+}
 
 @media (prefers-reduced-motion: no-preference) {
   .console-disclosure-chevron { transition: rotate 150ms ease-out; }
