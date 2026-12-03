@@ -1,6 +1,8 @@
 # CCE 항목별 조치
 
-`remediate-kisa.yml`에 인벤토리의 호스트 한 대와 KISA 코드를 넘깁니다. 먼저 계획을 읽고 적용할 때만 `kisa_apply=true`를 전달합니다. 배포 인벤토리와 검증한 SSH 호스트 키를 사용합니다.
+명령은 `ansible/audit/`에서 실행합니다.
+
+[remediate-kisa.yml](../audit/remediate-kisa.yml)에 인벤토리의 호스트 한 대와 KISA 코드를 넘깁니다. 먼저 계획을 읽고 적용할 때만 `kisa_apply=true`를 전달합니다. 배포 인벤토리와 검증한 SSH 호스트 키를 사용합니다.
 
 관리 화면의 `WEB-16` 조치는 이 플레이북에서 읽어 온 변경 계획을 보여줍니다. 워커는 확인한 계획의 설정 지문을 적용 시 전달합니다. 설정과 판정이 일치하면 주 설정 파일을 검증하고 Nginx를 reload한 뒤 응답을 다시 확인합니다.
 
@@ -17,4 +19,4 @@ ansible-playbook -i deployment.json remediate-kisa.yml --limit NODE_ID -e kisa_c
 
 작업 출력에서 변경 여부와 선택한 항목의 판정 근거를 확인할 수 있습니다. MGMT에서 **같은 범위 재점검**을 누르면 현재 보고서가 갱신됩니다. 설정 원본을 관리하는 Ansible 템플릿이 있다면 승인한 변경을 그 원본에도 반영합니다.
 
-`recheck.yml`은 auditd가 필요할 때 OS 패키지로 설치하고 부팅 활성화 및 가동 상태를 설정한 뒤 재점검합니다. 관리 API는 Ubuntu 24.04, Rocky Linux 9, Amazon Linux 2023에서 `allow_auditd_repair`가 설정된 호스트의 직전 Linux 보고서를 확인해 이 작업을 요청합니다.
+[recheck.yml](../audit/recheck.yml)은 auditd가 필요할 때 OS 패키지로 설치하고 부팅 활성화 및 가동 상태를 설정한 뒤 재점검합니다. 관리 API는 Ubuntu 24.04, Rocky Linux 9, Amazon Linux 2023에서 `allow_auditd_repair`가 설정된 호스트의 직전 Linux 보고서를 확인해 이 작업을 요청합니다.

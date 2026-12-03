@@ -2,6 +2,16 @@ Patroni 도입 후 갱신 필요
 
 # PostgreSQL 백업과 복구
 
+목표 구성과 다름
+
+## Primary 역할 전환
+
+Patroni 클러스터의 계획된 Primary 전환은 `patronictl switchover`로만 수행합니다. 이 저장소의 Ansible DB 배포는 일반 PostgreSQL과 앱 계정을 준비합니다. 아래 S3 복원 절차는 별도의 대기 EC2에 백업을 복원하는 절차입니다.
+
+## 기존 S3 백업과 복구
+
+아래 명령은 `ansible/audit/`에서 실행합니다. 전체 배포에서 S3 백업을 설정하면 배포 마지막에 초기 백업을 만들며, 이후 데이터는 별도 백업 실행에 포함합니다.
+
 `deploy-db.yml`은 운영 DB와 복구 DB에 PostgreSQL과 애플리케이션 계정을 준비합니다. 운영 DB에만 초기 애플리케이션 DB를 만듭니다. 두 노드에는 같은 DB 이름, 계정 및 암호를 사용합니다. 백업이 설정된 DB에서 AWS CLI를 사용할 수 없으면 Ansible이 공식 Linux 아카이브의 SHA-256을 확인해 설치합니다. 설치 시 패키지 미러와 `awscli.amazonaws.com`에 HTTPS로 연결해야 합니다. S3 요청에는 Terraform이 연결한 인스턴스 역할을 사용합니다.
 
 PostgreSQL에서 새로 저장하는 비밀번호의 기본 방식을 SCRAM-SHA-256으로 맞춥니다. 설정이 다른 경우 PostgreSQL 설정을 다시 불러오고 실제 적용된 값을 확인합니다. [PostgreSQL 비밀번호 저장 설정](https://www.postgresql.org/docs/16/runtime-config-connection.html#GUC-PASSWORD-ENCRYPTION)

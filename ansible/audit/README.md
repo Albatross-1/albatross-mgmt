@@ -1,6 +1,6 @@
 # Albatross 운영 점검
 
-`audit.yml`은 등록한 노드의 OS와 설치된 systemd 유닛을 확인합니다. 기본 점검은 Ubuntu 24.04, Rocky Linux 9, Amazon Linux 2023의 Unix 항목을 선택하고, Nginx와 PostgreSQL을 발견한 노드에는 해당 Web·DB 항목도 적용합니다. MGMT가 노드별로 선택된 스크립트를 보내 실행하고 최신 보고서를 저장합니다.
+기본 점검은 Ubuntu 24.04, Rocky Linux 9, Amazon Linux 2023에서 OS와 설치된 systemd 유닛을 확인해 Unix·Nginx·PostgreSQL 적용 범위를 선택합니다.
 
 ## 2026 KISA 점검 기준
 
@@ -40,7 +40,9 @@ Unix 스크립트와 공통 파일은 [CCE-UNIX의 c277a42](https://github.com/A
 
 ## 점검 실행
 
-Ansible Core와 SSH 클라이언트가 설치된 Linux MGMT에서 백엔드 README의 워커를 실행합니다. 플레이북은 `target` 별칭을 사용하며, 워커가 대상의 SSH 설정과 보고서 경로를 작업별로 생성합니다.
+관리 화면의 **CCE 점검**에서 승인한 스크립트를 동기화한 뒤 등록 노드와 범위를 선택해 **점검 실행**을 누릅니다. 관리 워커는 승인된 Git 리비전의 [audit.yml](audit.yml)을 노드별로 실행합니다. 워커가 `target` 인벤토리, 검증된 SSH 설정, `albatross_cce_archive` 및 `albatross_report_path`를 준비하고 결과를 저장합니다. [워커 설정](../../docs/operations/api.md#cce-점검-및-보고서)
+
+아래는 `ansible/audit/`에서 실행하는 구문 검사입니다.
 
 ```bash
 ansible-playbook -i 'target,' --syntax-check audit.yml recheck.yml remediate-kisa.yml
