@@ -32,7 +32,7 @@ def installed_services():
         columns = line.split()
         if columns and columns[0] == "nginx.service":
             names.add("Nginx")
-        if columns and re.fullmatch(r"postgresql(?:-[0-9]+|@[A-Za-z0-9_.-]*)?\.service", columns[0]):
+        if columns and kisa_controls.POSTGRESQL_UNIT.fullmatch(columns[0]):
             names.add("PostgreSQL")
     return names
 

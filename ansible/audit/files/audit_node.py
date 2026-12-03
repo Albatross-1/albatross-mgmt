@@ -11,9 +11,9 @@ from tempfile import TemporaryDirectory
 from xml.etree import ElementTree
 
 if __package__:
-    from .kisa_controls import amazon_linux_2023, controls_for, guide_for, supported_linux
+    from .kisa_controls import POSTGRESQL_UNIT, amazon_linux_2023, controls_for, guide_for, supported_linux
 else:
-    from kisa_controls import amazon_linux_2023, controls_for, guide_for, supported_linux
+    from kisa_controls import POSTGRESQL_UNIT, amazon_linux_2023, controls_for, guide_for, supported_linux
 
 SCAP_AUDIT_CHECKS = (
     ("xccdf_org.ssgproject.content_rule_package_audit_installed", "OpenSCAP", "감사 패키지 설치"),
@@ -80,7 +80,7 @@ def running_services():
     for unit in active:
         if unit in names:
             services.append({"name": names[unit], "unit": unit})
-        elif re.fullmatch(r"postgresql(?:-[0-9]+|@[A-Za-z0-9_.-]+)?\.service", unit):
+        elif POSTGRESQL_UNIT.fullmatch(unit):
             services.append({"name": "PostgreSQL", "unit": unit})
     return services
 

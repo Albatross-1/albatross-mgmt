@@ -1,0 +1,31 @@
+---
+- name: Read the actual PostgreSQL replication state through the local socket
+  ansible.builtin.command:
+    argv:
+      - /usr/sbin/runuser
+      - -u
+      - postgres
+      - --
+      - psql
+      - -XwqAt
+      - --set=ON_ERROR_STOP=1
+      - --dbname=postgres
+      - --command
+      - >-
+        SELECT CASE WHEN NOT pg_is_in_recovery() THEN 'writer'
+        WHEN EXISTS (SELECT 1 FROM pg_stat_wal_receiver WHERE status = 'streaming') THEN 'streaming'
+        ELSE 'waiting' END
+  environment:
+    PGHOST: "{{ db_socket_dir | default('/var/run/postgresql') }}"
+    PGCONNECT_TIMEOUT: "5"
+  register: albatross_patroni_role
+  changed_when: false
+  until: albatross_patroni_role.rc == 0 and albatross_patroni_role.stdout in ['writer', 'streaming']
+  retries: 10
+  delay: 3
+  check_mode: false
+
+- name: Group the observed database roles within this run
+  ansible.builtin.group_by:
+    key: "albatross_patroni_{{ albatross_patroni_role.stdout }}"
+  changed_when: false

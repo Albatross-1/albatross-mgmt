@@ -27,7 +27,7 @@
 
     - name: Check whether the service is listening
       ansible.builtin.wait_for:
-        host: 127.0.0.1
+        host: "{{ ansible_host if lifecycle_unit == 'patroni' else '127.0.0.1' }}"
         port: "{{ lifecycle_port }}"
         state: "{{ 'stopped' if lifecycle_action == 'stop' else 'started' }}"
         timeout: "{{ 2 if lifecycle_action == 'observe' else 30 }}"

@@ -1,4 +1,11 @@
 ---
+- name: Patroni 스택에서는 인벤토리의 Writer 주소를 사용
+  ansible.builtin.assert:
+    that:
+      - api_env_file is not defined
+    fail_msg: Patroni 스택의 API는 Writer DNS와 Vault 변수로 DB 연결 설정을 생성합니다.
+  when: groups.get('db_standby', []) | length > 0
+
 - name: 런타임 환경 설정 파일 설치
   ansible.builtin.copy:
     src: "{{ api_env_file }}"

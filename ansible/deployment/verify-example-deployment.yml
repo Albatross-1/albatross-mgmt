@@ -15,14 +15,38 @@
           - ansible_facts.distribution == albatross_expected_distribution
           - ansible_facts.distribution_version == albatross_expected_release
 
+- name: Identify the Patroni writer and standby for database verification
+  hosts: db:db_standby
+  any_errors_fatal: true
+  gather_facts: false
+  become: true
+  tags: [postgresql, fastapi]
+  tasks:
+    - name: Verify the Patroni DB deployment
+      when: groups.get('db_standby', []) | length > 0
+      block:
+        - name: Read the observed database roles
+          ansible.builtin.include_tasks:
+            file: tasks/read-patroni-db-role.yml
+            apply:
+              tags: [postgresql, fastapi]
+
+        - name: Confirm one writer and one streaming standby
+          ansible.builtin.assert:
+            that:
+              - groups.get('albatross_patroni_writer', []) | length == 1
+              - groups.get('albatross_patroni_streaming', []) | length == 1
+          run_once: true
+
 - name: Verify a query on the deployed PostgreSQL database
-  hosts: db
+  hosts: db:db_standby
   any_errors_fatal: true
   gather_facts: false
   become: true
   tags: [postgresql]
   tasks:
     - name: PostgreSQL 시스템 계정으로 SQL 쿼리 실행
+      when: not groups.get('db_standby') or inventory_hostname in groups['albatross_patroni_writer']
       ansible.builtin.command:
         argv:
           - /usr/sbin/runuser
@@ -50,6 +74,8 @@
   tags: [fastapi]
   tasks:
     - name: 응답의 API 노드와 DB 식별값이 예상 대상과 일치하는지 확인
+      vars:
+        writer: "{{ (groups.get('albatross_patroni_writer') or groups['db'])[0] }}"
       ansible.builtin.uri:
         url: http://127.0.0.1:8000/api/v1/utils/db-readiness/
         use_proxy: false
@@ -58,7 +84,7 @@
       failed_when: >-
         albatross_database.status | default(-1) != 200
         or albatross_database.x_albatross_node | default('') != (albatross_node_id | hash('sha256'))[:24]
-        or albatross_database.x_albatross_database | default('') != (hostvars[groups['db'][0]].ansible_host | hash('sha256'))[:24]
+        or albatross_database.x_albatross_database | default('') != (hostvars[writer].ansible_host | hash('sha256'))[:24]
 
 - name: Verify the Nginx response of each enrolled Web instance
   hosts: web

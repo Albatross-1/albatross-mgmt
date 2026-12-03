@@ -65,10 +65,11 @@ def registered_targets(stack):
     expected = {
         node: (host["ansible_host"], role)
         for role, groups in outputs["deployment_inventory"]["value"]["all"]["children"].items()
-        if role in {"web", "api", "db", "db_restore"}
+        if role in {"web", "api", "db", "db_restore", "db_standby"}
         for node, host in groups["hosts"].items()
     }
-    found = stack.live_nodes()
+    include_standby = any(role == "db_standby" for _, role in expected.values())
+    found = stack.live_nodes(include_standby=include_standby)
     targets = {}
     for ident, record in found.items():
         address = record["PrivateIpAddress"]

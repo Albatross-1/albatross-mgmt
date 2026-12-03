@@ -1,0 +1,31 @@
+---
+- name: Prepare the application database in the registered Patroni cluster
+  hosts: db:db_standby
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  vars:
+    albatross_progress_step: postgresql
+  tasks:
+    - name: Find the writer and initialize the application database there
+      when: groups.get('db_standby', []) | length > 0
+      block:
+        - name: Read the local PostgreSQL recovery state on each DB node
+          ansible.builtin.include_tasks: tasks/read-patroni-db-role.yml
+
+        - name: Require exactly one writer and one streaming standby
+          ansible.builtin.assert:
+            that:
+              - groups.get('albatross_patroni_writer', []) | length == 1
+              - groups.get('albatross_patroni_streaming', []) | length == 1
+            fail_msg: Patroni DB 두 노드에서 쓰기 Primary 한 대와 스트리밍 중인 Standby 한 대를 확인해야 합니다.
+          run_once: true
+
+        - name: Prepare the application schema owner and database on the writer
+          ansible.builtin.include_role:
+            name: example_db
+            tasks_from: application.yml
+          vars:
+            db_create_database: true
+            db_require_writable: true
+          when: inventory_hostname in groups['albatross_patroni_writer'] and not ansible_check_mode

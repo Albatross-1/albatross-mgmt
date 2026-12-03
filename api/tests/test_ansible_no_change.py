@@ -11,6 +11,19 @@ from uuid import uuid4
 
 @skipUnless(sys.platform == "linux", "The Ansible host worker uses Linux file locking")
 class AnsibleNoChangeTest(TestCase):
+    def test_patroni_service_start_uses_both_enrolled_db_nodes(self):
+        path = Path(__file__).resolve().parents[2] / "deploy" / "scripts" / "ansible-web-worker.py"
+        spec = importlib.util.spec_from_file_location("ansible_web_worker", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        worker = module.Worker.__new__(module.Worker)
+        worker.exec_playbook = Mock(return_value=0)
+        worker.service({}, "stack", Path("runtime"), "postgresql", "start", "initial-db", patroni=True)
+        worker.exec_playbook.assert_called_once_with({}, "stack", Path("runtime"), "/trusted/lifecycle.yml", variables={
+            "lifecycle_hosts": "db:db_standby", "lifecycle_unit": "patroni",
+            "lifecycle_port": 5432, "lifecycle_action": "start",
+        })
+
     def test_host_worker_loads_deployment_helpers_without_extra_pythonpath(self):
         deploy = Path(__file__).resolve().parents[2] / "deploy"
         spec = importlib.util.spec_from_file_location("ansible_web_worker", deploy / "scripts/ansible-web-worker.py")

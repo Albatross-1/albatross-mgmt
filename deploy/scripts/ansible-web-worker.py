@@ -173,15 +173,21 @@ class Stack:
     def tagged(self, resource):
         return any(tag["Key"] == "Project" and tag["Value"] == self.project for tag in resource.get("Tags", []))
 
-    def live_nodes(self):
+    def live_nodes(self, *, include_standby=False):
+        roles = "db,db_restore,api,web"
+        if include_standby:
+            roles += ",db_standby"
         response = self.aws(
             "ec2", "describe-instances", "--filters", f"Name=tag:Project,Values={self.project}",
-            "Name=tag:Role,Values=db,db_restore,api,web",
+            f"Name=tag:Role,Values={roles}",
             "Name=instance-state-name,Values=pending,running,stopping,stopped,shutting-down",
         )
         return {node["InstanceId"]: node for group in response["Reservations"] for node in group["Instances"]}
 
     def active_database(self, outputs, targets):
+        if any(role == "db_standby" for _, role in targets.values()):
+            # The original inventory host stays in db. The Ansible probes find the current writer.
+            return next(node for node, (_, role) in targets.items() if role == "db")
         recovery = outputs.get("database_recovery", {}).get("value")
         if not recovery:
             return next(node for node, (_, role) in targets.items() if role == "db")
@@ -274,7 +280,8 @@ class Stack:
                     targets[node_id] = (address, role)
         except (AttributeError, KeyError, TypeError, ValueError):
             raise Blocked("inventory_mismatch") from None
-        live = self.live_nodes()
+        include_standby = any(role == "db_standby" for _, role in targets.values())
+        live = self.live_nodes(include_standby=include_standby)
         if targets.keys() != live.keys() or any(
             node.get("VpcId") != vpc or not self.tagged(node) or node.get("PrivateIpAddress") != targets[node_id][0]
             or node.get("State", {}).get("Name") != "running"
@@ -439,6 +446,9 @@ class Worker:
             (SCRIPTS / "example-service-lifecycle.yml", "/trusted/lifecycle.yml"),
             (artifacts / "uv", "/assets/uv"), (artifacts / "telegraf", "/assets/telegraf"),
         ]
+        patroni_probe = probes / "tasks" / "read-patroni-db-role.yml"
+        if patroni_probe.is_file():
+            mounts.append((patroni_probe, "/trusted/tasks/read-patroni-db-role.yml"))
         if not self.config.get("github_releases"):
             mounts.extend(((self.config["web_build"], "/assets/web"), (self.config["api_source"], "/assets/api")))
         release_socket = root / "github.sock"
@@ -582,10 +592,13 @@ class Worker:
         except self.releases.ReleaseError as exc:
             raise Blocked(str(exc), "source") from None
 
-    def service(self, run, stack, root, unit, action, db):
+    def service(self, run, stack, root, unit, action, db, *, patroni=False):
         hosts, port = SERVICE_TARGETS[unit]
-        if unit == "postgresql" and action == "start":
-            hosts = db
+        if unit == "postgresql":
+            if patroni:
+                hosts, unit = "db:db_standby", "patroni"
+            elif action == "start":
+                hosts = db
         if self.exec_playbook(run, stack, root, "/trusted/lifecycle.yml", variables={
             "lifecycle_hosts": hosts, "lifecycle_unit": unit, "lifecycle_port": port, "lifecycle_action": action,
         }) != 0:
@@ -594,13 +607,17 @@ class Worker:
     def inspect_services(self, run, stack, root, targets, db):
         required = []
         observed = []
+        patroni = any(role == "db_standby" for _, role in targets.values())
         for unit, roles in (("postgresql", {"db", "db_restore"}), ("fastapi", {"api"}), ("nginx", {"web"})):
-            self.service(run, stack, root, unit, "observe", db)
+            observed_unit = unit
+            if patroni and unit == "postgresql":
+                observed_unit, roles = "patroni", {"db", "db_standby"}
+            self.service(run, stack, root, unit, "observe", db, patroni=patroni)
             for node, (_, role) in targets.items():
                 if role in roles:
-                    snapshot = json.loads((root / "progress" / f"{unit}-{node}.json").read_bytes())
+                    snapshot = json.loads((root / "progress" / f"{observed_unit}-{node}.json").read_bytes())
                     observed.append(snapshot)
-                    if unit != "postgresql" or node == db:
+                    if patroni or unit != "postgresql" or node == db:
                         required.append(snapshot)
         installed = all(service["installed"] for service in required)
         if all(service["unit"] in {"inactive", "failed"} and not service["listening"] for service in observed):
@@ -612,6 +629,7 @@ class Worker:
     def start(self, run, stack, root, targets, db, record, *, installed):
         vpc = run["vpc_id"]
         ident = run["run_id"]
+        patroni = any(role == "db_standby" for _, role in targets.values())
         if not installed:
             if targets[db][1] != "db":
                 raise Blocked("database_target_unavailable")
@@ -634,26 +652,28 @@ class Worker:
                         record(phase, status, "ansible_" + status)
                 consumed = len(callback.get("events", []))
 
+            if patroni:
+                self.service(run, stack, root, "postgresql", "start", db, patroni=True)
             if self.exec_playbook(run, stack, root, "deploy.yml", on_tick=follow_checkpoints) != 0:
                 raise Blocked("playbook_failed", failed_step or "deployment")
 
-        self.verify_services(run, stack, root, db, record, start=installed)
+        self.verify_services(run, stack, root, db, record, start=installed, patroni=patroni)
 
-    def verify_services(self, run, stack, root, db, record, *, start=False):
+    def verify_services(self, run, stack, root, db, record, *, start=False, patroni=False):
         for unit in SERVICE_STEPS:
             step = unit + "_verify"
             record(step, "running", "service_check")
             if start:
-                self.service(run, stack, root, unit, "start", db)
+                self.service(run, stack, root, unit, "start", db, patroni=patroni)
             if self.exec_playbook(run, stack, root, "/trusted/verify.yml", tag=unit) != 0:
                 raise Blocked("service_verification_failed")
             record(step, "succeeded", unit + "_verified")
 
-    def stop(self, run, stack, root, db, record):
+    def stop(self, run, stack, root, db, record, *, patroni=False):
         for unit in reversed(SERVICE_STEPS):
             step = unit + "_stop"
             record(step, "running", "stop_check")
-            self.service(run, stack, root, unit, "stop", db)
+            self.service(run, stack, root, unit, "stop", db, patroni=patroni)
             record(step, "succeeded", "stop_verified")
 
     def deploy(self, run):
@@ -693,6 +713,7 @@ class Worker:
             with stack.reserve(wait=12), TemporaryDirectory(prefix="albatross-deploy-") as temporary:
                 root = Path(temporary)
                 with self.prepare(run, stack, root, checkpoint) as (state, targets, db):
+                    patroni = any(role == "db_standby" for _, role in targets.values())
                     checkpoint("deployment", "running", "service_check")
                     observed, installed = self.inspect_services(run, stack, root, targets, db)
                     if run["action"] == "stop":
@@ -700,11 +721,11 @@ class Worker:
                             outcome = "already_stopped"
                             service_state = observed
                         else:
-                            self.stop(run, stack, root, db, checkpoint)
+                            self.stop(run, stack, root, db, checkpoint, patroni=patroni)
                             service_state = "stopped"
                     else:
                         if observed == "running":
-                            self.verify_services(run, stack, root, db, checkpoint)
+                            self.verify_services(run, stack, root, db, checkpoint, patroni=patroni)
                             outcome = "already_running"
                         else:
                             checkpoint("deployment", "running", "playbook_started")

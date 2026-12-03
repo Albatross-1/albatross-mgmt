@@ -14,10 +14,11 @@
     argv: >-
       {{ ['/usr/sbin/runuser', '-u', 'postgres', '--', '/usr/bin/python3', '/usr/local/bin/albatross-postgres-recovery.py',
           'initialize', '--instance-id', albatross_node_id, '--database', db_app_name, '--role', db_app_role]
-         + (['--create-database'] if 'db' in group_names else []) }}
+         + (['--create-database'] if (db_create_database | default('db' in group_names) | bool) else []) }}
   environment:
-    PGHOST: "{{ db_socket_dir | default(db_os.socket_dir) }}"
+    PGHOST: "{{ db_socket_dir | default((db_os | default({})).socket_dir | default('/var/run/postgresql')) }}"
     PGUSER: postgres
+    PGTARGETSESSIONATTRS: "{{ 'read-write' if db_require_writable | default(false) | bool else 'any' }}"
     ALBATROSS_DB_PASSWORD: "{{ db_app_password }}"
   register: initialized
   changed_when: (initialized.stdout | from_json).role_created or (initialized.stdout | from_json).database_created

@@ -7,6 +7,7 @@ import sys
 import tarfile
 import time
 from pathlib import Path
+from subprocess import CompletedProcess
 from tempfile import TemporaryDirectory
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
@@ -25,6 +26,33 @@ finally:
 
 class UnixScriptTests(TestCase):
     platform = {"id": "amzn", "version": "2023", "label": "Amazon Linux 2023"}
+
+    def test_patroni_enables_the_database_check_with_local_sql_evidence(self):
+        for unit, active in (("patroni.service", True), ("patroni@cluster.service", False),
+                             ("postgresql@16-main.service", True)):
+            with self.subTest(unit=unit, active=active):
+                def systemd(*args, **kwargs):
+                    if args[1] == "list-unit-files":
+                        return CompletedProcess(args, 0, f"{unit} enabled\n")
+                    if args[1] == "list-units":
+                        return CompletedProcess(args, 0, f"{unit} loaded active running\n" if active else "")
+                    return CompletedProcess(args, 0, "scram-sha-256\n0\n")
+
+                with patch.object(audit_node, "read_command", side_effect=systemd), \
+                        patch.object(audit_node, "os_release", return_value=self.platform):
+                    report = cce_checks.discover("auto", ["D-08"])
+                    self.assertEqual(report["codes"], ["D-08"])
+                    self.assertEqual(report["services"], [{"name": "PostgreSQL", "unit": unit}] if active else [])
+                    verdict, evidence = kisa_controls.postgres_observations(audit_node.read_command)["D-08"]
+                    self.assertEqual(verdict, "pass")
+                    self.assertIn("로컬 소켓", evidence)
+
+    def test_patroni_unit_alone_does_not_pass_a_database_check(self):
+        with patch.object(audit_node, "read_command", side_effect=[
+            CompletedProcess([], 0, "patroni.service loaded active running\n"),
+            CompletedProcess([], 1, ""),
+        ]):
+            self.assertEqual(kisa_controls.postgres_observations(audit_node.read_command)["D-08"][0], "unknown")
 
     def run_script(self, result, exit_code=0, *, command=None, budget=5):
         if command is None:

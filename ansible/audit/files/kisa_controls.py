@@ -29,6 +29,7 @@ NGINX_CONTROLS = {
     "WEB-19": "ssi",
 }
 NGINX_MAIN = Path("/etc/nginx/nginx.conf")
+POSTGRESQL_UNIT = re.compile(r"(?:postgresql(?:-[0-9]+|@[\w.-]*)?|patroni(?:@[\w.-]*)?)\.service")
 PG_COMMAND = (
     "runuser", "-u", "postgres", "--", "env", "-i", "PATH=/usr/bin:/bin",
     "psql", "-XwqAt", "-h", "/var/run/postgresql", "-p", "5432",
@@ -279,12 +280,13 @@ def postgres_query(command, *statements):
 
 
 def postgres_passwords(command):
-    units = command("systemctl", "list-units", "--state=active", "--plain", "--no-legend", "postgresql*.service")
+    units = command("systemctl", "list-units", "--state=active", "--plain", "--no-legend",
+                    "postgresql*.service", "patroni*.service")
     if units is None or units.returncode:
         raise ValueError("PostgreSQL 가동 클러스터의 수를 확인할 수 없습니다.")
     clusters = [
-        line for line in units.stdout.splitlines()
-        if re.match(r"\s*postgresql(?:@[\w.-]+|-[\d]+)\.service\s", line)
+        fields[0] for line in units.stdout.splitlines()
+        if (fields := line.split()) and fields[0] != "postgresql.service" and POSTGRESQL_UNIT.fullmatch(fields[0])
     ]
     if len(clusters) > 1:
         raise ValueError("가동 PostgreSQL 클러스터가 여러 개입니다.")

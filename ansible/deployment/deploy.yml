@@ -12,6 +12,12 @@
           - groups.get('web', []) | length > 0
           - groups.get('api', []) | length > 0
           - groups.get('db', []) | length == 1
+          - groups.get('db_standby', []) | length in [0, 1]
+          - >-
+            not groups.get('db_standby') or
+            (groups['web'] | length == 2 and groups['api'] | length == 2 and
+             hostvars[groups['db'][0]].db_hostname is match('^db-writer\.[a-zA-Z0-9.-]+$'))
+        fail_msg: Web·API·DB 그룹을 확인하세요. Patroni 구성은 Web 2대, API 2대, DB 2대와 Writer DNS가 필요합니다.
 
     - name: 관리 노드의 빌드 결과와 Linux 실행 파일 확인
       vars:
@@ -31,6 +37,8 @@
 
 - name: Wait for the instances and prepare package repositories
   ansible.builtin.import_playbook: prepare-hosts.yml
+  vars:
+    albatross_prepare_hosts: web:api:db:db_standby:db_restore
 
 - name: Start observing workloads before service deployment
   ansible.builtin.import_playbook: deploy-observability.yml
@@ -42,6 +50,10 @@
   ansible.builtin.import_playbook: deploy-db.yml
   vars:
     db_deploy_hosts: db
+  when: not groups.get('db_standby')
+
+- name: Prepare the application database on the Patroni writer
+  ansible.builtin.import_playbook: deploy-patroni-app-db.yml
 
 - name: Initialize the application schema and deploy the API
   ansible.builtin.import_playbook: deploy-api.yml
@@ -59,4 +71,4 @@
 
 - name: Store a baseline backup once the deployed API can read its schema
   ansible.builtin.import_playbook: backup-db.yml
-  when: backup_bucket | default('') | length > 0
+  when: not groups.get('db_standby') and backup_bucket | default('') | length > 0

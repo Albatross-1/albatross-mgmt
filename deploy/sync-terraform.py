@@ -70,15 +70,29 @@ def deployment_files(outputs: dict, ops: Path) -> dict[str, str]:
                 "-o", "PreferredAuthentications=publickey", "-o", "ForwardAgent=no",
             ])
             exported_ids.add(node_id)
-    if exported_ids != audited.keys():
+    topology = values.get("target_architecture")
+    audit_only_ids = set()
+    if topology:
+        audit_only_ids.add(topology["etcd_witness_id"])
+        audit_only_ids.update(node["id"] for node in topology["monitoring"].values())
+        if topology["db_writer_host"] != inventory_vars["db_hostname"]:
+            raise ValueError("Patroni writer DNS differs from the deployment inventory")
+    if exported_ids & audit_only_ids or (exported_ids | audit_only_ids) != audited.keys():
         raise ValueError("The deployment and CCE inventories must come from the same Terraform state")
 
-    service_nodes = [node for node in values["instances"].values() if node["role"] in {"web", "api", "db"}]
+    service_nodes = [node for node in values["instances"].values()
+                     if node["role"] in {"web", "api", "db", "db_standby"}]
     required_roles = {(node["availability_zone"], node["role"]) for node in service_nodes}
     deployed_roles = {(node["availability_zone"], node["role"]) for node in service_nodes if node["id"] in exported_ids}
     if missing := required_roles - deployed_roles:
         missing_roles = ", ".join(f"{zone}/{role}" for zone, role in sorted(missing))
         raise EnrollmentError(f"Missing an SSH user for deployment in {missing_roles}.")
+    if topology:
+        db_zones = {zone for zone, role in deployed_roles if role in {"db", "db_standby"}}
+        if len(db_zones) != 2 or any(
+            {zone for zone, node_role in deployed_roles if node_role == role} != db_zones for role in ("web", "api")
+        ):
+            raise ValueError("Patroni, Web and API must use the same two availability zones")
     recovery = values.get("database_recovery") or {}
     if missing_restore := set(recovery.get("restore_ids", [])) - exported_ids:
         raise EnrollmentError(f"Missing an SSH user for PostgreSQL recovery on {', '.join(sorted(missing_restore))}.")
