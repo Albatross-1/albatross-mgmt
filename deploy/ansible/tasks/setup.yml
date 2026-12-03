@@ -144,6 +144,37 @@
                      team_existing_project != team_amazon_project else team_ubuntu_project }}"
         region: "{{ team_effective_region }}"
 
+- name: Read the registered stack scopes
+  ansible.builtin.slurp:
+    src: "{{ team_ops }}/inventory/stacks.json"
+  register: team_stack_scopes
+  when: not ansible_check_mode
+
+- name: Register a separate Ubuntu v2 stack
+  when: not ansible_check_mode
+  vars:
+    registry: "{{ team_stack_scopes.content | b64decode | from_json }}"
+    ubuntu_v2:
+      stack_id: target-v2-ubuntu
+      display_name: Ubuntu 24.04 v2
+      os: ubuntu
+      project: albatross-ubuntu-v2
+      region: "{{ team_effective_region }}"
+  block:
+    - name: Reject a project collision with another registered stack
+      ansible.builtin.assert:
+        that: >-
+          registry.stacks | rejectattr('stack_id', 'equalto', ubuntu_v2.stack_id)
+          | selectattr('project', 'equalto', ubuntu_v2.project) | list | length == 0
+      when: ubuntu_v2.stack_id not in (registry.stacks | map(attribute='stack_id') | list)
+
+    - name: Append Ubuntu v2 while preserving existing stack settings
+      ansible.builtin.copy:
+        content: "{{ registry | combine({'stacks': registry.stacks + [ubuntu_v2]}) | to_nice_json }}\n"
+        dest: "{{ team_ops }}/inventory/stacks.json"
+        mode: '0600'
+      when: ubuntu_v2.stack_id not in (registry.stacks | map(attribute='stack_id') | list)
+
 - name: Write installation settings for the registered Compose project
   ansible.builtin.lineinfile:
     path: "{{ team_root }}/.env"

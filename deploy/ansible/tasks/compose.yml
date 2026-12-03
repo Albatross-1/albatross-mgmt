@@ -17,7 +17,13 @@
   block:
     - name: Build the team checkout API image
       ansible.builtin.command:
-        argv: ["{{ team_docker_cli }}", build, --tag, "albatross/management-api:team-checkout", "{{ team_checkout }}/api"]
+        argv:
+          - "{{ team_docker_cli }}"
+          - build
+          - "--network={{ team_checkout_build_network | default('default') }}"
+          - --tag
+          - albatross/management-api:team-checkout
+          - "{{ team_checkout }}/api"
       environment:
         DOCKER_BUILDKIT: '1'
       changed_when: true

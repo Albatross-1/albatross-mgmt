@@ -19,7 +19,8 @@ ENV UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never \
 COPY pyproject.toml uv.lock ./
 RUN uv sync --locked --no-dev --group ops --no-install-project
 COPY app/ ./app/
-COPY --chmod=0755 deploy/entrypoint.sh /usr/local/bin/albatross-entrypoint
+COPY deploy/entrypoint.sh /usr/local/bin/albatross-entrypoint
+RUN chmod 0755 /usr/local/bin/albatross-entrypoint
 USER albatross
 ENTRYPOINT ["/usr/local/bin/albatross-entrypoint"]
 
