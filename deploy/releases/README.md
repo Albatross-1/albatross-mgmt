@@ -6,6 +6,14 @@
 
 Terraform·Ansible·CCE 작업을 마친 뒤 VM의 기존 `albatross-mgmt` 디렉터리에서 실행합니다.
 
+기본 `latest` 설정을 쓰는 VM은 평소와 같은 명령으로 팀 공용 이미지를 받습니다.
+
+```sh
+MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update
+```
+
+이 웹·API·워커 조합을 고정해 실행할 때는 패키지 설정을 지정합니다.
+
 ```sh
 git pull --ff-only && MGMT_DOCKER_SUDO=1 MGMT_IMAGE_ENV_FILE=releases/v0.1.7-web.1.env sh deploy/scripts/team-compose.sh update
 ```

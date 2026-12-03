@@ -10,6 +10,11 @@ on:
         type: string
         required: false
         default: ''
+      web_tag:
+        description: Promote only the web image from this published web package tag
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -40,24 +45,45 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Promote only the selected API and worker image
-        if: github.event_name == 'workflow_dispatch' && inputs.api_tag != ''
+      - name: Promote only the selected component image
+        if: github.event_name == 'workflow_dispatch' && (inputs.api_tag != '' || inputs.web_tag != '')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.api_tag }}
+          API_TAG: ${{ inputs.api_tag }}
+          WEB_TAG: ${{ inputs.web_tag }}
         run: |
+          if [[ -n "$API_TAG" && -n "$WEB_TAG" ]]; then
+            echo '::error::Select either api_tag or web_tag.'
+            exit 1
+          fi
+          image=$API_IMAGE
+          VERSION=$API_TAG
+          if [[ -n "$WEB_TAG" ]]; then
+            [[ "$WEB_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-web\.[0-9]+$ ]]
+            image=$WEB_IMAGE
+            VERSION=$WEB_TAG
+          fi
           [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9]+([.-][a-zA-Z0-9]+)*)?$ && ${#VERSION} -le 128 ]]
           comparison=$(gh api "repos/$GITHUB_REPOSITORY/compare/$VERSION...$GITHUB_SHA" --jq .status)
           [[ "$comparison" == identical || "$comparison" == ahead ]]
-          digest=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$API_IMAGE:$VERSION" | jq -er .digest)
+          digest=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$image:$VERSION" | jq -er .digest)
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
-          docker buildx imagetools create --prefer-index=false --tag "$API_IMAGE:latest" "$API_IMAGE@$digest"
-          latest=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$API_IMAGE:latest" | jq -er .digest)
+          if [[ -n "$WEB_TAG" ]]; then
+            pins=$(gh api --method GET "repos/$GITHUB_REPOSITORY/contents/deploy/releases/$VERSION.env" \
+              -f "ref=$GITHUB_SHA" --jq .content | base64 -d)
+            api_digest=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$API_IMAGE:latest" | jq -er .digest)
+            [[ "$api_digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            [[ "$(sed -n 's/^MGMT_FE_IMAGE=//p' <<< "$pins")" == "$image@$digest" ]]
+            [[ "$(sed -n 's/^MGMT_API_IMAGE=//p' <<< "$pins")" == "$API_IMAGE@$api_digest" ]]
+            [[ "$(sed -n 's/^MGMT_WORKER_IMAGE=//p' <<< "$pins")" == "$API_IMAGE@$api_digest" ]]
+          fi
+          docker buildx imagetools create --prefer-index=false --tag "$image:latest" "$image@$digest"
+          latest=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$image:latest" | jq -er .digest)
           [[ "$latest" == "$digest" ]]
-          printf 'Published `%s:latest` from `%s` for both API and worker as `%s`\n' "$API_IMAGE" "$VERSION" "$digest" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Published `%s:latest` from `%s` as `%s`\n' "$image" "$VERSION" "$digest" >> "$GITHUB_STEP_SUMMARY"
       - name: Publish the current release's API and web images as latest
-        if: github.event_name == 'release' || inputs.api_tag == ''
+        if: github.event_name == 'release' || (inputs.api_tag == '' && inputs.web_tag == '')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
