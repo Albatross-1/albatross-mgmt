@@ -20,7 +20,7 @@ class ComposeSettingsTests(unittest.TestCase):
                 "COMPOSE_PROJECT_NAME=custom\nAWS_PROFILE=default\n"
                 "MGMT_TEAM_AWS_CLI_HOST=/opt/aws-cli\nMGMT_OPS_DIR=./private\n"
                 "MGMT_PERSONAL_RECOVERY=1\nMGMT_PERSONAL_BACKEND_PORT=18088\n"
-                "MGMT_PROMETHEUS_SSM=1\nMGMT_FE_IMAGE=existing/web:pin\n"
+                "MGMT_PROMETHEUS_SSM=1\nMGMT_HTTP_BIND=127.0.0.1\nMGMT_FE_IMAGE=existing/web:pin\n"
             )
             env.write_text(original, encoding="utf-8")
             (base / ".env.images").write_text(
@@ -51,6 +51,25 @@ class ComposeSettingsTests(unittest.TestCase):
             self.assertEqual(result["MGMT_PROMETHEUS_SSM_HOST"], "/run/albatross-prometheus-ssm")
             self.assertEqual(result["MGMT_ANSIBLE_WEB_STATE_HOST"], "/srv/work")
             self.assertEqual(result["MGMT_TERRAFORM_TARGETS_FILE"], "/run/terraform-targets.json")
+            for key in ("MGMT_HTTP_BIND", "MGMT_PERSONAL_RECOVERY", "MGMT_PERSONAL_BACKEND_PORT", "MGMT_PROMETHEUS_SSM"):
+                self.assertNotIn(key, result)
+            self.assertEqual(settings.update(env, args), 0)
+
+    def test_legacy_flags_respect_explicit_profiles_and_ssm_path(self):
+        with TemporaryDirectory() as folder:
+            env = Path(folder) / ".env"
+            env.write_text(
+                "MGMT_IMAGE_TAG=v0.1.5\nMGMT_PERSONAL_RECOVERY=1\nCOMPOSE_PROFILES=\n"
+                "MGMT_PROMETHEUS_SSM=1\nMGMT_PROMETHEUS_SSM_HOST=/srv/custom-ssm\n",
+                encoding="utf-8",
+            )
+            args = SimpleNamespace(legacy_images=None, legacy_ansible=None, legacy_terraform=None,
+                                   personal_recovery=None, check=False)
+            self.assertEqual(settings.update(env, args), 2)
+            result = settings.read(env)
+            self.assertEqual(result["COMPOSE_PROFILES"], "")
+            self.assertNotIn("MGMT_GATEWAY_PORT", result)
+            self.assertEqual(result["MGMT_PROMETHEUS_SSM_HOST"], "/srv/custom-ssm")
             self.assertEqual(settings.update(env, args), 0)
 
     def test_explicitly_disabling_recovery_returns_gateway_to_public_loopback_port(self):

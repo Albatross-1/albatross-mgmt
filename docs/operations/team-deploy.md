@@ -23,8 +23,14 @@ MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update
 
 1. 현재 Compose 프로젝트명, PostgreSQL 볼륨, 운영 `ops`, 포워딩 호스트 포트, 이전 이미지 핀을 기록합니다. 스키마가 바뀌면 DB도 백업합니다.
 2. 기존 `deploy/.env`에서 `COMPOSE_PROJECT_NAME`, `MGMT_OPS_DIR`, `MGMT_DB_NAME`, `MGMT_DB_USER`, `MGMT_HTTP_PORT`와 브라우저 출처를 유지합니다.
-3. `deploy/`에서 `python3.12 scripts/compose_settings.py`를 실행하면 예전 `.env.images`, `ops/ansible-team.env`와 개인 복구·SSM 설정을 `.env`로 이전합니다. 기존 값이 있으면 유지하며, 최초 변경 전 파일은 `.env.before-single-compose`에 백업합니다. 외부 Terraform 설정 파일은 `--legacy-terraform /absolute/path/to/terraform.env`로 전달합니다. 별도 Ansible 설정 파일은 `--legacy-ansible`로 전달합니다.
+3. `deploy/`에서 `python3.12 scripts/compose_settings.py`를 실행하면 예전 `.env.images`, `ops/ansible-team.env`와 개인 복구·SSM 설정을 `.env`로 이전합니다. 기존 운영값은 유지하고, 개인 복구·SSM의 이전 키는 새 설정에 반영한 뒤 정리합니다. 최초 변경 전 파일은 `.env.before-single-compose`에 백업합니다. 외부 Terraform 설정 파일은 `--legacy-terraform /absolute/path/to/terraform.env`로 전달합니다. 별도 Ansible 설정 파일은 `--legacy-ansible`로 전달합니다.
 4. 기존 VM에서 아직 없는 기본 디렉터리는 `ansible-playbook -K deploy/ansible/install.yml --tags settings`로 준비합니다. 새 설치와 동일한 프로젝트로 다시 배포하고 관리 DB 볼륨 이름, 웹 로그인과 `/api/health`를 확인합니다.
+
+예전 로컬 Grafana·Prometheus를 더 이상 쓰지 않는 VM에서는 전환 확인 후 해당 프로젝트의 로컬 모니터링 컨테이너를 정리할 수 있습니다. 저장소 루트에서 아래의 `<기존_프로젝트명>`을 실제 Compose 프로젝트명으로 바꿔 실행하면 기존 모니터링 볼륨은 보관됩니다.
+
+```sh
+sh deploy/scripts/remove-local-monitoring.sh "<기존_프로젝트명>" sudo "$(command -v docker)"
+```
 
 기존 VM을 별도 Git 체크아웃에서 검증할 때는 `MGMT_OPS_DIR`에 이전 운영 디렉터리의 절대 경로를 사용합니다. 이전 설정을 사용해야 한다면 기록해 둔 이미지 핀과 Compose 소스로 복귀합니다. 이미지 버전 변경으로 DB 스키마나 데이터가 이전 상태로 돌아가지는 않습니다.
 

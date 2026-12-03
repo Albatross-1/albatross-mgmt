@@ -88,7 +88,7 @@ def update(path, args):
             changes["AWS_PROFILE"] = "albatross-team"
     profiles = value(settings.get("COMPOSE_PROFILES", "")).split(",")
     profiles = [profile.strip() for profile in profiles if profile.strip()]
-    remove = set()
+    remove = settings.keys() & {"MGMT_HTTP_BIND", "MGMT_PERSONAL_RECOVERY", "MGMT_PROMETHEUS_SSM"}
     recovery = args.personal_recovery
     if recovery is None and "COMPOSE_PROFILES" not in settings:
         if value(settings.get("MGMT_PERSONAL_RECOVERY", "")) == "1":
@@ -103,8 +103,11 @@ def update(path, args):
         if "COMPOSE_PROFILES" not in settings or new_profiles != value(settings["COMPOSE_PROFILES"]):
             changes["COMPOSE_PROFILES"] = new_profiles
 
-    if "personal-recovery" in profiles and "MGMT_GATEWAY_PORT" not in settings:
-        changes["MGMT_GATEWAY_PORT"] = value(settings.get("MGMT_PERSONAL_BACKEND_PORT", "18087"))
+    if "personal-recovery" in profiles:
+        if "MGMT_GATEWAY_PORT" not in settings:
+            changes["MGMT_GATEWAY_PORT"] = value(settings.get("MGMT_PERSONAL_BACKEND_PORT", "18087"))
+        if "MGMT_PERSONAL_BACKEND_PORT" in settings:
+            remove.add("MGMT_PERSONAL_BACKEND_PORT")
 
     if (changes or remove) and not args.check:
         updated = [line for line in old.splitlines()

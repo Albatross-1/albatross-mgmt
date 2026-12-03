@@ -35,6 +35,30 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8080:127.0.0.1:8080 -i "개인�
 
 홈, 운영 현황 또는 AWS 비용 화면에서 **AWS 로그인**을 누릅니다. 팝업에서 공식 AWS 로그인과 필요한 MFA를 마치면 관리 웹에서 AWS 정보를 볼 수 있습니다. **운영 현황**에서 스택을 고르고 **인프라 구성**을 누르면 Terraform 계획이 열립니다. [AWS 연결과 인프라 구성](docs/operations/team-install.md#3-내-aws-계정-연결)
 
+## 기존 VM 업데이트
+
+진행 중인 Terraform·Ansible·CCE 작업을 마치고 VM에서 실행합니다.
+
+```sh
+cd ~/albatross-mgmt && MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update
+```
+
+Git 소스와 `deploy/.env`가 가리키는 GHCR 이미지를 갱신한 뒤 기존 Compose 프로젝트에 변경을 적용합니다. 기존 DB 볼륨과 운영 `ops`를 재사용합니다. 완료하면 기존 웹 주소와 `/api/health`를 확인하세요.
+
+### 여러 Compose 파일로 설치한 VM의 첫 전환
+
+기존 `deploy/.env`와 `MGMT_OPS_DIR`을 사용합니다. 한 번만 아래 순서로 갱신한 뒤 이후에는 위의 업데이트 명령을 사용하세요.
+
+```sh
+cd ~/albatross-mgmt &&
+git pull --ff-only &&
+cd deploy &&
+python3.12 scripts/compose_settings.py &&
+MGMT_DOCKER_SUDO=1 sh scripts/team-compose.sh update
+```
+
+별도 Terraform·Ansible 환경 파일을 사용했거나 예전 로컬 모니터링을 정리할 때는 [기존 설치 전환](docs/operations/team-deploy.md#기존-설치-전환)을 참고하세요.
+
 ## 저장소 구조
 
 | 경로 | 관리하는 파일 |
