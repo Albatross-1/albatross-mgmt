@@ -6,7 +6,7 @@
 
 공통 설정은 [deployment/templates/telegraf.conf.j2](../deployment/templates/telegraf.conf.j2), 그룹별 기본 검사는 [deployment/deploy-observability.yml](../deployment/deploy-observability.yml)의 `role_checks`에서 관리합니다.
 
-이 플레이북은 Web, API, DB, 복구 DB, VMware 그룹의 호스트에 네이티브 Telegraf를 배포합니다. 대상 아키텍처의 공식 Telegraf 1.39 이상 바이너리를 준비해 `telegraf_binary`로 전달합니다. Telegraf는 관리 주소의 `:9273/metrics`를 노출합니다. 수신 주소는 `telegraf_bind_ip`로 지정할 수 있습니다. 명령은 `ansible/deployment/`에서 실행합니다.
+이 플레이북은 Web, API, DB, 복구 DB, VMware 그룹의 호스트에 네이티브 Telegraf를 배포합니다. x86_64 EC2는 플레이북에 고정된 Telegraf 릴리스를 직접 다운로드하고 SHA-256을 검증합니다. 다른 대상에는 관리 노드의 대상 아키텍처용 실행 파일을 `telegraf_binary`로 전달합니다. Telegraf는 관리 주소의 `:9273/metrics`를 노출합니다. 수신 주소는 `telegraf_bind_ip`로 지정할 수 있습니다. 명령은 `ansible/deployment/`에서 실행합니다.
 
 ```bash
 ansible-playbook -i deployment.json deploy-observability.yml -e "telegraf_binary=/path/to/linux-telegraf"
