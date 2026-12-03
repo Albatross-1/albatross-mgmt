@@ -76,7 +76,7 @@ def catalogue() -> dict[str, Path]:
     if root is None:
         return {}
     return {path.name: path for path in sorted(root.iterdir())
-            if path.name != DEFAULT and re.fullmatch(CONFIGURATION_ID, path.name)
+            if path.name not in {DEFAULT, WORKTREE} and re.fullmatch(CONFIGURATION_ID, path.name)
             and not path.is_symlink() and path.is_dir() and has_root_files(path)}
 
 

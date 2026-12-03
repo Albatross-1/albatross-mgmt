@@ -22,7 +22,7 @@
 | `GET /api/stacks/{stack_id}/expected-topology` | 공개용 Terraform 기대 구성과 논리 키·AWS ID 매핑을 반환한다. |
 | `GET /api/stacks/{stack_id}/database-backup` | 검증한 Terraform 상태로 스택 VPC와 백업 대상 버킷을 확인한다. S3 매니페스트의 원본 EC2·프로젝트·백업 ID와 실제 덤프 크기가 일치하면 최신 백업 시각과 원본 EC2를 제공한다. 등록된 타이머 관측이 같은 VPC와 운영 DB EC2에 속하면 `schedule`도 제공한다. 미구성·백업 없음·조회 불가를 구분한다. |
 | `GET /api/stacks/{stack_id}/terraform/runs`, `GET /api/stacks/{stack_id}/terraform/runs/{run_id}` | 관리 DB에 적재한 Terraform 실행과 순서가 보존된 이벤트를 조회한다. |
-| `GET /api/stacks/{stack_id}/terraform/source`, `POST .../terraform/source/plans`, `GET .../terraform/source/plans/{plan_id}` | 등록한 Terraform 원본을 트리용 상대경로와 함께 조회한다. 루트 파일의 편집 초안을 격리 환경에서 계획하고 Terraform 출력과 파일·줄 진단을 반환한다. |
+| `GET /api/stacks/{stack_id}/terraform/source`, `POST .../terraform/source/plans`, `GET .../terraform/source/plans/{plan_id}` | 인프라 구성 목록에서 선택한 `configuration_id`의 원본을 트리용 상대경로와 함께 조회한다. 루트 파일의 편집 초안을 격리 환경에서 계획하고 구성 ID와 Terraform 출력·파일·줄 진단을 반환한다. |
 | `GET /api/stacks/{stack_id}/terraform/variables`, `POST .../plans`, `GET .../plans/{plan_id}`, `POST .../plans/{plan_id}/confirm` | 허용 변수 값을 편집하고 서버가 저장한 계획을 검토·승인한다. |
 | `GET /api/stacks/{stack_id}/service-logs?service=web\|api\|db\|proxy` | 인증된 운영자가 등록 스택의 서비스별 로그 스냅샷을 조회한다. |
 | `GET /api/stacks/{stack_id}/nodes/{node_id}/logs` | 인증된 운영자가 AWS 노드의 실제 AZ에 등록된 Loki에서 최근 로그를 읽는다. |

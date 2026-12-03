@@ -89,6 +89,8 @@ MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update
 
 ## AWS 인벤토리가 비어 있을 때
 
-인증 오류가 뜨면 관리 웹에서 **AWS 로그인**을 다시 누릅니다. 조회에 성공했는데 목록이 비어 있으면 AWS 계정과 리전, VPC의 `Project` 태그가 선택한 스택과 맞는지 확인합니다.
+웹 로그인으로 연결한 VM에서 세션이 만료되면 관리 웹의 **AWS 로그인**으로 같은 계정에 다시 연결합니다. CLI 방식으로 연결한 VM은 `deploy/.env`의 `AWS_PROFILE`이 그 VM에서 준비한 프로필과 일치하는지 확인합니다. 이전 버전이 수동 `[default]` 프로필을 `albatross-team`으로 바꾼 경우에는 `AWS_PROFILE=default`로 복원합니다.
+
+업데이트와 수동 배포는 각 VM에 명시한 프로필을 유지합니다. 프로필 설정이 비어 있으면 기존 웹 로그인 디렉터리 또는 수동 `[default]` 설정을 확인합니다. 조회에 성공했는데 목록이 비어 있으면 AWS 계정과 리전, VPC의 `Project` 태그가 선택한 스택과 맞는지 확인합니다.
 
 기존 CLI 방식은 VM에서 `aws sts get-caller-identity --profile albatross`로 세션을 확인한 뒤 관리 API의 자격 증명을 갱신합니다. 임시 자격 증명을 파일에 복사하는 구성에서는 CLI보다 그 파일이 먼저 만료될 수 있습니다. 개인 VM에서 갱신을 자동화하려면 로컬 타이머로 만료 시각이 포함된 임시 자격 증명을 받고 `credential_process`로 읽도록 구성할 수 있습니다. CLI 세션이 끝나면 다시 로그인해야 합니다. [운영 이미지와 AWS 프로필 설정](team-deploy.md#실행과-버전-선택) · [AWS 자격 증명 프로세스](https://docs.aws.amazon.com/sdkref/latest/guide/feature-process-credentials.html)

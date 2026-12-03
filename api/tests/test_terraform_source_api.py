@@ -11,7 +11,7 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.terraform_execution import write_runtime_json
+from app.terraform_execution import ExecutionError, write_runtime_json
 from app.terraform_source_api import SourceFile, WorkerResult, preview_lock, read_source, remote_files
 from tests import isolate_management_endpoint
 
@@ -159,6 +159,49 @@ class TerraformSourceAPITests(TestCase):
         self.assertEqual(self.client.post(route, json=body, headers=self.headers).status_code, 422)
         body["revision"] = "a" * 64
         self.assertEqual(self.client.post(route, json=body, headers=self.headers).json()["detail"]["code"], "source_revision_conflict")
+
+    def test_selected_configuration_scopes_source_revision_and_preview(self):
+        isolate_management_endpoint(self)
+        runner = self.runners["amazon"]
+        custom = self.directory / "custom"
+        custom.mkdir()
+        (custom / "servers.tf").write_text("# Selected configuration")
+        (custom / "terraform.tfvars").write_text("hidden")
+
+        def resolve(configuration_id):
+            if configuration_id == "default":
+                return None
+            if configuration_id in ("custom", "worktree"):
+                return custom
+            raise ExecutionError("configuration_not_found")
+
+        runner.resolve_configuration = resolve
+        response = self.client.get(self.source(), params={"configuration_id": "custom"}).json()
+        self.assertEqual(response["configuration_id"], "custom")
+        self.assertEqual([entry["path"] for entry in response["files"]], ["servers.tf"])
+        other = self.client.get(self.source(), params={"configuration_id": "worktree"}).json()
+        self.assertNotEqual(response["revision"], other["revision"])
+        default = self.client.get(self.source(), params={"configuration_id": "default"}).json()
+        self.assertEqual(default["files"][0]["path"], "main.tf")
+        self.assertEqual(self.client.get(self.source(), params={"configuration_id": "unknown"}).status_code, 404)
+        self.assertEqual(self.client.get(self.source(), params={"configuration_id": "../ubuntu"}).status_code, 422)
+
+        route = self.source() + "/plans"
+        body = {"configuration_id": "worktree", "revision": response["revision"], "files": []}
+        self.assertEqual(self.client.post(route, json=body, headers=self.headers).status_code, 409)
+        body["configuration_id"] = "custom"
+        with patch("app.terraform_source_api.preview_result", return_value=WorkerResult(status="ready")) as worker:
+            plan = self.client.post(route, json=body, headers=self.headers)
+            self.assertEqual(plan.status_code, 202, plan.text)
+            self.assertEqual(plan.json()["configuration_id"], "custom")
+            worker.assert_called_once_with(os.environ["MGMT_TERRAFORM_SOURCE_SOCKET"], "amazon", [
+                {"path": "servers.tf", "content": "# Selected configuration"},
+            ])
+
+        result = f"{route}/{plan.json()['plan_id']}"
+        self.assertEqual(self.client.get(result, params={"configuration_id": "custom"}).json()["configuration_id"], "custom")
+        self.assertEqual(self.client.get(result, params={"configuration_id": "worktree"}).status_code, 404)
+        self.assertEqual(self.client.get(result).status_code, 404)
 
     def test_busy_expired_and_interrupted_are_distinct(self):
         isolate_management_endpoint(self)

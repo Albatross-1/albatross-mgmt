@@ -12,6 +12,30 @@ SPEC.loader.exec_module(settings)
 
 
 class ComposeSettingsTests(unittest.TestCase):
+    def test_upgrade_retains_each_vms_aws_connection(self):
+        args = SimpleNamespace(legacy_images=None, legacy_ansible=None, legacy_terraform=None,
+                               personal_recovery=None, check=False)
+        for profile, has_manual, has_web, expected in (
+            ("", True, False, "default"),
+            ("", True, True, "albatross-team"),
+            ("", False, True, "albatross-team"),
+            ("course-account", True, True, "course-account"),
+            ("default", True, True, "default"),
+        ):
+            with self.subTest(profile=profile, manual=has_manual, web=has_web):
+                with TemporaryDirectory() as folder, patch.dict("os.environ", {"MGMT_OPS_DIR": ""}):
+                    root = Path(folder)
+                    env = root / ".env"
+                    env.write_text(f"MGMT_IMAGE_TAG=latest\nAWS_PROFILE={profile}\n", encoding="utf-8")
+                    aws = root / "ops" / "aws"
+                    aws.mkdir(parents=True)
+                    if has_manual:
+                        (aws / "credentials").write_text("[default]\n", encoding="utf-8")
+                    if has_web:
+                        (aws / "login-home").mkdir()
+                    settings.update(env, args)
+                    self.assertEqual(settings.read(env)["AWS_PROFILE"], expected)
+
     def test_migrates_pins_and_optional_paths_without_replacing_operator_values(self):
         with TemporaryDirectory() as folder, patch.dict("os.environ", {"MGMT_OPS_DIR": ""}):
             base = Path(folder)
@@ -42,7 +66,7 @@ class ComposeSettingsTests(unittest.TestCase):
             self.assertEqual(env.with_name(".env.before-single-compose").read_text(encoding="utf-8"), original)
             result = settings.read(env)
             self.assertEqual(result["COMPOSE_PROJECT_NAME"], "custom")
-            self.assertEqual(result["AWS_PROFILE"], "albatross-team")
+            self.assertEqual(result["AWS_PROFILE"], "default")
             self.assertEqual(result["MGMT_FE_IMAGE"], "existing/web:pin")
             self.assertEqual(result["MGMT_API_IMAGE"], "old/api:pin")
             self.assertNotIn("IGNORED", result)

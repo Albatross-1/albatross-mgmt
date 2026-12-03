@@ -12,11 +12,12 @@ from tempfile import TemporaryDirectory
 from typing import Literal
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from .stacks import selected_stack
 from .terraform_api import no_cache, same_origin
+from .terraform_configurations import CONFIGURATION_ID
 from .terraform_execution import ExecutionError, TerraformExecutor, json_digest, load_runner, write_runtime_json
 from .terraform_source_protocol import (
     MAX_FILES, MAX_FILE_BYTES, MAX_MESSAGE_BYTES, MAX_RESPONSE_BYTES, PREVIEW_OVERRIDE,
@@ -67,6 +68,7 @@ class SourceFile(SourceDraftFile):
 
 class TerraformSource(BaseModel):
     status: Literal["ready", "empty", "unavailable"]
+    configuration_id: str | None = None
     revision: str | None = None
     files: list[SourceFile] = Field(default_factory=list)
     preview_enabled: bool = False
@@ -75,6 +77,7 @@ class TerraformSource(BaseModel):
 
 class SourcePlanRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+    configuration_id: str | None = Field(default=None, pattern=CONFIGURATION_ID)
     revision: str = Field(pattern=r"^[0-9a-f]{64}$")
     files: list[SourceDraftFile] = Field(default_factory=list, max_length=MAX_FILES)
 
@@ -104,6 +107,7 @@ class WorkerResult(BaseModel):
 
 class SourcePlan(BaseModel):
     plan_id: UUID
+    configuration_id: str | None = None
     status: Literal["planning", "ready", "failed"]
     stdout: str = ""
     stderr: str = ""
@@ -245,11 +249,17 @@ def remote_files(ref: str, stack_id: str) -> tuple[list[SourceFile], str | None]
             return [], "source_remote_unavailable"
 
 
-def read_source(runner: TerraformExecutor) -> TerraformSource:
+def read_source(runner: TerraformExecutor, configuration_id: str | None = None) -> TerraformSource:
     preview_enabled = bool(os.getenv(SOCKET_ENV))
     try:
-        files = local_files(runner.root)
+        root = runner.resolve_configuration(configuration_id) if configuration_id is not None else None
+    except ExecutionError as exc:
+        raise source_error(404 if exc.code == "configuration_not_found" else 503, exc.code) from None
+    try:
+        files = local_files(root if root is not None else runner.root)
         if not files:
+            if configuration_id is not None:
+                return TerraformSource(status="empty", configuration_id=configuration_id)
             ref = runner.target.source_git_ref
             if not ref:
                 return TerraformSource(status="empty", error="source_remote_unconfigured")
@@ -260,13 +270,17 @@ def read_source(runner: TerraformExecutor) -> TerraformSource:
         files.sort(key=lambda item: item.path)
         payload = [item.model_dump(exclude={"editable"}) for item in files if item.editable]
         if not payload:
-            return TerraformSource(status="ready", files=files)
+            return TerraformSource(status="ready", files=files, configuration_id=configuration_id)
         validate_source_files(payload)
-        return TerraformSource(status="ready", preview_enabled=preview_enabled, files=files, revision=json_digest({
+        revision = {
             "stack": runner.target.stack_id, "lineage": str(runner.target.lineage), "files": payload,
-        }))
+        }
+        if configuration_id is not None:
+            revision["configuration_id"] = configuration_id
+        return TerraformSource(status="ready", configuration_id=configuration_id, preview_enabled=preview_enabled,
+                               files=files, revision=json_digest(revision))
     except (OSError, RuntimeError, ValueError):
-        return TerraformSource(status="unavailable", error="source_unavailable")
+        return TerraformSource(status="unavailable", configuration_id=configuration_id, error="source_unavailable")
 
 
 def preview_lock(path: Path):
@@ -306,13 +320,14 @@ def execute_preview(lock, destination: Path, started: SourcePlan, socket_path: s
             updated = preview_result(socket_path, stack_id, files)
         except (OSError, ValueError):
             updated = WorkerResult(status="failed", error="source_worker_unavailable")
-        result = SourcePlan(plan_id=started.plan_id, expires_at=started.expires_at, **updated.model_dump())
+        result = SourcePlan(plan_id=started.plan_id, configuration_id=started.configuration_id,
+                            expires_at=started.expires_at, **updated.model_dump())
         write_runtime_json(destination, result.model_dump(mode="json"))
 
 
 @router.get("", response_model=TerraformSource)
-def get_source(stack_id: str):
-    return read_source(source_runner(stack_id))
+def get_source(stack_id: str, configuration_id: str | None = Query(None, pattern=CONFIGURATION_ID)):
+    return read_source(source_runner(stack_id), configuration_id)
 
 
 @router.post("/plans", response_model=SourcePlan, status_code=202, dependencies=[Depends(same_origin)])
@@ -324,7 +339,7 @@ def start_source_plan(stack_id: str, body: SourcePlanRequest, background: Backgr
     locks = ExitStack()
     try:
         locks.enter_context(preview_lock(runner.runtime / "source-preview.lock"))
-        original = read_source(runner)
+        original = read_source(runner, body.configuration_id)
         if original.status != "ready":
             raise source_error(404 if original.status == "empty" else 503, original.error or "source_unavailable")
         if original.revision != body.revision:
@@ -340,7 +355,8 @@ def start_source_plan(stack_id: str, body: SourcePlanRequest, background: Backgr
         except ValueError:
             raise source_error(422, "source_draft_too_large") from None
         locks.enter_context(preview_lock(runner.runtime.parent / "source-worker.lock"))
-        started = SourcePlan(plan_id=uuid4(), status="planning", expires_at=datetime.now(UTC) + PLAN_TTL)
+        started = SourcePlan(plan_id=uuid4(), configuration_id=body.configuration_id,
+                             status="planning", expires_at=datetime.now(UTC) + PLAN_TTL)
         destination = runner.runtime / "source-preview.json"
         write_runtime_json(destination, started.model_dump(mode="json"))
         background.add_task(execute_preview, locks, destination, started, socket_path, runner.target.stack_id, draft)
@@ -353,12 +369,12 @@ def start_source_plan(stack_id: str, body: SourcePlanRequest, background: Backgr
         raise
 
 
-def read_preview(destination: Path, plan_id: UUID) -> SourcePlan:
+def read_preview(destination: Path, plan_id: UUID, configuration_id: str | None) -> SourcePlan:
     try:
         plan = SourcePlan.model_validate_json(destination.read_bytes())
     except FileNotFoundError:
         raise source_error(404, "source_plan_not_found") from None
-    if plan.plan_id != plan_id:
+    if plan.plan_id != plan_id or plan.configuration_id != configuration_id:
         raise source_error(404, "source_plan_not_found")
     if plan.expires_at <= datetime.now(UTC):
         raise source_error(410, "source_plan_expired")
@@ -366,11 +382,11 @@ def read_preview(destination: Path, plan_id: UUID) -> SourcePlan:
 
 
 @router.get("/plans/{plan_id}", response_model=SourcePlan)
-def source_plan(stack_id: str, plan_id: UUID):
+def source_plan(stack_id: str, plan_id: UUID, configuration_id: str | None = Query(None, pattern=CONFIGURATION_ID)):
     runner = source_runner(stack_id)
     destination = runner.runtime / "source-preview.json"
     try:
-        result = read_preview(destination, plan_id)
+        result = read_preview(destination, plan_id, configuration_id)
         if result.status != "planning":
             return result
         try:
@@ -380,7 +396,7 @@ def source_plan(stack_id: str, plan_id: UUID):
                 raise
             return result
         with lock:
-            result = read_preview(destination, plan_id)
+            result = read_preview(destination, plan_id, configuration_id)
             if result.status == "planning":
                 result.status, result.error = "failed", "source_plan_interrupted"
                 write_runtime_json(destination, result.model_dump(mode="json"))

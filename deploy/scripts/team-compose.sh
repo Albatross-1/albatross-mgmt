@@ -143,6 +143,7 @@ case "${1:-}" in
     deploy)
         lock
         prepare_mount_dirs
+        python3.12 scripts/compose_settings.py --aws-profile-only >/dev/null
         check_project
         deploy_services
         ;;
@@ -164,6 +165,7 @@ case "${1:-}" in
         check_project existing
         check_idle
         git pull --ff-only
+        python3.12 scripts/compose_settings.py --aws-profile-only >/dev/null
         check_project existing
         compose pull --policy always
         check_idle

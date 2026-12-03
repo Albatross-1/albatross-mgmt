@@ -25,15 +25,7 @@
 
 팀 Compose는 관리 VM의 `albatross-mgmt/terraform/`을 API에 읽기 전용으로 마운트합니다. `terraform/newtf/main.tf`처럼 이 경로 바로 아래에 프로젝트 폴더를 두고 **인프라 구성** 창을 다시 열면 `newtf`가 선택지에 나타납니다. 폴더 안에는 `.tf` 또는 `.tf.json`이 하나 이상 있어야 합니다. 폴더를 추가할 때 컨테이너 재시작은 필요 없습니다. 기존 Amazon·Ubuntu 스택의 등록 입력으로 Plan을 만들려면 **Git 작업 트리**를 선택합니다.
 
-별도 구성 디렉터리는 `deploy/.env`에 `MGMT_TERRAFORM_CONFIGURATIONS_HOST`를 지정합니다. API는 해당 경로를 읽기 전용으로 받습니다.
-
-호스트에 실제 디렉터리를 준비하고 `deploy/.env`에 절대 경로를 지정합니다.
-
-```dotenv
-MGMT_TERRAFORM_CONFIGURATIONS_HOST=/absolute/path/to/terraform-configurations
-```
-
-새 경로는 `MGMT_DOCKER_SUDO=1 sh scripts/team-compose.sh deploy`로 반영합니다. 같은 디렉터리에 구성 폴더를 더 추가하면 브라우저에서 바로 선택할 수 있습니다.
+**Terraform 파일** 창도 같은 구성 목록을 사용합니다. 구성 폴더를 더 추가하면 두 창에서 바로 선택할 수 있습니다. 기존 별도 디렉터리에 보관하던 사용자 구성은 저장소의 `terraform/` 아래로 옮깁니다. Terraform state와 승인 기록은 기존 운영 경로에 둡니다.
 
 - 폴더에는 해당 스택을 구성할 Terraform 루트 전체와 함께 쓰는 로컬 파일을 둡니다. 사용자는 관리 VM에서 이 디렉터리에 쓸 수 있는 운영자입니다. 신뢰하는 구성에 한해 추가하세요. `terraform.tfstate`, `.terraform`, 저장 Plan과 심볼릭 링크는 받지 않습니다. 스택의 등록 state를 사용하므로 구성에는 `backend` 및 `cloud` 블록을 두지 않습니다.
 - 구성은 선택한 스택의 리전, 프로젝트 태그와 AWS 계정에 맞춥니다. 해당 변수가 선언되어 있다면 실행기가 `aws_region`, `project`, `aws_account_id` 환경 기본값을 전달합니다. Terraform이 기존 리소스의 삭제, 교체, 가져오기 또는 상태 이동을 제안하면 구성 적용을 막습니다.

@@ -238,7 +238,7 @@ class ConfigurationRunsTests(TestCase):
         (worktree / "added.tf").write_text('resource "terraform_data" "new" { input = var.payload }\n')
         (worktree / "terraform.tfvars.json").write_text('{"payload": "checkout"}')
         original = self.state.read_bytes()
-        with patch.dict(os.environ, MGMT_TERRAFORM_WORKTREE_DIR=str(checkout)):
+        with patch.dict(os.environ, MGMT_TERRAFORM_CONFIGURATIONS_DIR=str(checkout)):
             self.assertEqual(self.runner.configurations()["active_configuration_id"], "worktree")
             invalidated = self.prepare("worktree")
             self.assertEqual(invalidated.status, "ready", invalidated.error)

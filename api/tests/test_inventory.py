@@ -3,6 +3,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 import boto3
+from botocore.exceptions import CredentialRetrievalError, ProfileNotFound
 from botocore.stub import Stubber
 from fastapi.testclient import TestClient
 
@@ -85,6 +86,20 @@ class InventoryTests(TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json()["detail"]["code"], "AWS_DESCRIBE_FORBIDDEN")
         self.assertNotIn("test AWS identity", response.text)
+
+    def test_profile_and_credential_process_errors_explain_the_connection(self):
+        for problem, reason in (
+            (ProfileNotFound(profile="private-profile"), "AWS 프로필을 찾을 수 없습니다"),
+            (CredentialRetrievalError(provider="custom-process", error_msg="private provider output"),
+             "AWS 자격 증명을 불러오지 못했습니다"),
+        ):
+            with self.subTest(problem=type(problem).__name__), patch.dict(os.environ, PROD_ENV, clear=True), \
+                    patch("app.main.ec2_client", side_effect=problem):
+                response = self.client.get(PATH)
+                self.assertEqual(response.status_code, 503)
+                self.assertEqual(response.json()["detail"]["code"], "AWS_CREDENTIALS")
+                self.assertIn(reason, response.json()["detail"]["message"])
+                self.assertNotIn("private", response.text)
 
     def test_actual_names_routes_and_paginated_instances(self):
         public = "subnet-00000000000000001"

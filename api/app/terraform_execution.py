@@ -23,7 +23,7 @@ from .deployment_console import DashboardConsole, dashboard_console, relay_comma
 from .stacks import StackConfig, StackId, selected_stack
 from .terraform_configurations import (
     APPROVAL as CONFIGURATION_APPROVAL, DEFAULT, WORKTREE, AppliedConfiguration, ConfigurationChoice, ConfigurationPlan,
-    SavedConfigurationPlan, catalogue, has_root_files, source_digest,
+    SavedConfigurationPlan, catalog_source, catalogue, has_root_files, source_digest,
 )
 from .terraform_runs import ACTIVE, TerraformEvent, TerraformRunDetail, TerraformRunStore
 from .terraform_variables import (
@@ -519,7 +519,7 @@ class TerraformExecutor:
 
     def configurations(self):
         active = self.applied_configuration()
-        worktree = bool(os.getenv("MGMT_TERRAFORM_WORKTREE_DIR"))
+        worktree = self.worktree_source() is not None
         selected = active.configuration_id if active else WORKTREE if worktree else DEFAULT
         names = set(catalogue()) | ({selected} if selected != DEFAULT else set())
         choices = [ConfigurationChoice(id=DEFAULT, label="기본 구성")]
@@ -531,12 +531,19 @@ class TerraformExecutor:
             *(ConfigurationChoice(id=name, label=name) for name in sorted(names)),
         ]}
 
+    def worktree_source(self) -> Path | None:
+        if directory := catalog_source():
+            source = directory / self.target.stack_id
+            if not source.is_symlink() and source.is_dir() and has_root_files(source):
+                return source
+        return None
+
     def resolve_configuration(self, name: str) -> Path | None:
         if name == DEFAULT:
             return None
-        if name == WORKTREE and (directory := os.getenv("MGMT_TERRAFORM_WORKTREE_DIR")):
-            source = Path(directory) / self.target.stack_id
-            if not source.is_absolute() or source.resolve() != source or not source.is_dir() or not has_root_files(source):
+        if name == WORKTREE:
+            source = self.worktree_source()
+            if source is None:
                 raise ExecutionError("configuration_unavailable")
             return source
         if path := catalogue().get(name):
@@ -618,8 +625,7 @@ class TerraformExecutor:
             raise ExecutionError("stale_plan")
         try:
             source = self.resolve_configuration(stored.preview.configuration_id)
-            worktree = (stored.preview.configuration_id == WORKTREE
-                        and bool(os.getenv("MGMT_TERRAFORM_WORKTREE_DIR")))
+            worktree = stored.preview.configuration_id == WORKTREE
             digest = source_digest(source, worktree=worktree) if source else None
         except (ExecutionError, OSError, ValueError):
             raise ExecutionError("stale_plan") from None
@@ -640,7 +646,7 @@ class TerraformExecutor:
                 source = self.resolve_configuration(name)
                 configuration = None
                 applied = self.applied_variables()
-                worktree = name == WORKTREE and bool(os.getenv("MGMT_TERRAFORM_WORKTREE_DIR"))
+                worktree = name == WORKTREE
                 values = applied.values if (source is None or worktree) and applied.plan_id else None
                 if source is not None:
                     configuration = self.configuration_root(plan_id)

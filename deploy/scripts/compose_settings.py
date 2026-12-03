@@ -20,7 +20,7 @@ ANSIBLE_KEYS = {
 TERRAFORM_KEYS = {
     "MGMT_TERRAFORM_TARGETS_HOST", "MGMT_TERRAFORM_RUN_HOST",
     "MGMT_TERRAFORM_AMAZON_HOST", "MGMT_TERRAFORM_UBUNTU_HOST",
-    "MGMT_TERRAFORM_CONFIGURATIONS_HOST", "MGMT_TERRAFORM_BROWSER_ORIGIN",
+    "MGMT_TERRAFORM_BROWSER_ORIGIN",
 }
 
 
@@ -46,6 +46,26 @@ def ops_path(path, settings):
     return (path.parent / configured).resolve()
 
 
+def existing_aws_profile(ops):
+    aws = ops / "aws"
+    login_home = aws / "login-home"
+    if login_home.is_symlink() or login_home.is_dir():
+        return "albatross-team"
+    for filename in ("config", "credentials"):
+        path = aws / filename
+        if path.is_file() and re.search(r"(?m)^\s*\[default\][ \t]*$",
+                                        path.read_text(encoding="utf-8-sig")):
+            return "default"
+    return None
+
+
+def aws_profile_change(path, settings):
+    if not value(settings.get("AWS_PROFILE", "")):
+        if profile := existing_aws_profile(ops_path(path, settings)):
+            return {"AWS_PROFILE": profile}
+    return {}
+
+
 def write_private(path, content):
     with NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete=False) as file:
         temporary = Path(file.name)
@@ -55,6 +75,16 @@ def write_private(path, content):
             temporary.replace(path)
         finally:
             temporary.unlink(missing_ok=True)
+
+
+def write_changes(path, old, changes, remove=()):
+    updated = [line for line in old.splitlines()
+               if not ((match := ASSIGNMENT.fullmatch(line)) and (match[1] in changes or match[1] in remove))]
+    updated.extend(f"{key}={raw}" for key, raw in changes.items())
+    backup = path.with_name(".env.before-single-compose")
+    if not backup.exists():
+        write_private(backup, old)
+    write_private(path, "\n".join(updated) + "\n")
 
 
 def update(path, args):
@@ -82,13 +112,13 @@ def update(path, args):
     changes = {key: raw for key, raw in incoming.items() if key not in settings}
     if "MGMT_IMAGE_TAG" not in settings:
         changes["MGMT_IMAGE_TAG"] = "latest"
-        if value(settings.get("MGMT_TEAM_AWS_CLI_HOST", "")).startswith("/") and (
-            "MGMT_API_APP" not in settings and value(settings.get("AWS_PROFILE", "")) in ("", "default")
-        ):
-            changes["AWS_PROFILE"] = "albatross-team"
+    changes.update(aws_profile_change(path, settings))
     profiles = value(settings.get("COMPOSE_PROFILES", "")).split(",")
     profiles = [profile.strip() for profile in profiles if profile.strip()]
-    remove = settings.keys() & {"MGMT_HTTP_BIND", "MGMT_PERSONAL_RECOVERY", "MGMT_PROMETHEUS_SSM"}
+    remove = settings.keys() & {
+        "MGMT_HTTP_BIND", "MGMT_PERSONAL_RECOVERY", "MGMT_PROMETHEUS_SSM",
+        "MGMT_TERRAFORM_CONFIGURATIONS_HOST", "MGMT_TERRAFORM_WORKTREE_HOST",
+    }
     recovery = args.personal_recovery
     if recovery is None and "COMPOSE_PROFILES" not in settings:
         if value(settings.get("MGMT_PERSONAL_RECOVERY", "")) == "1":
@@ -110,13 +140,7 @@ def update(path, args):
             remove.add("MGMT_PERSONAL_BACKEND_PORT")
 
     if (changes or remove) and not args.check:
-        updated = [line for line in old.splitlines()
-                   if not ((match := ASSIGNMENT.fullmatch(line)) and match[1] in (changes.keys() | remove))]
-        updated.extend(f"{key}={raw}" for key, raw in changes.items())
-        backup = path.with_name(".env.before-single-compose")
-        if not backup.exists():
-            write_private(backup, old)
-        write_private(path, "\n".join(updated) + "\n")
+        write_changes(path, old, changes, remove)
     return len(changes) + len(remove)
 
 
@@ -129,9 +153,17 @@ def main():
     parser.add_argument("--personal-recovery", choices=("true", "false"))
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--ops-path", action="store_true")
+    parser.add_argument("--aws-profile-only", action="store_true")
     args = parser.parse_args()
     if args.ops_path:
         print(ops_path(args.file.resolve(), read(args.file)))
+    elif args.aws_profile_only:
+        path = args.file.resolve()
+        old = path.read_text(encoding="utf-8")
+        changes = aws_profile_change(path, entries(old))
+        if changes and not args.check:
+            write_changes(path, old, changes)
+        print(len(changes))
     else:
         print(update(args.file, args))
 
