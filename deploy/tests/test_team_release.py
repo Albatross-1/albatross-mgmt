@@ -80,6 +80,7 @@ class ReleaseStagingTests(unittest.TestCase):
         (self.publisher / ".gitignore").write_text("deploy/.env\n", encoding="utf-8")
         for name in release.REQUIRED_FILES:
             self.write_source(name, "v0.1.8 source\n")
+        self.write_source("db/sql/00_audit_schema.sql", "SELECT 1;\n")
         self.publish("v0.1.8", package())
         self.checkout = self.base / "checkout"
         self.git(self.base, "clone", "--branch", "main", str(self.publisher), str(self.checkout))
@@ -122,6 +123,23 @@ class ReleaseStagingTests(unittest.TestCase):
         self.assertEqual(self.git(self.checkout, "status", "--porcelain"), original)
         self.assertEqual((self.checkout / "deploy/.env").read_text(), "AWS_PROFILE=developer\n")
         self.assertEqual((self.ops / "data").read_text(), "existing local state\n")
+
+    @unittest.skipUnless(os.name == "posix", "Container bind-mount modes are POSIX permissions")
+    def test_container_uid_can_read_bundled_sql_with_private_umask(self):
+        previous_umask = os.umask(0o077)
+        try:
+            staged = release.stage(self.checkout, self.ops)
+        finally:
+            os.umask(previous_umask)
+        source = Path(staged["root"])
+        self.assertEqual(source.parent.stat().st_mode & 0o777, 0o700)
+        for relative in ("db/sql", "deploy/scripts"):
+            self.assertEqual((source / relative).stat().st_mode & 0o777, 0o755)
+        self.assertEqual((source / "db/sql/00_audit_schema.sql").stat().st_mode & 0o004, 0o004)
+
+        (source / "db/sql").chmod(0o700)
+        self.assertEqual(release.stage(self.checkout, self.ops), staged)
+        self.assertEqual((source / "db/sql").stat().st_mode & 0o777, 0o755)
 
     def test_new_version_leaves_prior_source_and_rejects_rewritten_package(self):
         first = release.stage(self.checkout, self.ops)

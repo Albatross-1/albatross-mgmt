@@ -109,3 +109,10 @@ jobs:
             terraform -chdir="terraform/$stack" init -backend=false -input=false -lockfile=readonly
             terraform -chdir="terraform/$stack" validate
           done
+      - name: Show database initialization errors
+        if: failure()
+        run: |
+          schema=$(sudo docker ps -aq --filter label=com.docker.compose.project=albatross-mgmt --filter label=com.docker.compose.service=schema)
+          if [[ -n "$schema" ]]; then
+            sudo docker logs --tail 30 "$schema"
+          fi

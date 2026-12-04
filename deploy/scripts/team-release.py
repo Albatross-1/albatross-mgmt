@@ -4,6 +4,7 @@ import argparse
 import errno
 import json
 import re
+import stat
 import subprocess
 import sys
 import tarfile
@@ -131,6 +132,14 @@ def checked_source(path):
     return path
 
 
+def allow_container_reads(source):
+    # The archive contains public sources. Docker bind-mounts some directories for a different UID.
+    # The release directory above source and its metadata retain their operator-only modes.
+    for directory, _, _ in source.walk():
+        if stat.S_IMODE(directory.stat().st_mode) != 0o755:
+            directory.chmod(0o755)
+
+
 def private_file(path, content):
     with path.open("x", encoding="utf-8", newline="\n") as file:
         file.write(content)
@@ -173,9 +182,11 @@ def stage(checkout, ops_dir, version=None, package=None):
     if (json.loads(record.read_text(encoding="utf-8")) != metadata
             or image_file.read_text(encoding="utf-8") != pins):
         raise ReleaseError("기존 릴리스의 소스 또는 고정 이미지가 바뀌었습니다. 새 릴리스 버전을 사용하세요.")
+    source_root = checked_source(staged / "source")
+    allow_container_reads(source_root)
     return {
         "version": version,
-        "root": str(checked_source(staged / "source")),
+        "root": str(source_root),
         "image_file": str(image_file),
         "ansible_image": images[ANSIBLE_IMAGE],
     }
