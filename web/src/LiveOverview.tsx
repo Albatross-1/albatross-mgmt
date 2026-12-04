@@ -1,4 +1,4 @@
-import { Activity, ChevronDown, Cloud, ExternalLink, RefreshCw, Server, ShieldCheck, Timer, TriangleAlert } from 'lucide-react'
+import { Activity, ChevronDown, Cloud, ExternalLink, RefreshCw, Server, ShieldCheck, TriangleAlert } from 'lucide-react'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { albStatus } from './AlbTopology'
@@ -45,7 +45,6 @@ import { ResourceMark, WorkloadMark } from './visuals'
 import type { ResourceStatus, Tone } from './visuals'
 import { runningServiceNames, serviceNames } from './workloadIdentity'
 
-const pollInterval = 60_000
 const serviceStates = {
   healthy: { label: '정상', tone: 'good' },
   unhealthy: { label: '응답 확인 실패', tone: 'bad' },
@@ -62,6 +61,19 @@ function collectorStatus(services: ServiceObservation[]): ResourceStatus {
   const checks = services.filter(({ kind }) => kind === 'collector')
   if (checks.some(({ state }) => state === 'unhealthy')) return collectorStates.unhealthy
   return checks.length > 0 && checks.every(({ state }) => state === 'healthy') ? collectorStates.healthy : collectorStates.unknown
+}
+
+function MonitoringServiceMarks({ services }: { services: readonly ServiceObservation[] }) {
+  return <ul className="console-monitoring-services">
+    {services.map(({ name, state }) => {
+      const [label] = serviceNames([name])
+      return <li key={name}>
+        <WorkloadMark names={[label ?? name]} />
+        <strong>{label ?? name}</strong>
+        <ResourceMark status={state === 'healthy' ? { label: '응답 확인', tone: 'good' } : serviceStates[state]} />
+      </li>
+    })}
+  </ul>
 }
 
 type DatabaseCheck = DatabaseEvidence['checks'][number]
@@ -161,13 +173,8 @@ function InstanceDetails({ instance, subnet, local, statuses, workloads, service
           {!witness && <>
           {monitoringNode ? <section className="live-services" aria-labelledby="monitoring-service-checks-title">
             <header><h3 id="monitoring-service-checks-title">모니터링 서비스</h3></header>
-            {monitoringChecks.length > 0 ? <ul>{monitoringChecks.map(({ name, state }) =>
-              <li key={name}><span>{serviceNames([name])[0] ?? name}</span>
-                <span className="live-service-actions">
-                  <span aria-hidden="true"><ResourceMark status={serviceStates[state]} /></span>
-                  {state === 'healthy' ? '응답 확인' : serviceStates[state].label}
-                </span>
-              </li>)}</ul> : <p className="live-empty">{healthError ?? '확인된 응답이 없습니다.'}</p>}
+            {monitoringChecks.length > 0 ? <MonitoringServiceMarks services={monitoringChecks} />
+              : <p className="live-empty">{healthError ?? '확인된 응답이 없습니다.'}</p>}
           </section> : <dl className="console-detail-checks">
             <div><dt>지표 수집기</dt><dd><ResourceMark status={collectorStatus(services)} /></dd></div>
           </dl>}
@@ -213,8 +220,8 @@ function InstanceDetails({ instance, subnet, local, statuses, workloads, service
   )
 }
 
-type InventoryState = { inventory?: AwsInventory; loading: boolean; watching: boolean; error?: string }
-type OverviewHeaderState = { stackId?: string; awsVersion: number; inventory?: AwsInventory; loading: boolean; watching: boolean; requiresWatch: boolean }
+type InventoryState = { inventory?: AwsInventory; loading: boolean; error?: string }
+type OverviewHeaderState = { stackId?: string; awsVersion: number; inventory?: AwsInventory; loading: boolean }
 type LiveOverviewProps = {
   active: boolean; stack?: ManagedStack; renderStackSelector: (inventory?: AwsInventory) => ReactNode; onAudit: (id: string, scope?: AuditScope) => void
   awsAvailable: boolean; awsVersion: number; awsNotice: ReactNode
@@ -224,32 +231,30 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit, awsA
   const stackId = stack?.stack_id
   const [refreshRequest, setRefreshRequest] = useState(0)
   const [header, setHeader] = useState<OverviewHeaderState>()
-  const [watch, setWatch] = useState<{ stackId?: string; enabled?: boolean }>({ stackId })
-  if (watch.stackId !== stackId) setWatch({ stackId })
-
   const current = awsAvailable && header?.stackId === stackId && header?.awsVersion === awsVersion ? header : undefined
   const inventory = current?.inventory
   const region = stack?.region || inventory?.region
   const loading = current?.loading ?? true
-  const watching = current?.watching ?? false
-  const requiresWatch = current?.requiresWatch ?? false
 
   return (
     <div className="page overview-page console-overview">
       <header className="page-heading">
         <div>
           <h1 tabIndex={-1}>운영 현황</h1>
-          <p>{region ? <>{region === 'ap-northeast-2' && '서울 리전 · '}<span className="mono">{region}</span></>
-            : <span aria-hidden="true">&nbsp;</span>}</p>
+          <p className="console-overview-meta">
+            {region && <span>{region === 'ap-northeast-2' && '서울 리전 · '}<code>{region}</code></span>}
+            {awsAvailable && <>
+              <span className="console-overview-interval">
+                <span className="visually-hidden">자동 조회 주기 </span>{provisioningPollInterval / 1000}초
+              </span>
+              <span className="mono inventory-updated">최근 조회: {inventory
+                ? <time dateTime={inventory.collected_at}>{formatTime(Date.parse(inventory.collected_at))} KST</time>
+                : '—'}</span>
+            </>}
+          </p>
         </div>
         {awsAvailable && <div className="console-overview-actions">
-          <span className="mono inventory-updated">최근 조회 {inventory
-            ? <time dateTime={inventory.collected_at}>{formatTime(Date.parse(inventory.collected_at))} KST</time>
-            : '--:--:-- KST'}</span>
           <div className="inventory-actions">
-            <button className="btn btn-text ops-button inventory-watch" type="button" aria-pressed={watching} disabled={requiresWatch}
-              title={requiresWatch ? 'Terraform 작업 중에는 AWS 구성을 5초마다 갱신합니다.' : 'AWS 구성 조회 간격을 60초와 5초 사이에서 전환'}
-              onClick={() => setWatch({ stackId, enabled: !watching })}><Timer size={16} aria-hidden="true" />5초 자동 갱신</button>
             <button className="btn btn-solid ops-button inventory-refresh" type="button" disabled={loading} aria-busy={loading}
               title="AWS 구성 새로고침" onClick={() => setRefreshRequest((previous) => previous + 1)}>
               <RefreshCw size={16} aria-hidden="true" />새로고침
@@ -260,15 +265,15 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit, awsA
       {renderStackSelector(inventory)}
       {awsNotice}
       <LiveOverviewContent key={stackId ?? ''} active={active} stack={stack} onAudit={onAudit} awsAvailable={awsAvailable} awsVersion={awsVersion}
-        refreshRequest={refreshRequest} watchOverride={watch.stackId === stackId ? watch.enabled : undefined} onHeaderChange={setHeader} />
+        refreshRequest={refreshRequest} onHeaderChange={setHeader} />
     </div>
   )
 }
 
-const emptyInventory: InventoryState = { loading: true, watching: false }
+const emptyInventory: InventoryState = { loading: true }
 
-function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion, refreshRequest, watchOverride, onHeaderChange }: Omit<LiveOverviewProps, 'renderStackSelector' | 'awsNotice'> & {
-  refreshRequest: number; watchOverride?: boolean; onHeaderChange: (state: OverviewHeaderState) => void
+function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion, refreshRequest, onHeaderChange }: Omit<LiveOverviewProps, 'renderStackSelector' | 'awsNotice'> & {
+  refreshRequest: number; onHeaderChange: (state: OverviewHeaderState) => void
 }) {
   const stackId = stack?.stack_id
   const [selection, setSelection] = useState<ResourceSelection>()
@@ -295,13 +300,10 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
   const { operation, awaitingInventory, completed } = applyProgress({ inventory: state.inventory, traffic: traffic.snapshot,
     run: terraform.run, expected, inventoryError: Boolean(state.error), trafficError: Boolean(traffic.error),
     disconnected: terraform.error, requesting: applyPending })
-  const requiresWatch = terraformActive || awaitingInventory
-
   useEffect(() => {
     if (!active || !awsAvailable) return
     const controller = new AbortController()
     let timer: number | undefined
-    let watching = watchOverride
     function update(updateValue: (previous: InventoryState) => InventoryState) {
       setCache((previous) => ({ version: awsVersion, value: updateValue(previous?.version === awsVersion ? previous.value : emptyInventory) }))
     }
@@ -310,29 +312,25 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
       try {
         const inventory = await fetchAwsInventory(controller.signal)
         if (stackId && inventory.stack_id && inventory.stack_id !== stackId) throw new Error('선택한 환경의 응답과 일치하지 않습니다.')
-        if (!controller.signal.aborted) {
-          const shouldWatch = watchOverride ?? needsProvisioningWatch(inventory)
-          watching = shouldWatch
-          update(() => ({ inventory, watching: shouldWatch, loading: false }))
-        }
+        if (!controller.signal.aborted) update(() => ({ inventory, loading: false }))
       } catch (error) {
         const message = error instanceof Error ? error.message : 'AWS 인벤토리 조회에 실패했습니다.'
         if (!controller.signal.aborted) update((previous) => ({ ...previous, loading: false, error: message }))
       }
-      if (!controller.signal.aborted) timer = window.setTimeout(load, watching || requiresWatch ? provisioningPollInterval : pollInterval)
+      if (!controller.signal.aborted) timer = window.setTimeout(load, provisioningPollInterval)
     }
 
     update((previous) => ({ ...previous, loading: true }))
     void load()
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [active, awsAvailable, awsVersion, refreshRequest, stackId, watchOverride, requiresWatch])
+  }, [active, awsAvailable, awsVersion, refreshRequest, stackId])
 
   const { inventory, loading, error } = state
   const backup = useDatabaseBackup(active && awsAvailable ? stackId : undefined, inventory?.vpc?.id)
-  const watching = requiresWatch || (watchOverride ?? state.watching)
+  const provisioning = terraformActive || awaitingInventory || Boolean(inventory && needsProvisioningWatch(inventory))
   useLayoutEffect(() => {
-    onHeaderChange({ stackId, awsVersion, inventory, loading, watching, requiresWatch })
-  }, [stackId, awsVersion, inventory, loading, watching, requiresWatch, onHeaderChange])
+    onHeaderChange({ stackId, awsVersion, inventory, loading })
+  }, [stackId, awsVersion, inventory, loading, onHeaderChange])
 
   const vmware = useVmwareInventory()
   const serviceHealth = useServiceHealth(active && Boolean(inventory?.instances.length || vmware.nodes.length), stackId)
@@ -408,6 +406,8 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
     : inventory?.vpc ? { label: '인프라 관측 확인', tone: 'good' } : { label: '인프라 미구성', tone: 'muted' }
   const zones = [...serviceHealth.byZone].filter(([, { status }]) => status !== 'not_monitored')
     .sort(([left], [right]) => compareAvailabilityZones(left, right))
+  const monitors = inventory?.instances.filter((node) => node.role === 'monitoring' && !isMonitoringWitness(node))
+    .sort((left, right) => compareAvailabilityZones(left.availability_zone ?? '', right.availability_zone ?? '')) ?? []
 
   function selectNode(id: string) { setSelection({ kind: 'node', id }) }
 
@@ -431,7 +431,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
         <Cloud size={18} aria-hidden="true" /><div><strong>관측 전용 VPC</strong>
           <p>이 VPC의 AWS 리소스를 조회합니다. 운영 Plan을 실행하려면 호환되는 Terraform 구성을 연결하세요.</p></div>
       </div>}
-      {awsAvailable && terraformAvailable && (stack || inventory && (!inventory.vpc || watching)) && <TerraformProgress inventory={inventory} traffic={traffic.snapshot} run={terraform.run} expected={expected}
+      {awsAvailable && terraformAvailable && (stack || inventory && (!inventory.vpc || provisioning)) && <TerraformProgress inventory={inventory} traffic={traffic.snapshot} run={terraform.run} expected={expected}
         disconnected={terraform.error} requesting={applyPending} inventoryError={Boolean(error)} trafficError={Boolean(traffic.error)}
         controls={stack && <TerraformSourceControl key={stack.stack_id} stack={stack} active={active} />}
         actions={stack && <TerraformActions key={'terraform-actions:' + stack.stack_id} stack={stack} active={active} run={terraform.run} serviceBusy={serviceBusy}
@@ -439,7 +439,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
           onViewConsole={() => setConsoleRequest((previous) => previous + 1)} />} />}
       {awsAvailable && (inventory || error) && <StackMonitoring infrastructure={infrastructure} zones={zones}
         hasVpc={Boolean(inventory?.vpc)} failed={Boolean(serviceHealth.error)} />}
-      {inventory?.vpc && !requiresWatch && !needsProvisioningWatch(inventory) && <InventorySummary
+      {inventory?.vpc && !provisioning && <InventorySummary
         localCount={vmware.nodes.length}
         health={inventory.instances.map(computeStatus)}
         services={inventory.instances.flatMap((node) => {
@@ -474,12 +474,31 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
           </>}
         </OverviewWorkbench>
       )}
+      {awsAvailable && monitors.length > 0 && <section className="card panel console-monitoring-panel" aria-labelledby="overview-monitoring-services">
+        <header className="panel-heading">
+          <h2 id="overview-monitoring-services"><Activity size={16} aria-hidden="true" />모니터링 서비스</h2>
+        </header>
+        <div className="panel-body console-monitoring-nodes">
+          {monitors.map((node) => {
+            const services = observedServices.get(node.id)?.filter(({ kind }) => kind === 'service') ?? []
+            const observation = nodeMonitoring.get(node.id)
+            const status = observation ? monitoringStatus[observation.status] : monitoringStatus.awaiting_samples
+            return <div className="console-monitoring-node" key={node.id}>
+              <h3 title={node.availability_zone ?? undefined}>
+                {node.availability_zone ? 'AZ ' + node.availability_zone.slice(-1).toUpperCase() : node.name ?? node.id}
+              </h3>
+              {services.length > 0 ? <MonitoringServiceMarks services={services} />
+                : <ResourceMark status={healthFailure ? monitoringStatus.unavailable : status} />}
+            </div>
+          })}
+        </div>
+      </section>}
       <div className="console-observation-grid">
         {stackId && <InfrastructureConsole key={'infrastructure-console:' + stackId} stackId={stackId}
           active={active} openRequest={consoleRequest} />}
         {awsAvailable && stack && <AnsibleDeployment key={stack.stack_id} stackId={stack.stack_id} active={active}
           terraformBusy={terraformBusy || terraformActive || applyPending} onBusyChange={setServiceBusy} onObservation={setDeployment} />}
-        {awsAvailable && !stackId && watching && <ProvisioningPanel key={inventory?.vpc?.id} inventory={inventory} services={observedServices} healthAt={serviceHealth.collectedAt} />}
+        {awsAvailable && !stackId && provisioning && <ProvisioningPanel key={inventory?.vpc?.id} inventory={inventory} services={observedServices} healthAt={serviceHealth.collectedAt} />}
         {inventory?.vpc && <ServiceDeployPanel state={operationRuns} />}
         <RecoveryPanel status={recovery} watch={recoveryQuery.watch} error={recoveryQuery.error ?? recoveryQuery.watchError}
           operations={operationRuns} instances={inventory?.instances ?? []} evidence={evidence} onSelect={selectNode} />

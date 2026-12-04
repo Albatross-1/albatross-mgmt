@@ -1,5 +1,4 @@
 .inventory-actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: end; gap: 8px; }
-.inventory-actions .inventory-watch[aria-pressed='true'] { color: var(--blue-dark); background: var(--blue-bg); }
 .provisioning-log { max-height: 280px; overflow-y: auto; scrollbar-gutter: stable; }
 .provisioning-list li {
   display: grid;
@@ -140,6 +139,20 @@
 .live-services .badge { flex: none; }
 .live-service-actions, .instance-audit-actions { display: flex; align-items: center; gap: 8px; }
 .live-service-actions { flex: none; }
+.console-monitoring-nodes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 335px), 1fr)); gap: 10px; }
+.console-monitoring-node {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 12px;
+  padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft);
+}
+.console-monitoring-node h3 { margin: 0; font-size: .8125rem; }
+ul.console-monitoring-services { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.console-monitoring-services li {
+  display: flex; align-items: center; justify-content: flex-start; gap: 6px; max-width: 100%;
+  padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper);
+  font-size: .8125rem;
+}
+.console-monitoring-services strong { font-weight: 600; overflow-wrap: anywhere; }
+.console-monitoring-services .flow-service-mark { width: 16px; height: 16px; }
 .live-service-audit { min-width: 44px; }
 .instance-audit-actions { flex-wrap: wrap; }
 

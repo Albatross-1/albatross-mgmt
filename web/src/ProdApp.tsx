@@ -22,12 +22,10 @@ export default function ProdApp({ account }: { account: ReactNode }) {
   const aws = useAwsConnection()
   const awsNotice = <AwsLoginNotice page={page} connection={aws} />
   const emptyRegistry = directory.registryAvailable && !directory.stacks.length && !directory.loading && !directory.error
-  const renderSelector = (inventory?: AwsInventory) =>
-    <>
-      <StackSelector stacks={directory.stacks} active={directory.active?.stack_id} inventory={inventory} onSelect={directory.select} />
-      {page === 'overview' && directory.registryAvailable && <StackRegistryControls stack={directory.active} empty={emptyRegistry}
-        onSaved={directory.refresh} />}
-    </>
+  const renderSelector = (inventory?: AwsInventory) => page === 'overview' && directory.registryAvailable
+    ? <StackRegistryControls stacks={directory.stacks} active={directory.active?.stack_id} inventory={inventory}
+      empty={emptyRegistry} onSelect={directory.select} onSaved={directory.refresh} />
+    : <StackSelector stacks={directory.stacks} active={directory.active?.stack_id} inventory={inventory} onSelect={directory.select} />
   const views = <ManagementViews stack={directory.active} renderSelector={renderSelector}
     awsAvailable={aws.available && (Boolean(directory.active) || !directory.registryAvailable && !directory.loading && !directory.error)}
     awsVersion={aws.version}

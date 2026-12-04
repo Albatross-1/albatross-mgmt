@@ -53,6 +53,6 @@ node --test tests/*.test.mjs
 - API는 정상인데 예시 데이터가 안 보이면 `docker compose -p albatross-mgmt-demo logs schema`로 데모 DB 초기화가 끝났는지 확인하세요.
 - 새 VMware에서 운영 화면을 실행하려면 [팀 설치 가이드](../docs/operations/team-install.md)와 [FastAPI 설정](../api/README.md)을 참고합니다.
 
-운영 홈에서는 등록된 계정의 AWS 리소스와 공개 요금표를 봅니다. **사용량 조회**를 누르면 이번 달 무료 한도와 Free Tier 크레딧 잔액을 갱신합니다. 운영 현황의 **VPC 추가**에서 새 VPC를 등록하거나 기존 VPC를 연결합니다. 관측 전용으로 연결한 기존 VPC에는 호환되는 Terraform 구성을 나중에 연결할 수 있습니다. 등록한 VPC를 고른 뒤 구성도의 서버를 누르면 지표와 로그가 열립니다. [화면 요구사항과 API](../docs/development/web-requirements.md) · [운영 현황 예시 화면](docs/screenshots/01-overview.png)
+운영 홈에서는 등록된 계정의 AWS 리소스와 공개 요금표를 봅니다. **사용량 조회**를 누르면 이번 달 무료 한도와 Free Tier 크레딧 잔액을 갱신합니다. 운영 현황의 **VPC 추가**에서 새 VPC를 등록하거나 기존 VPC를 연결합니다. 각 VPC 카드의 연필을 누르면 표시 이름을 바꾸거나 관측 전용 VPC에 호환 Terraform 구성을 연결할 수 있습니다. VPC를 고른 뒤 구성도의 서버를 누르면 지표와 로그가 열립니다. [화면 요구사항과 API](../docs/development/web-requirements.md) · [운영 현황 예시 화면](docs/screenshots/01-overview.png)
 
 운영 현황의 **Terraform 파일**에서 구성을 선택한 뒤 `.tf` 또는 `.tf.json`을 추가하거나 수정해 저장합니다. **인프라 구성**에서 같은 구성을 선택해 저장한 파일로 운영 Plan을 확인하고 적용을 승인합니다. **인프라 삭제**는 선택한 스택의 삭제를 바로 요청하며, 진행과 결과는 인프라 실행 콘솔에 표시됩니다.

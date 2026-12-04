@@ -52,7 +52,9 @@ export async function discoverVpcs(region: string, signal: AbortSignal) {
   return vpcs
 }
 
-function jsonMutation(method: 'POST' | 'PATCH', body: StackRegistration | { display_name: string } | { configuration_id: string }) {
+type StackSettings = { display_name?: string; configuration_id?: string }
+
+function jsonMutation(method: 'POST' | 'PATCH', body: StackRegistration | StackSettings) {
   return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
 }
 
@@ -60,6 +62,6 @@ export function registerStack(input: StackRegistration, signal: AbortSignal) {
   return request<ManagedStack>('', signal, 'VPC를 등록하지 못했습니다.', jsonMutation('POST', input))
 }
 
-export function updateStack(stackId: string, input: { display_name: string } | { configuration_id: string }, signal: AbortSignal) {
+export function updateStack(stackId: string, input: StackSettings, signal: AbortSignal) {
   return request<ManagedStack>('/' + encodeURIComponent(stackId), signal, 'VPC 설정을 저장하지 못했습니다.', jsonMutation('PATCH', input))
 }

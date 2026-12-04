@@ -1,4 +1,4 @@
-import { Check, Clock, LoaderCircle, Minus, Server, X } from 'lucide-react'
+import { ChartNoAxesCombined, Check, Clock, FileText, LoaderCircle, Minus, PanelsTopLeft, Server, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
 export type Tone = 'good' | 'bad' | 'muted' | 'blue'
@@ -6,6 +6,9 @@ export type ResourceStatus = { label: string; tone: Tone; icon?: LucideIcon }
 
 const marks = { good: Check, bad: X, muted: Minus, blue: Clock }
 const serviceMarks = new Map([['NGINX', 'nginx'], ['FastAPI', 'fastapi'], ['PostgreSQL', 'postgresql']])
+const monitoringMarks = new Map<string, LucideIcon>([
+  ['Grafana', PanelsTopLeft], ['Loki', FileText], ['Prometheus', ChartNoAxesCombined],
+])
 
 export function StatusMark({ tone, icon }: { tone: Tone; icon?: LucideIcon }) {
   const Icon = icon ?? marks[tone]
@@ -23,7 +26,9 @@ export function ResourceMark({ status }: { status: ResourceStatus }) {
 
 export function WorkloadMark({ names }: { names: readonly string[] }) {
   const mark = serviceMarks.get(names.find((name) => serviceMarks.has(name)) ?? '')
-  return mark ? <img className="flow-service-mark" src={'/service-marks/' + mark + '.svg'} alt="" width={22} height={22} />
+  if (mark) return <img className="flow-service-mark" src={'/service-marks/' + mark + '.svg'} alt="" width={22} height={22} />
+  const Icon = monitoringMarks.get(names.find((name) => monitoringMarks.has(name)) ?? '')
+  return Icon ? <Icon className="flow-service-mark" size={21} aria-hidden="true" />
     : <Server size={21} aria-hidden="true" />
 }
 
