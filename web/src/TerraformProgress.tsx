@@ -168,6 +168,8 @@ export function TerraformProgress({ inventory, run, progress = applyProgress({ i
   const activeStep = demoStage != null ? stages[demoStage]?.active : undefined
   const lastEvent = run?.events?.at(-1)
   const runError = !working && run?.status === 'failed' && lastEvent?.evidence ? executionErrors[lastEvent.evidence] : undefined
+  const backupRetained = run?.status === 'succeeded' && progress.operation === 'destroy' && run.events?.some((event) =>
+    event.step === 'retain_backup' && event.status === 'succeeded' && event.evidence === 'backup_bucket_retained' && event.aws_id)
   const summary: ResourceStatus | undefined = status ?? (demoStage === demoStageCount ? { label: '모의 배포 완료', tone: 'good' }
     : activeStep ? { label: activeStep, tone: 'blue' } : undefined)
 
@@ -184,6 +186,7 @@ export function TerraformProgress({ inventory, run, progress = applyProgress({ i
       <span className="visually-hidden" role="status">{summary?.label}</span>
       {actions}
       {demo && <span className="console-command"><Command size={16} aria-hidden="true" /><code>terraform apply -auto-approve</code></span>}
+      {backupRetained && <p className="subtle">DB 백업 보존</p>}
       {runError && <p role="alert">{runError}
         {lastEvent?.evidence === 'backup_bucket_not_empty' && lastEvent.aws_id && <> <code>{lastEvent.aws_id}</code></>}
       </p>}

@@ -276,7 +276,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
   refreshRequest: number; onHeaderChange: (state: OverviewHeaderState) => void
 }) {
   const stackId = stack?.stack_id
-  const [selection, setSelection] = useState<ResourceSelection>()
+  const [selectedResource, setSelection] = useState<ResourceSelection>()
   const [cache, setCache] = useState<{ version: number; value: InventoryState }>()
   const state = awsAvailable && cache?.version === awsVersion ? cache.value : emptyInventory
   const [applyPending, setApplyPending] = useState(false)
@@ -331,7 +331,20 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
   }, [active, awsAvailable, awsVersion, refreshRequest, stackId])
 
   const { inventory, loading, error } = state
-  const backup = useDatabaseBackup(active && awsAvailable ? stackId : undefined, inventory?.vpc?.id)
+  const vpcId = inventory?.vpc?.id
+  const completedDestroy = progress.operation === 'destroy' && terraform.run?.status === 'succeeded' ? terraform.run.run_id : undefined
+  const backup = useDatabaseBackup(active && awsAvailable ? stackId : undefined, vpcId, completedDestroy)
+  const selection = selectedResource?.kind === 's3' && selectedResource.id !== backup?.destination?.bucket_name ? undefined : selectedResource
+  const backupDetailClosed = selectedResource?.kind === 's3' && !selection
+  useLayoutEffect(() => {
+    if (!backupDetailClosed) return
+    setSelection(undefined)
+    const focused = document.activeElement
+    if (focused !== document.body && !focused?.closest('#resource-inspector')) return
+    const fallback = (vpcId && document.getElementById('topology-vpc:' + vpcId))
+      || document.querySelector<HTMLElement>('.console-overview .page-heading h1')
+    fallback?.focus({ preventScroll: true })
+  }, [backupDetailClosed, vpcId])
   const provisioning = working || Boolean(!stackId && inventory && needsProvisioningWatch(inventory))
   useLayoutEffect(() => {
     onHeaderChange({ stackId, awsVersion, inventory, loading })

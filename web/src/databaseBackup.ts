@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
 export type DatabaseBackup = {
   stack_id: string
@@ -19,19 +19,25 @@ export function backupScheduleLabel(schedule: DatabaseBackup['schedule']) {
   return seoulDaily ? `매일 ${seoulDaily[1]} KST` : rule ?? '주기 미확인'
 }
 
-export function useDatabaseBackup(stackId?: string, vpcId?: string) {
-  const [snapshot, setSnapshot] = useState<DatabaseBackup>()
+export function useDatabaseBackup(stackId?: string, vpcId?: string, completedDestroy?: string) {
+  const scope = useMemo(() => stackId && vpcId ? { stackId, vpcId, completedDestroy } : undefined,
+    [stackId, vpcId, completedDestroy])
+  const [snapshot, setSnapshot] = useState<{ scope: NonNullable<typeof scope>; data: DatabaseBackup }>()
   useEffect(() => {
-    if (!stackId || !vpcId) return
+    if (!scope) return
+    const requestScope = scope
+    const { stackId, vpcId } = requestScope
     const controller = new AbortController()
     let timer: number | undefined
     async function load() {
       try {
-        const response = await fetch('/api/stacks/' + encodeURIComponent(stackId!) + '/database-backup', {
+        const response = await fetch('/api/stacks/' + encodeURIComponent(stackId) + '/database-backup', {
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]), cache: 'no-store',
         })
         const data: DatabaseBackup | undefined = response.ok ? await response.json() : undefined
-        if (!controller.signal.aborted) setSnapshot(data?.stack_id === stackId ? data : undefined)
+        if (!controller.signal.aborted) {
+          setSnapshot(data?.stack_id === stackId && data.vpc_id === vpcId ? { scope: requestScope, data } : undefined)
+        }
       } catch {
         if (!controller.signal.aborted) setSnapshot(undefined)
       }
@@ -39,6 +45,6 @@ export function useDatabaseBackup(stackId?: string, vpcId?: string) {
     }
     void load()
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [stackId, vpcId])
-  return snapshot?.stack_id === stackId && snapshot?.vpc_id === vpcId ? snapshot : undefined
+  }, [scope])
+  return snapshot?.scope === scope ? snapshot?.data : undefined
 }

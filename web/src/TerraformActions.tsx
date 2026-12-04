@@ -10,7 +10,7 @@ import { terraformRunActive } from './terraformProgressState'
 
 type Execution = {
   enabled: boolean; busy: boolean; variable_editing_enabled?: boolean; message?: string
-  destroy_allowed?: boolean; destroy_message?: string
+  destroy_allowed?: boolean; destroy_message?: string; preserves_database_backup?: boolean
 }
 
 export const executionErrors: Record<string, string> = {
@@ -25,6 +25,8 @@ export const executionErrors: Record<string, string> = {
   apply_failed: 'Terraform 구성을 완료하지 못했습니다. 실행 기록과 현재 상태를 확인하세요.',
   destroy_failed: 'Terraform 삭제를 완료하지 못했습니다. 실행 기록과 현재 상태를 확인하세요.',
   backup_bucket_not_empty: '백업 또는 버전이 들어 있는 S3 버킷의 삭제가 AWS에서 거부됐습니다.',
+  backup_retention_failed: 'DB 백업 S3를 삭제 대상에서 분리하지 못했습니다. 실행 기록을 확인하세요.',
+  destroy_incomplete: 'Terraform 실행 뒤 관리 리소스가 남아 있습니다. 실행 기록을 확인하세요.',
   service_busy: '서비스 가동 또는 중지가 진행 중입니다.',
   service_stop_required: '서비스를 중지하고 확인한 뒤 인프라를 삭제하세요.',
   service_state_unavailable: '서비스 중지 상태를 확인한 뒤 인프라를 삭제할 수 있습니다.',
@@ -146,6 +148,7 @@ export function TerraformActions({ stack, active, run, serviceBusy, onRun, onApp
           {stack.vpc_id && <> · {stack.vpc_id}</>}
         </p>
         <p>선택한 스택에서 Terraform이 관리하는 AWS 리소스를 삭제합니다.</p>
+        {execution?.preserves_database_backup === true && <p>등록된 DB 백업 S3와 저장된 객체 버전은 보존합니다.</p>}
       </div>
       <div className="inventory-actions">
         <button type="button" className="btn btn-outline ops-button" onClick={() => destroyDialog.current?.close()}>취소</button>
