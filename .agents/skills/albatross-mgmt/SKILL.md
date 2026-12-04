@@ -1,13 +1,20 @@
 ---
 name: albatross-mgmt
-description: Prepare a new Albatross management VM in Windows VMware Workstation or update an existing team VM. Use for Albatross VMware cloning, SSH and VS Code setup, first Ansible install, or team Compose release updates.
+description: Clone an Albatross VM in Windows VMware Workstation, or install and update Albatross on an existing Linux VM through VS Code Remote SSH. Use for VMware setup, first Ansible install on a connected guest, and team Compose release updates.
 ---
 
 # Albatross 관리 VM
 
 [저장소 README](../../../README.md)의 **설치**, **관리 웹 열기**, **기존 VM 업데이트**를 먼저 읽는다. 설치 명령, 경로, 포트와 릴리스 처리 방식은 최신 README를 우선한다. [AGENTS.md](../../../AGENTS.md)와 [공용 환경변수 예시](../../../deploy/.env.example)도 확인한다.
 
-작업 전에 신규 설치인지 기존 VM 업데이트인지, 대상 VM 이름과 실제 VMX 또는 SSH 별칭을 확인한다. 필요한 **기존** 파일·디렉터리·계정이나 권한을 찾지 못하면 멈추고 사용자에게 해당 이름이나 경로를 묻는다. 새로 만들기로 한 폴더는 예외다. 기존 VM의 비밀값이나 state를 다른 VM에서 가져오지 않는다.
+작업 전에 새 VM을 만들지, 이미 있는 VM에 처음 설치할지, 설치된 Albatross를 업데이트할지 확인한다. VM을 복제할 때는 실제 VMX를 확인하고 접속한 VM에서 작업할 때는 대상 호스트와 계정을 확인한다. 필요한 **기존** 파일·디렉터리·계정이나 권한을 찾지 못하면 사용자에게 해당 이름이나 경로를 묻는다. 새로 만들기로 한 폴더는 예외다. 기존 VM의 비밀값이나 state를 다른 VM에서 가져오지 않는다. AWS 로그인이나 Terraform Plan은 요청된 범위에서 별도로 진행한다.
+
+## 이미 VS Code Remote SSH로 접속한 VM
+
+1. VS Code의 `SSH: <별칭>` 표시와 실제 명령 실행 위치를 따로 확인한다. 실행할 셸에서 `hostname -s`, `id -un`, `pwd`를 확인해 대상 Linux VM과 계정을 대조한다. Codex 셸이 Windows에서 실행 중이면 확인한 기존 SSH 별칭을 통해 VM에서 명령을 실행한다. 대상이 일치하면 VMware 복제나 Windows SSH 재설정 단계는 건너뛴다.
+2. **신규 설치**는 VM의 `/home/user1`에서 [README의 Git clone과 Ansible 설치](../../../README.md#1-vm에-관리-서버-설치)를 따른다. 공식 저장소를 이미 clone만 해 둔 경우 Git 루트와 `origin`을 확인해 같은 체크아웃을 쓴다. 기존 Compose 프로젝트나 운영 데이터가 있으면 상태를 확인한 뒤 [기존 VM 업데이트](#기존-vm-업데이트)로 진행한다. 설치 여부가 불명확하거나 sudo 암호가 필요하면 사용자에게 확인한다.
+3. **업데이트**는 원격 터미널에서 기존 Albatross 체크아웃을 확인한 뒤 [기존 VM 업데이트](#기존-vm-업데이트) 절차를 실행한다. Git 소스 갱신과 팀 릴리스 전환은 README에 적힌 순서를 따른다.
+4. 설치나 업데이트가 끝나면 VM에서 `MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh ps`를 실행하고 VM의 루프백 주소에서 `/api/health` 응답을 확인한다. Windows 브라우저는 실제 사용 중인 VS Code **Ports** 포워딩이나 [README의 Windows SSH 포워딩](../../../README.md#2-관리-웹-열기)으로 확인한다. VM 포트는 `MGMT_HTTP_PORT`, 브라우저 주소는 `MGMT_AUTH_ORIGIN`을 기준으로 삼고 기존 포워딩과 설정값을 우선 사용한다.
 
 ## 신규 VM 설치
 
@@ -31,8 +38,7 @@ description: Prepare a new Albatross management VM in Windows VMware Workstation
    ```
 
 5. `ssh -G`로 별칭을 확인하고 검증한 호스트 키로 `user1` SSH 접속을 시험한다. `user1`과 `/home/user1`이 일치하는지 확인한다. 실제 계정이나 홈 경로가 다르면 사용자에게 묻는다. VS Code에서 **Remote-SSH: Connect to Host…**로 같은 별칭에 접속하고 원격 상태 표시나 **Remote - SSH** 로그에서 연결 결과를 확인한다.
-6. 게스트의 `/home/user1`에서 README의 Git clone 및 Ansible 설치 명령을 실행한다. 설치 대상은 `/home/user1/albatross-mgmt`다. 기존 체크아웃이나 기존 Compose 프로젝트가 있다면 새 설치로 간주하지 말고 사용자에게 대상을 확인한다. Git·Ansible·sudo가 준비된 뒤 README의 일반 사용자 설치 절차를 따른다. sudo가 암호를 요구하면 사용자 입력을 받는다.
-7. README의 Windows SSH 포워딩을 열고 웹과 `/api/health`를 확인한다. 포트 사용 중이면 변경할 포트와 브라우저 주소를 사용자와 확인한다. AWS 로그인이나 Terraform Plan은 요청된 범위에서만 따로 진행한다.
+6. 연결이 확인되면 [이미 VS Code Remote SSH로 접속한 VM](#이미-vs-code-remote-ssh로-접속한-vm)의 신규 설치와 접속 확인을 따른다.
 
 ## 기존 VM 업데이트
 
