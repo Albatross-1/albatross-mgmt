@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import os
 import sys
 from contextlib import nullcontext
@@ -11,6 +12,43 @@ from uuid import uuid4
 
 @skipUnless(sys.platform == "linux", "The Ansible host worker uses Linux file locking")
 class AnsibleNoChangeTest(TestCase):
+    def test_stop_preflight_uses_ssh_without_deployment_assets_or_vault(self):
+        path = Path(__file__).resolve().parents[2] / "deploy" / "scripts" / "ansible-web-worker.py"
+        spec = importlib.util.spec_from_file_location("ansible_web_worker", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            key = root / "key"
+            key.touch()
+            worker = module.Worker.__new__(module.Worker)
+            worker.config = {"artifacts": root / "unavailable"}
+            worker.worktree = True
+            worker.probes = {"verify-example-deployment.yml": "---\n"}
+            worker.uid = f"{os.getuid()}:{os.getgid()}"
+            worker.exec_playbook = Mock(return_value=0)
+            stack = Mock()
+            stack.transport = "ssm"
+            stack.config = {"ssh_key": key, "vault": root / "unavailable-vault", "vault_password": root / "unavailable-password"}
+            stack.outputs.return_value = (b"state", {}, "vpc-fixture", None)
+            stack.state.return_value = b"state"
+            stack.active_database.return_value = "db"
+            stack.connections.return_value = nullcontext({"db": 50422})
+
+            def inventory(_outputs, _vpc, workspace, *, include_loki):
+                self.assertFalse(include_loki)
+                (workspace / "deployment.json").write_text(json.dumps(
+                    {"all": {"children": {"db": {"hosts": {"db": {"ansible_ssh_common_args": ""}}}}}},
+                ))
+                return {"db": ("10.0.0.5", "db")}
+
+            stack.inventory.side_effect = inventory
+            run = {"action": "stop", "source_files": {}}
+            with worker.prepare(run, stack, root, Mock()) as (state, targets, db):
+                self.assertEqual((state, targets, db), (b"state", {"db": ("10.0.0.5", "db")}, "db"))
+            worker.exec_playbook.assert_called_once_with(run, stack, root, "/trusted/verify.yml", tag="identity")
+            stack.active_database.assert_not_called()
+
     def test_patroni_service_start_uses_both_enrolled_db_nodes(self):
         path = Path(__file__).resolve().parents[2] / "deploy" / "scripts" / "ansible-web-worker.py"
         spec = importlib.util.spec_from_file_location("ansible_web_worker", path)

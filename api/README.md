@@ -41,6 +41,6 @@ curl -fsS http://127.0.0.1:8001/api/health
 
 운영 설정과 점검·복구 명령은 [운영 가이드](../docs/operations/api.md)에 있습니다. API 응답과 동작 조건은 [PRD](../docs/development/api-requirements.md)에서 확인하세요.
 
-운영 Compose에서 운영 현황의 VPC 추가와 이름 변경을 사용할 수 있습니다. 웹 등록의 저장 위치와 기존 VPC 연결 방법은 [팀 설치 가이드](../docs/operations/team-install.md#4-같은-웹에서-aws-인프라-구성)를 참고하세요.
+운영 현황에서 VPC를 추가하고 각 카드의 연필 버튼에서 표시 이름이나 호환 Terraform 연결을 설정할 수 있습니다. 웹 등록의 저장 위치와 기존 VPC 연결 방법은 [팀 설치 가이드](../docs/operations/team-install.md#4-같은-웹에서-aws-인프라-구성)를 참고하세요.
 
 Terraform 통합 테스트는 Linux에서 Terraform과 Bubblewrap이 PATH에 있으면 임시 디렉터리에 격리 실행기를 띄웁니다. PostgreSQL이 필요한 테스트를 함께 실행하려면 운영과 분리된 DB의 DSN을 `ALBATROSS_TERRAFORM_TEST_DSN`으로 지정하세요.

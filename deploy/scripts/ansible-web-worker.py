@@ -17,6 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from app.ansible_workflow import DeploymentStore, WorkflowError, digest, pinned_source
@@ -173,7 +174,7 @@ class Stack:
     def tagged(self, resource):
         return any(tag["Key"] == "Project" and tag["Value"] == self.project for tag in resource.get("Tags", []))
 
-    def live_nodes(self, *, include_standby=False):
+    def live_nodes(self, *, include_standby=False, vpc=None):
         roles = "db,db_restore,api,web"
         if include_standby:
             roles += ",db_standby"
@@ -181,6 +182,7 @@ class Stack:
             "ec2", "describe-instances", "--filters", f"Name=tag:Project,Values={self.project}",
             f"Name=tag:Role,Values={roles}",
             "Name=instance-state-name,Values=pending,running,stopping,stopped,shutting-down",
+            *([f"Name=vpc-id,Values={vpc}"] if vpc else []),
         )
         return {node["InstanceId"]: node for group in response["Reservations"] for node in group["Instances"]}
 
@@ -256,11 +258,14 @@ class Stack:
             command(["systemctl", "start", service], capture=False)
         return hostname, remote[0][0] != hostname
 
-    def inventory(self, outputs, vpc, root):
+    def inventory(self, outputs, vpc, root, *, include_loki=False):
         try:
-            files = self.worker.sync.deployment_files(outputs, self.worker.ops)
+            files = self.worker.sync.deployment_files(outputs, self.worker.ops, include_loki=include_loki)
             inventory = json.loads(files["deployment.json"])
             groups = inventory["all"]["children"]
+            for url in inventory["all"]["vars"].get("loki_push_urls", []):
+                if ipaddress.IPv4Address(urlsplit(url).hostname) not in self.network:
+                    raise ValueError("Loki is outside the registered VPC")
             targets = {}
             if len(groups.get("db", {}).get("hosts", {})) != 1 or any(
                 not groups.get(role, {}).get("hosts") for role in ("api", "web")
@@ -281,7 +286,7 @@ class Stack:
         except (AttributeError, KeyError, TypeError, ValueError):
             raise Blocked("inventory_mismatch") from None
         include_standby = any(role == "db_standby" for _, role in targets.values())
-        live = self.live_nodes(include_standby=include_standby)
+        live = self.live_nodes(include_standby=include_standby, vpc=vpc)
         if targets.keys() != live.keys() or any(
             node.get("VpcId") != vpc or not self.tagged(node) or node.get("PrivateIpAddress") != targets[node_id][0]
             or node.get("State", {}).get("Name") != "running"
@@ -379,7 +384,8 @@ class Worker:
             commit = command((*git, "rev-parse", "--verify", "HEAD^{commit}")).decode().strip()
             self.probes = {
                 name: command((*git, "show", f"{commit}:ansible/deployment/{name}")).decode()
-                for name in ("verify-example-deployment.yml", "callback_plugins/albatross_progress.py")
+                for name in ("verify-example-deployment.yml", "callback_plugins/albatross_progress.py",
+                             "tasks/read-patroni-db-role.yml")
             }
         self.sync = load_source("terraform_sync", SCRIPTS.parent / "sync-terraform.py")
         self.enrollment = load_source("ssh_enrollment", SCRIPTS.parent / "ssh_enrollment.py")
@@ -431,31 +437,44 @@ class Worker:
     def exec_playbook(self, run, stack, root, dispatch, tag=None, on_tick=None, variables=None):
         snapshot = root / "source"
         probes = root / "probes" if (root / "probes").is_dir() else snapshot
-        recovery = Path(stack.config["vault"])
-        password = Path(stack.config["vault_password"])
-        artifacts = Path(self.config["artifacts"])
+        deployment = dispatch == "deploy.yml"
+        needs_vault = deployment or (dispatch == "/trusted/verify.yml" and tag != "identity")
         inventory = root / "deployment.json"
         if dispatch == "/trusted/verify.yml" and tag != "identity" and (root / "active-db.json").exists():
             inventory = root / "active-db.json"
         mounts = [
             (inventory, "/runtime/deployment.json"), (root / "known-hosts", "/runtime/known-hosts"),
-            (stack.config["ssh_key"], "/credentials/ssh"), (recovery, "/credentials/vars"),
-            (password, "/credentials/password"), (root / "progress", "/runtime/progress", True),
+            (stack.config["ssh_key"], "/credentials/ssh"), (root / "progress", "/runtime/progress", True),
             (probes / "callback_plugins", "/trusted/callback_plugins"),
             (probes / "verify-example-deployment.yml", "/trusted/verify.yml"),
             (SCRIPTS / "example-service-lifecycle.yml", "/trusted/lifecycle.yml"),
-            (artifacts / "uv", "/assets/uv"), (artifacts / "telegraf", "/assets/telegraf"),
         ]
         patroni_probe = probes / "tasks" / "read-patroni-db-role.yml"
         if patroni_probe.is_file():
             mounts.append((patroni_probe, "/trusted/tasks/read-patroni-db-role.yml"))
-        if not self.config.get("github_releases"):
-            mounts.extend(((self.config["web_build"], "/assets/web"), (self.config["api_source"], "/assets/api")))
+        vault_args = []
+        if needs_vault:
+            recovery = Path(stack.config["vault"])
+            password = Path(stack.config["vault_password"])
+            if not recovery.is_file() or not password.is_file():
+                raise Blocked("credentials_missing")
+            mounts.extend(((recovery, "/credentials/vars"), (password, "/credentials/password")))
+            vault_args = ["--vault-password-file", "/credentials/password", "-e", "@/credentials/vars"]
+        if deployment:
+            artifacts = Path(self.config["artifacts"])
+            required = [artifacts / "uv", artifacts / "telegraf"]
+            if not self.config.get("github_releases"):
+                web, api = Path(self.config["web_build"]), Path(self.config["api_source"])
+                required.extend((web / "index.html", api / "uv.lock"))
+                mounts.extend(((web, "/assets/web"), (api, "/assets/api")))
+            if any(not path.is_file() for path in required):
+                raise Blocked("artifacts_missing")
+            mounts.extend(((artifacts / "uv", "/assets/uv"), (artifacts / "telegraf", "/assets/telegraf")))
         release_socket = root / "github.sock"
-        if dispatch == "deploy.yml" and release_socket.is_socket():
+        if deployment and release_socket.is_socket():
             mounts.append((release_socket, "/runtime/github.sock"))
         env = {}
-        if dispatch == "deploy.yml":
+        if deployment:
             env = {
                 "ANSIBLE_CALLBACK_PLUGINS": "/trusted/callback_plugins", "ANSIBLE_CALLBACKS_ENABLED": "albatross_progress",
                 "ALBATROSS_PROGRESS_DIR": "/runtime/progress", "ALBATROSS_PROGRESS_RUN_ID": run["run_id"],
@@ -468,13 +487,12 @@ class Worker:
             "albatross_expected_release": stack.config["release"],
             **(variables or {}),
         }
-        if dispatch == "deploy.yml" and release_socket.is_socket():
+        if deployment and release_socket.is_socket():
             extra["github_release_socket"] = "/runtime/github.sock"
         arguments = [
-            "-i", "/runtime/deployment.json", dispatch, "--vault-password-file", "/credentials/password",
-            "-e", "@/credentials/vars", "-e", json.dumps(extra),
+            "-i", "/runtime/deployment.json", dispatch, *vault_args, "-e", json.dumps(extra),
         ]
-        if dispatch == "deploy.yml":
+        if deployment:
             local_inventory = root / "controller-inventory.json"
             local_inventory.write_text(json.dumps({"all": {"hosts": {"localhost": {
                 "ansible_connection": "local", "ansible_remote_tmp": "/tmp/ansible-local-task",
@@ -490,7 +508,8 @@ class Worker:
         try:
             with subprocess.Popen(launch, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                   stderr=subprocess.DEVNULL) as process:
-                deadline = time.monotonic() + (self.releases.DOWNLOAD_WINDOW if dispatch == "deploy.yml" else 150)
+                timeout = self.releases.DOWNLOAD_WINDOW if deployment or dispatch == "deploy-loki.yml" else 150
+                deadline = time.monotonic() + timeout
                 while process.poll() is None:
                     if on_tick:
                         on_tick()
@@ -541,7 +560,7 @@ class Worker:
             record("vpn", "succeeded", "vpn_profile_refreshed" if changed else "vpn_tcp_443_verified")
 
         record("inventory", "running", "inventory_check")
-        targets = stack.inventory(outputs, vpc, root)
+        targets = stack.inventory(outputs, vpc, root, include_loki=run.get("action") == "start")
         if stack.transport == "ssm":
             record("transport", "running", "ssm_check")
         with stack.connections(vpc, targets, root) as ports:
@@ -560,18 +579,16 @@ class Worker:
             record("inventory", "succeeded", "ssm_ssh_verified" if ports else "vpn_private_22_verified")
 
             record("ssh", "running", "ssh_check")
-            if any(not Path(stack.config[key]).is_file() for key in ("ssh_key", "vault", "vault_password")):
+            if not Path(stack.config["ssh_key"]).is_file():
                 raise Blocked("credentials_missing")
-            artifacts = [Path(self.config["artifacts"]) / name for name in ("uv", "telegraf")]
-            if not self.config.get("github_releases"):
-                artifacts.extend((Path(self.config["api_source"]) / "uv.lock",
-                                  Path(self.config["web_build"]) / "index.html"))
-            if any(not path.is_file() for path in artifacts):
-                raise Blocked("artifacts_missing")
             if self.exec_playbook(run, stack, root, "/trusted/verify.yml", tag="identity") != 0:
                 raise Blocked("ssh_or_os_unverified")
             record("ssh", "succeeded", "ssh_and_os_verified")
-            db = stack.active_database(outputs, targets)
+            if run.get("action") == "stop":
+                # Stopping checks every registered DB unit, even when writer DNS is unavailable.
+                db = next(node for node, (_, role) in targets.items() if role == "db")
+            else:
+                db = stack.active_database(outputs, targets)
             if targets[db][1] == "db_restore":
                 groups["db"]["hosts"] = {db: groups["db_restore"]["hosts"][db]}
                 path = root / "active-db.json"
@@ -656,8 +673,21 @@ class Worker:
                 self.service(run, stack, root, "postgresql", "start", db, patroni=True)
             if self.exec_playbook(run, stack, root, "deploy.yml", on_tick=follow_checkpoints) != 0:
                 raise Blocked("playbook_failed", failed_step or "deployment")
+        else:
+            self.configure_logs(run, stack, root, record)
 
         self.verify_services(run, stack, root, db, record, start=installed, patroni=patroni)
+
+    def configure_logs(self, run, stack, root, record):
+        if not (root / "source/deploy-loki.yml").is_file():
+            return
+        inventory = json.loads((root / "deployment.json").read_bytes())
+        if not inventory["all"]["vars"].get("loki_push_urls"):
+            return
+        record("logs", "running", "log_collection_check")
+        if self.exec_playbook(run, stack, root, "deploy-loki.yml") != 0:
+            raise Blocked("log_collection_failed", "logs")
+        record("logs", "succeeded", "log_collection_ready")
 
     def verify_services(self, run, stack, root, db, record, *, start=False, patroni=False):
         for unit in SERVICE_STEPS:
@@ -726,6 +756,7 @@ class Worker:
                     else:
                         if observed == "running":
                             self.verify_services(run, stack, root, db, checkpoint, patroni=patroni)
+                            self.configure_logs(run, stack, root, checkpoint)
                             outcome = "already_running"
                         else:
                             checkpoint("deployment", "running", "playbook_started")
@@ -738,8 +769,8 @@ class Worker:
                                        service_state, "services_observed")
                 record("deployment", "succeeded", outcome, finished="succeeded")
                 if outcome != "deployment_succeeded":
-                    display = "이미 가동 중" if outcome == "already_running" else "이미 중지됨"
-                    spool.append("log", tool="ansible", run_id=ident, stream="stdout", text=f"{display} · 변경 없음")
+                    display = "이미 가동 중 · 서비스 변경 없음" if outcome == "already_running" else "이미 중지됨 · 변경 없음"
+                    spool.append("log", tool="ansible", run_id=ident, stream="stdout", text=display)
         except Blocked as exc:
             step = exc.step or step
             failure = str(exc)

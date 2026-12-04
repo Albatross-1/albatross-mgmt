@@ -5,6 +5,13 @@
   gather_facts: false
   tags: [identity]
   tasks:
+    # SSM의 로컬 리스너가 열린 뒤에도 대상 EC2의 SSH 연결은 준비 중일 수 있다.
+    - name: 등록된 호스트 키와 계정으로 SSH 연결이 준비될 때까지 대기
+      ansible.builtin.wait_for_connection:
+        connect_timeout: 5
+        sleep: 2
+        timeout: 35
+
     - name: 등록된 SSH 연결로 배포판 정보 수집
       ansible.builtin.setup:
         gather_subset: ['!all', '!min', distribution]

@@ -4,6 +4,7 @@ import socket
 import stat
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
 from typing import Literal
 
@@ -81,6 +82,14 @@ class PrometheusRoutes:
     vpc_id: str
     stacks: dict | None
 
+    def monitors_az(self, az: str) -> bool:
+        stack = (self.stacks or {}).get(self.stack_id)
+        if isinstance(stack, dict) and stack.get("region") == self.region and stack.get("vpc_id") in (None, self.vpc_id):
+            zones = stack.get("zones")
+            if isinstance(zones, dict):
+                return az in zones
+        return az in {self.region + "a", self.region + "c"}
+
     def zone(self, az: str, *, channel: Literal["prometheus", "loki"] = "prometheus",
              monitor_ids: set[str] | None = None) -> tuple[MonitoringStatus, UnixQuery | None]:
         def unavailable(reason: str) -> tuple[MonitoringStatus, None]:
@@ -128,9 +137,11 @@ class PrometheusRoutes:
 
         suffix = "-loki" if channel == "loki" else ""
         expected = f"{self.stack_id}-{az}{suffix}.sock"
-        if Path(expected).name != expected or zone.get("socket") != expected:
+        compact = f"{sha256(expected.encode()).hexdigest()[:32]}.sock"
+        name = zone.get("socket")
+        if Path(expected).name != expected or name not in (expected, compact):
             return unavailable("socket_unavailable")
-        path = self.directory / expected
+        path = self.directory / name
         try:
             if stat.S_ISSOCK(path.lstat().st_mode):
                 return MonitoringStatus(status="awaiting_samples", reason="no_samples"), UnixQuery(path)

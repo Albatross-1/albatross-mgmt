@@ -51,6 +51,7 @@
 - 새 VPC는 리전과 `Project` 태그로 확인한다. 기존 VPC는 등록된 리전과 VPC ID를 사용해 인벤토리와 ALB를 조회한다. 관측 성공은 `observed`, 아직 생성되지 않으면 `not_created`, 권한·연결 오류 또는 연결한 VPC를 찾을 수 없으면 `unavailable`이다.
 - AWS에 연결한 운영 세션은 `GET /api/stacks/vpc-regions`, `GET /api/stacks/vpcs?region=…`, `GET /api/stacks/templates`를 호출한다. VPC 후보는 ID, 이름, CIDR, 등록 여부를 포함한다. 조회 오류와 정상 빈 목록을 구분한다.
 - 동일 출처 `POST /api/stacks`는 `display_name`, `region`, `vpc_mode` 및 모드에 따른 `configuration_id`·`vpc_id`를 받아 등록하고 201로 요약을 반환한다. `PATCH /api/stacks/{stack_id}`는 `display_name` 또는 관측 전용 VPC의 호환 `configuration_id`를 받는다. 요약에 `vpc_mode`, `configuration_id`, `terraform_available`을 제공한다. 이미 연결된 VPC나 호환되지 않는 구성은 409다.
+- VPC 카드에서 설정을 저장할 때는 해당 카드의 `stack_id`로 요청한다. 표시 이름과 허용된 구성 연결을 한 요청으로 저장할 수 있다. 저장 응답은 해당 스택을 가리키며 프런트는 목록을 다시 읽고 열어 둔 VPC 선택을 유지한다.
 - 기존 VPC의 관측용 연결은 AWS 조회만 한다. 호환 구성에는 운영자가 `albatross-stack.json`의 `vpc_modes`에 `existing`을 표시한다. 웹 등록 스택은 별도 state를 사용한다. 구성은 `project`와 `aws_region`을 받고 기존 VPC 구성은 `existing_vpc_id`를 추가로 받는다. 기존 VPC와 주요 기본 리소스의 관리·삭제는 차단한다.
 - 홈 리소스 요약은 등록 리전에서 계정 단위로 EC2·ELBv2 Describe만 사용한다. 리전별 응답은 60초 동안 재사용하고, 조회 실패를 0건으로 표시하지 않는다.
 - 홈 무료 한도 GET은 AWS 호출 없이 관리 PostgreSQL의 등록 계정·UTC 현재 청구월 스냅샷을 읽는다. 새로고침 POST만 무료 AWS API로 계정과 모든 사용량 페이지를 확인한다. 같은 계정의 요청을 직렬화하며, 전체 페이지와 DB 저장이 성공한 경우에만 마지막 정상 자료를 갱신한다. 0건 성공과 미조회를 구분하고 이전 청구월은 현재 월로 표시하지 않는다.
@@ -72,11 +73,11 @@
 
 - 관리 VM 현재값 API는 기존 콘솔 세션을 확인하고 AWS 인증 및 스택 선택 없이 동작한다. Compose는 호스트 `/proc/stat`과 `/proc/meminfo`를 각각 API의 `/run/albatross-host/stat`과 `/run/albatross-host/meminfo`에 읽기 전용으로 마운트하고 `MGMT_HOST_PROC_DIR=/run/albatross-host`를 설정한다. 응답의 `status`는 `ready`, `warming_up`, `unavailable`이며 `observed_at`은 UTC다. 첫 CPU 구간은 `cpu_percent=null`이다. `memory_used_bytes`는 `MemTotal - MemAvailable`이고 `memory_total_bytes`와 함께 제공한다. 읽지 못한 항목과 전체 미확인 시각은 각각 `null`이다.
 - AWS 인벤토리의 EC2 `state`는 AWS 수명주기다. `aws_status_checks`의 `system`과 `instance`는 AWS 검사 원값을 보존하고 `status`로 `observed`, `unavailable`, `permission_denied`, `not_applicable`을 구분한다. 서버는 확인한 VPC의 실행 중인 인스턴스 ID를 `ec2:DescribeInstanceStatus`로 조회한다. 검사 권한이 없어도 인벤토리와 수명주기는 제공한다.
-- `MGMT_PROMETHEUS_SSM_DIR=/run/albatross-prometheus-ssm`을 설정하면 읽기 전용 디렉터리의 `status.json`과 등록 Unix 소켓을 사용한다. API는 선택 스택·리전·AWS 실측 VPC·노드의 전체 AZ를 대조하고 90초 이내의 등록을 받아들인다. A와 C의 소켓은 독립적이다. B와 etcd 감시자는 `not_monitored`이며 다른 스택이나 미등록 노드의 차트는 `404`다. 기존 단일 Prometheus URL은 이 변수가 비어 있을 때 사용한다.
+- `MGMT_PROMETHEUS_SSM_DIR=/run/albatross-prometheus-ssm`을 설정하면 읽기 전용 디렉터리의 `status.json`과 등록 Unix 소켓을 사용한다. API는 선택 스택·리전·AWS 실측 VPC·노드의 전체 AZ를 대조하고 90초 이내의 등록을 받아들인다. 호스트 실행기는 스택 등록 파일의 리전과 Terraform 출력의 모니터링 AZ를 사용하며 AZ마다 소켓을 따로 연다. 이전 구성에서 모니터링 출력이 생략되면 각 리전의 A·C를 사용한다. etcd 감시자와 모니터링 범위 밖 노드는 `not_monitored`이며, 다른 스택이나 미등록 노드의 차트는 `404`다. 기존 단일 Prometheus URL은 이 변수가 비어 있을 때 사용한다.
 - AZ 모드에서 노드 지표의 `monitoring`과 서비스 헬스의 `az_status`, `node_status`는 `observed`, `preparing`, `awaiting_samples`, `unavailable`, `permission_denied`, `not_monitored` 및 기계 판독용 `reason`을 제공한다. 확인된 VPC가 없으면 서비스 헬스는 빈 목록과 상태 맵을 반환한다. VPC를 조회할 수 없으면 기존 AWS 오류 응답을 사용한다. 연결 실패의 상태 응답은 지표를 비우며 서비스 결과는 성공한 AZ를 보존한다.
 - 팀 Amazon 대상은 Prometheus의 `job=telegraf`, `instance_id`, `az`를 사용한다. 프로젝트 라벨이 없는 표본은 AWS·SSM 범위 검증과 정확한 AZ/EC2 ID 대조가 끝난 뒤 해석한다. `service_health`는 최신 `up=1`인 같은 노드의 서비스 확인이며 `up` 자체는 Telegraf 수집기 확인이다. 배포·중지 여부는 기존 배포 상태에서 읽는다. 서비스 증거가 없으면 표본 대기 또는 조회 불가로 표시한다.
 - A/C 모니터링 EC2의 서비스 상태는 동일 AZ Prometheus의 `up` 표본에서 검증된 EC2의 사설 IP·포트에 해당하는 Prometheus·Grafana·Loki만 읽는다. 프로세스 상주 메모리와 스크레이프 표본은 노드 지표의 선택형 `process_series`로 반환하며 EC2 호스트 지표와 구분한다.
-- AWS 노드 로그는 같은 스택·VPC·AZ의 Loki 소켓에서 최근 30분 최대 200줄을 조회한다. 수집 로그의 `instance_id`가 현재 EC2 ID와 일치해야 하며, `az` 또는 `project` 라벨이 있으면 인벤토리의 범위와 일치해야 한다. 성공한 빈 응답은 `observed`와 빈 `sources`, 연결 대기·조회 불가·권한 부족·범위 밖은 상태와 빈 `sources`로 반환한다. AWS B/etcd는 조회 대상에서 제외한다. 미등록 또는 다른 스택의 노드는 404다. 새로고침도 같은 GET이며 VMware·ALB 스냅샷의 기존 계약을 유지한다.
+- AWS 노드 로그는 같은 스택·VPC·AZ의 Loki 소켓에서 최근 30분 최대 200줄을 조회한다. 예시 서비스 배포는 Terraform 출력에 등록된 사설 Loki에 Alloy로 로그를 전송하며 전송 시 `instance_id`, `az`, `project`를 붙인다. 수집 로그의 `instance_id`가 현재 EC2 ID와 일치해야 하며, `az` 또는 `project` 라벨이 있으면 인벤토리의 범위와 일치해야 한다. 성공한 빈 응답은 `observed`와 빈 `sources`, 연결 대기·조회 불가·권한 부족·범위 밖은 상태와 빈 `sources`로 반환한다. 미등록 또는 다른 스택의 노드는 404다. 새로고침도 같은 GET이며 VMware·ALB 스냅샷의 기존 계약을 유지한다.
 
 ### 호스트 Terraform 구성 폴더와 재실행 결과
 
@@ -108,6 +109,7 @@
 
 - `GET /ansible/deployments`는 기존 실행 이력과 함께 `lifecycle`의 상태, 확인 시각, VPC, 가동·중지 가능 여부와 근거 코드를 반환한다. `POST /ansible/deployments`는 `action=start|stop`을 받으며 이전 클라이언트의 기본값은 `start`다. 멱등성은 스택, 요청 ID, 작업과 재시도 대상에 적용한다.
 - 인증된 서비스 요청은 Terraform과 같은 스택 잠금에서 현재 state와 배포 대상의 관측을 확인한 뒤 예약한다. 실행 중이거나 대기 중인 작업이 있으면 같은 스택의 다른 변경을 거부한다.
+- 중지는 선택 VPC의 등록된 EC2만 대상으로 하며 SSM 포워딩 뒤 SSH 연결 준비와 OS 확인을 기다린다. 등록된 서비스 유닛을 순서대로 중지하고 포트가 닫혔는지 확인한다. 배포 파일, 앱 Vault, Writer DNS 및 Loki 구성은 이 작업의 입력과 분리한다. 가동 실행에서 기존 서비스를 유지하며 수집기를 준비한 경우 `logs` 단계에 수집기의 로컬 준비 결과를 기록한다.
 - Ansible 작업공간을 연결한 스택은 삭제 접수와 실행 직전에 최신 서비스 관측을 확인한다. 서비스 가동·중지 작업이 진행 중이거나 서비스 중지를 확인할 수 없으면 삭제를 차단한다. 관리 리소스가 없는 state에서는 삭제 대상 없음 결과를 볼 수 있다. 백업 버킷 `BucketNotEmpty` 오류는 버킷 이름과 함께 기록한다.
 
 - `MGMT_ANSIBLE_PROGRESS_DIR`에서 Ansible이 원자적으로 갱신한 `<run_id>.json`을 읽는다. Compose의 경로는 `/etc/albatross/ansible-progress`이며 호스트의 `ops/inventory/ansible-progress`에 대응한다. 경로 설정, 디렉터리 또는 일치하는 실행이 없으면 `runs`는 빈 배열이다.

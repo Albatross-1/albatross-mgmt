@@ -32,7 +32,7 @@ class AzMonitoring:
 
     def outside_scope(self, node: Instance, *, require_running: bool = True) -> MonitoringStatus | None:
         az = node.availability_zone
-        if node.role == "etcd" or (az and az not in {self.routes.region + "a", self.routes.region + "c"}):
+        if node.role == "etcd" or (az and not self.routes.monitors_az(az)):
             return MonitoringStatus(status="not_monitored", reason="outside_scope")
         if not az:
             return MonitoringStatus(status="unavailable", reason="missing_az")
@@ -98,7 +98,7 @@ class AzMonitoring:
             outside = self.outside_scope(node)
             if outside:
                 node_status[node.id] = with_zone(az, outside)
-            if az not in {self.routes.region + "a", self.routes.region + "c"}:
+            if not az or not self.routes.monitors_az(az):
                 if az:
                     az_status[az] = MonitoringStatus(status="not_monitored", reason="outside_scope")
                 continue

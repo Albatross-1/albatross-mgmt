@@ -1,6 +1,7 @@
 """Move supported settings from older Compose installations into deploy/.env."""
 
 import argparse
+import json
 import os
 from pathlib import Path
 import re
@@ -8,6 +9,7 @@ from tempfile import NamedTemporaryFile
 
 
 ASSIGNMENT = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
+PROMETHEUS_SSM_PUBLICATION = Path("/run/albatross-prometheus-ssm")
 IMAGES = {
     "MGMT_FE_IMAGE": "ghcr.io/albatross-1/albatross-mgmt-web:latest",
     "MGMT_API_IMAGE": "ghcr.io/albatross-1/albatross-mgmt-api:latest",
@@ -66,6 +68,25 @@ def aws_profile_change(path, settings):
     return {}
 
 
+def monitoring_mount_change(settings):
+    key = "MGMT_PROMETHEUS_SSM_HOST"
+    if key not in settings and key not in os.environ and (PROMETHEUS_SSM_PUBLICATION / "status.json").is_file():
+        return {key: str(PROMETHEUS_SSM_PUBLICATION)}
+    return {}
+
+
+def monitoring_settings(path, settings):
+    ops = ops_path(path, settings)
+    api_gid = os.environ.get("MGMT_GID") or value(settings.get("MGMT_GID", "")) or "1000"
+    profile = (os.environ.get("AWS_PROFILE") or value(settings.get("AWS_PROFILE", ""))
+               or existing_aws_profile(ops) or "albatross-team")
+    aws_home = ops / "aws"
+    if profile == "albatross-team":
+        aws_home /= "login-home"
+        profile = "albatross"
+    return {"ops": str(ops), "api_gid": int(api_gid), "aws_home": str(aws_home), "aws_profile": profile}
+
+
 def write_private(path, content):
     with NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete=False) as file:
         temporary = Path(file.name)
@@ -113,6 +134,7 @@ def update(path, args):
     if "MGMT_IMAGE_TAG" not in settings:
         changes["MGMT_IMAGE_TAG"] = "latest"
     changes.update(aws_profile_change(path, settings))
+    changes.update(monitoring_mount_change(settings))
     profiles = value(settings.get("COMPOSE_PROFILES", "")).split(",")
     profiles = [profile.strip() for profile in profiles if profile.strip()]
     remove = settings.keys() & {
@@ -154,13 +176,21 @@ def main():
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--ops-path", action="store_true")
     parser.add_argument("--aws-profile-only", action="store_true")
+    parser.add_argument("--runtime-defaults", action="store_true")
+    parser.add_argument("--monitoring-settings", action="store_true")
     args = parser.parse_args()
     if args.ops_path:
         print(ops_path(args.file.resolve(), read(args.file)))
-    elif args.aws_profile_only:
+    elif args.monitoring_settings:
+        path = args.file.resolve()
+        print(json.dumps(monitoring_settings(path, read(path))))
+    elif args.aws_profile_only or args.runtime_defaults:
         path = args.file.resolve()
         old = path.read_text(encoding="utf-8")
-        changes = aws_profile_change(path, entries(old))
+        settings = entries(old)
+        changes = aws_profile_change(path, settings)
+        if args.runtime_defaults:
+            changes.update(monitoring_mount_change(settings))
         if changes and not args.check:
             write_changes(path, old, changes)
         print(len(changes))

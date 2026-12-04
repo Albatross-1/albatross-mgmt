@@ -128,13 +128,40 @@ class StackRegistrationTests(TestCase):
         inventory = self.client.get("/api/inventory/aws", params={"stack_id": stack_id})
         self.assertEqual(inventory.status_code, 200, inventory.text)
         self.assertEqual(inventory.json()["vpc"]["id"], VPC)
-        rejected = self.client.patch(f"/api/stacks/{stack_id}", json={"configuration_id": "new-base"}, headers=HEADERS)
+        rejected = self.client.patch(f"/api/stacks/{stack_id}", json={
+            "display_name": "Rejected change", "configuration_id": "new-base",
+        }, headers=HEADERS)
         self.assertEqual(rejected.status_code, 409, rejected.text)
-        linked = self.client.patch(f"/api/stacks/{stack_id}", json={"configuration_id": "existing-base"}, headers=HEADERS)
+        self.assertEqual(selected_stack(stack_id).display_name, "Shared")
+        self.assertFalse((self.root / stack_id).exists())
+        linked = self.client.patch(f"/api/stacks/{stack_id}", json={
+            "display_name": "Shared network", "configuration_id": "existing-base",
+        }, headers=HEADERS)
         self.assertEqual(linked.status_code, 200, linked.text)
         self.assertTrue(linked.json()["terraform_available"])
         self.assertEqual(linked.json()["configuration_id"], "existing-base")
+        self.assertEqual(selected_stack(stack_id).display_name, "Shared network")
         self.assertTrue((self.root / stack_id / "terraform.tfstate").is_file())
+        self.stub.assert_no_pending_responses()
+
+    def test_card_settings_updates_only_the_stack_in_the_path(self):
+        self.seed.write_text(json.dumps({"default_stack_id": "amazon", "stacks": [
+            {"stack_id": "amazon", "display_name": "Amazon Linux 2023", "region": REGION, "project": "albatross-amazon"},
+            {"stack_id": "ubuntu", "display_name": "Ubuntu 24.04", "region": REGION, "project": "albatross-ubuntu"},
+        ]}))
+        original_seed = self.seed.read_bytes()
+        changed = self.client.patch("/api/stacks/ubuntu?stack_id=amazon", headers=HEADERS,
+                                    json={"display_name": " Ubuntu lab "})
+        self.assertEqual(changed.status_code, 200, changed.text)
+        self.assertEqual(changed.json()["stack_id"], "ubuntu")
+        self.assertEqual(changed.json()["region"], REGION)
+        self.assertEqual(changed.json()["project"], "albatross-ubuntu")
+        self.assertEqual(selected_stack("ubuntu").display_name, "Ubuntu lab")
+        self.assertEqual(selected_stack("amazon").display_name, "Amazon Linux 2023")
+        unknown = self.client.patch("/api/stacks/missing?stack_id=ubuntu", headers=HEADERS,
+                                    json={"display_name": "Wrong target"})
+        self.assertEqual(unknown.status_code, 404, unknown.text)
+        self.assertEqual(self.seed.read_bytes(), original_seed)
         self.stub.assert_no_pending_responses()
 
     def test_existing_registry_is_read_only_and_permission_error_is_not_empty_list(self):

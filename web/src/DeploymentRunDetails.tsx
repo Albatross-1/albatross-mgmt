@@ -18,7 +18,7 @@ const statusLabels: Record<string, string> = {
 const stageLabels: Record<string, string> = {
   source: '배포 소스 버전', terraform: '인프라 확인', vpn: 'Client VPN', inventory: '인벤토리와 사설 SSH 경로', ssh: 'SSH 호스트 키와 OS',
   deployment: '플레이북 실행', preflight: '배포 준비', prepare_hosts: '호스트 준비', telegraf: 'Telegraf',
-  scap: 'OpenSCAP', postgresql: 'PostgreSQL', fastapi: 'FastAPI', nginx: 'Nginx', initial_backup: '초기 백업',
+  scap: 'OpenSCAP', postgresql: 'PostgreSQL', fastapi: 'FastAPI', nginx: 'Nginx', initial_backup: '초기 백업', logs: 'Loki 로그 수집',
   postgresql_verify: 'PostgreSQL 쿼리', fastapi_verify: 'FastAPI DB 조회', nginx_verify: 'Nginx 응답',
   postgresql_stop: 'PostgreSQL 중지', fastapi_stop: 'FastAPI 중지', nginx_stop: 'Nginx 중지',
 }
@@ -63,7 +63,10 @@ export const stageDetails: Record<string, string> = {
   start_verification_failed: '서비스 가동 상태 또는 리스닝 포트를 확인하지 못했습니다.',
   stop_verification_failed: '서비스 유닛의 중지 또는 포트 종료를 확인하지 못했습니다.',
   stop_verified: '서비스가 중지됐고 해당 포트가 닫혔습니다.',
-  already_running: '이미 가동 중 · 변경 없음',
+  log_collection_check: '스택에 등록된 Loki 주소로 로그 수집기를 설정합니다.',
+  log_collection_ready: '로그 수집기의 로컬 응답을 확인했습니다.',
+  log_collection_failed: '로그 수집기의 설치 또는 준비 상태를 확인하지 못했습니다.',
+  already_running: '이미 가동 중 · 서비스 변경 없음',
   already_stopped: '이미 중지됨 · 변경 없음',
 }
 
@@ -86,7 +89,7 @@ const stageMarks: Record<string, ResourceStatus> = {
 
 const phases = [
   { label: '배포 준비', Icon: ListChecks, steps: ['source', 'terraform', 'vpn', 'inventory', 'ssh', 'preflight', 'prepare_hosts'] },
-  { label: '서비스 설치', Icon: Package, steps: ['telegraf', 'postgresql', 'fastapi', 'nginx', 'initial_backup'] },
+  { label: '서비스 설치', Icon: Package, steps: ['telegraf', 'postgresql', 'fastapi', 'nginx', 'initial_backup', 'logs'] },
   { label: '응답 확인', Icon: ShieldCheck, steps: ['postgresql_verify', 'fastapi_verify', 'nginx_verify'] },
 ]
 const waitingMark: ResourceStatus = { tone: 'muted', label: '확인 대기' }

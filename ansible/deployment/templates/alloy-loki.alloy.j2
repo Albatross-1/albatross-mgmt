@@ -1,0 +1,44 @@
+{% macro labels(unit, path=none) -%}
+{
+    instance_id = {{ albatross_node_id | to_json }},
+    project     = {{ albatross_loki_project | to_json }},
+    az          = {{ albatross_loki_identity.az | to_json }},
+    host        = {{ albatross_loki_identity.host | to_json }},
+    unit        = {{ unit | to_json }},
+{% if path %}
+    __path__    = {{ path | to_json }},
+{% endif %}
+  }
+{%- endmacro %}
+{% macro receivers() -%}
+[{% for endpoint in loki_push_urls %}loki.write.{{ ('sink_' ~ (endpoint | hash('sha256'))[:12]) }}.receiver{% if not loop.last %}, {% endif %}{% endfor %}]
+{%- endmacro %}
+{% for unit in alloy_units %}
+loki.source.journal {{ unit | to_json }} {
+  matches    = {{ ('_SYSTEMD_UNIT=' ~ unit ~ '.service') | to_json }}
+  max_age    = "30m"
+  labels     = {{ labels(unit ~ '.service') }}
+  forward_to = {{ receivers() }}
+}
+
+{% endfor %}
+{% if 'web' in group_names %}
+loki.source.file "nginx" {
+  targets = [
+{% for log in ['access', 'error'] %}
+    {{ labels('nginx.' ~ log, '/var/log/nginx/' ~ log ~ '.log') }},
+{% endfor %}
+  ]
+  tail_from_end = true
+  forward_to    = {{ receivers() }}
+}
+
+{% endif %}
+{% for endpoint in loki_push_urls %}
+loki.write {{ ('sink_' ~ (endpoint | hash('sha256'))[:12]) | to_json }} {
+  endpoint {
+    url = {{ endpoint | to_json }}
+  }
+}
+
+{% endfor %}

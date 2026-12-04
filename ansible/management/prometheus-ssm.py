@@ -1,9 +1,11 @@
 """Expose read-only, stack- and AZ-scoped observability queries over SSM."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from hashlib import sha256
 import http.client
 from http.server import BaseHTTPRequestHandler
 import importlib.util
@@ -22,7 +24,9 @@ from urllib.parse import urlsplit
 
 
 MAX_RESPONSE = 16 * 1024 * 1024
-ZONES = ("a", "c")
+LEGACY_ZONES = ("a", "c")
+STACK_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+REGION = re.compile(r"[a-z]{2}(?:-[a-z0-9]+)+-[0-9]+")
 SSM_PATH = Path(__file__).with_name("ssm-transport.py")
 if not SSM_PATH.is_file():
     SSM_PATH = Path(__file__).resolve().parents[2] / "deploy/scripts/ssm-transport.py"
@@ -79,7 +83,7 @@ def registered_scope(ops, stack):
         raise Unavailable("stack_registration_mismatch")
     scope = Scope(stack, entry["project"], entry["region"], account, target["lineage"])
     if (not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,63}", scope.project)
-            or not re.fullmatch(r"[a-z]{2}(?:-[a-z0-9]+)+-[0-9]+", scope.region)
+            or not REGION.fullmatch(scope.region)
             or not isinstance(scope.lineage, str) or not scope.lineage
             or (scope.project, scope.region) != (target["project"], target["region"])):
         raise Unavailable("stack_registration_mismatch")
@@ -90,8 +94,8 @@ def aws_error(message, fallback):
     message = message.lower()
     if any(text in message for text in (
         "session has expired", "expiredtoken", "unable to locate credentials",
-        "no credentials", "reauthenticate", "profile (albatross) could not be found",
-    )):
+        "no credentials", "reauthenticate",
+    )) or re.search(r"profile \([^)]+\) could not be found", message):
         return "aws_login_required"
     if any(text in message for text in ("accessdenied", "unauthorizedoperation", "not authorized")):
         return "permission_denied"
@@ -167,13 +171,25 @@ class Target:
     instance: str
 
 
-def discover(controller, path):
+def monitored_zones(region, monitoring):
+    if monitoring is None:
+        return {region + suffix: None for suffix in LEGACY_ZONES}
+    zones = {}
+    for name, expected in monitoring.items():
+        az = region + name if re.fullmatch(r"[a-z]", name) else name
+        if (not re.fullmatch(re.escape(region) + r"[a-z]", az)
+                or az in zones or not isinstance(expected, dict)):
+            raise Unavailable("terraform_scope_mismatch")
+        zones[az] = expected
+    return zones
+
+
+def discover(controller, pinned_vpc, monitoring):
     scope = controller.scope
-    if not (controller.home / "config").is_file():
+    if not any((controller.home / name).is_file() for name in ("config", "credentials")):
         raise Unavailable("aws_login_required")
     if controller.aws("sts", "get-caller-identity").get("Account") != scope.account:
         raise Unavailable("aws_account_mismatch")
-    pinned_vpc, monitoring = state_outputs(path, scope)
     response = controller.aws("ec2", "describe-vpcs", "--filters", f"Name=tag:Project,Values={scope.project}")
     seen = [vpc["VpcId"] for vpc in response["Vpcs"] if tagged(vpc, "Project", scope.project)]
     if pinned_vpc and pinned_vpc not in seen:
@@ -192,8 +208,8 @@ def discover(controller, path):
              if node.get("VpcId") == selected and tagged(node, "Project", scope.project)
              and tagged(node, "Role", "monitoring")]
 
-    def select(zone):
-        match = [node for node in nodes if node.get("Placement", {}).get("AvailabilityZone") == scope.region + zone]
+    def select(az, expected):
+        match = [node for node in nodes if node.get("Placement", {}).get("AvailabilityZone") == az]
         if not match:
             return None, "monitor_missing", None
         if len(match) != 1:
@@ -204,18 +220,18 @@ def discover(controller, path):
                 or not isinstance(address, str)
                 or not ipaddress.IPv4Address(address).is_private):
             return None, "monitor_identity_mismatch", None
-        if monitoring is not None and monitoring.get(zone) != {"id": instance, "ip": address}:
+        if expected is not None and expected != {"id": instance, "ip": address}:
             return None, "terraform_monitor_mismatch", None
         if node["State"]["Name"] != "running":
             return None, "monitor_pending" if node["State"]["Name"] == "pending" else "monitor_not_running", instance
         return Target(controller, selected, instance), None, instance
 
     entries = {}
-    for zone in ZONES:
+    for az, expected in monitored_zones(scope.region, monitoring).items():
         try:
-            entries[zone] = select(zone)
+            entries[az] = select(az, expected)
         except (KeyError, TypeError, ValueError):
-            entries[zone] = (None, "monitor_identity_mismatch", None)
+            entries[az] = (None, "monitor_identity_mismatch", None)
     return selected, entries
 
 
@@ -265,14 +281,14 @@ def now():
 
 
 class ZoneConnection(Thread):
-    def __init__(self, stack, zone, service, publication, work, stop):
+    def __init__(self, stack, zone, service, publication, work):
         super().__init__(daemon=True, name=f"{service.name}-{stack}-{zone}")
         self.stack = stack
         self.zone = zone
         self.service = service
         self.publication = publication
         self.work = work
-        self.stop = stop
+        self.stop = Event()
         self.changed = Event()
         self.lock = Lock()
         self.target = None
@@ -339,9 +355,10 @@ class ZoneConnection(Thread):
                 server.shutdown()
 
     def connect(self, target):
-        self.socket = self.publication / (
-            f"{self.stack}-{target.controller.scope.region}{self.zone}{self.service.socket_suffix}.sock"
-        )
+        name = f"{self.stack}-{self.zone}{self.service.socket_suffix}.sock"
+        self.socket = self.publication / name
+        if len(os.fsencode(self.socket)) >= 108:
+            self.socket = self.publication / f"{sha256(name.encode()).hexdigest()[:32]}.sock"
         self.socket.unlink(missing_ok=True)
         try:
             with TemporaryDirectory(dir=self.work) as work:
@@ -373,6 +390,10 @@ class ZoneConnection(Thread):
                     self.result(target, "unavailable", "socket_or_transport_error")
             self.changed.wait(4)
 
+    def close(self):
+        self.stop.set()
+        self.changed.set()
+
 
 def publish(path, payload):
     data = json.dumps(payload, separators=(",", ":")) + "\n"
@@ -392,52 +413,84 @@ def publish(path, payload):
             name.unlink(missing_ok=True)
 
 
-def supervise(args, stop):
-    zones = {
-        zone: tuple(ZoneConnection(args.stack, zone, service, args.publication, args.work, stop)
-                    for service in (PROMETHEUS, LOKI))
-        for zone in ZONES
-    }
-    connections = [connection for pair in zones.values() for connection in pair]
-    for connection in connections:
-        connection.start()
-    vpc = None
-    region = args.region
-    next_lookup = 0
+def lookup_routes(args):
     try:
-        while not stop.is_set():
-            publish(args.publication / "status.json", {"version": 1, "stacks": {args.stack: {
-                "vpc_id": vpc, "region": region,
-                "zones": {region + name: {**prometheus.snapshot(), "loki": loki.snapshot()}
-                          for name, (prometheus, loki) in zones.items()},
-            }}})
-            if time.monotonic() >= next_lookup:
-                failure = None
-                try:
-                    scope = registered_scope(args.ops, args.stack)
-                    if scope.region != region:
-                        raise Unavailable("stack_registration_mismatch")
-                    controller = Controller(scope, args.aws, args.aws_home, args.aws_profile)
-                    vpc, targets = discover(controller, args.state)
-                except Unavailable as error:
-                    failure = str(error)
-                except (OSError, KeyError, TypeError, ValueError):
-                    failure = "scope_data_unavailable"
-                if failure:
-                    vpc = None
-                    targets = {name: (None, failure, None) for name in ZONES}
-                for name, pair in zones.items():
-                    for connection in pair:
-                        connection.update(*targets[name])
-                next_lookup = time.monotonic() + 30
-            stop.wait(2)
-    finally:
-        stop.set()
-        for connection in connections:
-            connection.changed.set()
-        for connection in connections:
-            connection.join()
-        (args.publication / "status.json").unlink(missing_ok=True)
+        registered = json.loads((args.ops / "inventory/stacks.json").read_bytes())["stacks"]
+    except (OSError, KeyError, TypeError, ValueError):
+        return {}
+    if not isinstance(registered, list):
+        return {}
+
+    routes = {}
+    for row in registered:
+        if not isinstance(row, dict):
+            continue
+        stack_id, region = row.get("stack_id", ""), row.get("region", "")
+        if (not isinstance(stack_id, str) or not STACK_ID.fullmatch(stack_id)
+                or not isinstance(region, str) or not REGION.fullmatch(region)
+                or (args.stack and stack_id != args.stack) or (args.region and region != args.region)):
+            continue
+        state = args.state or args.ops / "terraform" / stack_id / "terraform.tfstate"
+        vpc, failure = None, None
+        zones = monitored_zones(region, None)
+        try:
+            scope = registered_scope(args.ops, stack_id)
+            pinned_vpc, monitoring = state_outputs(state, scope)
+            zones = monitored_zones(scope.region, monitoring)
+            controller = Controller(scope, args.aws, args.aws_home, args.aws_profile)
+            vpc, targets = discover(controller, pinned_vpc, monitoring)
+        except Unavailable as error:
+            failure = str(error)
+        except (OSError, KeyError, TypeError, ValueError):
+            failure = "scope_data_unavailable"
+        if failure:
+            targets = {az: (None, failure, None) for az in zones}
+        routes[stack_id] = (region, vpc, targets)
+    return routes
+
+
+def supervise(args, stop):
+    routes, connections = {}, {}
+    lookup, next_lookup = None, 0
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        try:
+            while not stop.is_set():
+                if lookup is not None and lookup.done():
+                    routes = lookup.result()
+                    targets = {(stack, az): target for stack, (_, _, zones) in routes.items() for az, target in zones.items()}
+                    retired = [connection for key in connections.keys() - targets.keys()
+                               for connection in connections.pop(key)]
+                    for connection in retired:
+                        connection.close()
+                    for connection in retired:
+                        connection.join()
+                    for key, target in targets.items():
+                        if key not in connections:
+                            connections[key] = tuple(ZoneConnection(*key, service, args.publication, args.work)
+                                                     for service in (PROMETHEUS, LOKI))
+                            for connection in connections[key]:
+                                connection.start()
+                        for connection in connections[key]:
+                            connection.update(*target)
+                    lookup, next_lookup = None, time.monotonic() + 30
+                if lookup is None and time.monotonic() >= next_lookup:
+                    lookup = executor.submit(lookup_routes, args)
+                stacks = {}
+                for stack, (region, vpc, zones) in routes.items():
+                    statuses = {}
+                    for az in zones:
+                        prometheus, loki = connections[stack, az]
+                        statuses[az] = {**prometheus.snapshot(), "loki": loki.snapshot()}
+                    stacks[stack] = {"vpc_id": vpc, "region": region, "zones": statuses}
+                publish(args.publication / "status.json", {"version": 1, "stacks": stacks})
+                stop.wait(1)
+        finally:
+            pairs = [connection for pair in connections.values() for connection in pair]
+            for connection in pairs:
+                connection.close()
+            for connection in pairs:
+                connection.join()
+            (args.publication / "status.json").unlink(missing_ok=True)
 
 
 def main():
@@ -445,15 +498,20 @@ def main():
     parser.add_argument("--ops", type=Path, required=True)
     parser.add_argument("--publication", type=Path, required=True)
     parser.add_argument("--work", type=Path, required=True)
-    parser.add_argument("--stack", default="amazon", choices=["amazon"])
-    parser.add_argument("--region", default="ap-northeast-2", choices=["ap-northeast-2"])
+    parser.add_argument("--stack")
+    parser.add_argument("--region")
     parser.add_argument("--aws", default="aws")
     parser.add_argument("--aws-home", type=Path)
     parser.add_argument("--aws-profile", default="albatross")
     parser.add_argument("--state", type=Path)
     args = parser.parse_args()
+    if args.stack and not STACK_ID.fullmatch(args.stack):
+        parser.error("--stack must be an existing stack identifier")
+    if args.region and not REGION.fullmatch(args.region):
+        parser.error("--region must be an AWS region name")
+    if args.state and not args.stack:
+        parser.error("--state requires --stack")
     args.aws_home = args.aws_home or args.ops / "aws/login-home"
-    args.state = args.state or args.ops / "terraform" / args.stack / "terraform.tfstate"
     stop = Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())

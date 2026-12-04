@@ -13,6 +13,32 @@ sync = import_module("sync-terraform")
 
 
 class DeploymentInputTests(TestCase):
+    def test_loki_inventory_uses_registered_project_ec2_az_and_private_outputs(self):
+        node = "i-0123456789abcdef0"
+        target = "http://10.150.5.10:3100/loki/api/v1/push"
+        host = {"albatross_node_id": node, "ansible_host": "10.150.1.4", "ansible_user": "team-user"}
+        inventory = {"all": {"vars": {"db_hostname": "db.example.internal", "db_app_networks": [],
+                                       "loki_push_urls": [target]},
+                             "children": {"web": {"hosts": {node: host}}}}}
+        values = {
+            "management_env": {"AWS_REGION": "eu-west-1", "MGMT_AWS_PROJECT": "team-example"},
+            "alb": {"name": "lab-edge", "dns_name": "lab.example.com", "protocol": "HTTP", "probe_paths": ["/healthz"]},
+            "deployment_inventory": inventory,
+            "instances": {"frontend": {"id": node, "role": "web", "availability_zone": "eu-west-1b"}},
+            "audit_nodes": {node: {"address": "10.150.1.4", "ssh_user": "team-user", "ssh_port": 22}},
+        }
+        outputs = {key: {"value": value} for key, value in values.items()}
+        published = json.loads(sync.deployment_files(outputs, Path("ops"))["deployment.json"])["all"]
+        self.assertEqual(published["vars"]["loki_push_urls"], [target])
+        self.assertEqual(published["vars"]["albatross_loki_project"], "team-example")
+        self.assertEqual(published["children"]["web"]["hosts"][node]["albatross_loki_identity"],
+                         {"az": "eu-west-1b", "host": "frontend"})
+        inventory["all"]["vars"]["loki_push_urls"] = ["http://198.51.100.42:3100/loki/api/v1/push"]
+        with self.assertRaisesRegex(ValueError, "Loki endpoint"):
+            sync.deployment_files(outputs, Path("ops"))
+        operation = sync.deployment_files(outputs, Path("ops"), include_loki=False)
+        self.assertNotIn("loki_push_urls", json.loads(operation["deployment.json"])["all"]["vars"])
+
     def test_patroni_keeps_the_writer_dns_and_distinguishes_audit_only_nodes(self):
         primary, standby, witness, monitoring = ("i-000001", "i-000002", "i-000003", "i-000004")
         web_a, web_c, api_a, api_c = ("i-000005", "i-000006", "i-000007", "i-000008")

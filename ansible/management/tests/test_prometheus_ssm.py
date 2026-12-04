@@ -24,17 +24,20 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 root = Path(__file__).parent
 args = sys.argv[1:]
-assert args[:4] == ["--profile", "albatross", "--region", "ap-northeast-2"]
+assert args[:3] == ["--profile", "albatross", "--region"]
+region = args[3]
+assert region in {"ap-northeast-2", "eu-west-1"}
+is_second = region == "eu-west-1"
 service, operation = args[8:10]
-project = {"Key": "Project", "Value": "albatross-amazon"}
-vpc = "vpc-00000000000000001"
+project = {"Key": "Project", "Value": "team-europe" if is_second else "albatross-amazon"}
+vpc = f"vpc-{2 if is_second else 1:017x}"
 def output(value):
     print(json.dumps(value))
 
 if (service, operation) == ("sts", "get-caller-identity"):
     if (root / "expired").exists():
         sys.exit("Your session has expired. Please reauthenticate using 'aws login'.")
-    output({"Account": "123456789012"})
+    output({"Account": "210987654321" if is_second else "123456789012"})
 elif operation == "describe-vpcs":
     output({"Vpcs": [{"VpcId": vpc, "Tags": [project]}]})
 elif operation == "describe-instances":
@@ -42,8 +45,8 @@ elif operation == "describe-instances":
     nodes = [
         {"VpcId": vpc, "Tags": [project, {"Key": "Role", "Value": "monitoring"}],
          "InstanceId": f"i-{i:017x}", "PrivateIpAddress": f"10.90.1.{i}", "State": {"Name": "running"},
-         "Placement": {"AvailabilityZone": "ap-northeast-2" + az}}
-        for i, az in enumerate("abc", 1)
+         "Placement": {"AvailabilityZone": region + az}}
+        for i, az in enumerate("abc", 4 if is_second else 1)
     ]
     output({"Reservations": [{"Instances": nodes}]})
 elif operation == "terminate-session":
@@ -151,8 +154,8 @@ class PrometheusSSMTests(unittest.TestCase):
             try:
                 state = json.loads((self.publish / "status.json").read_bytes())
                 self.assertEqual(state["version"], 1)
-                last = state["stacks"]["amazon"]["zones"]
-                if all(matches(last, expectation) for expectation in expected):
+                last = state["stacks"].get("amazon", {}).get("zones", {})
+                if last and all(matches(last, expectation) for expectation in expected):
                     return last
             except FileNotFoundError:
                 pass
@@ -242,6 +245,39 @@ class PrometheusSSMTests(unittest.TestCase):
         self.start()
         self.await_zones(tuple((zone, "reason", "aws_login_required") for zone in ("a", "a-loki", "c", "c-loki")))
         self.assertFalse((self.root / "sessions").exists())
+
+    def test_registered_stack_uses_its_own_region_account_and_az(self):
+        registry = self.ops / "inventory/stacks.json"
+        targets = self.ops / "terraform/targets.json"
+        second = {"stack_id": "team-eu", "project": "team-europe", "region": "eu-west-1"}
+        self.write(registry, {"stacks": [*json.loads(registry.read_bytes())["stacks"], second]})
+        self.write(targets, [*json.loads(targets.read_bytes()),
+                             {**second, "aws_account_id": "210987654321", "lineage": "eu-lineage"}])
+        state = self.ops / "terraform/team-eu/terraform.tfstate"
+        state.parent.mkdir()
+        node = f"i-{5:017x}"
+        second_vpc = f"vpc-{2:017x}"
+        self.write(state, {"lineage": "eu-lineage", "outputs": {
+            "vpc_id": {"value": second_vpc},
+            "management_env": {"value": {"AWS_REGION": "eu-west-1", "MGMT_AWS_PROJECT": "team-europe"}},
+            "target_architecture": {"value": {"monitoring": {"b": {"id": node, "ip": "10.90.1.5"}}}},
+        }})
+        self.start()
+        self.await_zones((("a-loki", "state", "ready"), ("c-loki", "state", "ready")))
+        status_file = self.publish / "status.json"
+        end = time.monotonic() + 10
+        while time.monotonic() < end:
+            status = json.loads(status_file.read_bytes())["stacks"]["team-eu"]
+            entry = status["zones"]["eu-west-1b"]["loki"]
+            if entry["state"] == "ready":
+                self.assertEqual((status["region"], status["vpc_id"]), ("eu-west-1", second_vpc))
+                self.assertEqual(set(status["zones"]), {"eu-west-1b"})
+                self.assertEqual(entry["socket"], "team-eu-eu-west-1b-loki.sock")
+                response = self.get(entry["socket"], "/loki/api/v1/query_range?query=fixture")
+                self.assertEqual((response[0], json.loads(response[1])["identity"]), (200, node))
+                return
+            time.sleep(0.1)
+        self.fail("The explicitly registered secondary region's Loki did not become ready")
 
 
 if __name__ == "__main__":

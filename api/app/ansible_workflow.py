@@ -20,6 +20,7 @@ SUPPORT_FILES = (
     "vars/Ubuntu.yml", "callback_plugins/albatross_progress.py", "verify-example-deployment.yml",
 )
 PATRONI_DEPLOYMENT_FILES = ("deploy-patroni-app-db.yml", "tasks/read-patroni-db-role.yml")
+LOKI_DEPLOYMENT_FILES = ("deploy-loki.yml", "templates/alloy-loki.alloy.j2", "templates/alloy-loki.service.j2")
 RUNNING = ("queued", "running")
 REVISION = re.compile(r"[0-9a-f]{64}")
 PUBLIC_PATH = re.compile(r"[a-zA-Z0-9_./-]{1,180}")
@@ -50,9 +51,10 @@ def digest(files):
 def deployment_source(root: Path) -> dict[str, str]:
     root = root.resolve(strict=True)
     paths = {root / name for name in (*PLAYBOOKS, *SUPPORT_FILES)}
-    patroni_paths = {root / name for name in PATRONI_DEPLOYMENT_FILES}
-    if any(path.exists() or path.is_symlink() for path in patroni_paths):
-        paths.update(patroni_paths)
+    for support in (PATRONI_DEPLOYMENT_FILES, LOKI_DEPLOYMENT_FILES):
+        optional_paths = {root / name for name in support}
+        if any(path.exists() or path.is_symlink() for path in optional_paths):
+            paths.update(optional_paths)
     for role in ROLE_NAMES:
         prefix = root / "roles" / role
         paths.add(prefix / "tasks/main.yml")

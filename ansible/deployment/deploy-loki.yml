@@ -1,0 +1,152 @@
+---
+- name: 등록된 AWS 서비스 로그를 Loki로 전송
+  hosts: web:api:db:db_standby:db_restore
+  become: true
+  gather_facts: false
+  serial: 2
+  vars:
+    albatross_progress_step: telegraf
+    alloy_version: v1.22.0
+    alloy_platforms:
+      x86_64: {name: amd64, sha256: 62d177feb18c9b6ffd636c8273aa82a6afc75a507d096ff951749df23c3176f9}
+      aarch64: {name: arm64, sha256: cc2c4d7bc25d3ef7df8c95395759879ba4eb0d016db068c07dcb7aa88f436ad3}
+    alloy_units_by_role:
+      web: [nginx]
+      api: [fastapi]
+      db: [patroni, postgresql]
+      db_standby: [patroni]
+      db_restore: [postgresql]
+    alloy_units: "{{ group_names | intersect(alloy_units_by_role.keys() | list) | map('extract', alloy_units_by_role) | flatten | unique | sort }}"
+    alloy_release_dir: "/opt/albatross-alloy/{{ alloy_version }}"
+    alloy_platform: "{{ alloy_platforms[ansible_facts.architecture] }}"
+    alloy_archive: "alloy-linux-{{ alloy_platform.name }}.zip"
+    alloy_executable: "{{ alloy_release_dir }}/alloy-linux-{{ alloy_platform.name }}"
+  tasks:
+    # 연결 주소와 라벨은 현재 스택의 Terraform 인벤토리에서 가져온다.
+    - name: Loki가 등록된 노드에서만 로그 수집 설정
+      when: loki_push_urls | default([]) | length > 0
+      block:
+        - name: 수집기에 사용할 EC2 ID와 스택 라벨 확인
+          ansible.builtin.assert:
+            that:
+              - albatross_node_id is match('^i-[a-f0-9]{8,17}$')
+              - albatross_loki_identity.az | length > 0
+              - albatross_loki_identity.host | length > 0
+              - albatross_loki_project | length > 0
+            fail_msg: Terraform 출력에서 생성한 Albatross 배포 인벤토리의 EC2 ID와 AZ를 확인하세요.
+
+        - name: Alloy 릴리스에 맞는 CPU 아키텍처 확인
+          ansible.builtin.setup:
+            gather_subset: ['!all', '!min', architecture]
+
+        - name: 지원하는 Linux 실행 파일인지 확인
+          ansible.builtin.assert:
+            that: ansible_facts.architecture in alloy_platforms
+
+        - name: 같은 버전의 Alloy 설치 여부 확인
+          ansible.builtin.stat:
+            path: "{{ alloy_executable }}"
+          register: alloy_installed
+
+        - name: 체크섬이 확인된 Alloy 배포 파일 설치
+          when: not alloy_installed.stat.isreg | default(false) and not ansible_check_mode
+          block:
+            - name: Alloy 아카이브 압축 해제 도구 설치
+              ansible.builtin.package:
+                name: unzip
+                state: present
+
+            - name: 버전별 Alloy 설치 디렉터리 생성
+              ansible.builtin.file:
+                path: "{{ alloy_release_dir }}"
+                state: directory
+                owner: root
+                group: root
+                mode: "0755"
+
+            - name: Alloy 릴리스 다운로드 및 SHA-256 검증
+              ansible.builtin.get_url:
+                url: "https://github.com/grafana/alloy/releases/download/{{ alloy_version }}/{{ alloy_archive }}"
+                dest: "{{ alloy_release_dir }}/{{ alloy_archive }}"
+                checksum: "sha256:{{ alloy_platform.sha256 }}"
+                use_proxy: false
+                timeout: 60
+                mode: "0600"
+              register: alloy_download
+              until: alloy_download is succeeded
+              retries: 2
+              delay: 3
+
+            - name: 검증한 아카이브에서 실행 파일만 설치
+              ansible.builtin.unarchive:
+                src: "{{ alloy_release_dir }}/{{ alloy_archive }}"
+                dest: "{{ alloy_release_dir }}"
+                include: ["alloy-linux-{{ alloy_platform.name }}"]
+                remote_src: true
+                owner: root
+                group: root
+                mode: "0755"
+              notify: Alloy 로그 수집기 재시작
+          always:
+            - name: 설치가 끝난 Alloy 아카이브 정리
+              ansible.builtin.file:
+                path: "{{ alloy_release_dir }}/{{ alloy_archive }}"
+                state: absent
+
+        - name: Alloy 설정 디렉터리 준비
+          ansible.builtin.file:
+            path: /etc/albatross
+            state: directory
+            owner: root
+            group: root
+            mode: "0755"
+
+        - name: 로그 수집 대상과 Loki 전송 설정 검증 및 저장
+          ansible.builtin.template:
+            src: alloy-loki.alloy.j2
+            dest: /etc/albatross/alloy-loki.alloy
+            owner: root
+            group: root
+            mode: "0644"
+            validate: "{{ alloy_executable }} validate %s"
+          when: not ansible_check_mode or alloy_installed.stat.isreg | default(false)
+          notify: Alloy 로그 수집기 재시작
+
+        - name: 부팅 시 Alloy 로그 수집기 가동 설정
+          ansible.builtin.template:
+            src: alloy-loki.service.j2
+            dest: /etc/systemd/system/albatross-alloy.service
+            owner: root
+            group: root
+            mode: "0644"
+          notify: Alloy 로그 수집기 재시작
+
+        - name: 수집기 설정 변경 적용
+          ansible.builtin.meta: flush_handlers
+
+        - name: Alloy 로그 수집기 시작 확인
+          ansible.builtin.systemd_service:
+            name: albatross-alloy.service
+            enabled: true
+            state: started
+          when: not ansible_check_mode
+
+        - name: 수집기 로컬 준비 상태 확인
+          ansible.builtin.uri:
+            url: http://127.0.0.1:12346/-/ready
+            status_code: 200
+            use_proxy: false
+          register: alloy_readiness
+          until: alloy_readiness.status | default(-1) == 200
+          retries: 5
+          delay: 2
+          when: not ansible_check_mode
+
+  handlers:
+    - name: Alloy 로그 수집기 재시작
+      ansible.builtin.systemd_service:
+        name: albatross-alloy.service
+        daemon_reload: true
+        enabled: true
+        state: restarted
+      when: not ansible_check_mode

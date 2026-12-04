@@ -8,6 +8,7 @@ import subprocess
 from ipaddress import IPv4Address, IPv4Network
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
 
 from ssh_enrollment import EnrollmentError, enroll_host_keys
 
@@ -29,7 +30,37 @@ def aws_environment(ops: Path, profile: str | None) -> dict[str, str]:
     return environment
 
 
-def deployment_files(outputs: dict, ops: Path) -> dict[str, str]:
+def add_loki_inventory(values: dict, inventory: dict, region: str, project: str) -> None:
+    topology = values.get("target_architecture") or {}
+    inventory_vars = inventory["all"]["vars"]
+    urls = topology.get("loki_push_urls", inventory_vars.get("loki_push_urls", []))
+    if not isinstance(urls, list):
+        raise ValueError("Invalid Loki endpoints in the Terraform outputs")
+    if not urls:
+        return
+
+    monitor_ips = {item["ip"] for item in topology.get("monitoring", {}).values()}
+    private_networks = (IPv4Network("10.0.0.0/8"), IPv4Network("172.16.0.0/12"), IPv4Network("192.168.0.0/16"))
+    for url in urls:
+        try:
+            address = IPv4Address(urlsplit(url).hostname or "")
+        except (AttributeError, TypeError, ValueError):
+            raise ValueError("Invalid Loki endpoint in the Terraform outputs") from None
+        if (url != f"http://{address}:3100/loki/api/v1/push"
+                or not any(address in network for network in private_networks)
+                or (monitor_ips and str(address) not in monitor_ips)):
+            raise ValueError("Invalid Loki endpoint in the Terraform outputs")
+
+    inventory_vars["loki_push_urls"] = sorted(set(urls))
+    inventory_vars["albatross_loki_project"] = project
+    instances = {node["id"]: (name, node["availability_zone"]) for name, node in values["instances"].items()}
+    for group in inventory["all"]["children"].values():
+        for node_id, host in group["hosts"].items():
+            name, az = instances[node_id]
+            host["albatross_loki_identity"] = {"host": name, "az": checked(az, re.escape(region) + r"[a-z]", "AZ")}
+
+
+def deployment_files(outputs: dict, ops: Path, *, include_loki: bool = True) -> dict[str, str]:
     values = {key: output["value"] for key, output in outputs.items()}
     scope = values["management_env"]
     region = checked(scope["AWS_REGION"], r"[a-z]{2}(?:-[a-z0-9]+)+-[0-9]+", "AWS_REGION")
@@ -96,6 +127,10 @@ def deployment_files(outputs: dict, ops: Path) -> dict[str, str]:
     recovery = values.get("database_recovery") or {}
     if missing_restore := set(recovery.get("restore_ids", [])) - exported_ids:
         raise EnrollmentError(f"Missing an SSH user for PostgreSQL recovery on {', '.join(sorted(missing_restore))}.")
+    if include_loki:
+        add_loki_inventory(values, inventory, region, project)
+    else:
+        inventory_vars.pop("loki_push_urls", None)
 
     environment = [
         f"AWS_REGION={region}", f"MGMT_AWS_PROJECT={project}",

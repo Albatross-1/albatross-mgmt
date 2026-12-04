@@ -159,7 +159,7 @@ case "${1:-}" in
         lock
         prepare_mount_dirs
         ensure_terraform_sandbox
-        python3.12 scripts/compose_settings.py --aws-profile-only >/dev/null
+        python3.12 scripts/compose_settings.py --runtime-defaults >/dev/null
         check_project
         deploy_services
         ;;
@@ -182,7 +182,7 @@ case "${1:-}" in
         ensure_terraform_sandbox
         check_project existing
         git pull --ff-only
-        python3.12 scripts/compose_settings.py --aws-profile-only >/dev/null
+        python3.12 scripts/compose_settings.py --runtime-defaults >/dev/null
         ensure_terraform_sandbox
         check_project existing
         compose pull --policy always

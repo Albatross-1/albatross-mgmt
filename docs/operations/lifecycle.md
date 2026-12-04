@@ -58,6 +58,17 @@
 
 브라우저에서 스택·프로젝트·리전을 확인한 뒤 실습합니다. EC2가 모두 SSM에 연결되고 서비스 상태가 확인되면 서비스 가동 버튼이 열립니다.
 
+### Prometheus·Loki 조회 연결
+
+기존 VM에서 AZ별 조회를 사용하려면 `deploy/`에서 아래 순서로 실행합니다. 호스트 설치기는 각 VM의 `deploy/.env`를 읽습니다. Compose는 호스트 서비스가 기본 위치에 `status.json`을 만들면 같은 디렉터리를 API에 연결합니다. 이미 지정한 `MGMT_PROMETHEUS_SSM_HOST`는 운영자 설정을 따릅니다.
+
+```sh
+ansible-playbook -i localhost, ../ansible/management/configure-prometheus-ssm.yml -K
+MGMT_DOCKER_SUDO=1 sh scripts/team-compose.sh deploy
+```
+
+고정 배포 지문을 쓰는 VM은 API와 호스트 워커가 새 플레이북 지문을 함께 사용하도록 위의 등록 값을 갱신합니다. 조회와 서비스 실행기를 확인한 뒤 **서비스 가동**을 누르면 등록된 Loki의 로그 수집기도 준비됩니다. 서비스가 이미 실행 중이면 수집기 설정과 서비스 확인을 실행합니다. [수집 항목과 로그 확인](../../ansible/docs/metrics.md#prometheus와-loki-연결)
+
 ### 개인 팀 VM의 Git 작업 트리 사용
 
 [팀 개발 변경 확인](team-install.md#개발-변경-확인)에서 변경 종류에 맞는 경로를 선택합니다. Terraform의 **Git 작업 트리** 선택은 VM의 `albatross-mgmt/terraform/`을 읽습니다. 앱 변수를 바꿀 때는 VM의 등록 입력을 사용하고, 계정 입력과 state는 VM의 운영 디렉터리에 둡니다. 편집 내용을 반영하려면 계획을 새로 만듭니다. Plan 생성 후 state가 바뀌면 다시 계획해야 합니다.

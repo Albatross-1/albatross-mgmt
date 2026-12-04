@@ -12,6 +12,30 @@ SPEC.loader.exec_module(settings)
 
 
 class ComposeSettingsTests(unittest.TestCase):
+    def test_observability_uses_the_same_ops_and_identity_as_each_vm(self):
+        with TemporaryDirectory() as folder, patch.dict("os.environ", {}, clear=True):
+            base = Path(folder).resolve()
+            env = base / ".env"
+            values = {"MGMT_OPS_DIR": "./team/private-ops", "MGMT_GID": "1700", "AWS_PROFILE": "custom-profile"}
+            ops = base / "team/private-ops"
+            self.assertEqual(settings.monitoring_settings(env, values), {
+                "ops": str(ops), "api_gid": 1700, "aws_home": str(ops / "aws"), "aws_profile": "custom-profile",
+            })
+            values["AWS_PROFILE"] = "albatross-team"
+            self.assertEqual(settings.monitoring_settings(env, values), {
+                "ops": str(ops), "api_gid": 1700, "aws_home": str(ops / "aws/login-home"), "aws_profile": "albatross",
+            })
+
+    def test_existing_monitoring_runner_is_detected_without_overwriting_vm_overrides(self):
+        with TemporaryDirectory() as folder, patch.dict("os.environ", {}, clear=True):
+            run_dir = Path(folder)
+            with patch.object(settings, "PROMETHEUS_SSM_PUBLICATION", run_dir):
+                self.assertEqual(settings.monitoring_mount_change({}), {})
+                (run_dir / "status.json").write_text('{"version":1,"stacks":{}}', encoding="utf-8")
+                self.assertEqual(settings.monitoring_mount_change({}), {"MGMT_PROMETHEUS_SSM_HOST": str(run_dir)})
+                self.assertEqual(settings.monitoring_mount_change({"MGMT_PROMETHEUS_SSM_HOST": "/custom/path"}), {})
+                self.assertEqual(settings.monitoring_mount_change({"MGMT_PROMETHEUS_SSM_HOST": ""}), {})
+
     def test_upgrade_retains_each_vms_aws_connection(self):
         args = SimpleNamespace(legacy_images=None, legacy_ansible=None, legacy_terraform=None,
                                personal_recovery=None, check=False)
