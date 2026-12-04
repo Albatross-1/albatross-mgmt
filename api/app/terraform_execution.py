@@ -683,7 +683,8 @@ class TerraformExecutor:
 
     @staticmethod
     def update(store: TerraformRunStore, run: TerraformRunDetail, step: str, status: str,
-               evidence: str | None = None, aws_id: str | None = None) -> TerraformRunDetail:
+               evidence: str | None = None, aws_id: str | None = None, *,
+               result_revision: str | None = None) -> TerraformRunDetail:
         now = datetime.now(UTC)
         event = TerraformEvent(
             seq=len(run.events) + 1, source=SOURCE, step=step, status=status, observed_at=now, evidence=evidence,
@@ -691,6 +692,7 @@ class TerraformExecutor:
         )
         next_run = TerraformRunDetail.model_validate({
             **run.model_dump(exclude={"events"}), "status": status, "updated_at": now,
+            "result_revision": result_revision or run.result_revision,
             "started_at": run.started_at or (now if status == "running" else None),
             "finished_at": now if status not in ACTIVE else None, "events": [*run.events, event],
         })
@@ -808,7 +810,13 @@ class TerraformExecutor:
                 self.update(store, run, operation, "failed", failure,
                             exc.aws_id if isinstance(exc, ExecutionError) else None)
             else:
-                self.update(store, run, operation, "succeeded")
+                result_revision = None
+                if operation == "apply":
+                    try:
+                        result_revision = self.verified_state().digest
+                    except (ExecutionError, OSError):
+                        logger.warning("Terraform apply succeeded but its result state could not be read")
+                self.update(store, run, operation, "succeeded", result_revision=result_revision)
                 succeeded = True
             finally:
                 if console:

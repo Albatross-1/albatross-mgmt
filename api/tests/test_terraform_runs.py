@@ -60,9 +60,11 @@ class TerraformHistoryTests(TestCase):
                 summary, = client.get(path).json()["runs"]
                 self.assertNotIn("events", summary)
                 self.assertEqual(summary["status"], "succeeded")
+                self.assertIsNone(summary["result_revision"])
                 self.assertEqual(client.get(other).json(), {"runs": []})
                 self.assertEqual(client.get(f"{other}/{run.run_id}").status_code, 404)
                 detail = client.get(f"{path}/{run.run_id}").json()
+                self.assertIsNone(detail["result_revision"])
                 self.assertEqual([event["seq"] for event in detail["events"]], [1, 2])
                 self.assertEqual(detail["events"][-1]["aws_id"], "vpc-0123456789abcdef0")
 

@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
 
@@ -91,6 +91,27 @@ class TerraformExecutionTests(TestCase):
 
     def state(self, index=0):
         return json.loads((self.root / self.stacks[index] / "terraform.tfstate").read_bytes())
+
+    def test_apply_reports_its_result_revision_without_rewriting_the_start_revision(self):
+        runner = load_runner(selected_stack(self.stacks[0]))
+        before = runner.verified_state().digest
+
+        done = self.apply()
+
+        self.assertEqual(done["status"], "succeeded")
+        self.assertEqual(done["revision"], before)
+        self.assertNotEqual(done["result_revision"], before)
+        self.assertEqual(done["result_revision"], runner.verified_state().digest)
+        summary, = self.client.get(self.route("runs")).json()["runs"]
+        self.assertEqual(summary["result_revision"], done["result_revision"])
+        topology = self.client.get(f"/api/stacks/{self.stacks[0]}/expected-topology").json()
+        self.assertEqual(topology["source"], "terraform-state")
+        self.assertEqual(topology["revision"], done["result_revision"])
+
+        stored = self.store.detail(self.stacks[0], UUID(summary["run_id"]))
+        with self.assertRaisesRegex(ValueError, "cannot be replaced"):
+            self.store.record(stored.model_copy(update={"result_revision": before}))
+        self.assertIsNone(self.destroy()["result_revision"])
 
     def test_workload_observation_and_service_queue_gate_the_registered_operations(self):
         self.apply()

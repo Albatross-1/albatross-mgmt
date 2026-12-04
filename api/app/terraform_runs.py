@@ -37,6 +37,7 @@ class TerraformRun(BaseModel):
     source: Identifier
     external_run_id: Identifier
     revision: Identifier
+    result_revision: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     status: RunStatus
     started_at: UtcDatetime | None = None
     updated_at: UtcDatetime
@@ -48,6 +49,11 @@ class TerraformRunDetail(TerraformRun):
 
     @model_validator(mode="after")
     def validate_timeline(self):
+        if self.result_revision is not None and (
+            self.source != "dashboard" or self.status != "succeeded"
+            or not any(event.seq == 1 and event.step == "apply" for event in self.events)
+        ):
+            raise ValueError("A result revision requires a successful dashboard apply")
         if any(time is not None and time > self.updated_at for time in (self.started_at, self.finished_at)):
             raise ValueError("Run timestamps must not be after updated_at")
         if self.started_at and self.finished_at and self.finished_at < self.started_at:
@@ -80,16 +86,23 @@ class TerraformRunStore:
     def list(self, stack_id: str, limit: int) -> list[TerraformRun]:
         with self.connect() as connection:
             rows = connection.execute("""
-                SELECT * FROM albatross_terraform_run WHERE stack_id = %s
-                ORDER BY (status IN ('queued', 'running')) DESC, updated_at DESC, run_id DESC LIMIT %s
+                SELECT run.*, result.revision AS result_revision
+                FROM albatross_terraform_run AS run
+                LEFT JOIN albatross_terraform_run_result AS result USING (run_id)
+                WHERE run.stack_id = %s
+                ORDER BY (run.status IN ('queued', 'running')) DESC, run.updated_at DESC, run.run_id DESC LIMIT %s
             """, (stack_id, limit))
             return [TerraformRun.model_validate(row) for row in rows]
 
     def detail(self, stack_id: str, run_id: UUID) -> TerraformRunDetail | None:
         with self.connect() as connection:
             connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-            run = connection.execute("SELECT * FROM albatross_terraform_run WHERE stack_id = %s AND run_id = %s",
-                                     (stack_id, run_id)).fetchone()
+            run = connection.execute("""
+                SELECT run.*, result.revision AS result_revision
+                FROM albatross_terraform_run AS run
+                LEFT JOIN albatross_terraform_run_result AS result USING (run_id)
+                WHERE run.stack_id = %s AND run.run_id = %s
+            """, (stack_id, run_id)).fetchone()
             if run is None:
                 return None
             events = self.events(connection, run_id)
@@ -140,6 +153,17 @@ class TerraformRunStore:
                         finished_at = COALESCE(finished_at, %(finished_at)s)
                     WHERE run_id = %(run_id)s
                 """, values)
+                if run.result_revision is not None:
+                    stored = connection.execute(
+                        "SELECT revision FROM albatross_terraform_run_result WHERE run_id = %s", (run.run_id,),
+                    ).fetchone()
+                    if stored is None:
+                        connection.execute(
+                            "INSERT INTO albatross_terraform_run_result (run_id, revision) VALUES (%s, %s)",
+                            (run.run_id, run.result_revision),
+                        )
+                    elif stored["revision"] != run.result_revision:
+                        raise ValueError("A recorded Terraform result revision cannot be replaced")
             with connection.cursor() as cursor:
                 cursor.executemany("""
                     INSERT INTO albatross_terraform_run_event

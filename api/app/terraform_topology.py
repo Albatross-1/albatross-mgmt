@@ -11,7 +11,7 @@ OBSERVABLE_IDS = {
     "aws_route_table": r"rtb-[0-9a-f]+",
     "aws_nat_gateway": r"nat-[0-9a-f]+",
     "aws_instance": r"i-[0-9a-f]+",
-    "aws_lb": r"arn:[a-z0-9-]+:elasticloadbalancing:[a-z0-9-]+:[0-9]+:loadbalancer/app/[A-Za-z0-9/-]+",
+    "aws_lb": r"arn:[a-z0-9-]+:elasticloadbalancing:[a-z0-9-]+:[0-9]+:loadbalancer/(?P<lb_type>app|net|gwy)/[A-Za-z0-9/-]+",
     "aws_lb_target_group": r"arn:[a-z0-9-]+:elasticloadbalancing:[a-z0-9-]+:[0-9]+:targetgroup/[A-Za-z0-9/-]+",
 }
 
@@ -32,8 +32,14 @@ def topology_from_state(stack_id: str, revision: str, state: dict) -> ExpectedTo
                     associations.add((attributes["subnet_id"], attributes["route_table_id"]))
             elif kind in OBSERVABLE_IDS:
                 aws_id = attributes.get("id")
-                if not isinstance(aws_id, str) or not re.fullmatch(OBSERVABLE_IDS[kind], aws_id):
+                match = re.fullmatch(OBSERVABLE_IDS[kind], aws_id) if isinstance(aws_id, str) else None
+                if match is None:
                     raise ValueError("Unrecognized managed resource ID")
+                # The progress check reads application load balancers and their target groups from /api/traffic/alb.
+                if kind == "aws_lb" and match["lb_type"] != "app":
+                    continue
+                if kind == "aws_lb_target_group" and attributes.get("protocol") not in (None, "", "HTTP", "HTTPS"):
+                    continue
                 resources[aws_id] = ExpectedResource(key=aws_id, kind=kind, enabled=True, aws_id=aws_id)
     links = [
         ExpectedLink(from_key=subnet, to_key=table, kind="subnet_route_table")

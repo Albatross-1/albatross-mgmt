@@ -20,6 +20,11 @@ CREATE TABLE IF NOT EXISTS public.albatross_terraform_run (
 CREATE INDEX IF NOT EXISTS albatross_terraform_run_stack_updated
     ON public.albatross_terraform_run (stack_id, updated_at DESC, run_id DESC);
 
+CREATE TABLE IF NOT EXISTS public.albatross_terraform_run_result (
+    run_id uuid PRIMARY KEY REFERENCES public.albatross_terraform_run (run_id) ON DELETE CASCADE,
+    revision text NOT NULL CHECK (revision ~ '^[0-9a-f]{64}$')
+);
+
 CREATE TABLE IF NOT EXISTS public.albatross_terraform_run_event (
     run_id uuid NOT NULL REFERENCES public.albatross_terraform_run (run_id) ON DELETE CASCADE,
     seq integer NOT NULL CHECK (seq > 0),

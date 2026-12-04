@@ -30,6 +30,23 @@ class TerraformTopologyTests(TestCase):
                          [("subnet-001", "rtb-001", "subnet_route_table"), ("subnet-002", "rtb-001", "subnet_route_table")])
         self.assertNotIn("sensitive", topology.model_dump_json())
 
+    def test_db_writer_nlb_does_not_hide_the_alb_or_its_target_groups(self):
+        prefix = "arn:aws:elasticloadbalancing:ap-northeast-2:111111111111:"
+        public_alb = prefix + "loadbalancer/app/web/1234"
+        db_writer = prefix + "loadbalancer/net/db-writer/5678"
+        web_group = prefix + "targetgroup/web/1234"
+        db_group = prefix + "targetgroup/db-writer/5678"
+        state = {"resources": [
+            resource("aws_vpc", {"id": "vpc-001"}),
+            resource("aws_lb", {"id": public_alb}, {"id": db_writer}),
+            resource("aws_lb_target_group", {"id": web_group, "protocol": "HTTP"},
+                     {"id": db_group, "protocol": "TCP"}),
+        ]}
+
+        topology = topology_from_state("amazon", "revision", state)
+
+        self.assertEqual({item.aws_id for item in topology.resources}, {"vpc-001", public_alb, web_group})
+
     def test_malformed_resource_ids_fail_closed(self):
         with self.assertRaises(ValueError):
             topology_from_state("ubuntu", "revision", {"resources": [resource("aws_subnet", {"id": "not-an-id"})]})
