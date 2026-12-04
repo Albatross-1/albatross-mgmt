@@ -38,31 +38,6 @@ jobs:
           test -O "$ops/releases/active-compose.json"
           test -O "$(jq -er '.overlay' "$ops/releases/active-compose.json")"
           jq -e '.version | startswith("v")' "$ops/releases/active-compose.json"
-      - name: Update the installed VM to the team release
-        env:
-          MGMT_IMAGE_ENV_FILE: ${{ inputs.image_package }}
-          MGMT_DOCKER_SUDO: '1'
-        run: |
-          compose() { sh deploy/scripts/team-compose.sh "$@"; }
-          ops=$(cd deploy && python3.12 scripts/compose_settings.py --ops-path)
-          installed_version=$(jq -er '.version' "$ops/releases/active-compose.json")
-          database=$(compose ps -q postgres)
-          test -n "$database"
-          branch=$(git symbolic-ref -q HEAD || true)
-          mkdir terraform/release-update-test
-          printf '%s\n' 'resource "terraform_data" "working_tree" {}' > terraform/release-update-test/main.tf
-          compose update
-          test "$(jq -er '.version' "$ops/releases/active-compose.json")" = "$installed_version"
-          test "$(git symbolic-ref -q HEAD || true)" = "$branch"
-          test -f terraform/release-update-test/main.tf
-          compose exec -T api test -f /opt/albatross/team-terraform-source/release-update-test/main.tf
-          test "$(compose ps -q postgres)" = "$database"
-          config=$(compose config --format json)
-          for service in gateway api worker; do
-            expected=$(jq -er --arg service "$service" '.services[$service].image' <<< "$config")
-            running=$(sudo docker inspect --format '{{.Config.Image}}' "$(compose ps -q "$service")")
-            test "$running" = "$expected"
-          done
       - name: Verify the console and bundled sources
         run: |
           curl -fsS http://127.0.0.1:8080/ > /dev/null
@@ -102,6 +77,11 @@ jobs:
               listing = json.load(response)
               assert listing["stacks"] == [] and listing["default_stack_id"] is None
           PY
+      - name: Preserve local VM settings through reinstall and team update
+        env:
+          MGMT_IMAGE_ENV_FILE: ${{ inputs.image_package }}
+          MGMT_DOCKER_SUDO: '1'
+        run: bash deploy/tests/verify_vm_settings.sh
       - name: Validate both Terraform stacks
         run: |
           for stack in amazon ubuntu; do

@@ -1,5 +1,8 @@
 import importlib.util
+import os
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -59,6 +62,22 @@ class ComposeSettingsTests(unittest.TestCase):
                         (aws / "login-home").mkdir()
                     settings.update(env, args)
                     self.assertEqual(settings.read(env)["AWS_PROFILE"], expected)
+
+    def test_runtime_defaults_keep_an_explicit_profile_and_fill_an_absent_profile(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            env = root / ".env"
+            (root / "ops" / "aws" / "login-home").mkdir(parents=True)
+            base = "AWS_REGION=eu-west-1\nMGMT_PROMETHEUS_SSM_HOST=/srv/team/monitoring\n"
+            command = [sys.executable, str(SCRIPT), "--file", str(env), "--runtime-defaults"]
+            for given, expected in (
+                (base + "AWS_PROFILE=training-profile\n", base + "AWS_PROFILE=training-profile\n"),
+                (base, base + "AWS_PROFILE=albatross-team\n"),
+            ):
+                with self.subTest(profile=settings.entries(given).get("AWS_PROFILE")):
+                    env.write_text(given, encoding="utf-8")
+                    subprocess.run(command, check=True, capture_output=True, env={**os.environ, "MGMT_OPS_DIR": ""})
+                    self.assertEqual(env.read_text(encoding="utf-8"), expected)
 
     def test_migrates_pins_and_optional_paths_without_replacing_operator_values(self):
         with TemporaryDirectory() as folder, patch.dict("os.environ", {"MGMT_OPS_DIR": ""}):

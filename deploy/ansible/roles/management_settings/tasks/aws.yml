@@ -1,5 +1,19 @@
 ---
-- name: API가 필요할 때 AWS CLI 세션을 읽도록 설정
+- name: 기존 AWS 설정 파일 확인
+  ansible.builtin.stat:
+    path: "{{ team_ops }}/aws/config"
+    follow: false
+    get_checksum: false
+  register: team_aws_config
+
+- name: 기존 AWS 프로필 등록 여부 확인
+  ansible.builtin.slurp:
+    src: "{{ team_ops }}/aws/config"
+  register: team_aws_config_content
+  no_log: true
+  when: team_aws_config.stat.isreg | default(false)
+
+- name: 팀 웹 로그인용 AWS 프로필이 없을 때 기본값 추가
   ansible.builtin.blockinfile:
     path: "{{ team_ops }}/aws/config"
     create: true
@@ -9,6 +23,13 @@
       [profile albatross-team]
       region = {{ team_effective_region }}
       credential_process = {{ team_aws_credential_command }}
+  when:
+    - not team_aws_config.stat.exists or (team_aws_config.stat.isreg | default(false))
+    - >-
+      (team_aws_config_content.content | default('') | b64decode)
+      is not search('(?m)^[ \t]*\[[ \t]*profile[ \t]+albatross-team[ \t]*\][ \t]*(?:[#;][^\r\n]*)?\r?$')
+  diff: false
+  no_log: true
   vars:
     team_aws_credential_command: >-
       /usr/bin/env HOME=/run/aws/login-home AWS_CONFIG_FILE=/run/aws/login-home/config

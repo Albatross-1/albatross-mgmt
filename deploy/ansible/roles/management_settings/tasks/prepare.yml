@@ -85,25 +85,50 @@
     force: false
     mode: '0600'
 
-- name: 이 VM에서 워크로드에 접속할 SSH 키 생성
+- name: 이미 설치된 워크로드 SSH 키 확인
+  ansible.builtin.stat:
+    path: "{{ team_ops }}/ssh/{{ item }}"
+    follow: false
+    get_checksum: false
+    get_mime: false
+  loop: [team-terraform, team-terraform.pub]
+  register: team_workload_keys
+
+- name: 기존 워크로드 공개키에 맞는 개인키 확인
+  ansible.builtin.assert:
+    that: team_workload_keys.results[0].stat.exists or not team_workload_keys.results[1].stat.exists
+    fail_msg: 기존 워크로드 공개키에 맞는 개인키를 복원하세요.
+  when: not ansible_check_mode
+
+- name: 워크로드 SSH 키가 모두 없을 때 생성
   ansible.builtin.command:
     argv: [ssh-keygen, -q, -t, ed25519, -N, '', -f, "{{ team_ops }}/ssh/team-terraform"]
     creates: "{{ team_ops }}/ssh/team-terraform"
   no_log: true
+  when: not team_workload_keys.results[0].stat.exists and not team_workload_keys.results[1].stat.exists
 
-- name: 필요할 때 워크로드 SSH 공개 키 복원
+- name: 누락된 워크로드 SSH 공개 키 추출
   ansible.builtin.command:
-    argv: [ssh-keygen, -y, -f, "{{ team_ops }}/ssh/team-terraform"]
-  register: team_workload_public_key
+    argv: [ssh-keygen, -y, -P, '', -f, "{{ team_ops }}/ssh/team-terraform"]
+  register: team_workload_derived_public_key
   changed_when: false
-  when: not ansible_check_mode
+  when:
+    - not ansible_check_mode
+    - team_workload_keys.results[0].stat.exists
+    - not team_workload_keys.results[1].stat.exists
 
-- name: 워크로드 SSH 공개 키 유지 또는 설치
+- name: 추출한 워크로드 SSH 공개 키 설치
   ansible.builtin.copy:
-    content: "{{ team_workload_public_key.stdout }}\n"
+    content: "{{ team_workload_derived_public_key.stdout }}\n"
     dest: "{{ team_ops }}/ssh/team-terraform.pub"
     force: false
     mode: '0644'
+  when: team_workload_derived_public_key.stdout is defined
+
+- name: Terraform 초기화에 사용할 워크로드 공개 키 읽기
+  ansible.builtin.slurp:
+    src: "{{ team_ops }}/ssh/team-terraform.pub"
+  register: team_workload_public_key
   when: not ansible_check_mode
 
 - name: Target v2 Amazon Terraform 구성 위치 확인
