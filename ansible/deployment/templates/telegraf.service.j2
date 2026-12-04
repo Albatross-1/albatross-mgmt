@@ -1,10 +1,15 @@
 [Unit]
-Description=Albatross Telegraf metrics
+Description=Albatross Telegraf monitoring
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 User=albatross-telegraf
+{% if albatross_loki is defined %}
+SupplementaryGroups=systemd-journal
+StateDirectory=albatross-telegraf
+StateDirectoryMode=0750
+{% endif %}
 ExecStart=/usr/local/bin/albatross-telegraf --config /etc/albatross/telegraf.conf
 Restart=on-failure
 RestartSec=2

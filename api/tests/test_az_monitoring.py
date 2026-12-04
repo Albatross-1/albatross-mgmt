@@ -216,6 +216,22 @@ class AzMonitoringTests(TestCase):
         self.assertEqual(self.logs("i-c")["status"], "permission_denied")
         self.assertEqual(self.logs("i-a")["status"], "observed")
 
+    def test_loki_displays_telegraf_body_and_preserves_other_streams(self):
+        self.add_monitors()
+        server = self.server(ZONE_A, loki=True)
+        self.publish(loki=True)
+        stamp = str(int(datetime.now(UTC).timestamp() * 1_000_000_000) - 1_000_000)
+        body = '경로 "a\\b"\n둘째 줄  '
+        labels = {"instance_id": "i-a", "az": ZONE_A, "project": "test.amazon"}
+        server.streams = [
+            {"stream": {**labels, "unit": "fastapi.service", "collector": "albatross-telegraf"},
+             "values": [[stamp, f'message="{body}" ']]},
+            {"stream": {**labels, "unit": "external.service"}, "values": [[stamp, 'message="literal" ']]},
+        ]
+        result = self.logs("i-a")
+        self.assertEqual({source["stream"]: source["lines"][0]["message"] for source in result["sources"]},
+                         {"fastapi.service": body, "external.service": 'message="literal" '})
+
     def test_monitor_uses_its_scrape_endpoints_and_keeps_process_metrics_separate(self):
         self.add_monitors()
         self.a.monitor_checks = [

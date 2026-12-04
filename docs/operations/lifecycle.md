@@ -67,7 +67,7 @@ ansible-playbook -i localhost, ../ansible/management/configure-prometheus-ssm.ym
 MGMT_DOCKER_SUDO=1 sh scripts/team-compose.sh deploy
 ```
 
-고정 배포 지문을 쓰는 VM은 API와 호스트 워커가 새 플레이북 지문을 함께 사용하도록 위의 등록 값을 갱신합니다. 조회와 서비스 실행기를 확인한 뒤 **서비스 가동**을 누르면 등록된 Loki의 로그 수집기도 준비됩니다. 서비스가 이미 실행 중이면 수집기 설정과 서비스 확인을 실행합니다. [수집 항목과 로그 확인](../../ansible/docs/metrics.md#prometheus와-loki-연결)
+고정 배포 지문을 쓰는 VM은 API와 호스트 워커가 새 플레이북 지문을 함께 사용하도록 위의 등록 값을 갱신합니다. 조회와 서비스 실행기를 확인한 뒤 **서비스 가동**을 누르면 기존 Telegraf가 같은 AZ의 Loki로 서비스 로그를 보내도록 설정됩니다. 서비스가 이미 실행 중이면 Telegraf 설정과 서비스 상태를 확인합니다. [수집 항목과 로그 확인](../../ansible/docs/metrics.md#prometheus와-loki-연결)
 
 ### 개인 팀 VM의 Git 작업 트리 사용
 

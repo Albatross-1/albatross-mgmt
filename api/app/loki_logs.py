@@ -62,6 +62,10 @@ def query_node_logs(endpoint: UnixQuery, node: Instance, project: str, end: date
             seconds, fraction = divmod(ns, NANOSECONDS)
             timestamp = f'{datetime.fromtimestamp(seconds, UTC):%Y-%m-%dT%H:%M:%S}.{fraction:09}Z'
             line_id = hashlib.sha256(json.dumps([identity, ns, message], ensure_ascii=False).encode()).hexdigest()
+            # Telegraf's Loki output wraps our one field with literal delimiters.
+            # The content between them can itself contain quotes, backslashes and newlines.
+            if labels.get("collector") == "albatross-telegraf" and message.startswith('message="') and message.endswith('" '):
+                message = message[len('message="'):-2]
             grouped.setdefault(stream, []).append((ns, LogLine(id=line_id, timestamp=timestamp, message=message[:16384])))
     return [
         LogSource(node=node.name or node.id, node_id=node.id, stream=stream, status="ok",

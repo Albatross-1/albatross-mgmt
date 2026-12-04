@@ -157,7 +157,20 @@ def state_outputs(path, scope):
     architecture = outputs.get("target_architecture", {}).get("value") or {}
     if not isinstance(architecture, dict) or ("monitoring" in architecture and not isinstance(architecture["monitoring"], dict)):
         raise Unavailable("terraform_scope_mismatch")
-    return vpc, architecture.get("monitoring")
+    monitoring = architecture.get("monitoring")
+    if not monitoring:
+        instances = outputs.get("instances", {}).get("value") or {}
+        if not isinstance(instances, dict) or not all(isinstance(node, dict) for node in instances.values()):
+            raise Unavailable("terraform_scope_mismatch")
+        from_instances = {}
+        for node in instances.values():
+            if node.get("role") == "monitoring":
+                az = node["availability_zone"]
+                if az in from_instances:
+                    raise Unavailable("terraform_monitor_mismatch")
+                from_instances[az] = {"id": node["id"], "ip": node["private_ip"]}
+        monitoring = from_instances or monitoring
+    return vpc, monitoring
 
 
 def tagged(resource, key, value):

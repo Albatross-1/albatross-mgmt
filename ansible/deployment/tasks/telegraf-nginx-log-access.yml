@@ -1,0 +1,46 @@
+---
+- name: Nginx 로그 디렉터리와 현재 로그 파일 확인
+  ansible.builtin.stat:
+    path: "{{ telegraf_nginx_log_dir }}"
+    follow: false
+  register: telegraf_nginx_directory
+
+- name: Nginx 로그가 생성된 서버에서 Telegraf 읽기 권한 준비
+  when: telegraf_nginx_directory.stat.isdir | default(false)
+  block:
+    - name: 로그 파일 접근 권한을 관리할 ACL 도구 설치
+      ansible.builtin.package:
+        name: acl
+        state: present
+
+    - name: Nginx 접근 로그와 오류 로그 확인
+      ansible.builtin.stat:
+        path: "{{ telegraf_nginx_log_dir }}/{{ item }}.log"
+        follow: false
+      loop: [access, error]
+      register: telegraf_nginx_log_files
+
+    # 기본 ACL을 두어 logrotate가 같은 디렉터리에 만든 파일도 읽을 수 있게 한다.
+    - name: 로그 디렉터리와 현재 로그 파일의 ACL 조회
+      ansible.builtin.command:
+        argv: [getfacl, --omit-header, --absolute-names, --, "{{ item }}"]
+      loop: >-
+        {{ [telegraf_nginx_log_dir]
+           + (telegraf_nginx_log_files.results | default([]) | selectattr('stat.isreg', 'defined') | selectattr('stat.isreg')
+              | map(attribute='stat.path') | list) }}
+      register: telegraf_nginx_acl
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Telegraf 계정에 Nginx 로그 읽기 권한이 필요한 경로만 설정
+      vars:
+        required_acl: >-
+          {{ ['user:albatross-telegraf:r-x', 'default:user:albatross-telegraf:r--']
+             if item.item == telegraf_nginx_log_dir else ['user:albatross-telegraf:r--'] }}
+      ansible.builtin.command:
+        argv: [setfacl, --modify, "{{ required_acl | join(',') }}", --, "{{ item.item }}"]
+      loop: "{{ telegraf_nginx_acl.results | default([]) }}"
+      when:
+        - not ansible_check_mode
+        - required_acl | difference(item.stdout_lines) | length > 0
+      changed_when: true

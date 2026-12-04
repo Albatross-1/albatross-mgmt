@@ -380,7 +380,6 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
   const vm = vmware.nodes.find(({ id }) => id === selectedId)
   const instance = vm ?? inventory?.instances.find(({ id }) => id === selectedId)
   const witness = instance && isMonitoringWitness(instance)
-  const nodeLogsExcluded = inventory && instance?.availability_zone === inventory.region + 'b'
   const audit = useAuditCatalog(active && Boolean(instance) && !witness)
   const selectedSubnet = inventory?.subnets.find(({ id }) => id === instance?.subnet_id)
   const workloads = serviceNamesByNode.get(instance?.id ?? '') ?? []
@@ -465,7 +464,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
                 availabilityZone={!vm ? instance.availability_zone : undefined} monitoringNode={!vm && instance.role === 'monitoring'} />
               {stackId && (vm
                 ? <ServiceLogsPanel stackId={stackId} node={{ id: instance.id, name: logNodeName }} kinds={nodeLogServices(workloads)} />
-                : !nodeLogsExcluded && <NodeLogsPanel stackId={stackId}
+                : <NodeLogsPanel stackId={stackId}
                   node={{ id: instance.id, name: instance.name }} availabilityZone={instance.availability_zone} />)}
             </Fragment>}
           </> : selection && <>

@@ -20,7 +20,7 @@ SUPPORT_FILES = (
     "vars/Ubuntu.yml", "callback_plugins/albatross_progress.py", "verify-example-deployment.yml",
 )
 PATRONI_DEPLOYMENT_FILES = ("deploy-patroni-app-db.yml", "tasks/read-patroni-db-role.yml")
-LOKI_DEPLOYMENT_FILES = ("deploy-loki.yml", "templates/alloy-loki.alloy.j2", "templates/alloy-loki.service.j2")
+TELEGRAF_LOG_FILES = ("tasks/telegraf-nginx-log-access.yml",)
 RUNNING = ("queued", "running")
 REVISION = re.compile(r"[0-9a-f]{64}")
 PUBLIC_PATH = re.compile(r"[a-zA-Z0-9_./-]{1,180}")
@@ -51,7 +51,7 @@ def digest(files):
 def deployment_source(root: Path) -> dict[str, str]:
     root = root.resolve(strict=True)
     paths = {root / name for name in (*PLAYBOOKS, *SUPPORT_FILES)}
-    for support in (PATRONI_DEPLOYMENT_FILES, LOKI_DEPLOYMENT_FILES):
+    for support in (PATRONI_DEPLOYMENT_FILES, TELEGRAF_LOG_FILES):
         optional_paths = {root / name for name in support}
         if any(path.exists() or path.is_symlink() for path in optional_paths):
             paths.update(optional_paths)

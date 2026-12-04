@@ -39,8 +39,28 @@ def add_loki_inventory(values: dict, inventory: dict, region: str, project: str)
     if not urls:
         return
 
-    monitor_ips = {item["ip"] for item in topology.get("monitoring", {}).values()}
+    az_pattern = re.escape(region) + r"[a-z]"
+    monitors = {}
+    for zone, monitor in topology.get("monitoring", {}).items():
+        az = region + zone if re.fullmatch(r"[a-z]", zone) else zone
+        address = str(IPv4Address(monitor["ip"]))
+        if az in monitors or address in monitors.values():
+            raise ValueError("Ambiguous Loki availability zone in the Terraform outputs")
+        monitors[checked(az, az_pattern, "Loki AZ")] = address
+
+    if not monitors:
+        # Older configurations can describe a monitor directly in the instance outputs.
+        for node in values["instances"].values():
+            if node["role"] != "monitoring":
+                continue
+            az = checked(node["availability_zone"], az_pattern, "Loki AZ")
+            address = str(IPv4Address(node["private_ip"]))
+            if az in monitors or address in monitors.values():
+                raise ValueError("Ambiguous Loki availability zone in the Terraform outputs")
+            monitors[az] = address
+
     private_networks = (IPv4Network("10.0.0.0/8"), IPv4Network("172.16.0.0/12"), IPv4Network("192.168.0.0/16"))
+    addresses = set()
     for url in urls:
         try:
             address = IPv4Address(urlsplit(url).hostname or "")
@@ -48,16 +68,18 @@ def add_loki_inventory(values: dict, inventory: dict, region: str, project: str)
             raise ValueError("Invalid Loki endpoint in the Terraform outputs") from None
         if (url != f"http://{address}:3100/loki/api/v1/push"
                 or not any(address in network for network in private_networks)
-                or (monitor_ips and str(address) not in monitor_ips)):
+                or (monitors and str(address) not in monitors.values())):
             raise ValueError("Invalid Loki endpoint in the Terraform outputs")
+        addresses.add(str(address))
 
     inventory_vars["loki_push_urls"] = sorted(set(urls))
-    inventory_vars["albatross_loki_project"] = project
     instances = {node["id"]: (name, node["availability_zone"]) for name, node in values["instances"].items()}
     for group in inventory["all"]["children"].values():
         for node_id, host in group["hosts"].items():
             name, az = instances[node_id]
-            host["albatross_loki_identity"] = {"host": name, "az": checked(az, re.escape(region) + r"[a-z]", "AZ")}
+            address = monitors.get(checked(az, az_pattern, "AZ"))
+            if address in addresses:
+                host["albatross_loki"] = {"host": name, "az": az, "project": project, "domain": f"http://{address}:3100"}
 
 
 def deployment_files(outputs: dict, ops: Path, *, include_loki: bool = True) -> dict[str, str]:
@@ -75,13 +97,16 @@ def deployment_files(outputs: dict, ops: Path, *, include_loki: bool = True) -> 
 
     inventory = values["deployment_inventory"]
     inventory_vars = inventory["all"]["vars"]
+    inventory_vars.pop("albatross_loki", None)
     checked(inventory_vars["db_hostname"], r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}", "db_hostname")
     for cidr in inventory_vars["db_app_networks"]:
         IPv4Network(cidr)
     audited = values["audit_nodes"]
     exported_ids = set()
     for group in inventory["all"]["children"].values():
+        group.get("vars", {}).pop("albatross_loki", None)
         for node_id, host in group["hosts"].items():
+            host.pop("albatross_loki", None)
             checked(node_id, r"i-[a-f0-9]+", "instance ID")
             node = audited[node_id]
             scap = host.setdefault("albatross_scap", node.get("scap"))

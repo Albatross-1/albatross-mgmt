@@ -1,13 +1,22 @@
 ---
-- name: 등록된 노드에 서비스 상태와 호스트 지표 수집 설정
-  hosts: web:api:db:db_standby:db_restore:vmware
+- name: 등록된 노드에 서비스 상태와 지표 및 로그 수집 설정
+  hosts: "{{ telegraf_hosts | default('web:api:db:db_standby:db_restore:vmware') }}"
   serial: 2
   become: true
   gather_facts: false
   any_errors_fatal: true
   vars:
     albatross_progress_step: telegraf
+    telegraf_state_directory: /var/lib/albatross-telegraf
+    telegraf_nginx_log_dir: /var/log/nginx
     telegraf_ec2_amd64: "{{ (albatross_node_id | default('')) is match('^i-[a-f0-9]+$') and ansible_facts.get('architecture') == 'x86_64' }}"
+    journal_units_by_role:
+      web: [nginx.service]
+      api: [fastapi.service]
+      db: [patroni.service, postgresql.service]
+      db_standby: [patroni.service]
+      db_restore: [postgresql.service]
+    telegraf_log_units: "{{ group_names | intersect(journal_units_by_role.keys() | list) | map('extract', journal_units_by_role) | flatten | unique | sort }}"
     role_checks:
       web: [{service: Nginx, kind: http, port: 80, path: /healthz}]
       api: [{service: FastAPI, kind: http, port: 8000, path: /api/v1/utils/health-check/}]
@@ -34,11 +43,15 @@
     - name: EC2 아키텍처 확인
       ansible.builtin.setup:
         gather_subset: ["!all", "!min", architecture]
-      when: (albatross_node_id | default('')) is match('^i-[a-f0-9]+$')
+      when:
+        - not telegraf_config_only | default(false) | bool
+        - (albatross_node_id | default('')) is match('^i-[a-f0-9]+$')
 
     # EC2는 아키텍처에 맞는 아카이브와 실행 파일을 각각 검증한 뒤 설치한다.
     - name: EC2에서 Telegraf 직접 다운로드 및 설치
-      when: telegraf_ec2_amd64
+      when:
+        - not telegraf_config_only | default(false) | bool
+        - telegraf_ec2_amd64
       vars:
         telegraf_install_path: /usr/local/bin/albatross-telegraf
         telegraf_member: telegraf-1.40.4/usr/bin/telegraf
@@ -117,7 +130,9 @@
         owner: root
         group: root
         mode: "0755"
-      when: not telegraf_ec2_amd64
+      when:
+        - not telegraf_config_only | default(false) | bool
+        - not telegraf_ec2_amd64
       notify: Telegraf 지표 수집기 재시작
 
     - name: 로컬 서비스 상태 점검 스크립트 설치
@@ -138,6 +153,12 @@
         mode: "0644"
       notify: Telegraf 지표 수집기 재시작
 
+    - name: Nginx 로그를 읽는 계정 권한 설정
+      ansible.builtin.import_tasks: tasks/telegraf-nginx-log-access.yml
+      when:
+        - albatross_loki is defined
+        - "'web' in group_names"
+
     - name: Telegraf와 시스템 서비스 설정
       ansible.builtin.template:
         src: "{{ item.template }}"
@@ -145,8 +166,11 @@
         owner: root
         group: root
         mode: "0644"
+        validate: "{{ item.validate | default(omit) }}"
       loop:
-        - {template: telegraf.conf.j2, path: /etc/albatross/telegraf.conf}
+        - template: telegraf.conf.j2
+          path: /etc/albatross/telegraf.conf
+          validate: /usr/local/bin/albatross-telegraf --config %s --test --input-filter cpu
         - {template: telegraf.service.j2, path: /etc/systemd/system/albatross-telegraf.service}
       notify: Telegraf 지표 수집기 재시작
 
@@ -173,6 +197,33 @@
       until: metrics.status | default(-1) == 200 and 'cpu_usage' in metrics.content | default('')
       retries: 10
       delay: 2
+
+    - name: 이전 배포가 설치한 Alloy 유닛 확인
+      ansible.builtin.stat:
+        path: /etc/systemd/system/albatross-alloy.service
+      register: previous_log_collector
+
+    # 새 Telegraf의 지표 응답을 확인한 뒤 이전 배포에서 쓰던 전용 수집기를 내린다.
+    - name: 이전 배포의 Alloy 서비스를 중지하고 설정 정리
+      when: previous_log_collector.stat.isreg | default(false)
+      block:
+        - name: 이전 Alloy 서비스를 중지하고 부팅 등록 해제
+          ansible.builtin.systemd_service:
+            name: albatross-alloy.service
+            enabled: false
+            state: stopped
+
+        - name: 이전 배포가 만든 Alloy 설정과 유닛 제거
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - /etc/systemd/system/albatross-alloy.service
+            - /etc/albatross/alloy-loki.alloy
+
+        - name: 이전 유닛 제거를 systemd에 반영
+          ansible.builtin.systemd_service:
+            daemon_reload: true
 
   handlers:
     - name: Telegraf 지표 수집기 재시작

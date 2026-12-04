@@ -16,28 +16,45 @@ class DeploymentInputTests(TestCase):
     def test_loki_inventory_uses_registered_project_ec2_az_and_private_outputs(self):
         node = "i-0123456789abcdef0"
         target = "http://10.150.5.10:3100/loki/api/v1/push"
+        monitor_b = "i-0123456789abcdef1"
+        monitor_c = "i-0123456789abcdef2"
+        west = "i-0123456789abcdef3"
+        west_target = "http://10.150.6.10:3100/loki/api/v1/push"
         host = {"albatross_node_id": node, "ansible_host": "10.150.1.4", "ansible_user": "team-user"}
+        west_host = {"albatross_node_id": west, "ansible_host": "10.150.2.4", "ansible_user": "team-user"}
         inventory = {"all": {"vars": {"db_hostname": "db.example.internal", "db_app_networks": [],
-                                       "loki_push_urls": [target]},
-                             "children": {"web": {"hosts": {node: host}}}}}
+                                       "loki_push_urls": [west_target, target]},
+                             "children": {"web": {"hosts": {node: host, west: west_host}}}}}
         values = {
             "management_env": {"AWS_REGION": "eu-west-1", "MGMT_AWS_PROJECT": "team-example"},
             "alb": {"name": "lab-edge", "dns_name": "lab.example.com", "protocol": "HTTP", "probe_paths": ["/healthz"]},
             "deployment_inventory": inventory,
-            "instances": {"frontend": {"id": node, "role": "web", "availability_zone": "eu-west-1b"}},
-            "audit_nodes": {node: {"address": "10.150.1.4", "ssh_user": "team-user", "ssh_port": 22}},
+            "instances": {
+                "frontend": {"id": node, "role": "web", "availability_zone": "eu-west-1b"},
+                "frontend-west": {"id": west, "role": "web", "availability_zone": "eu-west-1c"},
+                "monitor-b": {"id": monitor_b, "role": "monitoring", "availability_zone": "eu-west-1b", "private_ip": "10.150.5.10"},
+                "monitor-c": {"id": monitor_c, "role": "monitoring", "availability_zone": "eu-west-1c", "private_ip": "10.150.6.10"},
+            },
+            "audit_nodes": {ident: {"address": f"10.150.{idx}.4", "ssh_user": "team-user", "ssh_port": 22}
+                            for idx, ident in enumerate((node, west), 1)},
         }
         outputs = {key: {"value": value} for key, value in values.items()}
         published = json.loads(sync.deployment_files(outputs, Path("ops"))["deployment.json"])["all"]
-        self.assertEqual(published["vars"]["loki_push_urls"], [target])
-        self.assertEqual(published["vars"]["albatross_loki_project"], "team-example")
-        self.assertEqual(published["children"]["web"]["hosts"][node]["albatross_loki_identity"],
-                         {"az": "eu-west-1b", "host": "frontend"})
+        self.assertEqual(published["vars"]["loki_push_urls"], [target, west_target])
+        hosts = published["children"]["web"]["hosts"]
+        self.assertEqual(hosts[node]["albatross_loki"], {"az": "eu-west-1b", "host": "frontend",
+                         "project": "team-example", "domain": "http://10.150.5.10:3100"})
+        self.assertEqual(hosts[west]["albatross_loki"]["domain"], "http://10.150.6.10:3100")
+        inventory["all"]["vars"]["loki_push_urls"] = [target]
+        published = json.loads(sync.deployment_files(outputs, Path("ops"))["deployment.json"])["all"]
+        self.assertNotIn("albatross_loki", published["children"]["web"]["hosts"][west])
         inventory["all"]["vars"]["loki_push_urls"] = ["http://198.51.100.42:3100/loki/api/v1/push"]
         with self.assertRaisesRegex(ValueError, "Loki endpoint"):
             sync.deployment_files(outputs, Path("ops"))
         operation = sync.deployment_files(outputs, Path("ops"), include_loki=False)
-        self.assertNotIn("loki_push_urls", json.loads(operation["deployment.json"])["all"]["vars"])
+        published = json.loads(operation["deployment.json"])["all"]
+        self.assertNotIn("loki_push_urls", published["vars"])
+        self.assertNotIn("albatross_loki", published["children"]["web"]["hosts"][node])
 
     def test_patroni_keeps_the_writer_dns_and_distinguishes_audit_only_nodes(self):
         primary, standby, witness, monitoring = ("i-000001", "i-000002", "i-000003", "i-000004")
@@ -64,12 +81,16 @@ class DeploymentInputTests(TestCase):
                                                    (web_a, "web", "a"), (web_c, "web", "c"),
                                                    (api_a, "api", "a"), (api_c, "api", "c"))},
             "target_architecture": {"db_writer_host": "db-writer.lab.internal", "etcd_witness_id": witness,
-                                    "monitoring": {"a": {"id": monitoring}}},
+                                    "monitoring": {"a": {"id": monitoring, "ip": audited[monitoring]["address"]}},
+                                    "loki_push_urls": [f"http://{audited[monitoring]['address']}:3100/loki/api/v1/push"]},
         }
         outputs = {key: {"value": item} for key, item in values.items()}
         files = sync.deployment_files(outputs, Path("ops"))
         self.assertEqual(set(json.loads(files["terraform-audit.json"])), set(audited))
-        self.assertEqual(set(json.loads(files["deployment.json"])["all"]["children"]), {"db", "db_standby", "web", "api"})
+        groups = json.loads(files["deployment.json"])["all"]["children"]
+        self.assertEqual(set(groups), {"db", "db_standby", "web", "api"})
+        self.assertEqual(groups["api"]["hosts"][api_a]["albatross_loki"]["az"], "ap-northeast-2a")
+        self.assertNotIn("albatross_loki", groups["api"]["hosts"][api_c])
         values["instances"][api_c]["availability_zone"] = "ap-northeast-2a"
         with self.assertRaisesRegex(ValueError, "same two availability zones"):
             sync.deployment_files(outputs, Path("ops"))

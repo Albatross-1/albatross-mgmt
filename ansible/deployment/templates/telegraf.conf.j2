@@ -2,6 +2,9 @@
   interval = "5s"
   flush_interval = "2s"
   omit_hostname = true
+{% if albatross_loki is defined %}
+  statefile = {{ (telegraf_state_directory ~ '/state.json') | to_json }}
+{% endif %}
 
 [[inputs.cpu]]
   percpu = false
@@ -26,3 +29,57 @@
   listen = "{{ telegraf_bind_ip | default(ansible_host) }}:9273"
   metric_version = 1
   expiration_interval = "15s"
+  namedrop = ["albatross_service_log"]
+
+{% if albatross_loki is defined %}
+{% macro log_tags(plugin) -%}
+  [inputs.{{ plugin }}.tags]
+    collector = "albatross-telegraf"
+    instance_id = {{ albatross_node_id | to_json }}
+    az = {{ albatross_loki.az | to_json }}
+    project = {{ albatross_loki.project | to_json }}
+    host = {{ albatross_loki.host | to_json }}
+{%- endmacro %}
+{% if telegraf_nginx_directory.stat.isdir | default(false) %}
+{% for log in ['access', 'error'] %}
+[[inputs.tail]]
+  files = [{{ (telegraf_nginx_log_dir ~ '/' ~ log ~ '.log') | to_json }}]
+  initial_read_offset = "saved-or-end"
+  path_tag = ""
+  name_override = "albatross_service_log"
+  data_format = "value"
+  data_type = "string"
+  value_field_name = "message"
+{{ log_tags('tail') }}
+    unit = "nginx.{{ log }}"
+
+{% endfor %}
+{% endif %}
+[[inputs.execd]]
+  command = [
+    "/usr/bin/journalctl", "--no-pager", "--follow", "--since=-30min", "--no-tail",
+    "--output=json", "--output-fields=MESSAGE,_SYSTEMD_UNIT",
+    {{ ('--cursor-file=' ~ telegraf_state_directory ~ '/journal.cursor') | to_json }},
+{% for unit in telegraf_log_units %}
+    {{ ('_SYSTEMD_UNIT=' ~ unit) | to_json }},
+{% endfor %}
+  ]
+  signal = "none"
+  name_override = "albatross_service_log"
+  data_format = "json_v2"
+  [[inputs.execd.json_v2]]
+    timestamp_path = "__REALTIME_TIMESTAMP"
+    timestamp_format = "unix_us"
+    [[inputs.execd.json_v2.field]]
+      path = "MESSAGE"
+      rename = "message"
+      type = "string"
+    [[inputs.execd.json_v2.tag]]
+      path = "_SYSTEMD_UNIT"
+      rename = "unit"
+{{ log_tags('execd') }}
+
+[[outputs.loki]]
+  domain = {{ albatross_loki.domain | to_json }}
+  namepass = ["albatross_service_log"]
+{% endif %}

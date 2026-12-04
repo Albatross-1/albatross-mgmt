@@ -508,7 +508,7 @@ class Worker:
         try:
             with subprocess.Popen(launch, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                   stderr=subprocess.DEVNULL) as process:
-                timeout = self.releases.DOWNLOAD_WINDOW if deployment or dispatch == "deploy-loki.yml" else 150
+                timeout = self.releases.DOWNLOAD_WINDOW if deployment or dispatch == "deploy-observability.yml" else 150
                 deadline = time.monotonic() + timeout
                 while process.poll() is None:
                     if on_tick:
@@ -679,15 +679,18 @@ class Worker:
         self.verify_services(run, stack, root, db, record, start=installed, patroni=patroni)
 
     def configure_logs(self, run, stack, root, record):
-        if not (root / "source/deploy-loki.yml").is_file():
+        if not (root / "source/tasks/telegraf-nginx-log-access.yml").is_file():
             return
-        inventory = json.loads((root / "deployment.json").read_bytes())
-        if not inventory["all"]["vars"].get("loki_push_urls"):
-            return
-        record("logs", "running", "log_collection_check")
-        if self.exec_playbook(run, stack, root, "deploy-loki.yml") != 0:
+        groups = json.loads((root / "deployment.json").read_bytes())["all"]["children"]
+        routes = any("albatross_loki" in host for group in groups.values() for host in group["hosts"].values())
+        if routes:
+            record("logs", "running", "log_collection_check")
+        if self.exec_playbook(run, stack, root, "deploy-observability.yml", variables={"telegraf_config_only": True}) != 0:
             raise Blocked("log_collection_failed", "logs")
-        record("logs", "succeeded", "log_collection_ready")
+        if routes:
+            record("logs", "succeeded", "log_collection_ready")
+        else:
+            record("logs", "skipped", "log_collection_unconfigured")
 
     def verify_services(self, run, stack, root, db, record, *, start=False, patroni=False):
         for unit in SERVICE_STEPS:

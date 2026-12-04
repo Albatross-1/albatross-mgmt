@@ -260,7 +260,8 @@ class PrometheusSSMTests(unittest.TestCase):
         self.write(state, {"lineage": "eu-lineage", "outputs": {
             "vpc_id": {"value": second_vpc},
             "management_env": {"value": {"AWS_REGION": "eu-west-1", "MGMT_AWS_PROJECT": "team-europe"}},
-            "target_architecture": {"value": {"monitoring": {"b": {"id": node, "ip": "10.90.1.5"}}}},
+            "instances": {"value": {"monitor-b": {"id": node, "private_ip": "10.90.1.5", "role": "monitoring",
+                                                  "availability_zone": "eu-west-1b"}}},
         }})
         self.start()
         self.await_zones((("a-loki", "state", "ready"), ("c-loki", "state", "ready")))
