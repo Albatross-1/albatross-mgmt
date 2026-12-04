@@ -1,32 +1,32 @@
-# Ubuntu 24.04 LTS용 예제입니다. 로컬 복사본을 만든 뒤 예시 값을 채웁니다.
-# 아래 계정 ID, AMI, SSH 공개 키, 접속 IP 예시를 본인 값으로 바꿉니다.
+# ubuntu/에서 `cp -n terraform.tfvars.example terraform.tfvars`로 복사합니다.
+# 등록할 프로젝트·리전, AMI, SSH 공개 키, 접속 허용 IP를 본인 VM에 맞춥니다.
 
 # AWS 자격 증명은 VM의 AWS_PROFILE에서 읽습니다.
-aws_region     = "ap-northeast-2"
+aws_region = "ap-northeast-2"
 
 # 관리 화면에 등록한 Project 태그와 같은 값입니다. 계정을 공유하면 팀원마다 다른 태그를 사용합니다.
-project         = "albatross-ubuntu-v2"
-vpc_cidr        = "10.92.0.0/16"
-internal_domain = "ubuntu-v2.albatross.test"
+project         = "albatross-ubuntu"
+vpc_cidr        = "10.91.0.0/16"
+internal_domain = "ubuntu.albatross.test"
 
 # 본인 AWS 계정에서 사용할 수 있는 서로 다른 두 가용 영역을 지정합니다.
 # 각 서브넷은 vpc_cidr에 포함되고 서로 겹치지 않아야 합니다.
 zones = {
   a = {
     availability_zone = "ap-northeast-2a"
-    public_cidr       = "10.92.0.0/24"
-    app_cidr          = "10.92.10.0/24"
-    db_cidr           = "10.92.20.0/24"
+    public_cidr       = "10.91.0.0/24"
+    app_cidr          = "10.91.10.0/24"
+    db_cidr           = "10.91.20.0/24"
   }
   c = {
     availability_zone = "ap-northeast-2c"
-    public_cidr       = "10.92.1.0/24"
-    app_cidr          = "10.92.11.0/24"
-    db_cidr           = "10.92.21.0/24"
+    public_cidr       = "10.91.1.0/24"
+    app_cidr          = "10.91.11.0/24"
+    db_cidr           = "10.91.21.0/24"
   }
 }
 
-# AWS CLI에 로그인한 뒤 Ubuntu 24.04 LTS amd64 AMI ID를 조회해 instances 6곳과 target_architecture 1곳(총 7곳)에 넣습니다.
+# AWS CLI에 로그인한 뒤 Ubuntu 24.04 LTS amd64 AMI ID를 조회해 아래 5곳에 넣습니다.
 # aws ssm get-parameter --region ap-northeast-2 --name /aws/service/canonical/ubuntu/server/noble/stable/current/amd64/hvm/ebs-gp3/ami-id --query Parameter.Value --output text
 # 가용 영역마다 web과 api가 1대 이상 있어야 하며, 전체 기본 DB는 1대입니다.
 instances = {
@@ -65,18 +65,10 @@ instances = {
     instance_type = "t3.small"
     ssh_user      = "ubuntu"
   }
-  db-c = {
-    role          = "db_standby"
-    zone          = "c"
-    ami_id        = "ami-00000000000000000"
-    instance_type = "t3.small"
-    ssh_user      = "ubuntu"
-  }
 }
 
 # 관리 VM에서 사용할 OpenSSH 공개 키 파일(.pub)의 한 줄 전체를 넣습니다.
-# 키가 없으면: ssh-keygen -t ed25519 -f ~/.ssh/albatross-ubuntu-v2
-# 공개 키 확인: cat ~/.ssh/albatross-ubuntu-v2.pub
+# 팀 설치의 기본 공개 키는 ../../deploy/ops/ssh/team-terraform.pub 에 있습니다.
 ssh_public_key = "REPLACE_WITH_YOUR_OPENSSH_PUBLIC_KEY"
 
 # ALB에 접속할 PC의 공인 IPv4 뒤에 /32를 붙입니다.
@@ -87,15 +79,3 @@ enable_nat            = true
 nat_availability_mode = "regional"
 enable_ssm_management = true
 client_vpn            = null
-
-# ---- 새 구성안 ----
-enable_db_backups        = true
-enable_az_priority       = false
-enable_dedicated_ingress = false
-
-target_architecture = {
-  witness_availability_zone = "ap-northeast-2b"
-  witness_db_cidr           = "10.92.22.0/24"
-  monitoring_cidrs          = { a = "10.92.30.0/24", c = "10.92.31.0/24" }
-  ami_id                    = "ami-00000000000000000"
-}

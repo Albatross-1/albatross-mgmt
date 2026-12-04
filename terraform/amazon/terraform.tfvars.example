@@ -1,8 +1,8 @@
-# amazon/에서 `cp terraform.tfvars.example terraform.tfvars`로 복사합니다.
-# 아래 계정 ID, AMI, SSH 공개 키, 접속 IP 예시를 본인 값으로 바꿉니다.
+# amazon/에서 `cp -n terraform.tfvars.example terraform.tfvars`로 복사합니다.
+# 등록할 프로젝트·리전, AMI, SSH 공개 키, 접속 허용 IP를 본인 VM에 맞춥니다.
 
 # AWS 자격 증명은 VM의 AWS_PROFILE에서 읽습니다.
-aws_region     = "ap-northeast-2"
+aws_region = "ap-northeast-2"
 
 # 관리 화면에 등록한 Project 태그와 같은 값입니다. 계정을 공유하면 팀원마다 다른 태그를 사용합니다.
 project         = "albatross-amazon"
@@ -68,8 +68,7 @@ instances = {
 }
 
 # 관리 VM에서 사용할 OpenSSH 공개 키 파일(.pub)의 한 줄 전체를 넣습니다.
-# 키가 없으면: ssh-keygen -t ed25519 -f ~/.ssh/albatross-amazon
-# 공개 키 확인: cat ~/.ssh/albatross-amazon.pub
+# 팀 설치의 기본 공개 키는 ../../deploy/ops/ssh/team-terraform.pub 에 있습니다.
 ssh_public_key = "REPLACE_WITH_YOUR_OPENSSH_PUBLIC_KEY"
 
 # ALB에 접속할 PC의 공인 IPv4 뒤에 /32를 붙입니다.

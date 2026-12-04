@@ -36,7 +36,7 @@ Terraform이 네트워크와 서버를 만들면 모니터링 서비스는 첫 �
 | `target-monitoring.tf`, `monitoring/` | 모니터링 EC2 2대, 데이터 EBS, 첫 부팅 스크립트와 알림 규칙 |
 | `outputs.tf`, `target-outputs.tf` | ALB 주소, 서버 ID·IP, DB writer 주소와 Ansible용 출력 |
 | `dedicated-ingress.tf`, `legacy-failover.tf`, `az_priority.py` | 기존 인그레스와 AZ 전환 기능. V2에서는 두 기능을 끔 |
-| `terraform.tfvars.target.example`, `install.sh`, `mon.sh` | 입력 예제, 로컬 설정·인증서 생성, 모니터링 점검 |
+| `terraform.tfvars.example`, `install.sh`, `mon.sh` | 팀 입력 예시, 실습용 인증서 준비, 모니터링 점검 |
 
 `target_architecture`를 설정하면 V2 자원이 켜집니다. 같은 VPC 안에 서로 겹치지 않는 서브넷을 지정하고, 기존 DB의 반대 AZ에 `db_standby` 노드 1대를 추가하세요. Witness는 서비스가 쓰는 두 AZ와 다른 AZ에 둡니다. V2에서는 Regional NAT와 SSM을 켜고 `enable_az_priority`와 `enable_dedicated_ingress`를 끕니다.
 
@@ -44,7 +44,13 @@ Terraform이 네트워크와 서버를 만들면 모니터링 서비스는 첫 �
 
 ### 공통 입력 준비
 
-예제에 AWS 계정 ID, 사용할 리전과 AZ, 관리용 SSH 공개키, ALB에 접속할 공인 IPv4 CIDR을 채웁니다. 한 PC만 허용하려면 해당 공인 IPv4에 `/32`를 붙입니다. 서울 리전의 Canonical Ubuntu 24.04 AMI는 다음 명령으로 확인합니다.
+관리 VM에서 `terraform/target-v2-ubuntu`로 이동해 [공통 입력 예시](terraform.tfvars.example)를 복사합니다. 기존 `terraform.tfvars`나 자동으로 로드되는 `*.auto.tfvars.json`이 있으면 해당 파일을 사용하세요.
+
+```bash
+cp -n terraform.tfvars.example terraform.tfvars
+```
+
+로컬 입력에 사용할 리전과 세 AZ, 관리 VM의 워크로드 SSH 공개 키, ALB에 접속할 공인 IPv4 CIDR을 채웁니다. 팀 설치의 기본 공개 키는 저장소 루트 기준 `deploy/ops/ssh/team-terraform.pub`입니다. 한 PC만 허용하려면 공인 IPv4에 `/32`를 붙입니다. 서울 리전에서 Canonical Ubuntu 24.04 AMI를 조회하는 예입니다. 다른 리전은 `--region`을 변경하세요.
 
 ```bash
 aws ssm get-parameter --region ap-northeast-2 \
@@ -56,24 +62,21 @@ aws ssm get-parameter --region ap-northeast-2 \
 
 ### Albatross 웹에서 실행
 
-1. 팀 설치에서 등록한 **Ubuntu 24.04 v2** 스택을 선택합니다. 기본 AWS 프로젝트 태그는 `albatross-ubuntu-v2`, VPC 대역은 `10.92.0.0/16`이며 Terraform 상태는 스택 ID `target-v2-ubuntu`에 저장합니다.
-2. **AWS 로그인 → Terraform 실행 대상 준비**를 실행합니다. 연결한 계정과 리전에서 Ubuntu 24.04 AMI와 세 가용 영역을 확인하고, 관리 VM의 워크로드 SSH 공개키를 사용합니다.
-3. **운영 현황 → Ubuntu 24.04 v2 → 인프라 구성**에서 **기본 구성** 또는 **Git 작업 트리**를 선택합니다. **계획 확인**에서 생성·변경·삭제·교체 내역을 검토한 뒤 승인합니다.
+웹에서 새 스택에 이 템플릿을 연결하려면 공통 입력을 준비한 뒤 **운영 현황 → VPC 추가**에서 구성으로 `target-v2-ubuntu`를 선택합니다. 웹에 등록한 리전과 로컬 입력의 리전·AZ·AMI를 맞추고 VPC 대역을 확인하세요. **인프라 구성 → 계획 확인**에서 변경 내역을 검토한 뒤 승인합니다.
+
+기존 팀 설치에서 **AWS 로그인 → Terraform 실행 대상 준비**로 등록한 **Ubuntu 24.04 v2** 스택은 이미 생성된 실행 입력과 state를 사용합니다. 이 스택에서는 **기본 구성** 또는 **Git 작업 트리**를 선택할 수 있습니다.
 
 ### Terraform CLI에서 실행
 
-AWS CLI에 로그인한 관리 서버에서 Terraform 1.11 이상 2.0 미만과 OpenSSL을 준비합니다. 독립 CLI 실습의 예제 프로젝트명은 `albatross-ubuntu-v2`입니다.
+AWS CLI에 로그인한 관리 서버에서 Terraform 1.11 이상 2.0 미만을 준비합니다. 앞에서 채운 `terraform.tfvars`의 예제 프로젝트명은 `albatross-ubuntu-v2`입니다.
 
 ```bash
-cp terraform.tfvars.target.example my.tfvars
-# my.tfvars에 위 공통 입력의 실제 값을 채운 다음 실행
-bash install.sh my.tfvars
 terraform init
 terraform validate
 terraform plan
 ```
 
-`install.sh`는 `terraform.tfvars`와 테스트용 자체 서명 인증서를 생성합니다. HTTPS는 `lab_certificate_directory` 또는 `alb_certificate_arn`을 설정하면 활성화됩니다. 개인 `.tfvars`, 인증서·키, state와 저장된 Plan은 Git에 올리지 않습니다.
+HTTPS를 사용할 때는 `alb_certificate_arn`에 같은 리전의 ACM 인증서를 지정하거나 `lab_certificate_directory`에 준비한 실습용 인증서 디렉터리를 지정합니다. 실제 `.tfvars`, 인증서·키, state와 저장된 Plan은 관리 VM에 보관합니다.
 
 ## 4. 모니터링과 장애 처리
 

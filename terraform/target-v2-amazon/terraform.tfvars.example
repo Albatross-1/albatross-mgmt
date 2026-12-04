@@ -1,19 +1,17 @@
-# terraform.tfvars 예시입니다. 필요한 줄만 terraform.tfvars에 적으세요. (이 파일을 통째로 복사하지 마세요)
-# 보통은 아래 첫 줄(접속 허용 IP)만 있으면 됩니다. terraform/README.md 3장의 한 줄 명령이 자동으로 만들어 줍니다.
+# Amazon Linux 2023 V2의 선택 입력입니다. 기존 terraform.tfvars에 필요한 항목만 추가하세요.
+# Albatross 웹에서는 선택한 스택의 리전과 Project 태그를 사용합니다.
+# 서울 외 리전의 경우 zones와 target_architecture.witness_availability_zone도 함께 지정합니다.
+# aws_region = "ap-northeast-2"
+# project    = "albatross-amazon"
 
-# [권장] 공개 ALB에 접속할 수 있는 내 공인 IP. 비우면 인프라는 만들어지지만 접속이 모두 닫힙니다.
-# 이미 정한 IP를 다른 IP로 바꾸면 보안 그룹 규칙이 교체되어 웹 콘솔로 적용할 수 없습니다. (새로 추가하는 것은 가능)
-# edge_ipv4_cidrs = ["203.0.113.10/32"]
+# 빈 목록은 ALB의 클라이언트 IPv4 인바운드를 닫습니다.
+# 접속이 필요하면 허용할 공인 IPv4를 CIDR로 적습니다. 예시 주소는 203.0.113.10/32입니다.
+edge_ipv4_cidrs = []
 
-# [보통 불필요] SSH 공개 키는 팀 설치 프로그램이 만든 키를 자동으로 씁니다. 직접 정하고 싶을 때만 적으세요.
-# 서버에 심는 공개 키와 Ansible이 쓰는 개인 키는 한 쌍이어야 합니다.
-# ssh_public_key = "ssh-ed25519 AAAA... user@host"
+# 팀 설치에서 생성한 워크로드 공개 키를 기본으로 사용합니다.
+# 직접 지정할 때는 아래 두 옵션 중 하나를 사용하세요.
+# ssh_public_key_file = "/opt/albatross/team-terraform.pub"
+# ssh_public_key      = "REPLACE_WITH_YOUR_OPENSSH_PUBLIC_KEY"
 
-# [선택] 프로젝트 이름. 기본값: albatross-amazon
-# project = "albatross-amazon"
-
-# [선택] 다른 계정에서 실수로 실행하는 것을 막고 싶을 때 계정 ID를 적습니다. 기본값: 막지 않음
-# aws_account_id = "123456789012"
-
-# [선택] 공개 ALB에 쓸 공인 인증서(ACM) ARN. 비우면 자체 서명 인증서를 만듭니다.
-# alb_certificate_arn = "arn:aws:acm:ap-northeast-2:123456789012:certificate/..."
+# 같은 리전의 ACM 인증서를 지정하는 예시입니다. 생략하면 자체 서명 인증서를 사용합니다.
+# alb_certificate_arn = "arn:aws:acm:ap-northeast-2:123456789012:certificate/00000000-0000-0000-0000-000000000000"

@@ -4,6 +4,19 @@
 
 운영 현황에서 **+ VPC 추가**를 누르면 이 디렉터리의 구성을 선택할 수 있습니다. 웹 등록용 구성은 `project`와 `aws_region`을 받으며 새 VPC에는 `Project` 태그를 붙입니다. 기존 VPC용 구성은 `albatross-stack.json`에 `"vpc_modes": ["existing"]`을 명시하고 `existing_vpc_id`를 받습니다. [기존 VPC 연결 예시](existing-vpc-security-group/main.tf) · [팀 설치 가이드](../docs/operations/team-install.md#4-같은-웹에서-aws-인프라-구성)
 
+## 구성별 팀 입력 예시
+
+| Terraform 구성 | Git 입력 예시 | VM에서 준비할 값 |
+| --- | --- | --- |
+| `amazon` | [Amazon Linux 2023](amazon/terraform.tfvars.example) | 현재 리전의 AMI와 AZ, 워크로드 SSH 공개키, 허용할 ALB 접속 대역 |
+| `ubuntu` | [Ubuntu 24.04](ubuntu/terraform.tfvars.example) | 현재 리전의 AMI와 AZ, 워크로드 SSH 공개키, 허용할 ALB 접속 대역 |
+| `target-v2-amazon` | [Amazon Linux 2023 v2](target-v2-amazon/terraform.tfvars.example) | 설치기가 준비한 기본 입력을 쓰며, 필요할 때 ALB 접속 대역 등을 재정의 |
+| `target-v2-ubuntu` | [Ubuntu 24.04 v2](target-v2-ubuntu/terraform.tfvars.example) | 현재 리전의 AMI, 앱·DB용 AZ 두 곳과 투표용 AZ 한 곳, 워크로드 SSH 공개키, 허용할 ALB 접속 대역 |
+
+선택한 폴더에 입력 파일이 없으면 예시를 같은 폴더의 `terraform.tfvars`로 복사하고 자리표시자를 VM의 실제 값으로 채웁니다. 이미 만든 `terraform.tfvars`나 `*.auto.tfvars.json`은 계속 사용합니다. 웹에서 등록한 프로젝트와 리전이 계획에 적용되므로 AMI와 AZ도 같은 리전에 맞춥니다. Git에는 예시 파일을 게시하고 실제 입력과 state는 VM에 보관합니다.
+
+운영 화면에서 해당 구성을 선택하고 **계획 확인**을 눌러 생성·변경·삭제 수와 리전, 프로젝트를 검토합니다.
+
 | 알고 싶은 것 | 볼 곳 |
 |---|---|
 | 이전과 무엇이 달라졌나? | **0장 바뀐 점** |
