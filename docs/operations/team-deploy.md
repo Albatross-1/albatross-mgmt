@@ -11,20 +11,20 @@ cd ~/albatross-mgmt
 MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update
 ```
 
-명령은 기존 DB 볼륨과 운영 경로를 확인한 뒤 추적 중인 Git 브랜치를 fast-forward로 갱신합니다. 이어서 `deploy/.env`가 지정한 이미지를 받고, 기존 프로젝트에서 Compose가 감지한 변경을 적용한 뒤 서비스 상태를 표시합니다. Git 갱신이나 이미지 가져오기가 실패하면 컨테이너 전환 전에 중단합니다. Terraform·서비스 배포·CCE 작업을 마치고 실행하세요.
+`update`는 공식 릴리스 태그에서 Compose 소스를 준비하고 같은 릴리스의 이미지를 받습니다. 기존 프로젝트 이름, DB 볼륨, AWS 연결, Terraform 상태와 작업 브랜치의 소스 마운트를 재사용합니다. 설치된 호스트 Ansible 워커 코드와 실행 이미지도 같은 버전으로 맞춥니다. Terraform·서비스 배포·CCE 작업을 마치고 실행하세요.
 
-`MGMT_IMAGE_TAG=latest`는 조직에서 검증해 승격한 이미지 조합을 받습니다. 특정 릴리스나 이전 버전을 쓰려면 `MGMT_IMAGE_TAG=v0.1.5`와 같이 지정합니다. `MGMT_FE_IMAGE`, `MGMT_API_IMAGE`, `MGMT_WORKER_IMAGE`를 다이제스트로 지정하면 해당 이미지가 공통 태그보다 우선합니다. 이미지 변경 전에 현재 이미지와 DB 볼륨을 기록하고 진행 중인 Terraform·Ansible 작업을 마칩니다.
+버전을 명시하려면 `MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update v0.1.8`처럼 실행합니다. 호환되는 [릴리스 파일](../../deploy/releases/README.md)이 있어야 합니다. 새 서비스의 정상 기동을 확인한 뒤 이 프로젝트에서 이전 릴리스에 속했던 퇴역 컨테이너만 정리합니다. DB 스키마를 바꾸는 릴리스는 배포 전에 별도로 호환성과 DB 백업을 확인합니다.
 
 공개 이미지는 인증 없이 받을 수 있습니다. 비공개 레지스트리를 쓰는 VM에서는 읽기 권한으로 `docker login ghcr.io`를 사용합니다. 일회성 로그인은 `sh scripts/team-compose.sh pull-interactive`로 지원합니다. [GitHub Container Registry 인증](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry#authenticating-to-the-container-registry)
 
-`MGMT_DOCKER_SUDO=1 sh scripts/team-compose.sh deploy`도 같은 파일을 사용하며, 실행 전 마운트 원본과 기존 프로젝트의 DB 비밀번호 경로를 대조합니다. `MGMT_IMAGE_ENV_FILE`에 별도 이미지 핀 파일을 지정하면 한 번의 배포에만 적용됩니다.
+`MGMT_DOCKER_SUDO=1 sh scripts/team-compose.sh deploy`는 적용된 팀 릴리스가 있으면 그 구성을 사용합니다. 팀 릴리스가 적용되지 않은 테스트 VM에서는 체크아웃의 Compose와 별도 `MGMT_IMAGE_ENV_FILE`로 시험할 수 있습니다.
 
 웹만 바뀐 버전은 [팀 실행용 이미지 조합](../../deploy/releases/README.md)에서 호환되는 API·워커와 함께 선택할 수 있습니다.
 
 
 ### 테스트 VM에서 로컬 이미지 확인
 
-실제 컨테이너를 확인할 때는 개인 테스트 VM에서 바꾼 서비스의 이미지를 지정합니다. 아래 예에서는 API와 워커를 같은 빌드로 확인합니다. 테스트용 설정은 이 배포에만 사용합니다.
+실제 컨테이너를 확인할 때는 팀 릴리스가 적용되지 않은 개인 테스트 VM 또는 별도의 Compose 프로젝트와 운영 디렉터리를 사용합니다. 아래 예에서는 API와 워커를 같은 빌드로 확인합니다.
 
 ```sh
 (
@@ -39,7 +39,7 @@ MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update
 )
 ```
 
-팀 이미지로 돌아갈 때는 평소처럼 `deploy/`에서 `MGMT_DOCKER_SUDO=1 sh scripts/team-compose.sh deploy`를 실행합니다.
+공용 릴리스로 돌아갈 때는 `deploy/`에서 `MGMT_DOCKER_SUDO=1 sh scripts/team-compose.sh update`를 실행합니다.
 
 ## 기존 설치 전환
 
@@ -76,4 +76,4 @@ Windows 브라우저 포트가 VM의 포트와 다르면 `MGMT_AUTH_ORIGIN`을 �
 
 ## 릴리스 발행
 
-[이미지 발행 워크플로](../../.github/workflows/publish-images.yml)는 같은 버전 태그에서 Web과 API를 빌드합니다. 검증한 정식 릴리스는 [팀 이미지 승격 워크플로](../../.github/workflows/promote-team-images.yml)에서 두 이미지의 다이제스트를 확인해 `latest`를 갱신합니다. 개발자가 VM에서 소스를 빌드할 때는 [테스트 VM에서 로컬 이미지 확인](#테스트-vm에서-로컬-이미지-확인)를 사용합니다.
+[이미지 발행 워크플로](../../.github/workflows/publish-images.yml)는 같은 버전 태그에서 Web과 API를 빌드합니다. 기존 설치에서 사용하는 `latest`는 [팀 이미지 승격 워크플로](../../.github/workflows/promote-team-images.yml)에서 갱신합니다. 한 줄 업데이트에 새 버전을 제공하려면 검증한 Compose·호스트 워커 소스 태그와 이미지 조합을 확인한 뒤 공식 `main`에 [팀 버전 파일](../../deploy/releases/README.md)을 등록하고 `team-version`을 바꿉니다. 개발자가 VM에서 소스를 빌드할 때는 [테스트 VM에서 로컬 이미지 확인](#테스트-vm에서-로컬-이미지-확인)을 사용합니다.

@@ -43,9 +43,9 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8080:127.0.0.1:8080 -i "개인�
 cd ~/albatross-mgmt && MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update
 ```
 
-Git 소스와 `deploy/.env`가 가리키는 GHCR 이미지를 갱신한 뒤 기존 Compose 프로젝트에 변경을 적용합니다. 기존 DB 볼륨과 운영 `ops`를 재사용합니다. 명령이 보여주는 컨테이너 이미지와 상태를 확인한 뒤 기존 웹 주소와 `/api/health`를 엽니다. 웹과 API의 실행 버전은 팀이 승격한 GHCR 이미지로 정해집니다.
+공식 팀 릴리스에서 Compose, 웹·API·CCE 워커 이미지, 설치된 호스트 Ansible 워커를 함께 갱신합니다. 현재 작업 브랜치와 VM의 `.env`, DB 볼륨, AWS 인증, Terraform 상태는 그대로 사용합니다. 새 서비스가 정상 기동하면 이 프로젝트의 퇴역 컨테이너만 정리합니다. 명령이 끝나면 기존 웹 주소와 `/api/health`를 확인하세요.
 
-Terraform 격리 실행기를 처음 도입하는 기존 VM은 저장소 루트에서 `git pull --ff-only`를 먼저 실행합니다. [호스트 실행기 설치와 기존 구성 호환성](docs/operations/team-install.md#통합-저장소-업데이트)
+이전 브랜치에는 팀 릴리스 갱신 도구를 한 번 반영합니다. 이후에는 위 명령 한 줄로 팀 릴리스를 적용합니다. [호스트 실행기 설치와 기존 구성 호환성](docs/operations/team-install.md#통합-저장소-업데이트)
 
 ### 여러 Compose 파일로 설치한 VM의 첫 전환
 

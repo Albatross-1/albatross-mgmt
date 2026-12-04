@@ -76,17 +76,17 @@ EC2 시작 오류가 `VcpuLimitExceeded`이면 선택한 리전에서 On-Demand 
 MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update
 ```
 
-Git 소스와 `deploy/.env`에 설정된 이미지를 갱신하고 Compose 변경을 적용합니다. 기존 관리 DB 볼륨, AWS 연결 설정, Terraform 상태를 사용합니다. 단일 Compose로 처음 전환하는 VM은 [기존 설치 전환](team-deploy.md#기존-설치-전환)을 먼저 진행합니다.
+공통 릴리스의 Compose와 이미지를 별도 경로에 준비해 기존 프로젝트에 적용합니다. 설치된 호스트 Ansible 워커도 같은 릴리스의 실행기와 이미지로 갱신합니다. 현재 작업 브랜치와 Terraform·Ansible 소스 마운트, 기존 DB 볼륨과 AWS 연결 및 Terraform 상태를 계속 사용합니다. 단일 Compose로 처음 전환하는 VM은 [기존 설치 전환](team-deploy.md#기존-설치-전환)을 먼저 진행합니다.
 
-Terraform 격리 실행기를 처음 받는 기존 VM은 저장소 루트에서 `git pull --ff-only`를 먼저 실행한 뒤 위 업데이트 명령을 실행합니다. 새 업데이트 스크립트가 호스트 실행기를 준비한 뒤 이미지에 반영합니다. 호스트 실행기만 따로 설치할 때는 아래 명령을 사용합니다.
+이전 업데이트 스크립트를 쓰는 브랜치는 이 설치 도구를 포함한 버전을 한 번 반영합니다. 그 뒤 공통 릴리스 전환에는 사전 `git pull`이 필요 없습니다. Terraform 격리 실행기만 따로 설치할 때는 아래 명령을 사용합니다.
 
 ```sh
 ansible-playbook -i localhost, -K deploy/ansible/configure-terraform-sandbox.yml
 ```
 
-기본 설치는 `latest`로 웹·API·워커를 함께 갱신합니다. `deploy/.env`에 `MGMT_FE_IMAGE`, `MGMT_API_IMAGE`, `MGMT_WORKER_IMAGE`를 고정한 VM은 세 항목을 같은 릴리스로 맞춥니다. API와 워커는 같은 `albatross-mgmt-api` 이미지를 사용합니다. [이미지 버전 선택](team-deploy.md#실행과-버전-선택)
+`update`는 공식 저장소의 [팀 릴리스 설정](../../deploy/releases/README.md)을 사용합니다. 개인 이미지 핀은 별도 테스트 VM의 직접 배포에 사용합니다. [이미지 버전 선택](team-deploy.md#실행과-버전-선택)
 
-이미 AWS에서 가동 중인 Patroni 스택에 초기 S3 백업과 오전 3시 일정을 추가하려면 [DB 운영 가이드](../../ansible/docs/db-operations.md#patroni의-s3-백업)를 따릅니다. 새 서비스 가동은 갱신된 Ansible 작업 트리나 고정 배포 버전을 사용합니다. 호스트 워커, SSM 서비스, CCE 커밋을 별도로 설치한 VM은 기존 경로와 AWS 프로필을 유지하며 [호스트 워커](lifecycle.md#호스트-워커와-ssm-연결)와 [CCE 준비](cce-audit.md) 절차에서 각각 갱신합니다.
+이미 AWS에서 가동 중인 Patroni 스택에 초기 S3 백업과 오전 3시 일정을 추가하려면 [DB 운영 가이드](../../ansible/docs/db-operations.md#patroni의-s3-백업)를 따릅니다. 새 서비스 가동은 VM이 등록한 Ansible 작업 트리나 고정 배포 버전을 사용합니다. 호스트 워커의 최초 등록과 CCE 점검 소스는 [호스트 워커](lifecycle.md#호스트-워커와-ssm-연결)와 [CCE 준비](cce-audit.md)를 참고합니다.
 
 기존 적용본에 외부 모듈이나 지원 목록 밖의 공급자가 있으면 웹 삭제의 호환성을 확인한 뒤 전환하세요. 새 실행기는 해당 구성을 거부하고 마지막 적용 스냅샷과 state를 보존합니다. 해당 구성의 정리는 등록된 state와 마지막 적용본을 확인한 운영자가 VM의 기존 Terraform 작업 절차에서 진행합니다.
 

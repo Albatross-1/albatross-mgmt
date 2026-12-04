@@ -26,23 +26,29 @@ jobs:
       - run: python -m pip install 'ansible-core>=2.19,<2.20'
       - name: Install from one checkout with anonymous image pulls
         run: ansible-playbook -i localhost, deploy/ansible/install.yml -e team_personal_recovery=true
-      - name: Update the installed VM with the pinned image package
-        if: inputs.image_package != ''
+      - name: Update the installed VM to the team release
         env:
           MGMT_IMAGE_ENV_FILE: ${{ inputs.image_package }}
           MGMT_DOCKER_SUDO: '1'
         run: |
-          [[ "$MGMT_IMAGE_ENV_FILE" =~ ^releases/[a-zA-Z0-9][a-zA-Z0-9._-]*\.env$ ]]
-          test -f "deploy/$MGMT_IMAGE_ENV_FILE"
+          if [[ -n "$MGMT_IMAGE_ENV_FILE" ]]; then
+            [[ "$MGMT_IMAGE_ENV_FILE" =~ ^releases/[a-zA-Z0-9][a-zA-Z0-9._-]*\.env$ ]]
+            test -f "deploy/$MGMT_IMAGE_ENV_FILE"
+          fi
           compose() { sh deploy/scripts/team-compose.sh "$@"; }
           database=$(compose ps -q postgres)
           test -n "$database"
+          branch=$(git symbolic-ref -q HEAD || true)
+          mkdir terraform/release-update-test
+          printf '%s\n' 'resource "terraform_data" "working_tree" {}' > terraform/release-update-test/main.tf
           compose update
+          test "$(git symbolic-ref -q HEAD || true)" = "$branch"
+          test -f terraform/release-update-test/main.tf
+          compose exec -T api test -f /opt/albatross/team-terraform-source/release-update-test/main.tf
           test "$(compose ps -q postgres)" = "$database"
           config=$(compose config --format json)
           for service in gateway api worker; do
             expected=$(jq -er --arg service "$service" '.services[$service].image' <<< "$config")
-            [[ "$expected" =~ @sha256:[0-9a-f]{64}$ ]]
             running=$(sudo docker inspect --format '{{.Config.Image}}' "$(compose ps -q "$service")")
             test "$running" = "$expected"
           done
