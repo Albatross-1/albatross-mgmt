@@ -7,6 +7,7 @@ release_root=
 release_image_file=
 release_overlay=
 active_version=
+release_operator=
 
 docker_cli() {
     bin=${MGMT_DOCKER_CLI:-$(command -v docker)}
@@ -39,7 +40,8 @@ compose() (
 lock() {
     umask 077
     ops_dir=$(python3.12 scripts/compose_settings.py --ops-path)
-    mkdir -p "$ops_dir"
+    as_operator mkdir -p "$ops_dir"
+    as_operator sh -c 'umask 077; : >> "$1"' sh "$ops_dir/.team-compose.lock"
     exec 9>"$ops_dir/.team-compose.lock"
     flock 9
 }
@@ -123,12 +125,21 @@ check_idle() {
 
     running_database=$(compose ps --status running --quiet postgres)
     if [ -n "$running_database" ]; then
-        idle=$(compose exec -T postgres sh -ec 'exec psql -XAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
-SELECT NOT (
-    EXISTS (SELECT 1 FROM albatross_terraform_run WHERE status IN ('queued', 'running'))
-    OR EXISTS (SELECT 1 FROM albatross_audit_run WHERE state IN ('queued', 'running'))
-    OR EXISTS (SELECT 1 FROM albatross_web16_plan WHERE state IN ('queued', 'running'))
-);
+        partial_schema=0
+        if [ "${1:-}" = install ] && [ -z "$active_version" ]; then
+            partial_schema=1
+        fi
+        idle=$(compose exec -T postgres sh -ec 'exec psql -XAt -v ON_ERROR_STOP=1 -v partial_schema="$1" -U "$POSTGRES_USER" -d "$POSTGRES_DB"' sh "$partial_schema" <<'SQL'
+WITH task_tables(relation, state_column) AS (
+    VALUES ('albatross_terraform_run', 'status'), ('albatross_audit_run', 'state'), ('albatross_web16_plan', 'state')
+)
+SELECT CASE WHEN count(*) < 3 AND :'partial_schema' = '0' THEN 'SELECT false'
+       ELSE 'SELECT NOT (' || COALESCE(string_agg(
+           format('EXISTS (SELECT 1 FROM %I WHERE %I IN (%L, %L))', relation, state_column, 'queued', 'running'),
+           ' OR '), 'false') || ')' END
+FROM task_tables
+WHERE to_regclass(relation) IS NOT NULL
+\gexec
 SQL
         )
         if [ "$idle" != t ]; then
@@ -148,7 +159,7 @@ ensure_terraform_sandbox() {
         cmp -s scripts/terraform-sandbox.py /usr/local/libexec/albatross-terraform-sandbox.py; then
         return
     fi
-    check_idle
+    check_idle "$@"
     if sudo -n true 2>/dev/null; then
         ansible-playbook -i localhost, ansible/configure-terraform-sandbox.yml
     else
@@ -171,10 +182,22 @@ load_active_release() {
     fi
 }
 
+as_operator() {
+    if [ -n "$release_operator" ]; then
+        runuser -u "$release_operator" -- "$@"
+    else
+        "$@"
+    fi
+}
+
 host_runtime() {
-    sudo -n python3.12 "$deploy_dir/scripts/team-ansible-runtime.py" "$1" \
+    set -- python3.12 "$deploy_dir/scripts/team-ansible-runtime.py" "$1" \
         --release-root "$release_root" --version "$candidate_version" --ops-dir "$ops_dir" \
         --image "$ansible_image" --transaction "$transaction"
+    if [ "$(id -u)" -ne 0 ]; then
+        set -- sudo -n "$@"
+    fi
+    "$@"
 }
 
 verify_release_images() {
@@ -216,11 +239,19 @@ cleanup_release_update() {
 }
 
 release_update() (
+    mode=$1
+    shift
     lock
     load_active_release
     prepare_mount_dirs
-    python3.12 scripts/compose_settings.py --runtime-defaults >/dev/null
-    mkdir -p "$ops_dir/releases"
+    as_operator python3.12 scripts/compose_settings.py --runtime-defaults >/dev/null
+    set -- stage --checkout "$checkout" --ops-dir "$ops_dir" "$@"
+    if [ -n "${MGMT_IMAGE_ENV_FILE:-}" ]; then
+        package=$(realpath -- "$MGMT_IMAGE_ENV_FILE")
+        version=$(basename "$package" .env)
+        set -- "$@" --version "$version" --package "$package"
+    fi
+    staged=$(as_operator python3.12 scripts/team-release.py "$@")
     transaction=$(mktemp -d "$ops_dir/releases/transaction.XXXXXX")
     new_overlay=
     retained_overlay=
@@ -237,13 +268,6 @@ release_update() (
         compose --profile '*' config --format json >"$transaction/previous.json"
     fi
 
-    set -- stage --checkout "$checkout" --ops-dir "$ops_dir" "$@"
-    if [ -n "${MGMT_IMAGE_ENV_FILE:-}" ]; then
-        package=$(realpath -- "$MGMT_IMAGE_ENV_FILE")
-        version=$(basename "$package" .env)
-        set -- "$@" --version "$version" --package "$package"
-    fi
-    staged=$(python3.12 scripts/team-release.py "$@")
     candidate_version=$(printf '%s\n' "$staged" | jq -er '.version')
     release_root=$(printf '%s\n' "$staged" | jq -er '.root')
     release_image_file=$(printf '%s\n' "$staged" | jq -er '.image_file')
@@ -261,19 +285,47 @@ release_update() (
     fi
     compose --profile '*' config --format json >"$transaction/candidate.json"
     project=$(jq -er '.name' "$transaction/candidate.json")
-    check_project existing
-    check_idle
+    database=$(jq -ce '{project: .name, volume: .volumes.database.name,
+        password_file: (.services.postgres.volumes[] | select(.type == "bind" and .target == "/run/secrets/db_password") | .source),
+        name: .services.postgres.environment.POSTGRES_DB, user: .services.postgres.environment.POSTGRES_USER}' \
+        "$transaction/candidate.json")
+    if [ -n "$active_version" ] && ! jq -e --argjson database "$database" \
+        '.database == null or .database == $database' "$active_path" >/dev/null; then
+        printf '%s\n' '이전 릴리스에서 사용한 Compose 프로젝트와 DB 설정을 유지하세요.' >&2
+        return 1
+    fi
     containers=$(docker_cli ps -aq --filter "label=com.docker.compose.project=$project")
-    test -n "$containers"
-    # Docker supplies the IDs. Keep only the fields needed for continuity and retirement checks.
-    # shellcheck disable=SC2086
-    inspected=$(docker_cli inspect $containers)
-    printf '%s\n' "$inspected" | jq '[.[] | {
-        Id, Name, Config:{Image:.Config.Image,Labels:.Config.Labels},
-        service:.Config.Labels["com.docker.compose.service"], mounts:.Mounts,
-        environment:[.Config.Env[]? | select(test("^(AWS_PROFILE|MGMT_DB_NAME|MGMT_DB_USER|POSTGRES_DB|POSTGRES_USER)="))]
-    }]' >"$transaction/containers.json"
-    unset inspected
+    if [ "$mode" = install ] && [ -z "$containers" ]; then
+        check_project
+        if [ -n "$active_version" ] && ! jq -e '.database != null' "$active_path" >/dev/null; then
+            printf '%s\n' '이전 릴리스의 DB 설정을 확인할 수 없습니다. 기존 Compose 프로젝트를 기동한 뒤 다시 실행하세요.' >&2
+            return 1
+        fi
+        name=$(printf '%s\n' "$database" | jq -er '.volume')
+        if volume=$(docker_cli volume inspect "$name" 2>/dev/null); then
+            printf '%s\n' "$volume" | jq -e --arg project "$project" '.[0].Labels |
+                .["com.docker.compose.project"] == $project and .["com.docker.compose.volume"] == "database"' >/dev/null || {
+                printf '%s\n' '현재 Compose 프로젝트가 소유한 관리 DB 볼륨인지 확인하세요.' >&2
+                return 1
+            }
+        fi
+    else
+        check_project existing
+    fi
+    check_idle "$mode"
+    if [ -n "$containers" ]; then
+        # Docker supplies the IDs. Keep only the fields needed for continuity and retirement checks.
+        # shellcheck disable=SC2086
+        inspected=$(docker_cli inspect $containers)
+        printf '%s\n' "$inspected" | jq '[.[] | {
+            Id, Name, Config:{Image:.Config.Image,Labels:.Config.Labels},
+            service:.Config.Labels["com.docker.compose.service"], mounts:.Mounts,
+            environment:[.Config.Env[]? | select(test("^(AWS_PROFILE|MGMT_DB_NAME|MGMT_DB_USER|POSTGRES_DB|POSTGRES_USER)="))]
+        }]' >"$transaction/containers.json"
+        unset inspected
+    else
+        printf '[]\n' >"$transaction/containers.json"
+    fi
     python3.12 scripts/team-release-compose.py verify --config "$transaction/candidate.json" \
         --previous "$transaction/containers.json"
 
@@ -300,16 +352,16 @@ release_update() (
     if ! docker_cli image inspect "$ansible_image" >/dev/null 2>&1; then
         docker_cli pull "$ansible_image"
     fi
-    if ! sudo -n true 2>/dev/null; then
+    if [ "$(id -u)" -ne 0 ] && ! sudo -n true 2>/dev/null; then
         sudo -v
     fi
     if ! systemctl is-active --quiet albatross-terraform-sandbox || [ ! -S /run/albatross-terraform/runner.sock ]; then
-        ensure_terraform_sandbox
+        ensure_terraform_sandbox "$mode"
     fi
-    check_idle
+    check_idle "$mode"
     jq -Rn --arg version "$candidate_version" --arg root "$release_root" --arg image_file "$release_image_file" \
-        --arg overlay "$release_overlay" \
-        '{version:$version,root:$root,image_file:$image_file,overlay:$overlay,retired:([inputs] | unique)}' \
+        --arg overlay "$release_overlay" --argjson database "$database" \
+        '{version:$version,root:$root,image_file:$image_file,overlay:$overlay,database:$database,retired:([inputs] | unique)}' \
         <"$transaction/retired" \
         >"$transaction/active.json"
     host_pending=1
@@ -318,6 +370,9 @@ release_update() (
     compose_pending=1
     deploy_services --pull never
     verify_release_images
+    if [ -n "$release_operator" ]; then
+        chown --reference="$ops_dir" -- "$new_overlay" "$transaction/active.json"
+    fi
     retained_overlay=$release_overlay
     mv -f -- "$transaction/active.json" "$active_path"
     host_pending=0
@@ -336,7 +391,7 @@ release_update() (
 )
 
 case "${1:-}" in
-    init|deploy|update) ;;
+    init|deploy|install-release|update) ;;
     *) load_active_release ;;
 esac
 
@@ -362,9 +417,29 @@ case "${1:-}" in
         check_project
         deploy_services
         ;;
-    update)
-        if [ "$(id -u)" -eq 0 ] || [ ! -f .env ]; then
-            printf '%s\n' '설치된 VM의 일반 운영자 계정으로 업데이트하세요.' >&2
+    install-release|update)
+        action=$1
+        case "$action" in
+            install-release)
+                mode=install
+                release_operator=${MGMT_RELEASE_OPERATOR:-}
+                if [ "$(id -u)" -ne 0 ] || [ -z "$release_operator" ] ||
+                   ! operator_uid=$(id -u "$release_operator") ||
+                   [ "$operator_uid" -ne "$(stat -c %u -- "$checkout")" ] || [ "$operator_uid" -eq 0 ]; then
+                    printf '%s\n' '일반 운영자가 체크아웃한 저장소에서 Ansible로 설치하세요.' >&2
+                    exit 1
+                fi
+                ;;
+            update)
+                mode=update
+                if [ "$(id -u)" -eq 0 ]; then
+                    printf '%s\n' '설치된 VM의 일반 운영자 계정으로 업데이트하세요.' >&2
+                    exit 1
+                fi
+                ;;
+        esac
+        if [ ! -f .env ]; then
+            printf '%s\n' 'Ansible로 관리 VM의 설정을 먼저 준비하세요.' >&2
             exit 1
         fi
         if [ "${MGMT_DOCKER_SUDO:-0}" = 1 ] && ! docker_cli compose version >/dev/null 2>&1; then
@@ -372,13 +447,13 @@ case "${1:-}" in
         fi
         shift
         if [ "$#" -gt 1 ] || { [ "$#" -ne 0 ] && [ -n "${MGMT_IMAGE_ENV_FILE:-}" ]; }; then
-            printf '%s\n' '사용법: team-compose.sh update [버전]' >&2
+            printf '사용법: team-compose.sh %s [버전]\n' "$action" >&2
             exit 1
         fi
         if [ "$#" -eq 1 ]; then
             set -- --version "$1"
         fi
-        release_update "$@"
+        release_update "$mode" "$@"
         ;;
     access|pull-interactive|deploy-interactive)
         if [ "$(id -u)" -eq 0 ] || [ ! -f .env ]; then

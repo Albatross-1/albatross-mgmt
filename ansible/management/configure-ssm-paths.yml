@@ -125,7 +125,19 @@
           no_log: true
           notify: 등록된 SSM 경로 서비스 재시작
 
-        - name: 호스트 서비스에 현재 체크아웃의 워커와 설정 경로 연결
+        - name: 등록된 호스트 워커의 환경 파일 확인
+          ansible.builtin.stat:
+            path: /etc/albatross/ansible-web.env
+          register: ssm_worker_environment
+
+        - name: 팀 릴리스에서 선택한 워커 경로 확인
+          ansible.builtin.slurp:
+            src: /etc/albatross/ansible-web.env
+          register: ssm_existing_worker_environment
+          when: ssm_worker_environment.stat.isreg | default(false)
+          no_log: true
+
+        - name: 호스트 서비스의 워커와 설정 경로 준비
           ansible.builtin.lineinfile:
             path: /etc/albatross/ansible-web.env
             regexp: '^{{ item.key }}='
@@ -142,7 +154,13 @@
           diff: false
           no_log: true
           notify: 등록된 SSM 경로 서비스 재시작
-          when: not ansible_check_mode or ssm_ansible_config_existing.stat.isreg | default(false)
+          vars:
+            ssm_released_worker: >-
+              {{ (ssm_existing_worker_environment.content | default('') | b64decode)
+                 is search('(?m)^ALBATROSS_ANSIBLE_WORKER=/usr/local/lib/albatross/ansible-runtime/releases/') }}
+          when:
+            - not ansible_check_mode or ssm_ansible_config_existing.stat.isreg | default(false)
+            - item.key == 'ALBATROSS_ANSIBLE_CONFIG' or not ssm_released_worker
 
         - name: 이전 브리지 설정을 덮어쓰는 systemd 설정 파일 찾기
           ansible.builtin.find:

@@ -11,7 +11,7 @@ Albatross는 VMware에 설치하는 AWS 관리 서버입니다. 팀원은 각자
 
 ### 1. VM에서 관리 서버 설치
 
-VM에서 아래 명령을 실행합니다. 설치기가 Docker를 준비하고 공개 GHCR에서 검증된 최신 웹·API 이미지를 받아 관리 서버를 시작합니다.
+VM에서 아래 명령을 실행합니다. 설치기가 Docker를 준비하고 공식 팀 릴리스의 Compose와 공개 GHCR 이미지를 사용해 관리 서버를 시작합니다.
 
 ```sh
 git clone https://github.com/Albatross-1/albatross-mgmt.git
@@ -19,7 +19,7 @@ cd albatross-mgmt
 ansible-playbook -K deploy/ansible/install.yml -e team_personal_recovery=true
 ```
 
-VM마다 수정할 값은 `deploy/.env`에 둡니다. `deploy/compose.yaml`을 사용해 실행하고 `MGMT_IMAGE_TAG`로 팀 이미지 버전을 고릅니다. [VM별 설정과 갱신](docs/operations/team-install.md#vm별로-수정할-설정)
+VM마다 수정할 값은 `deploy/.env`에 둡니다. 팀 릴리스는 설치와 `update`에서 공통으로 선택됩니다. [VM별 설정과 갱신](docs/operations/team-install.md#vm별로-수정할-설정)
 
 ### 2. 관리 웹 열기
 

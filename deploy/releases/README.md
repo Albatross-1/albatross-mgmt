@@ -1,6 +1,6 @@
 # 팀 실행용 릴리스
 
-기존 VM의 저장소에서 한 줄로 적용합니다.
+최초 Ansible 설치와 기존 VM 업데이트가 같은 릴리스 파일을 사용합니다. 기존 VM의 저장소에서 한 줄로 적용합니다.
 
 ```sh
 MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update

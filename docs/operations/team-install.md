@@ -6,6 +6,8 @@
 
 VM에 SSH로 접속한 뒤 루트 README의 설치 명령을 실행합니다. [VM 준비와 설치](../../README.md#설치)
 
+최초 설치와 재설치는 `update`와 같은 [공식 팀 릴리스](../../deploy/releases/README.md)를 사용합니다. 특정 팀 버전으로 설치할 때는 설치 명령에 `-e team_release_version=v0.1.8`처럼 버전을 지정합니다. 이미 등록된 호스트 Ansible 워커가 있으면 함께 갱신됩니다. 새 VM에서 서비스 배포를 사용하려면 AWS 연결과 스택을 준비한 뒤 [호스트 워커](lifecycle.md#호스트-워커와-ssm-연결)를 등록합니다.
+
 ### 2. 관리 웹 접속
 
 Windows PowerShell에서 SSH 포워딩을 열어 둡니다. [포워딩 명령](../../README.md#2-관리-웹-열기)
@@ -28,7 +30,6 @@ Windows의 8080 포트를 이미 쓰고 있다면 포워딩의 첫 번째 포트
 | --- | --- |
 | `MGMT_HTTP_PORT`, `MGMT_AUTH_ORIGIN` | VM에서 열 포트와 Windows 브라우저에서 실제로 쓰는 주소 |
 | `MGMT_OPS_DIR` | 운영 파일을 기본 `deploy/ops` 외부에 두는 VM의 경로 |
-| `MGMT_IMAGE_TAG` | 팀에서 승격한 `latest` 또는 선택한 릴리스 |
 
 기존 VM은 같은 프로젝트 이름과 운영 디렉터리를 유지합니다. [개인 복구와 이미지 핀](team-deploy.md) · [외부 Terraform·Ansible 설정](lifecycle.md) · [CCE 준비](cce-audit.md)
 

@@ -1,19 +1,29 @@
 ---
-- name: 공개 이미지를 사용해 관리 콘솔 기동
+- name: 현재 VM의 운영 디렉터리 확인
+  ansible.builtin.command:
+    argv: [python3.12, scripts/compose_settings.py, --ops-path]
+    chdir: "{{ team_root }}"
+  register: team_deploy_ops
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: 공개 팀 릴리스로 관리 콘솔 설치 또는 갱신
   become: true
   ansible.builtin.command:
-    argv: [sh, scripts/team-compose.sh, deploy]
+    argv: "{{ ['sh', 'scripts/team-compose.sh', 'install-release'] + ([team_release_version] if team_release_version is defined else []) }}"
     chdir: "{{ team_root }}"
   environment:
-    MGMT_DOCKER_CLI: "{{ team_docker_cli }}"
+    MGMT_DOCKER_CLI: "{{ team_docker_cli | default('') }}"
     MGMT_DOCKER_SUDO: '0'
+    MGMT_RELEASE_OPERATOR: "{{ team_operator }}"
+    MGMT_IMAGE_ENV_FILE: "{{ lookup('ansible.builtin.env', 'MGMT_IMAGE_ENV_FILE') }}"
   register: team_deployment
-  changed_when: team_deployment.stderr is search('Created|Recreated|Started')
+  changed_when: team_deployment.stderr is search('Created|Recreated|Started|Restarted')
   when: not ansible_check_mode
 
 - name: 관리 콘솔 접속 위치 표시
   ansible.builtin.debug:
     msg:
       - "VM의 루프백 웹 주소로 접속하세요. 기본 주소는 http://127.0.0.1:8080입니다."
-      - "사용자: albatross. 최초 비밀번호 파일: {{ team_ops }}/secrets/console-auth/initial-password"
+      - "사용자: albatross. 최초 비밀번호 파일: {{ team_deploy_ops.stdout }}/secrets/console-auth/initial-password"
   when: not ansible_check_mode

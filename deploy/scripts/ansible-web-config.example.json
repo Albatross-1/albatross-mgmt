@@ -3,7 +3,7 @@
   "controller_home": "/home/albatross",
   "docker": "/usr/local/bin/docker",
   "container_uid": "1000:1000",
-  "ansible_image": "sha256:<local-image-id>",
+  "ansible_image": "ghcr.io/albatross-1/albatross-mgmt-api:<team-release>",
   "ops": "/srv/albatross/ops",
   "console_dir": "/srv/albatross/terraform-runs/deployment-console",
   "workspace_state": "/srv/albatross/ansible-workspace",
