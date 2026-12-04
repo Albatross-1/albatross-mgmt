@@ -1,86 +1,100 @@
 # Albatross 관리 서버
 
-Albatross는 VMware에 설치하는 AWS 관리 서버입니다. 팀원은 각자 VMware에 관리 서버를 설치해 본인의 AWS 계정을 연결할 수 있습니다. 한 웹에서 AWS 리소스와 비용을 확인하고 Amazon Linux 2023 또는 Ubuntu 24.04로 실습 인프라를 구성할 수 있습니다.
+Albatross는 VMware VM에 설치하는 관리 서버입니다. 팀원은 각자 AWS 계정을 연결해 리소스와 비용을 보고 Terraform으로 실습 인프라를 구성합니다.
 
 ## 설치
 
-인터넷과 `sudo`를 사용할 수 있는 x86-64 VM을 준비합니다. 지원 운영체제는 Ubuntu 24.04와 Rocky Linux 8/9입니다. VM에 SSH로 접속한 뒤 Git과 Ansible을 설치합니다.
+### 1. VM에 관리 서버 설치
 
-- Ubuntu에서 `sudo apt-get update && sudo apt-get install -y git ansible-core`
-- Rocky Linux에서 `sudo dnf install -y git ansible-core`
+인터넷에 접속할 수 있고 `sudo` 권한이 있는 x86-64 VM이 필요합니다. Ubuntu 24.04 또는 Rocky Linux 8/9에 일반 사용자로 SSH 접속해 Git과 Ansible을 설치하세요.
 
-### 1. VM에서 관리 서버 설치
+- Ubuntu에서는 `sudo apt-get update && sudo apt-get install -y git ansible-core`
+- Rocky Linux에서는 `sudo dnf install -y git ansible-core`
 
-VM에서 아래 명령을 실행합니다. 설치기가 Docker를 준비하고 공식 팀 릴리스의 Compose와 공개 GHCR 이미지를 사용해 관리 서버를 시작합니다.
+아래 명령을 차례로 실행합니다. 설치기가 Docker와 필요한 도구를 준비하고 공식 팀 릴리스의 공개 GHCR 이미지로 관리 서버를 띄웁니다.
 
 ```sh
+cd ~
 git clone https://github.com/Albatross-1/albatross-mgmt.git
 cd albatross-mgmt
-ansible-playbook -K deploy/ansible/install.yml -e team_personal_recovery=true
+ansible-playbook -i localhost, -K deploy/ansible/install.yml -e team_personal_recovery=true
 ```
 
-VM마다 수정할 값은 `deploy/.env`에 둡니다. 팀 릴리스는 설치와 `update`에서 공통으로 선택됩니다. [VM별 설정과 갱신](docs/operations/team-install.md#vm별로-수정할-설정)
+`sudo -n true`가 성공하면 `-K`를 생략할 수 있습니다. 설치기가 `deploy/.env`와 운영 파일을 준비합니다.
 
 ### 2. 관리 웹 열기
 
-Windows PowerShell에서 VM 접속 정보를 넣고 SSH 포워딩을 실행합니다.
+Windows PowerShell에서 포워딩을 엽니다. `mgmt-test` 자리에 본인 VM의 SSH 별칭을 넣으세요.
 
 ```powershell
-ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8080:127.0.0.1:8080 -i "개인키_경로" "사용자@VM_IP"
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8080:127.0.0.1:8080 mgmt-test
 ```
 
-[관리 웹](http://127.0.0.1:8080)을 열고 `albatross`로 로그인합니다. 첫 비밀번호는 VM의 `deploy/ops/secrets/console-auth/initial-password`에 있습니다. 포트 변경과 기존 VM 전환 방법은 팀 설치 가이드에 정리했습니다. [팀 설치 가이드](docs/operations/team-install.md)
+[관리 웹](http://127.0.0.1:8080)에서 `albatross`로 로그인합니다. 기본 설치 경로에서는 VM의 `deploy/ops/secrets/console-auth/initial-password`에 첫 비밀번호가 있습니다. [API 상태](http://127.0.0.1:8080/api/health)에 `"status":"ok"`가 표시되면 API가 준비된 상태입니다. 컨테이너 상태는 VM에서 `MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh ps`로 확인합니다.
 
-### 3. AWS 계정 연결
+`-L`의 첫 포트는 Windows 포트이고 마지막 포트는 VM의 `MGMT_HTTP_PORT`입니다. Windows에서 이미 8080을 쓰고 있다면 기존 포워딩을 끄거나 첫 포트를 바꿉니다. 첫 포트를 18088로 바꿨다면 VM의 `MGMT_AUTH_ORIGIN`에 `http://127.0.0.1:18088`을 지정하고 [VM별 설정 반영](#vm별-설정-반영) 명령을 실행합니다.
 
-홈, 운영 현황 또는 AWS 비용 화면에서 **AWS 로그인**을 누릅니다. 팝업에서 공식 AWS 로그인과 필요한 MFA를 마치면 관리 웹에서 AWS 정보를 볼 수 있습니다. **운영 현황**에서 스택을 고르고 **인프라 구성**을 누르면 Terraform 계획이 열립니다. [AWS 연결과 인프라 구성](docs/operations/team-install.md#3-내-aws-계정-연결)
+### 3. AWS 연결과 Terraform Plan
+
+1. 관리 화면에서 **AWS 로그인**을 눌러 본인 AWS 계정으로 로그인하고 필요한 MFA를 마칩니다.
+2. **운영 현황 → VPC 추가 → 새 VPC**에서 이름과 리전을 입력하고 Terraform 구성을 선택합니다. 서울(`ap-northeast-2`)에서 확인할 때는 `target-v2-ubuntu`를 선택했습니다. 기존 스택이 있으면 해당 스택을 선택합니다.
+3. **인프라 구성 → 계획 확인**에서 추가·변경·삭제 건수를 봅니다. Plan 확인은 여기서 끝입니다. **승인하고 적용**을 눌러야 실제 AWS 반영이 시작됩니다.
+
+Rocky Linux 8.10의 새 VM에서 Git clone, Ansible 설치, 웹 로그인, AWS 연결을 거쳐 `target-v2-ubuntu`의 실제 Plan을 확인했습니다. 이 Plan은 추가 144개, 변경·삭제 0개였습니다. 리소스 수는 구성과 기존 state에 따라 달라집니다.
+
+[팀 설치 가이드](docs/operations/team-install.md) · [네 구성의 공통 Terraform 입력](terraform/README.md#구성별-팀-공통-입력) · [서비스 배포용 호스트 Ansible 워커](docs/operations/lifecycle.md#호스트-워커와-ssm-연결)
+
+## VM별 설정
+
+기본 포트와 경로로 설치하면 환경변수를 따로 채울 필요가 없습니다. VM의 SSH 주소·사용자·키와 관리 콘솔 비밀번호, AWS 계정과 MFA는 각자 관리합니다. 인프라 리전은 스택을 등록할 때 선택합니다.
+
+기본값을 바꿀 때는 VM의 `deploy/.env`에서 필요한 항목만 수정합니다. [설정 예시](deploy/.env.example)
+
+| 변수 | 언제 설정하나요? |
+| --- | --- |
+| `MGMT_HTTP_PORT`, `MGMT_AUTH_ORIGIN` | 게스트의 루프백 포트 또는 Windows에서 접속하는 주소가 기본값과 다를 때. `MGMT_AUTH_ORIGIN`은 브라우저 주소와 정확히 맞춥니다. |
+| `AWS_REGION`, `AWS_PROFILE` | 관리용 AWS 기본 리전을 바꾸거나 수동 AWS 프로필을 쓰는 VM에서 지정합니다. 팀 웹 로그인은 `albatross-team`을 사용합니다. |
+| `MGMT_OPS_DIR`, `COMPOSE_PROJECT_NAME` | 기존 운영 디렉터리나 Compose 프로젝트를 이어 쓸 때 기존 값을 유지합니다. 기본 운영 디렉터리는 `deploy/ops/`입니다. |
+| `MGMT_GATEWAY_PORT`, `COMPOSE_PROFILES`, 외부 마운트와 개인 이미지 핀 | 개인 복구나 별도 실행 경로를 직접 구성하는 VM에서만 조정합니다. 기본 설치의 UID·GID와 실행 경로는 설치기가 채웁니다. |
+
+각 VM의 `deploy/.env`, AWS 로그인·키·시크릿, 인벤토리와 스택 등록, 관리 DB 볼륨, 개인 `*.tfvars`·`*.tfvars.json`, Terraform state·Plan은 해당 VM에 보관합니다. Git에서 받는 `team.auto.tfvars`는 네 구성의 공통값입니다. ALB 접속 허용 IP와 같이 계정별로 다른 값은 VM의 개인 입력 파일에 둡니다.
+
+### VM별 설정 반영
+
+`deploy/.env`를 수정했다면 아래 명령으로 현재 팀 릴리스에 반영합니다.
+
+```sh
+cd ~/albatross-mgmt
+MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh deploy
+```
+
+포트를 바꿨다면 Windows 포워딩과 브라우저 주소도 함께 확인합니다. [환경변수와 이미지 핀 상세](docs/operations/team-deploy.md#실행과-버전-선택)
 
 ## 기존 VM 업데이트
 
-진행 중인 Terraform·Ansible·CCE 작업을 마치고 VM에서 실행합니다.
+Terraform·Ansible·CCE 작업이 끝난 뒤 필요한 업데이트를 실행합니다.
+
+| 필요한 작업 | 명령과 반영 범위 |
+| --- | --- |
+| 저장소 소스 받기 | 깨끗한 `main` 체크아웃에서 `git pull --ff-only origin main`을 실행합니다. README, 설정 예시, 웹·API·설치 소스와 네 공통 `team.auto.tfvars`를 받습니다. 마운트된 Terraform 소스와 작업 트리 방식으로 등록한 Ansible은 다음 실행부터 체크아웃의 변경을 읽습니다. |
+| 팀 실행 버전 바꾸기 | 아래 `update` 명령을 실행합니다. 공식 `main`에서 팀 버전을 읽어 해당 릴리스의 Compose·DB SQL과 고정된 GHCR 웹·API·CCE 워커 이미지를 적용합니다. 호스트 Ansible 워커가 설치돼 있으면 함께 갱신합니다. |
+| VM별 설정 반영 | 위의 `deploy` 명령을 사용합니다. 현재 선택한 팀 릴리스에 로컬 설정을 적용합니다. |
 
 ```sh
-cd ~/albatross-mgmt && MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update
-```
-
-공식 팀 릴리스에서 Compose, 웹·API·CCE 워커 이미지, 설치된 호스트 Ansible 워커를 함께 갱신합니다. 현재 작업 브랜치와 VM의 `.env`, DB 볼륨, AWS 인증, Terraform 상태는 그대로 사용합니다. 새 서비스가 정상 기동하면 이 프로젝트의 퇴역 컨테이너만 정리합니다. 명령이 끝나면 기존 웹 주소와 `/api/health`를 확인하세요.
-
-이전 브랜치에는 팀 릴리스 갱신 도구를 한 번 반영합니다. 이후에는 위 명령 한 줄로 팀 릴리스를 적용합니다. [호스트 실행기 설치와 기존 구성 호환성](docs/operations/team-install.md#통합-저장소-업데이트)
-
-### 여러 Compose 파일로 설치한 VM의 첫 전환
-
-기존 `deploy/.env`와 `MGMT_OPS_DIR`을 사용합니다. 설정 플레이북이 기존 설정을 옮기고 새 Compose에 필요한 디렉터리를 준비합니다. 별도 Terraform·Ansible 환경 파일을 사용했거나 예전 로컬 모니터링을 정리할 때는 먼저 [기존 설치 전환](docs/operations/team-deploy.md#기존-설치-전환)을 확인하세요.
-
-```sh
-cd ~/albatross-mgmt &&
-git pull --ff-only &&
-ansible-playbook -K deploy/ansible/install.yml --tags settings &&
+cd ~/albatross-mgmt
 MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update
 ```
 
-다음부터는 위의 한 줄 업데이트를 사용하세요.
+`update`는 현재 작업 브랜치와 Terraform·Ansible 작업 소스 마운트를 유지합니다. 소스와 실행 버전을 모두 갱신할 때는 Git 소스를 받은 뒤 `update`를 실행합니다. 기존 운영 경로와 지원 중인 VM별 설정을 이어 씁니다. AWS 프로필, DB 볼륨, Terraform state도 유지합니다. 끝나면 기존 웹 주소와 `/api/health`를 확인하세요.
 
-## 개발 변경 확인
+팀 릴리스 버전은 [deploy/releases/team-version](deploy/releases/team-version)과 릴리스별 고정 이미지 파일에서 확인합니다. `update` 명령이 없는 이전 브랜치에는 새 갱신 스크립트를 먼저 반영합니다. 여러 Compose 파일로 구성한 VM은 [기존 설치 전환](docs/operations/team-deploy.md#기존-설치-전환)을 확인합니다. 개인 이미지 핀으로 시험할 때는 [테스트 VM의 로컬 이미지 실행](docs/operations/team-deploy.md#테스트-vm에서-로컬-이미지-확인)을 사용합니다.
 
-- 화면은 [웹 개발 모드](web/README.md#화면-코드-수정)에서 수정하고 브라우저로 확인합니다.
-- API는 [로컬 API 실행](api/README.md#api만-실행하기)과 API 테스트를 이용합니다. PR의 [관리 서버 검사](.github/workflows/ci.yml)에서도 웹·API 검사를 실행합니다.
-- Terraform·Ansible 작업 트리 확인은 [개발 변경 확인](docs/operations/team-install.md#개발-변경-확인)을 참고하세요. 팀에서 승격한 이미지를 사용할 때는 위의 한 줄 업데이트를 실행합니다.
+## 개발 안내
 
-## 저장소 구조
-
-| 경로 | 관리하는 파일 |
+| 경로 | 문서 |
 | --- | --- |
-| [`web/`](web/) | React 관리 화면과 Nginx |
-| [`api/`](api/) | FastAPI와 워커 |
-| [`db/`](db/) | PostgreSQL 스키마와 데모 데이터 |
-| [`deploy/`](deploy/) | 관리 서버 설치, Compose, 모니터링 |
-| [`terraform/`](terraform/) | Amazon Linux 2023·Ubuntu 24.04 스택 소스 |
-| [`ansible/`](ansible/) | 서비스 배포, 점검, SSM 플레이북 |
-| [`docs/`](docs/) | 개발 문서와 운영 절차 |
+| `web/`, `api/` | [웹 개발](web/README.md) · [API 실행과 검사](api/README.md) |
+| `db/`, `deploy/` | [관리 DB 요구사항](docs/development/db-requirements.md) · [관리 VM 배포](docs/operations/team-deploy.md) |
+| `terraform/`, `ansible/` | [Amazon Linux 2023 V2](terraform/target-v2-amazon/README.md) · [Ubuntu 24.04 V2](terraform/target-v2-ubuntu/README.md) · [서비스 배포와 점검](docs/operations/lifecycle.md) |
 
-관리 화면과 API의 Docker 이미지는 각각 빌드합니다. VM별 설정, 키와 Terraform 상태는 `.gitignore`로 Git에서 제외합니다.
-
-## Terraform 구성별 안내
-
-- [Amazon Linux 2023 V2](terraform/target-v2-amazon/README.md)
-- [Ubuntu 24.04 V2](terraform/target-v2-ubuntu/README.md)
+[개발 변경 확인](docs/operations/team-install.md#개발-변경-확인) · [GitHub Actions 관리 서버 검사](.github/workflows/ci.yml)

@@ -6,9 +6,11 @@
 - 로컬 환경 설정과 작업 자료는 각 경로의 `.gitignore`와 루트의 `.local/`을 사용한다.
 - 커밋 제목은 핵심 변경 내용을 짧은 한국어 한 줄로 요약한다.
 - 변경한 폴더의 `README.md`를 확인하고 실제 코드·설정·사용법과 달라진 내용은 같은 변경에서 갱신한다.
+- README를 작성하거나 고칠 때 항상 `humanize-korean` 스킬로 한국어 문장을 윤문한다. 확인한 사실, 명령어, 변수명과 경로는 보존한다. 윤문 작업 파일은 Git 변경에 포함하지 않는다.
 
 ## VM별 운영 설정
 
-- 팀원별 `deploy/.env`, AWS 인증과 SSH 키, Terraform 입력 파일(`*.tfvars`, `*.tfvars.json`)과 state는 운영자가 해당 변경을 명시했을 때만 수정하거나 교체하거나 삭제한다. 이 규칙은 `MGMT_OPS_DIR` 등으로 지정한 외부 경로에도 적용한다.
-- 공통 기본값은 설정 예시와 설치 코드에서 관리한다. Ansible 재설치와 `update`는 각 VM에 설정된 값을 보존하고 해당 단계에 필요한 누락값만 채운다.
-- 팀 웹 AWS 로그인은 `albatross-team`을 사용한다. 수동 AWS 연동은 운영자가 지정한 `AWS_PROFILE`을 유지한다.
+- 운영자가 해당 VM과 변경할 항목을 명시하기 전까지 `deploy/.env`와 별도 환경 파일의 값을 그대로 둔다. 팀 공통 작업, 테스트, 설치 오류를 이유로 개인 값을 덮어쓰거나 다른 VM의 설정을 복사하지 않는다. 테스트 설정은 별도 작업 환경에 둔다.
+- 접속 주소와 포트(`MGMT_HTTP_PORT`, `MGMT_AUTH_ORIGIN`, `MGMT_GATEWAY_PORT`, `MGMT_TERRAFORM_BROWSER_ORIGIN`), AWS 리전·프로필·인증 경로(`AWS_REGION`, `AWS_PROFILE`, `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE`), 프로젝트와 데이터 경로(`COMPOSE_PROJECT_NAME`, `MGMT_OPS_DIR`, `MGMT_DB_NAME`, `MGMT_DB_USER`), 실행 계정(`MGMT_UID`, `MGMT_GID`), `COMPOSE_PROFILES`와 외부 마운트를 보존한다. `MGMT_IMAGE_TAG`, `MGMT_FE_IMAGE`, `MGMT_API_IMAGE`, `MGMT_WORKER_IMAGE`, `MGMT_IMAGE_ENV_FILE`로 지정한 개인 이미지 핀도 그대로 둔다.
+- AWS 인증, SSH 키, 로그인 시크릿, 운영 인벤토리, 스택 등록 정보, 관리 DB 볼륨, VM별 Terraform 입력(`*.tfvars`, `*.tfvars.json`), state와 Plan도 같은 기준으로 보호한다. 기본 운영 폴더와 `MGMT_OPS_DIR` 등으로 연결한 외부 경로 모두에 적용한다.
+- 공통값은 `deploy/.env.example`, 설치 코드, 공식 릴리스 파일 또는 Git에서 추적하는 `team.auto.tfvars`에 반영한다. Ansible 재설치와 `update`를 바꿀 때는 VM에 이미 설정한 지원값이 유지되고 필요한 누락값만 채워지는지 확인한다. 팀 웹 로그인은 `albatross-team`을 사용하고 수동 연동은 VM에 지정된 `AWS_PROFILE`을 유지한다.
