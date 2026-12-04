@@ -21,6 +21,7 @@ WORKTREE = "worktree"
 APPROVAL = "approved_configuration_plan"
 CONFIGURATION_ID = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
 ROOT_FILES = (".tf", ".tf.json")
+TEAM_DEFAULTS_FILE = "team.auto.tfvars"
 LEGACY_ACCOUNT_GUARD = b"  allowed_account_ids = var.aws_account_id == null ? null : [var.aws_account_id]"
 
 
@@ -153,10 +154,10 @@ def snapshot_source(source: Path, destination: Path, *, worktree: bool = False):
         for name in sorted(files):
             if name.startswith(".albatross-source-") or name == ".git" or ".tfstate" in name or name.endswith((".tfplan", ".tfplan.json")):
                 continue
-            if worktree and name.endswith((".tfvars", ".tfvars.json")):
-                continue
             path = Path(directory) / name
             relative = path.relative_to(source).as_posix()
+            if worktree and relative != TEAM_DEFAULTS_FILE and name.endswith((".tfvars", ".tfvars.json")):
+                continue
             # O_NOFOLLOW checks the file we actually open, including an atomic rename by the host operator.
             descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
             with os.fdopen(descriptor, "rb") as reader:

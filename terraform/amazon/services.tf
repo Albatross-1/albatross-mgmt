@@ -7,9 +7,9 @@ locals {
   }
   api_paths = ["/api", "/api/*"]
   app_origins = {
-    for zone in keys(var.zones) : zone => {
+    for zone in keys(local.zones) : zone => {
       for role in keys(local.app_services) : role => [
-        for name, node in var.instances : aws_instance.node[name].private_ip
+        for name, node in local.instances : aws_instance.node[name].private_ip
         if node.zone == zone && node.role == role
       ]
     }
@@ -94,7 +94,7 @@ resource "aws_vpc_security_group_ingress_rule" "db_from_api" {
 }
 
 resource "aws_vpc_security_group_egress_rule" "packages" {
-  for_each = var.enable_nat ? local.roles : toset([])
+  for_each = local.enable_nat ? local.roles : toset([])
 
   security_group_id = aws_security_group.service[each.key].id
   cidr_ipv4         = "0.0.0.0/0"
@@ -125,13 +125,20 @@ resource "aws_vpc_security_group_ingress_rule" "node_from_vpn" {
 
 resource "aws_key_pair" "management" {
   key_name_prefix = "${var.project}-mgmt-"
-  public_key      = var.ssh_public_key
+  public_key      = local.ssh_public_key
   tags            = { Name = "${var.project}-mgmt" }
+
+  lifecycle {
+    precondition {
+      condition     = local.ssh_public_key != null
+      error_message = "Provide ssh_public_key or the public key created by team setup at /opt/albatross/team-terraform.pub."
+    }
+  }
 }
 
 # AMI와 계정은 스택별 입력으로 받고 서비스 EC2에는 공인 IP를 할당하지 않는다.
 resource "aws_instance" "node" {
-  for_each = var.instances
+  for_each = local.instances
 
   ami                         = each.value.ami_id
   instance_type               = each.value.instance_type
@@ -165,7 +172,7 @@ resource "aws_lb" "edge" {
   name               = "${var.project}-alb"
   internal           = false
   load_balancer_type = "application"
-  subnets            = [for zone in keys(var.zones) : aws_subnet.tier["${zone}-public"].id]
+  subnets            = [for zone in keys(local.zones) : aws_subnet.tier["${zone}-public"].id]
   security_groups    = [aws_security_group.edge.id]
   depends_on         = [aws_route.internet, aws_route_table_association.tier]
 }
@@ -192,7 +199,7 @@ resource "aws_lb_target_group" "app" {
 
 resource "aws_lb_target_group_attachment" "node" {
   for_each = {
-    for name, node in var.instances : name => node
+    for name, node in local.instances : name => node
     if contains(keys(local.direct_services), node.role) && (
       !local.use_az_priority || var.az_priority_migration || node.zone == local.az_primary
     ) && (!contains(keys(local.priority_proxies), name) || var.priority_proxy_migration)

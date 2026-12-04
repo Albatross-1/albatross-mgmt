@@ -1,7 +1,7 @@
 # 관리 화면·Ansible·복구 절차가 읽는 출력. 수업의 인벤토리 생성 패턴은
 # terraform_test/test02_basic/example/main.tf 참고. 여기서는 파일 대신 구조화된 출력을 제공한다.
 locals {
-  db_backup_destination = var.enable_db_backups ? {
+  db_backup_destination = local.enable_db_backups ? {
     backup_bucket  = aws_s3_bucket.database[0].id
     backup_region  = var.aws_region
     backup_project = var.project
@@ -28,7 +28,7 @@ output "instances" {
       id                = node.id
       private_ip        = node.private_ip
       availability_zone = node.availability_zone
-      role              = var.instances[name].role
+      role              = local.instances[name].role
     }
   }
 }
@@ -39,11 +39,11 @@ output "audit_nodes" {
     for name, node in aws_instance.node : node.id => {
       name                = name
       address             = node.private_ip
-      ssh_user            = var.instances[name].ssh_user
+      ssh_user            = local.instances[name].ssh_user
       ssh_port            = 22
-      allow_auditd_repair = var.instances[name].allow_auditd_repair
-      scap                = var.instances[name].scap
-    } if var.instances[name].ssh_user != null
+      allow_auditd_repair = local.instances[name].allow_auditd_repair
+      scap                = local.instances[name].scap
+    } if local.instances[name].ssh_user != null
   })
 }
 
@@ -73,10 +73,10 @@ output "deployment_inventory" {
           hosts = {
             for name, node in aws_instance.node : node.id => merge({
               ansible_host            = node.private_ip
-              ansible_user            = var.instances[name].ssh_user
+              ansible_user            = local.instances[name].ssh_user
               ansible_ssh_common_args = "-o StrictHostKeyChecking=yes -o HostKeyAlias=${node.id}"
               albatross_node_id       = node.id
-              albatross_scap          = var.instances[name].scap
+              albatross_scap          = local.instances[name].scap
               }, contains(keys(local.priority_proxies), name) ? {
               albatross_priority_proxy = {
                 bind_port = local.priority_proxy_port
@@ -85,7 +85,7 @@ output "deployment_inventory" {
                 primary   = local.app_origins[local.az_primary][role]
                 standby   = local.app_origins[local.az_standby][role]
               }
-            } : {}) if var.instances[name].role == role && var.instances[name].ssh_user != null
+            } : {}) if local.instances[name].role == role && local.instances[name].ssh_user != null
           }
         }
       }
@@ -100,14 +100,14 @@ output "db_hostname" {
 
 output "database_recovery" {
   description = "DB 백업이 켜져 있을 때 S3 버킷, 사설 DNS 영역, 운영·복구 DB의 식별 정보를 제공합니다."
-  value = var.enable_db_backups ? merge(local.db_backup_destination, {
+  value = local.enable_db_backups ? merge(local.db_backup_destination, {
     db_app_networks           = local.db_app_networks
     hosted_zone_id            = aws_route53_zone.private.zone_id
     vpc_id                    = aws_vpc.project.id
     primary_id                = aws_instance.node[local.primary_db_name].id
     primary_private_ip        = aws_instance.node[local.primary_db_name].private_ip
-    primary_availability_zone = var.zones[var.instances[local.primary_db_name].zone].availability_zone
-    restore_ids               = [for name, item in var.instances : aws_instance.node[name].id if item.role == "db_restore"]
+    primary_availability_zone = local.zones[local.instances[local.primary_db_name].zone].availability_zone
+    restore_ids               = [for name, item in local.instances : aws_instance.node[name].id if item.role == "db_restore"]
   }) : null
 }
 

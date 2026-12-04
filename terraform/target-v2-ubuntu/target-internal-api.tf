@@ -1,7 +1,7 @@
 # [API 경로] Web(Nginx) → Internal ALB → Fargate HAProxy(A·C) → API EC2(A·C 모두 상시 처리)
 locals {
   proxy_name = "${var.project}-api-proxy"
-  api_nodes  = { for name, node in var.instances : name => node if local.target_enabled && node.role == "api" }
+  api_nodes  = { for name, node in local.instances : name => node if local.target_enabled && node.role == "api" }
 
   proxy_config = <<-HAPROXY
     global
@@ -44,7 +44,7 @@ resource "aws_lb" "internal_api" {
   name               = "${var.project}-int"
   internal           = true
   load_balancer_type = "application"
-  subnets            = [for key in keys(var.zones) : aws_subnet.tier["${key}-app"].id]
+  subnets            = [for key in keys(local.zones) : aws_subnet.tier["${key}-app"].id]
   security_groups    = [aws_security_group.target["internal-alb"].id]
 }
 
@@ -156,7 +156,7 @@ resource "aws_ecs_service" "api_proxy" {
   cluster                            = aws_ecs_cluster.api_proxy[0].id
   task_definition                    = aws_ecs_task_definition.api_proxy[0].arn
   launch_type                        = "FARGATE"
-  desired_count                      = var.target_architecture.proxy_count
+  desired_count                      = local.target_architecture.proxy_count
   availability_zone_rebalancing      = "ENABLED"
   deployment_minimum_healthy_percent = 100
   deployment_maximum_percent         = 200
@@ -169,7 +169,7 @@ resource "aws_ecs_service" "api_proxy" {
   }
 
   network_configuration {
-    subnets          = [for key in keys(var.zones) : aws_subnet.tier["${key}-app"].id]
+    subnets          = [for key in keys(local.zones) : aws_subnet.tier["${key}-app"].id]
     security_groups  = [aws_security_group.target["api-proxy"].id]
     assign_public_ip = false
   }

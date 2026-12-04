@@ -1,7 +1,7 @@
 # VPC·서브넷·라우팅의 수업 예제는 terraform_test/test01/main.tf,
 # 반복 배치 패턴은 test02_basic/foreach/main.tf 참고. NAT·Client VPN은 추가 구성.
 resource "aws_vpc" "project" {
-  cidr_block           = var.vpc_cidr
+  cidr_block           = local.vpc_cidr
   enable_dns_support   = true
   enable_dns_hostnames = true
 
@@ -138,7 +138,7 @@ resource "aws_ec2_client_vpn_authorization_rule" "project" {
   count = var.client_vpn == null ? 0 : 1
 
   client_vpn_endpoint_id = aws_ec2_client_vpn_endpoint.project[0].id
-  target_network_cidr    = var.vpc_cidr
+  target_network_cidr    = local.vpc_cidr
   authorize_all_groups   = true
   depends_on             = [aws_ec2_client_vpn_network_association.zone] # 서브넷 연결 후 VPC 접근을 허용한다.
 }

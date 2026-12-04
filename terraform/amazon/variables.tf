@@ -51,6 +51,7 @@ variable "project" {
 variable "vpc_cidr" {
   type        = string
   description = "VPC 전체의 IPv4 주소 범위입니다. 각 서브넷은 이 범위 안에 배치합니다."
+  default     = null
 }
 
 variable "zones" {
@@ -61,9 +62,10 @@ variable "zones" {
     app_cidr          = string
     db_cidr           = string
   }))
+  default = null
 
   validation {
-    condition = (
+    condition = var.zones == null ? true : (
       length(var.zones) == 2 &&
       length(distinct([for zone in values(var.zones) : zone.availability_zone])) == 2 &&
       alltrue([for zone in values(var.zones) : startswith(zone.availability_zone, var.aws_region)])
@@ -86,18 +88,19 @@ variable "instances" {
       profile    = string
     }))
   }))
+  default = null
 
   validation {
-    condition = alltrue([
+    condition = var.instances == null ? true : alltrue([
       for node in values(var.instances) :
       contains(["web", "api", "db", "db_restore"], node.role) &&
-      contains(keys(var.zones), node.zone)
+      contains(keys(local.zones), node.zone)
     ])
     error_message = "Each instance needs a supported role and a zone key from zones."
   }
 
   validation {
-    condition = alltrue([
+    condition = var.instances == null ? true : alltrue([
       for node in values(var.instances) : node.scap == null ? true : (
         node.ssh_user != null &&
         can(regex("^/usr/share/xml/scap/ssg/content/ssg-[a-z0-9_-]+-ds\\.xml$", node.scap.datastream)) &&
@@ -108,8 +111,8 @@ variable "instances" {
   }
 
   validation {
-    condition = alltrue(flatten([
-      for zone in keys(var.zones) : [
+    condition = var.instances == null ? true : alltrue(flatten([
+      for zone in keys(local.zones) : [
         for role in ["web", "api"] :
         anytrue([for node in values(var.instances) : node.role == role && node.zone == zone])
       ]
@@ -118,7 +121,7 @@ variable "instances" {
   }
 
   validation {
-    condition = (
+    condition = var.instances == null ? true : (
       length([for node in values(var.instances) : node if node.role == "db"]) == 1 &&
       alltrue([
         for restore in values(var.instances) : alltrue([
@@ -133,15 +136,18 @@ variable "instances" {
 variable "ssh_public_key" {
   type        = string
   description = "프라이빗 EC2에 접속할 관리 VM의 OpenSSH 공개 키입니다."
+  default     = null
 }
 
 variable "edge_ipv4_cidrs" {
   type        = set(string)
   description = "공개 ALB에 접속할 수 있는 클라이언트의 IPv4 주소 범위 목록입니다."
+  default     = []
+  nullable    = false
 
   validation {
-    condition     = length(var.edge_ipv4_cidrs) > 0 && alltrue([for cidr in var.edge_ipv4_cidrs : can(cidrnetmask(cidr))])
-    error_message = "Supply at least one valid IPv4 CIDR."
+    condition     = alltrue([for cidr in var.edge_ipv4_cidrs : can(cidrnetmask(cidr))])
+    error_message = "Use valid IPv4 CIDRs for ALB access."
   }
 }
 
@@ -154,16 +160,16 @@ variable "alb_certificate_arn" {
 variable "enable_nat" {
   type        = bool
   description = "켜면 프라이빗 인스턴스가 패키지 설치 등에 필요한 외부 연결을 NAT로 보냅니다."
-  default     = false
+  default     = null
 }
 
 variable "nat_availability_mode" {
   type        = string
   description = "regional은 VPC의 여러 가용 영역에서 쓰는 리전 NAT, zonal은 가용 영역마다 별도 NAT를 만듭니다."
-  default     = "zonal"
+  default     = null
 
   validation {
-    condition     = contains(["regional", "zonal"], var.nat_availability_mode)
+    condition     = var.nat_availability_mode == null ? true : contains(["regional", "zonal"], var.nat_availability_mode)
     error_message = "Use regional or zonal NAT."
   }
 }
@@ -193,6 +199,7 @@ variable "client_vpn" {
 variable "internal_domain" {
   type        = string
   description = "FastAPI가 PostgreSQL에 접속할 주소인 db.<도메인>을 등록하는 Route 53 사설 도메인입니다."
+  default     = null
 }
 
 variable "db_primary_private_ip" {
@@ -202,10 +209,10 @@ variable "db_primary_private_ip" {
 
   validation {
     condition = var.db_primary_private_ip == null ? true : alltrue([
-      for node in values(var.instances) : try(
+      for node in values(local.instances) : try(
         cidrnetmask("${var.db_primary_private_ip}/32") != "" &&
-        cidrhost("${var.db_primary_private_ip}/${split("/", var.zones[node.zone].db_cidr)[1]}", 0) == cidrhost(var.zones[node.zone].db_cidr, 0) &&
-        !contains([for host in [0, 1, 2, 3, -1] : cidrhost(var.zones[node.zone].db_cidr, host)], var.db_primary_private_ip),
+        cidrhost("${var.db_primary_private_ip}/${split("/", local.zones[node.zone].db_cidr)[1]}", 0) == cidrhost(local.zones[node.zone].db_cidr, 0) &&
+        !contains([for host in [0, 1, 2, 3, -1] : cidrhost(local.zones[node.zone].db_cidr, host)], var.db_primary_private_ip),
         false,
       ) if node.role == "db"
     ])

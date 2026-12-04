@@ -5,7 +5,7 @@ variable "enable_dedicated_ingress" {
   type        = bool
   default     = false
   validation {
-    condition     = !var.enable_dedicated_ingress || (var.enable_az_priority && var.enable_nat)
+    condition     = !var.enable_dedicated_ingress || (var.enable_az_priority && local.enable_nat)
     error_message = "Dedicated ingress requires AZ priority and private NAT egress for container pulls."
   }
 }

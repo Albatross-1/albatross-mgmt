@@ -82,8 +82,8 @@ resource "aws_iam_instance_profile" "monitoring" {
 
 resource "aws_instance" "monitoring" {
   for_each                    = local.monitoring
-  ami                         = var.target_architecture.ami_id
-  instance_type               = var.target_architecture.monitoring_instance_type
+  ami                         = local.target_architecture.ami_id
+  instance_type               = local.target_architecture.monitoring_instance_type
   subnet_id                   = aws_subnet.monitoring[each.key].id
   private_ip                  = local.monitoring_ips[each.key]
   vpc_security_group_ids      = [aws_security_group.target["monitoring"].id]
@@ -118,7 +118,7 @@ resource "aws_instance" "monitoring" {
 resource "aws_ebs_volume" "monitoring" {
   for_each          = local.monitoring
   availability_zone = aws_subnet.monitoring[each.key].availability_zone
-  size              = var.target_architecture.monitoring_volume_gib
+  size              = local.target_architecture.monitoring_volume_gib
   type              = "gp3"
   encrypted         = true
   tags              = { Name = "${var.project}-monitoring-data-${each.key}" }

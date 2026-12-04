@@ -1,11 +1,18 @@
 # VPC·서브넷·라우팅의 수업 예제는 terraform_test/test01/main.tf,
 # 반복 배치 패턴은 test02_basic/foreach/main.tf 참고. NAT·Client VPN은 추가 구성.
 resource "aws_vpc" "project" {
-  cidr_block           = var.vpc_cidr
+  cidr_block           = local.vpc_cidr
   enable_dns_support   = true
   enable_dns_hostnames = true
 
   tags = { Name = "${var.project}-vpc" }
+
+  lifecycle {
+    precondition {
+      condition     = var.zones != null || length(local.team_zones) == 2
+      error_message = "The selected AWS region and credentials must expose two availability zones."
+    }
+  }
 }
 
 resource "aws_internet_gateway" "project" {
@@ -16,7 +23,7 @@ resource "aws_internet_gateway" "project" {
 locals {
   # AZ마다 ALB용 public, 서비스용 app, DB용 db를 같은 키 규칙으로 만든다.
   subnets = merge([
-    for name, zone in var.zones : {
+    for name, zone in local.zones : {
       "${name}-public" = { zone = zone.availability_zone, zone_key = name, cidr = zone.public_cidr, public = true }
       "${name}-app"    = { zone = zone.availability_zone, zone_key = name, cidr = zone.app_cidr, public = false }
       "${name}-db"     = { zone = zone.availability_zone, zone_key = name, cidr = zone.db_cidr, public = false }
@@ -47,7 +54,7 @@ resource "aws_route" "internet" {
 }
 
 resource "aws_route_table" "private" {
-  for_each = var.zones
+  for_each = local.zones
   vpc_id   = aws_vpc.project.id
   tags     = { Name = "${var.project}-${each.key}-private" }
 }
@@ -60,7 +67,7 @@ resource "aws_route_table_association" "tier" {
 }
 
 resource "aws_eip" "nat" {
-  for_each = var.enable_nat && var.nat_availability_mode == "zonal" ? var.zones : {}
+  for_each = local.enable_nat && local.nat_availability_mode == "zonal" ? local.zones : {}
   domain   = "vpc"
   tags     = { Name = "${var.project}-${each.key}-nat" }
 }
@@ -76,7 +83,7 @@ resource "aws_nat_gateway" "zone" {
 
 # Regional NAT는 VPC 단위이며 ALB용 서브넷을 차지하지 않는다.
 resource "aws_nat_gateway" "regional" {
-  count             = var.enable_nat && var.nat_availability_mode == "regional" ? 1 : 0
+  count             = local.enable_nat && local.nat_availability_mode == "regional" ? 1 : 0
   vpc_id            = aws_vpc.project.id
   availability_mode = "regional"
   connectivity_type = "public"
@@ -85,11 +92,11 @@ resource "aws_nat_gateway" "regional" {
 }
 
 resource "aws_route" "private_egress" {
-  for_each = var.enable_nat ? var.zones : {}
+  for_each = local.enable_nat ? local.zones : {}
 
   route_table_id         = aws_route_table.private[each.key].id
   destination_cidr_block = "0.0.0.0/0"
-  nat_gateway_id         = var.nat_availability_mode == "regional" ? aws_nat_gateway.regional[0].id : aws_nat_gateway.zone[each.key].id
+  nat_gateway_id         = local.nat_availability_mode == "regional" ? aws_nat_gateway.regional[0].id : aws_nat_gateway.zone[each.key].id
 }
 
 resource "aws_security_group" "vpn" {
@@ -128,7 +135,7 @@ resource "aws_ec2_client_vpn_endpoint" "project" {
 }
 
 resource "aws_ec2_client_vpn_network_association" "zone" {
-  for_each = var.client_vpn == null ? {} : var.zones
+  for_each = var.client_vpn == null ? {} : local.zones
 
   client_vpn_endpoint_id = aws_ec2_client_vpn_endpoint.project[0].id
   subnet_id              = aws_subnet.tier["${each.key}-app"].id
@@ -138,7 +145,7 @@ resource "aws_ec2_client_vpn_authorization_rule" "project" {
   count = var.client_vpn == null ? 0 : 1
 
   client_vpn_endpoint_id = aws_ec2_client_vpn_endpoint.project[0].id
-  target_network_cidr    = var.vpc_cidr
+  target_network_cidr    = local.vpc_cidr
   authorize_all_groups   = true
   depends_on             = [aws_ec2_client_vpn_network_association.zone] # 서브넷 연결 후 VPC 접근을 허용한다.
 }

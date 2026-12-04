@@ -27,7 +27,7 @@ from .terraform_configurations import (
     ConfigurationChoice, ConfigurationPlan,
     SavedConfigurationPlan, catalog_source, catalogue, configuration_modes, has_root_files, snapshot_source, validate_backend,
     validate_sandbox_root, without_legacy_account_guard,
-    ROOT_FILES,
+    ROOT_FILES, TEAM_DEFAULTS_FILE,
 )
 from .terraform_runs import ACTIVE, RunStatus, TerraformEvent, TerraformRunDetail, TerraformRunStore
 from .terraform_sandbox import sandbox_socket
@@ -542,6 +542,8 @@ class TerraformExecutor:
             if source.resolve(strict=True) != source or not source.is_file():
                 raise ExecutionError("configuration_unavailable")
             target = destination / relative
+            if name == TEAM_DEFAULTS_FILE and target.is_file() and not target.is_symlink():
+                continue
             if target.exists() or target.is_symlink():
                 raise ExecutionError("configuration_unavailable")
             target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)

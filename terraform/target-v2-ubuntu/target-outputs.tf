@@ -5,7 +5,7 @@ locals {
     for n in concat(aws_instance.etcd_witness, values(aws_instance.monitoring)) : n.id => {
       name                = n.tags["Name"]
       address             = n.private_ip
-      ssh_user            = var.target_architecture.ssh_user
+      ssh_user            = local.target_architecture.ssh_user
       ssh_port            = 22
       allow_auditd_repair = false
       scap                = null

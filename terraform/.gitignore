@@ -6,6 +6,10 @@ terraform.rc
 *.tfplan
 *.tfvars
 *.tfvars.json
+!/amazon/team.auto.tfvars
+!/ubuntu/team.auto.tfvars
+!/target-v2-amazon/team.auto.tfvars
+!/target-v2-ubuntu/team.auto.tfvars
 *.pem
 *.key
 *.crt

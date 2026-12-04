@@ -24,7 +24,7 @@
 ### 0-1. 자동화된 것 (이전에는 사람이 했던 일)
 | 항목 | 이전 | 지금 |
 |---|---|---|
-| 설정 값 입력 | `terraform.tfvars`에 계정, 리전, 서버 목록 등을 모두 적어야 했음 | 기본값이 코드(`variables.tf`)에 들어 있어 **적지 않아도 동작** |
+| 설정 값 입력 | `terraform.tfvars`에 계정, 리전, 서버 목록 등을 모두 적어야 했음 | `team.auto.tfvars`와 `variables.tf`의 기본값을 사용하므로 필요한 VM별 값만 적으면 됩니다. |
 | 서버 이미지(AMI) | 번호를 직접 찾아 적음 | 최신 Amazon Linux 2023을 AWS에서 **자동 조회** (이미 만든 서버는 새 이미지가 나와도 교체하지 않음) |
 | 접속 허용 IP | 내 IP를 직접 확인해 적음 | **`terraform.tfvars`에 한 줄로 적음** (3장). 인터넷에서 자동 조회하는 방식은 "인프라 삭제"를 막아 제거했습니다. (5장) |
 | HTTPS 인증서 | 인증서 파일을 만들어 `certs/` 폴더에 두어야 했음 | Terraform이 자체 서명 인증서를 **자동 생성**해 AWS에 등록 |
@@ -37,7 +37,7 @@
 - 전체 서버는 9대, "인프라 구성" 계획의 자원은 **146개**입니다.
 
 ### 0-3. 지운 파일
-`dedicated-ingress.tf`, `legacy-failover.tf`, `az_priority.py`(예전 HAProxy 별도 배치와 구역 우선순위 전환용), `target-internal-api.tf`(내부 API 로드밸런서), `install.sh`(처음 준비용 스크립트), `terraform.tfvars.target.example`, `FILE-GUIDE.md`(이 문서에 합침). 없어진 설정: `lab_certificate_directory`, `enable_az_priority`, `enable_dedicated_ingress`, `api_upstream`.
+`dedicated-ingress.tf`, `legacy-failover.tf`, `az_priority.py`(예전 HAProxy 별도 배치와 구역 우선순위 전환용), `target-internal-api.tf`(내부 API 로드밸런서), `install.sh`(처음 준비용 스크립트), `FILE-GUIDE.md`(이 문서에 합침). 없어진 설정: `lab_certificate_directory`, `enable_az_priority`, `enable_dedicated_ingress`, `api_upstream`.
 
 ### 0-4. 추가된 것
 | 항목 | 설명 |
@@ -82,7 +82,9 @@
    - 서버 이미지(AMI): 최신 Amazon Linux 2023을 AWS에서 조회
    - 접속 허용 IP: `terraform.tfvars`의 `edge_ipv4_cidrs` (없으면 접속이 모두 닫힘)
    - HTTPS 인증서: 자체 서명 인증서를 만들어 AWS에 등록
-   - AWS 계정, 리전, 프로젝트 이름, 서버 목록, 네트워크 대역: 코드의 기본값
+   - AWS 계정: 관리 VM의 AWS 프로필 또는 역할
+   - 리전과 프로젝트 이름: 웹에서 선택한 스택 설정, 터미널에서 실행하면 Terraform 입력값 또는 코드 기본값
+   - 서버 목록과 네트워크 대역: 기존 `terraform.tfvars` 입력값 또는 팀 기본값
    - SSH 공개 키: 팀 설치 프로그램이 만든 키를 자동으로 찾음 (3장)
 3. **"승인하고 적용"을 누르면** 네트워크, 서버, 로드밸런서 등이 AWS에 만들어집니다.
 4. **모니터링 서버가 켜지면 스스로 설정합니다.** `monitoring/` 폴더의 파일이 서버 안으로 전달되어 첫 부팅 때 자동 실행됩니다.
@@ -113,11 +115,7 @@
 
 ### 로컬 입력과 ALB 접속 허용 IP
 
-`terraform.tfvars`가 없는 VM에서는 `terraform/target-v2-amazon` 폴더에서 [공통 입력 예시](terraform.tfvars.example)를 복사합니다. 기존 파일에는 바꿀 항목만 반영해 설치 과정에서 설정한 공개 키 경로를 보존하세요.
-
-```bash
-cp -n terraform.tfvars.example terraform.tfvars
-```
+Terraform이 [팀 공통 입력](team.auto.tfvars)을 자동으로 읽습니다. 기존 `terraform.tfvars`의 `vpc_cidr`, `internal_domain` 같은 개별 입력은 팀 값보다 우선합니다. 서울 외 리전을 쓸 경우 `zones`와 `target_architecture`의 가용 영역에 해당 리전 값을 지정하세요.
 
 ALB에 접속할 PC의 공인 IPv4를 `edge_ipv4_cidrs`에 `/32`로 추가합니다. 빈 목록으로도 계획을 만들 수 있으며 이 경우 ALB의 클라이언트 IPv4 인바운드는 닫힙니다. 실제 `terraform.tfvars`는 관리 VM에 보관합니다.
 
@@ -335,7 +333,7 @@ docker exec albatross-mgmt-api-1 sh -c 'export TF_PLUGIN_CACHE_DIR=/srv/team-ter
 
 | 파일 | 한 줄 설명 | 쉬운 설명 | 누가 실행하나 |
 |---|---|---|---|
-| `terraform.tfvars.example` | 설정 예시 | 개인 설정 견본입니다. 보통 `edge_ipv4_cidrs` 한 줄만 씁니다(3장). | 사람이 필요할 때만 |
+| `team.auto.tfvars` | 팀 공통 입력 | VPC 대역과 사설 DNS 도메인의 기본값입니다. | Terraform |
 | `terraform.tfvars` | 개인 설정 | 이 관리 서버만의 설정입니다. 보통 접속 허용 IP 한 줄이 들어 있습니다. 없으면 ALB 접속이 닫힙니다. **Git에 올리지 않습니다.** | Terraform |
 | `README.md` | 이 문서 | 파일 설명서, 실행 매뉴얼, 장애조치 보고서입니다. | 읽는 문서 |
 | `.terraform.lock.hcl` | 버전 고정 | Terraform이 쓰는 플러그인(AWS, 인증서 생성 tls)의 버전을 고정해, 팀원 모두 같은 버전으로 실행하게 합니다. 직접 고치지 않습니다. | Terraform |
@@ -395,7 +393,7 @@ docker exec albatross-mgmt-api-1 sh -c 'export TF_PLUGIN_CACHE_DIR=/srv/team-ter
 
 | 구분 | 파일 | 이유 |
 |---|---|---|
-| **올림** | `*.tf`(`auto-defaults.tf` 포함), `README.md`, `terraform.tfvars.example`, `monitoring/` 폴더 전체, `.terraform.lock.hcl` | 코드와 문서입니다. `.terraform.lock.hcl`은 팀원 모두 같은 플러그인 버전을 쓰게 하려고 올립니다. |
+| **올림** | `*.tf`(`auto-defaults.tf` 포함), `README.md`, `team.auto.tfvars`, `monitoring/` 폴더 전체, `.terraform.lock.hcl` | 코드와 문서입니다. `.terraform.lock.hcl`은 팀원 모두 같은 플러그인 버전을 쓰게 하려고 올립니다. |
 | **올리지 않음** | `terraform.tfvars` | 개인 설정(접속 허용 IP, 계정 번호 등) |
 | **올리지 않음** | `.terraform/` | Terraform이 내려받은 플러그인으로, 각자 다시 받을 수 있는 큰 폴더입니다. |
 | **올리지 않음** | `*.log`, `*.tfstate`, `__pycache__/` | 시험 기록, 만들어진 인프라의 상태 기록(인증서 개인키·비밀값이 들어 있음), 파이썬 임시 파일 |
@@ -406,7 +404,7 @@ docker exec albatross-mgmt-api-1 sh -c 'export TF_PLUGIN_CACHE_DIR=/srv/team-ter
 **올리기 전 검사 (한 줄):** 올라가면 안 되는 파일이 섞였는지 확인합니다. 아래 명령은 `-f` 없이 `.gitignore`를 따르고, 위험한 이름이 있으면 파일명을 출력합니다. **"검사 끝" 위에 아무것도 없어야 정상**입니다.
 
 ```bash
-git add . ; git diff --cached --name-only | grep -E 'tfvars$|certs/|\.terraform/|\.log$|\.key$|\.pem$|\.crt$|tfstate|ansible/|__pycache__|\.zip$|team-ssh\.pub' ; echo "검사 끝: 위에 파일명이 하나도 없어야 정상"
+git diff --cached --name-only -- . ':(exclude)team.auto.tfvars' | grep -E 'tfvars(\.json)?$|certs/|\.terraform/|\.log$|\.key$|\.pem$|\.crt$|tfstate|ansible/|__pycache__|\.zip$|team-ssh\.pub'
 ```
 
 **주의: `git add -f`(강제 추가)는 쓰지 마세요.**
@@ -551,7 +549,7 @@ git add . ; git diff --cached --name-only | grep -E 'tfvars$|certs/|\.terraform/
 ## 12. 자주 묻는 질문
 
 **Q. `terraform.tfvars`가 꼭 있어야 하나요?**
-필수는 아닙니다. 없으면 인프라는 만들어지지만 ALB 접속이 모두 닫힙니다. 접속 허용 IP를 한 줄 적으면 열립니다. (3장) SSH 키는 자동이고, 그 밖의 값도 모두 기본값이 있습니다.
+팀 기본값을 자동으로 읽고 팀 설치 때 만든 VM별 공개 키를 사용합니다. ALB에 접속해야 하면 `terraform.tfvars`에 접속 허용 IP를 적으세요(3장).
 
 **Q. 서버를 일부러 껐는데 다시 켜져요.**
 자동 복구는 꺼진 서버를 모두 다시 켭니다. 막으려면 그 서버의 EC2 태그에 `AutoRecover=false`를 추가하세요.

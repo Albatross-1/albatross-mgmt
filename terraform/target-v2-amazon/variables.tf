@@ -58,10 +58,20 @@ variable "project" {
   }
 }
 
+variable "team_defaults" {
+  description = "팀 공통 VPC 대역 및 사설 DNS 기본값입니다. VM별 입력이 우선합니다."
+  type = object({
+    vpc_cidr        = optional(string, "10.40.0.0/16")
+    internal_domain = optional(string, "amazon.albatross.test")
+  })
+  default  = {}
+  nullable = false
+}
+
 variable "vpc_cidr" {
   type        = string
   description = "VPC 전체의 IPv4 주소 범위입니다. 각 서브넷은 이 범위 안에 배치합니다."
-  default     = "10.40.0.0/16"
+  default     = null
 }
 
 variable "zones" {
@@ -228,7 +238,7 @@ variable "client_vpn" {
 variable "internal_domain" {
   type        = string
   description = "FastAPI가 PostgreSQL에 접속할 주소인 db.<도메인>을 등록하는 Route 53 사설 도메인입니다."
-  default     = "amazon.albatross.test"
+  default     = null
 }
 
 variable "db_primary_private_ip" {

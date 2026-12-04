@@ -4,16 +4,16 @@
 
 운영 현황에서 **+ VPC 추가**를 누르면 이 디렉터리의 구성을 선택할 수 있습니다. 웹 등록용 구성은 `project`와 `aws_region`을 받으며 새 VPC에는 `Project` 태그를 붙입니다. 기존 VPC용 구성은 `albatross-stack.json`에 `"vpc_modes": ["existing"]`을 명시하고 `existing_vpc_id`를 받습니다. [기존 VPC 연결 예시](existing-vpc-security-group/main.tf) · [팀 설치 가이드](../docs/operations/team-install.md#4-같은-웹에서-aws-인프라-구성)
 
-## 구성별 팀 입력 예시
+## 구성별 팀 공통 입력
 
-| Terraform 구성 | Git 입력 예시 | VM에서 준비할 값 |
-| --- | --- | --- |
-| `amazon` | [Amazon Linux 2023](amazon/terraform.tfvars.example) | 현재 리전의 AMI와 AZ, 워크로드 SSH 공개키, 허용할 ALB 접속 대역 |
-| `ubuntu` | [Ubuntu 24.04](ubuntu/terraform.tfvars.example) | 현재 리전의 AMI와 AZ, 워크로드 SSH 공개키, 허용할 ALB 접속 대역 |
-| `target-v2-amazon` | [Amazon Linux 2023 v2](target-v2-amazon/terraform.tfvars.example) | 설치기가 준비한 기본 입력을 쓰며, 필요할 때 ALB 접속 대역 등을 재정의 |
-| `target-v2-ubuntu` | [Ubuntu 24.04 v2](target-v2-ubuntu/terraform.tfvars.example) | 현재 리전의 AMI, 앱·DB용 AZ 두 곳과 투표용 AZ 한 곳, 워크로드 SSH 공개키, 허용할 ALB 접속 대역 |
+| Terraform 구성 | Git에 있는 공통 입력 |
+| --- | --- |
+| `amazon` | [Amazon Linux 2023](amazon/team.auto.tfvars) |
+| `ubuntu` | [Ubuntu 24.04](ubuntu/team.auto.tfvars) |
+| `target-v2-amazon` | [Amazon Linux 2023 v2](target-v2-amazon/team.auto.tfvars) |
+| `target-v2-ubuntu` | [Ubuntu 24.04 v2](target-v2-ubuntu/team.auto.tfvars) |
 
-선택한 폴더에 입력 파일이 없으면 예시를 같은 폴더의 `terraform.tfvars`로 복사하고 자리표시자를 VM의 실제 값으로 채웁니다. 이미 만든 `terraform.tfvars`나 `*.auto.tfvars.json`은 계속 사용합니다. 웹에서 등록한 프로젝트와 리전이 계획에 적용되므로 AMI와 AZ도 같은 리전에 맞춥니다. Git에는 예시 파일을 게시하고 실제 입력과 state는 VM에 보관합니다.
+Terraform은 선택한 폴더의 `team.auto.tfvars`를 자동으로 읽습니다. 팀 설치를 마친 VM에서는 웹에 등록한 프로젝트·리전, VM의 AWS 인증과 설치 때 준비한 SSH 공개 키로 바로 계획을 확인할 수 있습니다. 이미 만든 `terraform.tfvars`나 `*.auto.tfvars.json`에 넣은 값은 기존대로 적용합니다. 개인 접속 대역이나 SSH 공개 키를 별도로 지정할 때는 VM의 입력 파일을 사용합니다. AWS 인증과 Terraform state도 해당 VM에 보관합니다.
 
 운영 화면에서 해당 구성을 선택하고 **계획 확인**을 눌러 생성·변경·삭제 수와 리전, 프로젝트를 검토합니다.
 
@@ -122,12 +122,12 @@
 **확인:** 관리 서버에서 `ls ~/albatross/albatross-mgmt/albatross-mgmt/deploy/ops/ssh/team-terraform.pub`로 파일이 있는지 봅니다. 없으면 팀 설치(Ansible 설치 단계)가 끝나지 않은 것입니다.
 
 ### 접속 허용 IP: 한 줄이 필요합니다
-공개 ALB에 접속할 수 있는 내 PC의 공인 IP입니다. `terraform/target-v2-amazon` 폴더에서 한 줄로 만듭니다.
+공개 ALB에 접속할 수 있는 내 PC의 공인 IP입니다. `terraform/target-v2-amazon` 폴더의 `terraform.tfvars`를 열어 아래 항목을 추가하거나 기존 항목을 수정합니다.
 
-```bash
-echo "edge_ipv4_cidrs = [\"$(curl -s https://checkip.amazonaws.com)/32\"]" > terraform.tfvars ; cat terraform.tfvars
+```hcl
+edge_ipv4_cidrs = ["내 공인 IP/32"]
 ```
-`edge_ipv4_cidrs = ["내IP/32"]` 한 줄이 보이면 됩니다. 이 파일은 `.gitignore` 덕분에 Git에 올라가지 않습니다.
+`내 공인 IP`를 실제 IP로 바꿉니다. 이 파일은 `.gitignore`에 포함되어 있습니다.
 
 **왜 자동으로 찾지 않나요?** 인터넷에서 IP를 조회하면 응답의 시각 같은 값이 읽을 때마다 달라집니다. 웹 콘솔의 "인프라 삭제"는 삭제 계획을 두 번 만들어 같은지 비교하는데, 이 값 때문에 달라져 `stale_plan` 오류로 삭제가 막혔습니다.
 
@@ -138,7 +138,7 @@ echo "edge_ipv4_cidrs = [\"$(curl -s https://checkip.amazonaws.com)/32\"]" > ter
 
 **주의: 이미 정한 IP를 다른 IP로 바꾸면** 보안 그룹 규칙이 교체(삭제 후 생성)되어 웹 콘솔이 막습니다. 그때는 전체를 지우고 새로 만듭니다. 전체 공개(`0.0.0.0/0`)는 인터넷의 누구나 접속할 수 있어 권하지 않습니다.
 
-기본값을 바꾸고 싶다면(프로젝트 이름 등) `terraform.tfvars.example`을 보고 필요한 줄만 같은 파일에 추가하세요.
+다른 값을 바꾸려면 `variables.tf`에서 이름을 확인한 뒤 `terraform.tfvars`에 필요한 항목만 추가합니다.
 
 ## 4. 실행 매뉴얼 (처음 실행하는 분용)
 
@@ -279,7 +279,7 @@ docker exec albatross-mgmt-api-1 sh -c 'export TF_PLUGIN_CACHE_DIR=/srv/team-ter
 
 | 파일 | 한 줄 설명 | 쉬운 설명 | 누가 실행하나 |
 |---|---|---|---|
-| `terraform.tfvars.example` | 설정 예시 | 개인 설정 견본입니다. 보통 `edge_ipv4_cidrs` 한 줄만 씁니다(3장). | 사람이 필요할 때만 |
+| `team.auto.tfvars` | 팀 공통 입력 | Git으로 받는 구성 기본값입니다. | Terraform 자동 로드 |
 | `terraform.tfvars` | 개인 설정 | 이 관리 서버만의 설정입니다. 보통 접속 허용 IP 한 줄이 들어 있습니다. 없으면 ALB 접속이 닫힙니다. **Git에 올리지 않습니다.** | Terraform |
 | `README.md` | 이 문서 | 파일 설명서, 실행 매뉴얼, 장애조치 보고서입니다. | 읽는 문서 |
 | `.terraform.lock.hcl` | 버전 고정 | Terraform이 쓰는 플러그인(AWS, 인증서 생성 tls)의 버전을 고정해, 팀원 모두 같은 버전으로 실행하게 합니다. 직접 고치지 않습니다. | Terraform |
@@ -323,8 +323,8 @@ docker exec albatross-mgmt-api-1 sh -c 'export TF_PLUGIN_CACHE_DIR=/srv/team-ter
 
 | 구분 | 파일 | 이유 |
 |---|---|---|
-| **올림** | `*.tf`(`auto-defaults.tf` 포함), `README.md`, `terraform.tfvars.example`, `monitoring/` 폴더 전체, `.terraform.lock.hcl` | 코드와 문서입니다. `.terraform.lock.hcl`은 팀원 모두 같은 플러그인 버전을 쓰게 하려고 올립니다. |
-| **올리지 않음** | `terraform.tfvars` | 개인 설정(접속 허용 IP, 계정 번호 등) |
+| **올림** | `*.tf`(`auto-defaults.tf` 포함), `README.md`, 위 네 구성의 `team.auto.tfvars`, `monitoring/` 폴더 전체, `.terraform.lock.hcl` | 팀 공통 코드, 입력, 문서입니다. `.terraform.lock.hcl`은 플러그인 버전을 고정합니다. |
+| **올리지 않음** | 개별 `*.tfvars`, `*.tfvars.json` | 개인 설정(접속 허용 IP, 계정 번호 등) |
 | **올리지 않음** | `.terraform/` | Terraform이 내려받은 플러그인으로, 각자 다시 받을 수 있는 큰 폴더입니다. |
 | **올리지 않음** | `*.log`, `*.tfstate`, `__pycache__/` | 시험 기록, 만들어진 인프라의 상태 기록(인증서 개인키·비밀값이 들어 있음), 파이썬 임시 파일 |
 | **올리지 않음** | `ansible/` | 팀원의 작업 폴더입니다. 이 저장소에서는 올리지 않습니다. |
@@ -334,7 +334,8 @@ docker exec albatross-mgmt-api-1 sh -c 'export TF_PLUGIN_CACHE_DIR=/srv/team-ter
 **올리기 전 검사 (한 줄):** 올라가면 안 되는 파일이 섞였는지 확인합니다. 아래 명령은 `-f` 없이 `.gitignore`를 따르고, 위험한 이름이 있으면 파일명을 출력합니다. **"검사 끝" 위에 아무것도 없어야 정상**입니다.
 
 ```bash
-git add . ; git diff --cached --name-only | grep -E 'tfvars$|certs/|\.terraform/|\.log$|\.key$|\.pem$|\.crt$|tfstate|ansible/|__pycache__|\.zip$|team-ssh\.pub' ; echo "검사 끝: 위에 파일명이 하나도 없어야 정상"
+git add .
+git diff --cached --name-only --diff-filter=ACMR -- terraform | grep -vE '^terraform/(amazon|ubuntu|target-v2-amazon|target-v2-ubuntu)/team\.auto\.tfvars$' | grep -E '\.tfvars(\.json)?$|certs/|\.terraform/|\.log$|\.key$|\.pem$|\.crt$|tfstate|ansible/|__pycache__|\.zip$|team-ssh\.pub'
 ```
 
 **주의: `git add -f`(강제 추가)는 쓰지 마세요.**

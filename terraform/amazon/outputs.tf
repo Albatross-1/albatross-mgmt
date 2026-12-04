@@ -28,7 +28,7 @@ output "instances" {
       id                = node.id
       private_ip        = node.private_ip
       availability_zone = node.availability_zone
-      role              = var.instances[name].role
+      role              = local.instances[name].role
     }
   }
 }
@@ -39,11 +39,11 @@ output "audit_nodes" {
     for name, node in aws_instance.node : node.id => {
       name                = name
       address             = node.private_ip
-      ssh_user            = var.instances[name].ssh_user
+      ssh_user            = local.instances[name].ssh_user
       ssh_port            = 22
-      allow_auditd_repair = var.instances[name].allow_auditd_repair
-      scap                = var.instances[name].scap
-    } if var.instances[name].ssh_user != null
+      allow_auditd_repair = local.instances[name].allow_auditd_repair
+      scap                = local.instances[name].scap
+    } if local.instances[name].ssh_user != null
   }
 }
 
@@ -72,10 +72,10 @@ output "deployment_inventory" {
           hosts = {
             for name, node in aws_instance.node : node.id => merge({
               ansible_host            = node.private_ip
-              ansible_user            = var.instances[name].ssh_user
+              ansible_user            = local.instances[name].ssh_user
               ansible_ssh_common_args = "-o StrictHostKeyChecking=yes -o HostKeyAlias=${node.id}"
               albatross_node_id       = node.id
-              albatross_scap          = var.instances[name].scap
+              albatross_scap          = local.instances[name].scap
               }, contains(keys(local.priority_proxies), name) ? {
               albatross_priority_proxy = {
                 bind_port = local.priority_proxy_port
@@ -84,7 +84,7 @@ output "deployment_inventory" {
                 primary   = local.app_origins[local.az_primary][role]
                 standby   = local.app_origins[local.az_standby][role]
               }
-            } : {}) if var.instances[name].role == role && var.instances[name].ssh_user != null
+            } : {}) if local.instances[name].role == role && local.instances[name].ssh_user != null
           }
         }
       }
@@ -105,8 +105,8 @@ output "database_recovery" {
     vpc_id                    = aws_vpc.project.id
     primary_id                = aws_instance.node[local.primary_db_name].id
     primary_private_ip        = aws_instance.node[local.primary_db_name].private_ip
-    primary_availability_zone = var.zones[var.instances[local.primary_db_name].zone].availability_zone
-    restore_ids               = [for name, item in var.instances : aws_instance.node[name].id if item.role == "db_restore"]
+    primary_availability_zone = local.zones[local.instances[local.primary_db_name].zone].availability_zone
+    restore_ids               = [for name, item in local.instances : aws_instance.node[name].id if item.role == "db_restore"]
   }) : null
 }
 

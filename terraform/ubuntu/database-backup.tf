@@ -1,19 +1,19 @@
 # PostgreSQL의 사설 이름과 S3 백업. 수업 DB 배치는 terraform_test/test03_postgre/main.tf,
 # 서비스 설치는 ansible_test/test07_postgre_role/postgre_setup.yml 참고. Route 53·S3는 추가 구성.
 locals {
-  primary_db_name = one([for name, node in var.instances : name if node.role == "db"])
-  db_app_networks = [for zone in var.zones : zone.app_cidr]
+  primary_db_name = one([for name, node in local.instances : name if node.role == "db"])
+  db_app_networks = [for zone in local.zones : zone.app_cidr]
 }
 
 resource "aws_route53_zone" "private" {
-  name = var.internal_domain
+  name = local.internal_domain
   vpc { vpc_id = aws_vpc.project.id }
   tags = { Name = "${var.project}-private-dns" }
 }
 
 resource "aws_route53_record" "db" {
   zone_id = aws_route53_zone.private.zone_id
-  name    = "db.${trimsuffix(var.internal_domain, ".")}"
+  name    = "db.${trimsuffix(local.internal_domain, ".")}"
   type    = "A"
   ttl     = 30
   records = [aws_instance.node[local.primary_db_name].private_ip]

@@ -61,6 +61,20 @@ class ConfigurationFilesTests(TestCase):
             snapshot_source(example, destination)
             self.assertEqual(list(destination.iterdir()), [destination / "main.tf"])
 
+    def test_worktree_copies_team_defaults_and_leaves_personal_inputs_out(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            source = root / "source"
+            (source / "module").mkdir(parents=True)
+            (source / "main.tf").write_text('resource "terraform_data" "example" {}')
+            (source / "team.auto.tfvars").write_text('team_defaults = {}\n')
+            (source / "terraform.tfvars").write_text('payload = "local"\n')
+            (source / "personal.auto.tfvars.json").write_text('{"payload": "local"}')
+            (source / "module" / "team.auto.tfvars").write_text('payload = "nested"\n')
+            destination = root / "checkout"
+            snapshot_source(source, destination, worktree=True)
+            self.assertEqual(sorted(path.name for path in destination.iterdir()), ["main.tf", "team.auto.tfvars"])
+
     def test_explicit_cloud_or_backend_cannot_replace_the_registered_state(self):
         with TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -193,16 +207,22 @@ class ConfigurationRunsTests(TestCase):
     def test_registered_state_and_inputs_are_used_with_uncommitted_checkout(self):
         registered = self.runner.root / "terraform.tfvars.json"
         registered.write_text('{"payload": "registered"}')
+        (self.runner.root / "team.auto.tfvars").write_text('team_value = "old"\n')
         checkout = self.source.parent.parent / "checkout"
         worktree = checkout / "amazon"
         worktree.mkdir(parents=True)
-        (worktree / "main.tf").write_text('variable "payload" { type = string }\n')
+        (worktree / "main.tf").write_text(
+            'variable "payload" { type = string }\nvariable "team_value" { type = string }\n'
+        )
         (worktree / "added.tf").write_text('resource "terraform_data" "new" { input = var.payload }\n')
         (worktree / "terraform.tfvars.json").write_text('{"payload": "checkout"}')
+        (worktree / "team.auto.tfvars").write_text('team_value = "current"\n')
         original = self.state.read_bytes()
         with patch.dict(os.environ, MGMT_TERRAFORM_CONFIGURATIONS_DIR=str(checkout)):
             self.assertEqual(self.runner.configurations()["active_configuration_id"], "worktree")
-            (worktree / "added.tf").write_text('resource "terraform_data" "added" { input = var.payload }\n')
+            (worktree / "added.tf").write_text(
+                'resource "terraform_data" "added" { input = "${var.payload}/${var.team_value}" }\n'
+            )
             plan = self.prepare("worktree")
             self.assertEqual(plan.status, "ready", plan.error)
             self.assertEqual([item.address for item in plan.changes], ["terraform_data.added"])
@@ -211,5 +231,5 @@ class ConfigurationRunsTests(TestCase):
             self.assertEqual(outcome.status, "succeeded", outcome.events[-1].evidence)
         state = json.loads(self.state.read_bytes())
         self.assertEqual(state["lineage"], str(self.runner.target.lineage))
-        self.assertEqual(state["resources"][0]["instances"][0]["attributes"]["input"]["value"], "registered")
+        self.assertEqual(state["resources"][0]["instances"][0]["attributes"]["input"]["value"], "registered/current")
         self.assertFalse((worktree / "terraform.tfstate").exists())

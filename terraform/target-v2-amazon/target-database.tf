@@ -63,7 +63,7 @@ resource "aws_lb_listener" "db_writer" {
 resource "aws_route53_record" "db_writer" {
   count   = local.target_count
   zone_id = aws_route53_zone.private.zone_id
-  name    = "db-writer.${trimsuffix(var.internal_domain, ".")}"
+  name    = "db-writer.${trimsuffix(local.internal_domain, ".")}"
   type    = "A"
 
   alias {

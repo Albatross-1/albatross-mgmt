@@ -2,8 +2,8 @@
 resource "aws_subnet" "witness" {
   count                   = local.target_count
   vpc_id                  = aws_vpc.project.id
-  availability_zone       = var.target_architecture.witness_availability_zone
-  cidr_block              = var.target_architecture.witness_db_cidr
+  availability_zone       = local.target_architecture.witness_availability_zone
+  cidr_block              = local.target_architecture.witness_db_cidr
   map_public_ip_on_launch = false
   tags                    = { Name = "${var.project}-witness-db" }
 }
@@ -30,7 +30,7 @@ resource "aws_route_table_association" "witness" {
 resource "aws_subnet" "monitoring" {
   for_each                = local.monitoring
   vpc_id                  = aws_vpc.project.id
-  availability_zone       = var.zones[each.key].availability_zone
+  availability_zone       = local.zones[each.key].availability_zone
   cidr_block              = each.value
   map_public_ip_on_launch = false
   tags                    = { Name = "${var.project}-monitoring-${each.key}" }

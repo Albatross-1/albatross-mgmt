@@ -127,10 +127,12 @@ def stack_inputs(session, stack, account: str) -> dict | None:
 
 def ignore_local_files(directory: str, names: list[str]) -> set[str]:
     ignored = set()
+    root = Path(directory)
     for name in names:
-        path = Path(directory) / name
+        path = root / name
         template = not name.startswith(".") and (path.is_dir() or name.endswith(STACK_TEMPLATE_SUFFIXES))
-        if path.is_symlink() or not (template or name in STACK_TEMPLATE_FILES):
+        team_defaults = root.parent == SOURCE and name == "team.auto.tfvars"
+        if path.is_symlink() or not (template or team_defaults or name in STACK_TEMPLATE_FILES):
             ignored.add(name)
     return ignored
 

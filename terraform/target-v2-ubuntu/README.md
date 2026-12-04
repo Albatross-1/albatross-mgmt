@@ -36,47 +36,36 @@ Terraform이 네트워크와 서버를 만들면 모니터링 서비스는 첫 �
 | `target-monitoring.tf`, `monitoring/` | 모니터링 EC2 2대, 데이터 EBS, 첫 부팅 스크립트와 알림 규칙 |
 | `outputs.tf`, `target-outputs.tf` | ALB 주소, 서버 ID·IP, DB writer 주소와 Ansible용 출력 |
 | `dedicated-ingress.tf`, `legacy-failover.tf`, `az_priority.py` | 기존 인그레스와 AZ 전환 기능. V2에서는 두 기능을 끔 |
-| `terraform.tfvars.example`, `install.sh`, `mon.sh` | 팀 입력 예시, 실습용 인증서 준비, 모니터링 점검 |
+| `team.auto.tfvars`, `auto-defaults.tf` | 새 스택의 공통 입력과 리전별 기본값 |
+| `install.sh`, `mon.sh` | 실습용 인증서 준비와 모니터링 점검 |
 
 `target_architecture`를 설정하면 V2 자원이 켜집니다. 같은 VPC 안에 서로 겹치지 않는 서브넷을 지정하고, 기존 DB의 반대 AZ에 `db_standby` 노드 1대를 추가하세요. Witness는 서비스가 쓰는 두 AZ와 다른 AZ에 둡니다. V2에서는 Regional NAT와 SSM을 켜고 `enable_az_priority`와 `enable_dedicated_ingress`를 끕니다.
 
 ## 3. 처음 실행하기
 
-### 공통 입력 준비
+### 공통 입력과 VM별 입력
 
-관리 VM에서 `terraform/target-v2-ubuntu`로 이동해 [공통 입력 예시](terraform.tfvars.example)를 복사합니다. 기존 `terraform.tfvars`나 자동으로 로드되는 `*.auto.tfvars.json`이 있으면 해당 파일을 사용하세요.
+새 스택은 `team.auto.tfvars`를 자동으로 읽습니다. 선택 리전에서 Canonical이 게시한 최신 Ubuntu Server 24.04 amd64 AMI를 EC2 이미지 목록으로 조회합니다. 사용 가능한 일반 AZ 중 `a`와 `c`를 우선 선택하고, 두 AZ를 함께 쓸 수 없으면 이름순으로 두 곳을 골라 앱과 DB를 배치합니다. 남은 AZ 한 곳에는 etcd witness를 둡니다. 새 기본 구성에는 Regional NAT, SSM, DB 백업이 포함됩니다.
 
-```bash
-cp -n terraform.tfvars.example terraform.tfvars
-```
-
-로컬 입력에 사용할 리전과 세 AZ, 관리 VM의 워크로드 SSH 공개 키, ALB에 접속할 공인 IPv4 CIDR을 채웁니다. 팀 설치의 기본 공개 키는 저장소 루트 기준 `deploy/ops/ssh/team-terraform.pub`입니다. 한 PC만 허용하려면 공인 IPv4에 `/32`를 붙입니다. 서울 리전에서 Canonical Ubuntu 24.04 AMI를 조회하는 예입니다. 다른 리전은 `--region`을 변경하세요.
-
-```bash
-aws ssm get-parameter --region ap-northeast-2 \
-  --name /aws/service/canonical/ubuntu/server/noble/stable/current/amd64/hvm/ebs-gp3/ami-id \
-  --query 'Parameter.Value' --output text
-```
-
-조회한 AMI를 예제의 `instances` 6곳과 `target_architecture.ami_id`에 입력합니다. 모니터링 인스턴스 유형을 바꿀 때는 EBS를 NVMe 장치로 제공하는 Nitro 인스턴스를 사용하세요.
+`edge_ipv4_cidrs`를 지정하기 전에는 ALB의 외부 IPv4 접속이 막혀 있습니다. 접속을 열 때는 VM의 비공개 `terraform.tfvars`에 허용할 CIDR을 넣으세요. 한 PC만 허용할 경우 공인 IPv4에 `/32`를 붙입니다. 관리 VM에서 설치한 공개 키는 웹 실행기에 전달됩니다. CLI로 실행할 때는 `deploy/ops/ssh/team-terraform.pub`를 사용하거나 VM의 입력 파일에 `ssh_public_key`를 지정합니다. AWS 계정 인증과 state는 각 VM에서 관리합니다.
 
 ### Albatross 웹에서 실행
 
-웹에서 새 스택에 이 템플릿을 연결하려면 공통 입력을 준비한 뒤 **운영 현황 → VPC 추가**에서 구성으로 `target-v2-ubuntu`를 선택합니다. 웹에 등록한 리전과 로컬 입력의 리전·AZ·AMI를 맞추고 VPC 대역을 확인하세요. **인프라 구성 → 계획 확인**에서 변경 내역을 검토한 뒤 승인합니다.
+**운영 현황 → VPC 추가**에서 리전과 `target-v2-ubuntu`를 선택합니다. **인프라 구성 → 계획 확인**에서 웹에 등록한 프로젝트와 리전으로 생성되는 VPC 대역과 리소스를 검토한 뒤 승인합니다.
 
 기존 팀 설치에서 **AWS 로그인 → Terraform 실행 대상 준비**로 등록한 **Ubuntu 24.04 v2** 스택은 이미 생성된 실행 입력과 state를 사용합니다. 이 스택에서는 **기본 구성** 또는 **Git 작업 트리**를 선택할 수 있습니다.
 
 ### Terraform CLI에서 실행
 
-AWS CLI에 로그인한 관리 서버에서 Terraform 1.11 이상 2.0 미만을 준비합니다. 앞에서 채운 `terraform.tfvars`의 예제 프로젝트명은 `albatross-ubuntu-v2`입니다.
+AWS CLI에 로그인한 관리 서버에서 Terraform 1.11 이상 2.0 미만을 준비한 뒤 이 디렉터리에서 실행합니다. 기존 `terraform.tfvars`에 프로젝트와 리전이 있으면 해당 값으로 `terraform plan`을 실행하세요.
 
 ```bash
 terraform init
 terraform validate
-terraform plan
+terraform plan -var='aws_region=ap-northeast-2' -var='project=albatross-ubuntu-v2'
 ```
 
-HTTPS를 사용할 때는 `alb_certificate_arn`에 같은 리전의 ACM 인증서를 지정하거나 `lab_certificate_directory`에 준비한 실습용 인증서 디렉터리를 지정합니다. 실제 `.tfvars`, 인증서·키, state와 저장된 Plan은 관리 VM에 보관합니다.
+HTTPS를 사용할 때는 `alb_certificate_arn`에 같은 리전의 ACM 인증서를 지정하거나 `lab_certificate_directory`에 준비한 실습용 인증서 디렉터리를 지정합니다. 개인 입력 파일, 인증서·키, state와 저장된 Plan은 관리 VM에 보관합니다.
 
 ## 4. 모니터링과 장애 처리
 

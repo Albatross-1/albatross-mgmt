@@ -6,14 +6,14 @@ locals {
 }
 
 resource "aws_route53_zone" "private" {
-  name = var.internal_domain
+  name = local.internal_domain
   vpc { vpc_id = aws_vpc.project.id }
   tags = { Name = "${var.project}-private-dns" }
 }
 
 resource "aws_route53_record" "db" {
   zone_id = aws_route53_zone.private.zone_id
-  name    = "db.${trimsuffix(var.internal_domain, ".")}"
+  name    = "db.${trimsuffix(local.internal_domain, ".")}"
   type    = "A"
   ttl     = 30
   records = [aws_instance.node[local.primary_db_name].private_ip]

@@ -7,8 +7,8 @@ variable "enable_az_priority" {
 
   validation {
     condition = !var.enable_az_priority || (
-      length([for zone in values(var.zones) : zone if endswith(zone.availability_zone, "a")]) == 1 &&
-      length([for zone in values(var.zones) : zone if endswith(zone.availability_zone, "c")]) == 1
+      length([for zone in values(local.zones) : zone if endswith(zone.availability_zone, "a")]) == 1 &&
+      length([for zone in values(local.zones) : zone if endswith(zone.availability_zone, "c")]) == 1
     )
     error_message = "AZ priority requires the region's A and C availability zones."
   }
@@ -21,8 +21,8 @@ variable "az_priority_migration" {
 }
 
 locals {
-  az_primary         = one([for key, zone in var.zones : key if endswith(zone.availability_zone, "a")])
-  az_standby         = one([for key, zone in var.zones : key if endswith(zone.availability_zone, "c")])
+  az_primary         = one([for key, zone in local.zones : key if endswith(zone.availability_zone, "a")])
+  az_standby         = one([for key, zone in local.zones : key if endswith(zone.availability_zone, "c")])
   use_az_priority    = var.enable_az_priority && local.use_direct_targets
   az_priority_routes = local.use_az_priority ? local.app_services : {}
   az_controller_name = "${var.project}-az-priority"
@@ -50,7 +50,7 @@ resource "aws_lb_target_group" "standby" {
 
 resource "aws_lb_target_group_attachment" "standby" {
   for_each = {
-    for name, node in var.instances : name => node
+    for name, node in local.instances : name => node
     if local.use_az_priority && node.zone == local.az_standby && contains(keys(local.app_services), node.role)
   }
 
@@ -239,7 +239,7 @@ locals {
   use_priority_proxy  = var.enable_priority_proxy && local.use_az_priority
   priority_proxy_port = 8180
   priority_proxies = {
-    for name, node in var.instances : name => node
+    for name, node in local.instances : name => node
     if local.use_priority_proxy && node.zone == local.az_primary && contains(keys(local.app_services), node.role)
   }
   priority_proxy_roles = local.use_priority_proxy ? local.app_services : {}

@@ -14,7 +14,9 @@ data "aws_ssm_parameter" "al2023" {
 }
 
 locals {
-  default_ami_id = nonsensitive(data.aws_ssm_parameter.al2023.value)
+  vpc_cidr        = var.vpc_cidr != null ? var.vpc_cidr : var.team_defaults.vpc_cidr
+  internal_domain = var.internal_domain != null ? var.internal_domain : var.team_defaults.internal_domain
+  default_ami_id  = nonsensitive(data.aws_ssm_parameter.al2023.value)
 
   # 접속 허용 IP는 자동 조회하지 않고 terraform.tfvars에서 받습니다. 인터넷 조회 결과(HTTP 응답 시각 등)는 읽을 때마다 달라져
   # 웹 콘솔의 "인프라 삭제" 검증(삭제 전후 계획 비교)이 stale_plan으로 실패하기 때문입니다. 비우면 ALB 접속이 모두 닫힙니다.
