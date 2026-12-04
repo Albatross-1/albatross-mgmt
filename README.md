@@ -15,7 +15,7 @@ $humanize-korean README의 한국어 문장을 다듬어 줘.
 
 `$albatross-mgmt`는 새 VM을 복제해 SSH와 VS Code를 연결하고 이 README의 Ansible 설치 절차를 따릅니다. 기존 VM은 아래의 업데이트 절차를 사용합니다. 새 VM은 4 vCPU·8 GiB로 만들고 `user1`로 접속합니다. 원본 VM이나 SSH 키 경로를 찾지 못하면 사용자에게 묻습니다. `$humanize-korean`은 명령어와 기술 내용을 그대로 두고 한국어 문장을 다듬습니다.
 
-VS Code Remote SSH로 접속한 VM에서는 바로 작업을 시작할 수 있습니다. Albatross가 처음이면 설치하고 이미 쓰고 있다면 업데이트하세요.
+VS Code Remote SSH로 접속한 VM에서는 바로 작업을 시작할 수 있습니다. Albatross가 처음이면 설치하고 이미 쓰고 있다면 업데이트하세요. 원격 VM에 저장소가 없다면, 스킬이 있는 Codex 창에서 VM의 SSH 별칭을 알려 주거나 원격 터미널에서 아래 Git clone 명령까지 실행한 뒤 그 폴더를 Codex로 엽니다.
 
 [관리 VM 스킬](.agents/skills/albatross-mgmt/SKILL.md) · [한국어 윤문 스킬](.agents/skills/humanize-korean/SKILL.md)
 
