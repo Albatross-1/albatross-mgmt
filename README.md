@@ -2,6 +2,20 @@
 
 Albatross는 VMware VM에 설치하는 관리 서버입니다. 팀원은 각자 AWS 계정을 연결해 리소스와 비용을 보고 Terraform으로 실습 인프라를 구성합니다.
 
+## 팀 Codex 스킬
+
+팀의 `main` 체크아웃에서 `git pull --ff-only origin main`을 실행한 뒤 Codex에서 이 저장소를 엽니다. `.agents/skills/`의 공용 스킬을 다음처럼 불러 쓰세요.
+
+```text
+$albatross-mgmt mgmt-team-test라는 새 관리 VM을 설치해 줘.
+$albatross-mgmt 내 기존 mgmt-team-test VM을 업데이트해 줘.
+$humanize-korean README의 한국어 문장을 다듬어 줘.
+```
+
+`$albatross-mgmt`는 새 VM을 복제해 SSH와 VS Code를 연결하고 이 README의 Ansible 설치 절차를 따릅니다. 기존 VM은 아래의 업데이트 절차를 사용합니다. 새 VM은 4 vCPU·8 GiB로 만들고 `user1`로 접속합니다. 원본 VM이나 SSH 키 경로를 찾지 못하면 사용자에게 묻습니다. `$humanize-korean`은 명령어와 기술 내용을 그대로 두고 한국어 문장을 다듬습니다.
+
+[관리 VM 스킬](.agents/skills/albatross-mgmt/SKILL.md) · [한국어 윤문 스킬](.agents/skills/humanize-korean/SKILL.md)
+
 ## 설치
 
 ### 1. VM에 관리 서버 설치
@@ -87,13 +101,15 @@ MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update
 
 `update`는 현재 작업 브랜치와 Terraform·Ansible 작업 소스 마운트를 유지합니다. 소스와 실행 버전을 모두 갱신할 때는 Git 소스를 받은 뒤 `update`를 실행합니다. 기존 운영 경로와 지원 중인 VM별 설정을 이어 씁니다. AWS 프로필, DB 볼륨, Terraform state도 유지합니다. 끝나면 기존 웹 주소와 `/api/health`를 확인하세요.
 
+이미지 충돌 때문에 `update`로 기동할 수 없다면 [관리 VM 스킬의 복구 순서](.agents/skills/albatross-mgmt/SKILL.md#기존-vm-업데이트)를 확인하세요. 해당 프로젝트를 중지한 뒤 깨끗한 `main`에서 Git을 갱신하고 공식 `update`를 다시 실행합니다.
+
 팀 릴리스 버전은 [deploy/releases/team-version](deploy/releases/team-version)과 릴리스별 고정 이미지 파일에서 확인합니다. `update` 명령이 없는 이전 브랜치에는 새 갱신 스크립트를 먼저 반영합니다. 여러 Compose 파일로 구성한 VM은 [기존 설치 전환](docs/operations/team-deploy.md#기존-설치-전환)을 확인합니다. 개인 이미지 핀으로 시험할 때는 [테스트 VM의 로컬 이미지 실행](docs/operations/team-deploy.md#테스트-vm에서-로컬-이미지-확인)을 사용합니다.
 
 ## 개발 안내
 
 | 경로 | 문서 |
 | --- | --- |
-| `web/`, `api/` | [웹 개발](web/README.md) · [API 실행과 검사](api/README.md) |
+| `web/`, `api/` | [웹 개발](web/README.md) · [API 실행과 검사](api/README.md) · [웹 Dockerfile](web/Dockerfile) · [API Dockerfile](api/Dockerfile) |
 | `db/`, `deploy/` | [관리 DB 요구사항](docs/development/db-requirements.md) · [관리 VM 배포](docs/operations/team-deploy.md) |
 | `terraform/`, `ansible/` | [Amazon Linux 2023 V2](terraform/target-v2-amazon/README.md) · [Ubuntu 24.04 V2](terraform/target-v2-ubuntu/README.md) · [서비스 배포와 점검](docs/operations/lifecycle.md) |
 
