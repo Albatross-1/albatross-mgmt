@@ -67,6 +67,17 @@ class DatabaseBackupTests(TestCase):
         client.assert_not_called()
 
     @patch("app.database_backup.boto3.client")
+    def test_detached_backup_is_absent_even_with_a_stale_recovery_output(self, client):
+        revision, state = self.state(self.configuration)
+        state["resources"] = [item for item in state["resources"] if item["type"] != "aws_s3_bucket"]
+        with patch("app.database_backup.verified_dashboard_state", return_value=(revision, state)):
+            response = read_database_backup(self.stack)
+        self.assertEqual(response.status, "not_configured")
+        self.assertIsNone(response.destination)
+        self.assertIsNone(response.vpc_id)
+        client.assert_not_called()
+
+    @patch("app.database_backup.boto3.client")
     @patch("app.database_backup.latest_backup", side_effect=CutoverError("no matching backup"))
     def test_preserves_configured_bucket_when_no_backup_is_verified(self, _latest, _client):
         with patch("app.database_backup.verified_dashboard_state", return_value=self.state(self.configuration)):

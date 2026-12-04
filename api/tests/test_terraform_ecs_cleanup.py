@@ -21,7 +21,7 @@ def task_arn(project, revision=2):
 
 
 def task_resource(project, *, arn=None):
-    return {"mode": "managed", "type": "aws_ecs_task_definition",
+    return {"mode": "managed", "type": "aws_ecs_task_definition", "name": "ingress",
             "instances": [{"attributes": {"family": f"{project}-ingress", "arn": arn or task_arn(project)}}]}
 
 
@@ -155,5 +155,5 @@ class EcsCleanupTests(TestCase):
 
         with patch.object(runner, "command", side_effect=execute) as command:
             with runner.reserve() as lock:
-                runner.destroy(lock, run, console=None)
+                runner.destroy(lock, Mock(), run, console=None)
         command.assert_called_once()

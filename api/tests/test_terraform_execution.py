@@ -92,6 +92,93 @@ class TerraformExecutionTests(TestCase):
     def state(self, index=0):
         return json.loads((self.root / self.stacks[index] / "terraform.tfstate").read_bytes())
 
+    def add_database_backup_state(self):
+        stack = self.stacks[0]
+        bucket = f"{stack}-db-fixture"
+        provider = 'provider["registry.terraform.io/hashicorp/aws"]'
+        state = self.state()
+        for kind, attributes in (
+            ("aws_s3_bucket", {
+                "id": bucket, "bucket": bucket, "force_destroy": True,
+                "tags_all": {"Name": f"{stack}-database-backups", "Project": stack, "ManagedBy": "Terraform"},
+            }),
+            ("aws_s3_bucket_versioning", {"id": bucket, "bucket": bucket}),
+            ("aws_s3_bucket_public_access_block", {"id": bucket, "bucket": bucket}),
+            ("aws_s3_object", {"id": "backup.dump", "bucket": bucket, "key": "backup.dump"}),
+        ):
+            state["resources"].append({
+                "mode": "managed", "type": kind, "name": "database", "provider": provider,
+                "instances": [{"index_key": 0, "schema_version": 0, "attributes": attributes}],
+            })
+        (self.root / stack / "terraform.tfstate").write_text(json.dumps(state))
+        return bucket
+
+    def test_destroy_retains_the_backup_and_removes_the_other_managed_resource(self):
+        self.assertEqual(self.apply()["status"], "succeeded")
+        bucket = self.add_database_backup_state()
+
+        done = self.destroy()
+
+        self.assertEqual(done["status"], "succeeded", done["events"])
+        retained, = [event for event in done["events"] if event["step"] == "retain_backup"]
+        self.assertEqual((retained["status"], retained["evidence"], retained["aws_id"]),
+                         ("succeeded", "backup_bucket_retained", bucket))
+        self.assertEqual(self.state()["resources"], [])
+        backup = self.client.get(f"/api/stacks/{self.stacks[0]}/database-backup").json()
+        self.assertEqual(backup["status"], "not_configured")
+        self.assertIsNone(backup["destination"])
+
+    def test_destroy_finishes_if_only_the_retained_backup_remains(self):
+        bucket = self.add_database_backup_state()
+        workspace = self.root / "backup-only-services"
+        workspace.mkdir()
+        with patch.dict(os.environ, MGMT_ANSIBLE_WEB_STATE_DIR=str(workspace),
+                        MGMT_ANSIBLE_WEB_STACKS=self.stacks[0]):
+            status = self.client.get(self.route("execution")).json()
+            self.assertTrue(status["destroy_allowed"])
+            self.assertTrue(status["preserves_database_backup"])
+            with patch.object(TerraformExecutor, "command") as provider_command:
+                first = self.destroy()
+                second = self.destroy()
+                provider_command.assert_not_called()
+        self.assertEqual(first["status"], "succeeded")
+        self.assertTrue(any(event["aws_id"] == bucket for event in first["events"]))
+        self.assertEqual(second["status"], "succeeded")
+        self.assertFalse(any(event["step"] == "retain_backup" for event in second["events"]))
+        self.assertEqual(self.state()["resources"], [])
+
+    def test_destroy_does_not_report_success_if_other_resources_remain(self):
+        self.assertEqual(self.apply()["status"], "succeeded")
+        self.add_database_backup_state()
+
+        with patch.object(TerraformExecutor, "command", return_value=b""):
+            done = self.destroy()
+
+        self.assertEqual(done["status"], "failed")
+        self.assertEqual(done["events"][-1]["evidence"], "destroy_incomplete")
+        self.assertEqual([resource["type"] for resource in self.state()["resources"]], ["terraform_data"])
+
+    def test_destroy_preserves_a_real_error_from_an_unrelated_bucket(self):
+        kept = self.add_database_backup_state()
+        state = self.state()
+        unrelated = "unrelated-project-bucket"
+        state["resources"][0]["instances"].append({
+            "index_key": 1, "schema_version": 0, "attributes": {"id": unrelated, "bucket": unrelated},
+        })
+        (self.root / self.stacks[0] / "terraform.tfstate").write_text(json.dumps(state))
+
+        with patch.object(TerraformExecutor, "command", side_effect=ExecutionError("backup_bucket_not_empty", unrelated)):
+            done = self.destroy()
+
+        self.assertEqual(done["status"], "failed")
+        self.assertTrue(any(event["aws_id"] == kept and event["evidence"] == "backup_bucket_retained"
+                            for event in done["events"]))
+        last = done["events"][-1]
+        self.assertEqual((last["evidence"], last["aws_id"]), ("backup_bucket_not_empty", unrelated))
+        remaining, = self.state()["resources"]
+        instance, = remaining["instances"]
+        self.assertEqual(instance["attributes"]["id"], unrelated)
+
     def test_apply_reports_its_result_revision_without_rewriting_the_start_revision(self):
         runner = load_runner(selected_stack(self.stacks[0]))
         before = runner.verified_state().digest

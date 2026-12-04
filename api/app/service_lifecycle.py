@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from sqlite3 import Error as SQLiteError
 
 from .ansible_workflow import DeploymentStore
+from .terraform_backup_retention import backup_retention
 from .terraform_execution import ExecutionError, TerraformExecutor
 
 OBSERVATION_AGE = timedelta(minutes=3)
@@ -53,11 +54,10 @@ def guard_terraform(runner: TerraformExecutor, *, destroy: bool = False):
         if destroy:
             observation = current_observation(store, stack_id, terraform_state(runner).digest)
             if not observation or observation["state"] == "unknown":
-                # Empty states have no service nodes to observe.
-                resources = json.loads((runner.root / "terraform.tfstate").read_bytes()).get("resources")
-                if isinstance(resources, list) and all(
-                    isinstance(resource, dict) and resource.get("mode") == "data" for resource in resources
-                ):
+                # A retained backup by itself has no service nodes to observe.
+                state = json.loads((runner.root / "terraform.tfstate").read_bytes())
+                retention = backup_retention(state, runner.target.project, runner.target.region)
+                if not retention.other_addresses:
                     return
                 raise ExecutionError("service_state_unavailable")
             if observation["state"] not in STOPPED:

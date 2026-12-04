@@ -21,6 +21,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
 from .deployment_console import DashboardConsole, dashboard_console, relay_command
 from .stacks import StackConfig, StackId, VpcId, selected_stack, web_registry_path
+from .terraform_backup_retention import BackupRetention, backup_retention
 from .terraform_configurations import (
     APPROVAL as CONFIGURATION_APPROVAL, DEFAULT, WORKTREE, AppliedConfiguration, ConfigurationApplyAttempt,
     ConfigurationChoice, ConfigurationPlan,
@@ -28,7 +29,7 @@ from .terraform_configurations import (
     validate_sandbox_root, without_legacy_account_guard,
     ROOT_FILES,
 )
-from .terraform_runs import ACTIVE, TerraformEvent, TerraformRunDetail, TerraformRunStore
+from .terraform_runs import ACTIVE, RunStatus, TerraformEvent, TerraformRunDetail, TerraformRunStore
 from .terraform_sandbox import sandbox_socket
 from .terraform_source_policy import EXTERNAL_VPC_RESOURCES
 from .terraform_variables import (
@@ -682,13 +683,13 @@ class TerraformExecutor:
         prepared.touch(mode=0o600)
 
     @staticmethod
-    def update(store: TerraformRunStore, run: TerraformRunDetail, step: str, status: str,
+    def update(store: TerraformRunStore, run: TerraformRunDetail, step: str, status: RunStatus,
                evidence: str | None = None, aws_id: str | None = None, *,
-               result_revision: str | None = None) -> TerraformRunDetail:
+               result_revision: str | None = None, event_status: RunStatus | None = None) -> TerraformRunDetail:
         now = datetime.now(UTC)
         event = TerraformEvent(
-            seq=len(run.events) + 1, source=SOURCE, step=step, status=status, observed_at=now, evidence=evidence,
-            aws_id=aws_id,
+            seq=len(run.events) + 1, source=SOURCE, step=step, status=event_status or status,
+            observed_at=now, evidence=evidence, aws_id=aws_id,
         )
         next_run = TerraformRunDetail.model_validate({
             **run.model_dump(exclude={"events"}), "status": status, "updated_at": now,
@@ -747,30 +748,67 @@ class TerraformExecutor:
                 return True
         return False
 
-    def destroy(self, lock: IO[bytes], run: TerraformRunDetail, console: DashboardConsole | None):
+    def detach_backup_state(self, lock: IO[bytes], retention: BackupRetention, expected: StateFingerprint):
+        if self.verified_state() != expected:
+            raise ExecutionError("state_changed")
+        path = self.root / "terraform.tfstate"
+        # The empty work directory has no provider/backend configuration. Only the registered local state is touched.
+        environment = {key: self.environment[key] for key in (
+            "PATH", "HOME", "TF_IN_AUTOMATION", "TF_INPUT", "TF_CLI_CONFIG_FILE", "TF_WORKSPACE",
+        )}
+        environment["CHECKPOINT_DISABLE"] = "1"
+        with tempfile.TemporaryDirectory(dir=self.runtime) as directory:
+            command = (self.executable, "state", "rm", f"-state={path}", "-lock-timeout=0s",
+                       *sorted(retention.backup_addresses))
+            self.run_command(lock, "state", command, environment, Path(directory),
+                             isolated=False, failure="backup_retention_failed", timeout=30, console=None)
+        self.verified_state()
+        current = backup_retention(json.loads(path.read_bytes()), self.target.project, self.target.region)
+        if current.backup_addresses or current.other_addresses != retention.other_addresses:
+            raise ExecutionError("backup_retention_failed")
+
+    def destroy(self, lock: IO[bytes], store: TerraformRunStore,
+                run: TerraformRunDetail, console: DashboardConsole | None) -> TerraformRunDetail:
         from .service_lifecycle import guard_terraform
         from .terraform_ecs_cleanup import queue_task_definitions
 
         guard_terraform(self, destroy=True)
-        active = self.applied_configuration()
-        configuration = self.active_configuration_root(active)
-        resources = json.loads((self.root / "terraform.tfstate").read_bytes())["resources"]
-        managed = [resource for resource in resources if resource["mode"] == "managed"]
-        if self.target.vpc_id and any(resource["type"] in EXTERNAL_VPC_RESOURCES for resource in managed):
+        expected = self.verified_state()
+        path = self.root / "terraform.tfstate"
+        state = json.loads(path.read_bytes())
+        resources = state["resources"]
+        if self.target.vpc_id and any(resource["mode"] == "managed" and resource["type"] in EXTERNAL_VPC_RESOURCES
+                                     for resource in resources):
             raise ExecutionError("external_vpc_protected")
-        if self.target.configuration_id and configuration is None and not managed:
-            if console:
-                console.append("log", stream="stdout", text="삭제 대상 없음")
-            return
-        if configuration is None:
-            self.validate_registered_root()
-        if configuration is None:
-            self.remove_legacy_account_guard(self.root)
-        else:
-            self.prepare_isolated_root(lock, configuration)
-        cleanup_count = queue_task_definitions(self, run.run_id, resources)
+        retention = backup_retention(state, self.target.project, self.target.region)
+        if retention.backup_addresses & retention.other_addresses:
+            # A deposed instance can share an address with a different object.
+            raise ExecutionError("backup_retention_failed")
+        has_deletions = bool(retention.other_addresses)
+        active = None
+        configuration = None
+        if has_deletions:
+            active = self.applied_configuration()
+            configuration = self.active_configuration_root(active)
+            if configuration is None:
+                self.validate_registered_root()
+                self.remove_legacy_account_guard(self.root)
+            else:
+                self.prepare_isolated_root(lock, configuration)
         self.invalidate_variable_plan()
         self.invalidate_configuration_plan()
+        if retention.backup_addresses:
+            self.detach_backup_state(lock, retention, expected)
+            for bucket in sorted(retention.buckets):
+                run = self.update(store, run, "retain_backup", "running", "backup_bucket_retained", bucket,
+                                  event_status="succeeded")
+            if console:
+                console.append("log", stream="stdout", text="DB 백업 S3 보존")
+        if not has_deletions:
+            if console:
+                console.append("log", stream="stdout", text="삭제 대상 없음")
+            return run
+        cleanup_count = queue_task_definitions(self, run.run_id, resources)
         variables = ()
         applied = self.applied_variables()
         if applied.plan_id and (configuration is None or active.configuration_id == WORKTREE):
@@ -779,11 +817,14 @@ class TerraformExecutor:
         self.command(lock, "destroy", "-auto-approve", "-input=false", "-lock-timeout=0s", "-no-color",
                      *self.state_option(configuration), *variables, failure="destroy_failed", timeout=None,
                      console=console, **self.configuration_options(configuration))
-        if console and not managed:
-            console.append("log", stream="stdout", text="삭제 대상 없음")
+        self.verified_state()
+        remaining = json.loads(path.read_bytes())["resources"]
+        if any(resource["mode"] == "managed" and resource["instances"] for resource in remaining):
+            raise ExecutionError("destroy_incomplete")
         if console and cleanup_count:
             console.append("log", stream="stdout",
                            text=f"ECS cleanup: {cleanup_count} task definition revision(s) queued for separate cleanup.")
+        return run
 
     def execute(self, lock: IO[bytes], store: TerraformRunStore, run: TerraformRunDetail, operation: Operation,
                 approval: str | None = None):
@@ -798,7 +839,7 @@ class TerraformExecutor:
                 state = self.verified_state()
                 if operation == "destroy":
                     run = self.update(store, run, operation, "running")
-                    self.destroy(lock, run, console)
+                    run = self.destroy(lock, store, run, console)
                 else:
                     run = self.apply_plan(lock, store, run, approval, state, path, console)
             except (ExecutionError, OSError, ValueError, KeyError, TypeError) as exc:

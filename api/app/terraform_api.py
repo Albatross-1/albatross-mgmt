@@ -208,7 +208,8 @@ def execution_status(stack_id: str):
                 "variable_editing_enabled": variable_editing_enabled, "message": exc.detail["message"]}
     return {"stack_id": stack_id, "enabled": True, "busy": False,
             "variable_editing_enabled": variable_editing_enabled,
-            "destroy_allowed": destroy_message is None, "destroy_message": destroy_message}
+            "destroy_allowed": destroy_message is None, "destroy_message": destroy_message,
+            "preserves_database_backup": True}
 
 
 @router.post("/apply", status_code=202, response_model=TerraformRunDetail,

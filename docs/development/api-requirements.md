@@ -23,7 +23,7 @@
 | `GET /api/stacks/{stack_id}/database-backup` | 검증한 Terraform 상태로 스택 VPC와 백업 대상 버킷을 확인한다. S3 매니페스트의 원본 EC2·프로젝트·백업 ID와 실제 덤프 크기가 일치하면 최신 백업 시각과 원본 EC2를 제공한다. 등록된 타이머 관측이 같은 VPC와 운영 DB EC2에 속하면 `schedule`도 제공한다. 미구성·백업 없음·조회 불가를 구분한다. |
 | `GET /api/stacks/{stack_id}/terraform/runs`, `GET /api/stacks/{stack_id}/terraform/runs/{run_id}` | 관리 DB에 적재한 Terraform 실행과 순서가 보존된 이벤트를 조회한다. |
 | `GET`, `PUT /api/stacks/{stack_id}/terraform/source` | 같은 구성 목록의 VM 작업 트리에서 Terraform 원문을 조회하고 생성 또는 저장한다. |
-| `POST /api/stacks/{stack_id}/terraform/destroy` | 별도 계획·승인 없이 등록 state와 마지막 적용 구성을 사용하여 삭제를 예약한다. |
+| `POST /api/stacks/{stack_id}/terraform/destroy` | 등록 DB 백업 S3를 보존하며 별도 계획·승인 없이 나머지 관리 리소스의 삭제를 예약한다. |
 | `GET /api/stacks/{stack_id}/terraform/variables`, `POST .../plans`, `GET .../plans/{plan_id}`, `POST .../plans/{plan_id}/confirm` | 허용 변수 값을 편집하고 서버가 저장한 계획을 검토·승인한다. |
 | `GET /api/stacks/{stack_id}/service-logs?service=web\|api\|db\|proxy` | 인증된 운영자가 등록 스택의 서비스별 로그 스냅샷을 조회한다. |
 | `GET /api/stacks/{stack_id}/nodes/{node_id}/logs` | 인증된 운영자가 AWS 노드의 실제 AZ에 등록된 Loki에서 최근 로그를 읽는다. |
@@ -64,7 +64,7 @@
 - Terraform 실행과 이벤트는 신뢰한 실행기의 공개용 자료를 관리 DB에 적재한다. 스택·외부 실행 식별자, 실행 UUID와 이벤트 시퀀스로 이력을 분리하고 재전송을 처리한다. FE는 진행을 5초마다 조회하고 새로고침 시 서버 이력에서 복원한다. 연결 오류 시 같은 스택·VPC의 마지막 정상 응답과 관측 시각을 표시한다.
 - 기대 구성 파일이 없는 등록 AWS 실행기는 검증된 로컬 상태에서 화면이 대조할 리소스 ID와 서브넷의 라우팅 테이블 연결을 반환한다. ALB 단계는 ALB와 해당 유형의 대상 그룹을 대조한다. DB Writer NLB와 TCP 대상 그룹이 있어도 다른 구성도 항목을 정상 반환한다. 각 항목은 해당 스택과 검증한 state에 속한다. Terraform 상태 파일 원문, 출력값, 다른 속성은 응답에 포함하지 않는다.
 - 대시보드 Apply가 성공하면 공유 잠금 안에서 읽은 적용 직후 state의 리비전을 실행 이력의 `result_revision`에 저장한다. `revision`은 기존대로 예약 당시 리비전이다. 이전 이력, 다른 실행 유형, 적용 결과 state의 읽기 실패에는 `result_revision`이 `null`이다. 화면은 일치하는 state 기반 기대 구성과 같은 VPC의 실제 AWS 관측을 사용한다.
-- `GET /api/stacks/{stack_id}/terraform/execution`에서 실행기 등록·진행 상태, 삭제 가능 여부와 `variable_editing_enabled`를 조회한다. 운영 웹은 저장 Plan을 승인해 적용하고 삭제는 한 번에 요청한다.
+- `GET /api/stacks/{stack_id}/terraform/execution`에서 실행기 등록·진행 상태, 삭제 가능 여부와 `variable_editing_enabled`를 조회한다. `preserves_database_backup: true`인 실행기는 웹 삭제에 등록 DB 백업을 보존한다. 운영 웹은 저장 Plan을 승인해 적용하고 삭제는 한 번에 요청한다.
 - 허용 변수는 `ingress_desired_count` 정수 2~4이며 기본값은 2다. 등록된 루트와 state로 계획한다. 5분 안에 승인한 같은 저장 Plan을 적용한다. 확인 요청을 재전송하면 같은 실행이 반환된다. 성공한 변수 값은 기존 스택 실행 디렉터리에 남긴다.
 - 구성 계획은 `planning`, `ready`, `failed`를 구분한다. 준비된 계획에는 만료 시각과 공개 가능한 리소스 주소·동작 목록을 제공한다. 변경 없는 계획은 빈 목록이며 명시적으로 확인할 수 있다. 계획 생성은 인프라 수정이나 실행 성공을 의미하지 않는다. 승인 후에는 반환된 실행 UUID로 기존 실행 이력과 콘솔을 조회한다.
 - 구성 계획에 삭제, 교체, 리소스 이전이나 가져오기가 포함되면 실행을 막는다. 승인한 저장 Plan은 같은 스택의 상태를 확인한 뒤 적용한다. 삭제는 UI에서 스택 확인 후 바로 삭제를 요청한다. 실행 경로와 계획 원문은 API에서 제공하지 않는다.
@@ -85,6 +85,7 @@
 - `GET .../terraform/configurations`는 VM의 `terraform/` 아래 구성과 기본 선택 ID를 반환한다. 파일 창과 인프라 구성에서 같은 선택지를 쓴다. 원문 GET은 `configuration_id` 쿼리를 받는다. PUT은 `{configuration_id,path,content,create}`를 받고 같은 원문 응답을 돌려준다. `create: true`는 새 파일만, `false`는 기존 파일만 저장한다. 기존 폴더의 `.tf`와 `.tf.json`만 허용한다. 등록 state와 자격 증명 및 비밀 입력은 파일 창의 범위 밖이다.
 - `POST .../configuration-plans`는 `{configuration_id}`로 해당 스택의 현재 state와 AWS를 읽는 Plan을 만들고, `GET .../configuration-plans/{plan_id}`는 `planning`, `ready`, `no_changes`, `failed`와 공개용 주소·동작을 반환한다. `ready` 계획은 `POST .../configuration-plans/{plan_id}/confirm`에서 승인하며 같은 요청은 동일 실행을 반환한다.
 - 서버가 Plan을 만든 구성 스냅샷과 등록 state 및 공유 잠금을 사용한다. 승인 요청은 같은 UUID의 저장 Plan을 적용한다. state 변경 충돌, 계획 만료, 구성 작업에서의 삭제·교체·가져오기·이동 차단을 유지한다. 삭제는 마지막 적용 구성과 등록 state로 `terraform destroy -auto-approve`를 실행한다.
+- 웹 삭제는 스택·리전에 맞는 복구 출력이나 등록 프로젝트의 표준 DB 백업 태그로 확인한 버킷을 보존한다. 공유 잠금 안에서 버킷과 같은 버킷에 속한 S3 설정·객체의 관리 연결만 등록 state에서 해제한다. 실행 이벤트 `retain_backup`은 `status=succeeded`, `evidence=backup_bucket_retained`, `aws_id=<버킷 이름>`을 제공한다. 관리 리소스가 모두 정리되거나 보존할 백업만 남았던 경우 삭제 실행은 정상 종료한다. 삭제 후 `database-backup` 조회는 보존 버킷을 현재 VPC의 백업 대상으로 반환하지 않는다.
 - 웹에서 선택 가능한 구성은 호스트의 Terraform 격리 실행기를 사용한다. 관리 API의 비밀 마운트와 다른 스택의 state는 실행기에 전달하지 않는다. 지원하지 않는 공급자, 외부 모듈, provisioner와 Terraform action은 초기화 전에 `configuration_unsafe`로 차단한다. 호스트 실행기에 연결할 수 없으면 `sandbox_unavailable`, AWS 프로필을 열 수 없으면 `sandbox_aws_unavailable`을 반환한다.
 - Apply가 상태를 쓰기 전에 실패하면 기존 적용 구성을 유지한다. 부분 적용으로 state가 바뀌면 해당 실행의 구성으로 삭제할 수 있도록 남긴다. API가 중단되면 다음에 같은 스택 잠금을 획득한 시점에 확인한다.
 - `no_changes`와 삭제 대상 없음은 콘솔에 표시한다. 구성·삭제·서비스 작업이 공유 잠금에서 겹치면 스택별로 `state_busy` 또는 `service_busy`를 반환한다. 실행과 콘솔을 기존 이력에서 조회한다.
