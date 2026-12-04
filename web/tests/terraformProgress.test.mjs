@@ -28,6 +28,31 @@ const expected = { stack_id: 'amazon', revision: 'rev-a', resources: [
 ] }
 const snapshot = { inventory, run, traffic, expected }
 
+test('an ended apply only animates during the initial AWS verification window', () => {
+  const observationEnds = Date.parse(finished) + 45_000
+  const unverified = { ...snapshot, expected: undefined }
+  assert.equal(applyProgress({ ...unverified, now: observationEnds - 1 }).verification, 'waiting')
+  assert.equal(applyProgress({ ...unverified, now: observationEnds }).verification, 'delayed')
+  assert.equal(applyProgress({ ...unverified, now: observationEnds + 1, topologyError: true }).verification, 'unavailable')
+  assert.equal(applyProgress({ ...unverified, now: observationEnds + 1, inventoryError: true }).verification, 'unavailable')
+  assert.equal(applyProgress({ ...snapshot, now: observationEnds + 1 }).verification, 'confirmed')
+  assert.equal(applyProgress({ ...unverified, run: { ...run, status: 'failed' } }).verification, undefined)
+  assert.equal(applyProgress({ ...unverified, requesting: true }).verification, undefined)
+})
+
+test('the applied state revision supersedes the reservation revision for a dashboard apply', () => {
+  const applied = { ...run, result_revision: 'rev-result' }
+  const postApplyState = { ...expected, source: 'terraform-state', revision: applied.result_revision }
+  const appliedSnapshot = { ...snapshot, run: applied }
+  assert.equal(applyProgress({ ...appliedSnapshot, expected: postApplyState, trafficError: true }).completed, true)
+  for (const unmatched of [expected, { ...postApplyState, source: 'terraform-expected' },
+    { ...postApplyState, stack_id: 'ubuntu' }]) {
+    assert.equal(applyProgress({ ...appliedSnapshot, expected: unmatched }).completed, false)
+  }
+  assert.equal(applyProgress({ ...appliedSnapshot, expected: postApplyState, inventory: { ...inventory, collected_at: before } }).completed, false)
+  assert.equal(applyProgress({ ...snapshot, run: { ...run, result_revision: null } }).completed, true)
+})
+
 test('a new submission or a non-successful run never reuses a previous completion', () => {
   assert.equal(applyProgress({ ...snapshot, requesting: true }).completed, false)
   for (const status of ['queued', 'running', 'failed', 'canceled']) {

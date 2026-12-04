@@ -1,3 +1,4 @@
+import { Check, LoaderCircle } from 'lucide-react'
 import type { AwsInstance } from './awsInventory'
 import type { ServiceObservation } from './serviceHealth'
 import type { ResourceStatus } from './visuals'
@@ -9,9 +10,9 @@ export type NodeStatuses = { compute: ResourceStatus; service?: ResourceStatus }
 export type DeploymentObservation = { state: string; vpc_id: string | null; observed_at: string | null }
 
 export const monitoringStatus: Record<MonitoringStatus, ResourceStatus> = {
-  observed: { label: '수집 확인', tone: 'good' },
-  preparing: { label: '모니터링 준비 중', tone: 'blue' },
-  awaiting_samples: { label: '첫 수집 대기', tone: 'blue' },
+  observed: { label: '수집 확인', tone: 'good', icon: Check },
+  preparing: { label: '모니터링 준비 중', tone: 'blue', icon: LoaderCircle },
+  awaiting_samples: { label: '첫 수집 대기', tone: 'blue', icon: LoaderCircle },
   unavailable: { label: '조회 불가', tone: 'muted' },
   permission_denied: { label: '조회 불가 · 권한 필요', tone: 'muted' },
   not_monitored: { label: '수집 대상 아님', tone: 'muted' },

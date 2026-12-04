@@ -47,18 +47,20 @@ export type TrafficSnapshot = {
 
 export type TrafficState = { snapshot?: TrafficSnapshot; error?: string }
 
-export function useAlbTraffic(vpcId?: string): TrafficState {
+export function useAlbTraffic(vpcId?: string, refresh = 0): TrafficState {
   const [state, setState] = useState<TrafficState>({})
 
   useEffect(() => {
-    setState({})
+    setState((previous) => previous.snapshot && previous.snapshot.vpc_id === vpcId ? previous : {})
     if (!vpcId) return
     const controller = new AbortController()
     let timer: number | undefined
 
     async function load() {
       try {
-        const response = await fetch(scopedApi('/api/traffic/alb'), { signal: controller.signal, cache: 'no-store' })
+        const response = await fetch(scopedApi('/api/traffic/alb'), {
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]), cache: 'no-store',
+        })
         const payload = await response.json().catch(() => null)
         if (!response.ok) throw new Error(payload?.detail?.message ?? 'ALB 상태를 조회하지 못했습니다.')
         if (payload?.source !== 'aws-elbv2' || !Array.isArray(payload.edges) || !Array.isArray(payload.health) || !Array.isArray(payload.probes)) {
@@ -72,7 +74,7 @@ export function useAlbTraffic(vpcId?: string): TrafficState {
     }
     void load()
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [vpcId])
+  }, [vpcId, refresh])
 
   if (state.snapshot && state.snapshot.vpc_id !== vpcId) return {}
   return state

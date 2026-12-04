@@ -6,6 +6,7 @@ import type { ManagedStack } from './stackScope'
 import { postTerraform as post, readTerraform as read, TerraformRequestError } from './terraformActionApi'
 import { TerraformPlanControl } from './TerraformPlanControl'
 import type { TerraformRun } from './terraformProgressState'
+import { terraformRunActive } from './terraformProgressState'
 
 type Execution = {
   enabled: boolean; busy: boolean; variable_editing_enabled?: boolean; message?: string
@@ -31,9 +32,9 @@ export const executionErrors: Record<string, string> = {
   runner_error: 'Terraform 실행기 설정을 확인하세요.',
 }
 
-export function TerraformActions({ stack, active, run, serviceBusy, onRun, onApplyPending, onBusyChange, onViewConsole }: {
+export function TerraformActions({ stack, active, run, serviceBusy, onRun, onApplyPending, onPlanningChange, onBusyChange, onViewConsole }: {
   stack: ManagedStack; active: boolean; run?: TerraformRun; onRun: (run: TerraformRun) => void
-  onApplyPending: (pending: boolean) => void
+  onApplyPending: (pending: boolean) => void; onPlanningChange: (pending: boolean) => void
   serviceBusy: boolean; onBusyChange: (busy: boolean) => void; onViewConsole: () => void
 }) {
   const root = '/api/stacks/' + encodeURIComponent(stack.stack_id) + '/terraform'
@@ -46,7 +47,7 @@ export function TerraformActions({ stack, active, run, serviceBusy, onRun, onApp
   const [destroying, setDestroying] = useState(false)
   const [destroyError, setDestroyError] = useState('')
   const [planBusy, setPlanBusy] = useState(false)
-  const runActive = run?.status === 'queued' || run?.status === 'running'
+  const runActive = terraformRunActive(run)
   const executionBusy = Boolean(execution?.busy)
   const busy = destroying || planBusy || runActive || executionBusy
   const refreshExecution = useCallback(() => {
@@ -127,7 +128,7 @@ export function TerraformActions({ stack, active, run, serviceBusy, onRun, onApp
     <div className="inventory-actions">
       <TerraformPlanControl key={stack.stack_id} root={root} stack={stack} active={active}
         enabled={!disabled && !destroying} variableEditing={execution?.variable_editing_enabled === true}
-        onRun={onRun} onApplyPending={onApplyPending} onBusyChange={setPlanBusy} onViewConsole={onViewConsole}
+        onRun={onRun} onApplyPending={onApplyPending} onPlanningChange={onPlanningChange} onBusyChange={setPlanBusy} onViewConsole={onViewConsole}
         onExecutionBlocked={refreshExecution} />
       <button type="button" className="btn btn-danger ops-button" aria-haspopup="dialog"
         onClick={() => destroyDialog.current?.showModal()}

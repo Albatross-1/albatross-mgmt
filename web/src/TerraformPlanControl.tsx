@@ -23,9 +23,9 @@ function requestMessage(error: unknown) {
   return 'Terraform 응답을 불러오지 못했습니다. 다시 시도하세요.'
 }
 
-export function TerraformPlanControl({ root, stack, active, enabled, variableEditing, onRun, onApplyPending, onBusyChange, onViewConsole, onExecutionBlocked }: {
+export function TerraformPlanControl({ root, stack, active, enabled, variableEditing, onRun, onApplyPending, onPlanningChange, onBusyChange, onViewConsole, onExecutionBlocked }: {
   root: string; stack: ManagedStack; active: boolean; enabled: boolean; variableEditing: boolean
-  onRun: (run: TerraformRun) => void; onApplyPending: (pending: boolean) => void
+  onRun: (run: TerraformRun) => void; onApplyPending: (pending: boolean) => void; onPlanningChange: (pending: boolean) => void
   onBusyChange: (busy: boolean) => void; onViewConsole: () => void; onExecutionBlocked: () => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -49,6 +49,7 @@ export function TerraformPlanControl({ root, stack, active, enabled, variableEdi
   const useCatalog = mode === 'configuration'
   const planRoute = root + (useCatalog ? '/configuration-plans' : '/plans')
   const busy = Boolean(running || pendingPlan)
+  const planning = running === 'plan' || Boolean(pendingPlan && !planError)
 
   useEffect(() => {
     if (!active && dialog.current?.open) dialog.current.close()
@@ -58,6 +59,10 @@ export function TerraformPlanControl({ root, stack, active, enabled, variableEdi
     onBusyChange(active && busy)
     return () => onBusyChange(false)
   }, [active, busy, onBusyChange])
+  useEffect(() => {
+    onPlanningChange(active && planning)
+    return () => onPlanningChange(false)
+  }, [active, planning, onPlanningChange])
 
   useEffect(() => () => request.current?.abort(), [])
 
@@ -101,7 +106,9 @@ export function TerraformPlanControl({ root, stack, active, enabled, variableEdi
     let pollAgain = true
     async function poll() {
       try {
-        const result = await readTerraform<ReviewedPlan>(planRoute + '/' + encodeURIComponent(requestedId), { signal: controller.signal })
+        const result = await readTerraform<ReviewedPlan>(planRoute + '/' + encodeURIComponent(requestedId), {
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
+        })
         if (controller.signal.aborted || version !== planVersion.current) return
         if (result.plan_id !== requestedId || (useCatalog
           && (!('configuration_id' in result) || !matchesConfigurationPlan(result, selected)))) {
@@ -162,7 +169,7 @@ export function TerraformPlanControl({ root, stack, active, enabled, variableEdi
     setPlanError('')
     if (stage === 'confirm') onApplyPending(true)
     try {
-      await action(controller.signal)
+      await action(AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]))
     } catch (error) {
       if (!controller.signal.aborted) {
         if (terraformPlanInvalidated(error)) setPlan(undefined)

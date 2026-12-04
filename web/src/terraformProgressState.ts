@@ -27,6 +27,7 @@ export type TerraformRun = {
   updated_at: string
   finished_at?: string | null
   revision?: string
+  result_revision?: string | null
   source?: string
   events?: TerraformEvent[]
 }
@@ -40,6 +41,15 @@ export type ExpectedTopology = {
 }
 
 export type PhaseState = 'ready' | 'checking' | 'failed' | 'waiting' | 'skipped'
+export const terraformVerificationWindow = 45_000
+
+export function terraformFinishedAt(run?: TerraformRun) {
+  return Date.parse(run?.finished_at ?? run?.updated_at ?? '')
+}
+
+export function terraformRunActive(run?: TerraformRun) {
+  return run?.status === 'running' || run?.status === 'queued'
+}
 
 function appliedVpc(run?: TerraformRun) {
   return run?.source === 'vmware-cli' && run.status === 'succeeded'
@@ -54,6 +64,9 @@ export function terraformOperation(run?: TerraformRun) {
 export function topologyForRun(expected?: ExpectedTopology, run?: TerraformRun) {
   if (!expected || !run || expected.stack_id !== run.stack_id) return undefined
   const externalVpc = appliedVpc(run)
+  if (run.source === 'dashboard' && run.status === 'succeeded' && run.result_revision) {
+    return expected.source === 'terraform-state' && expected.revision === run.result_revision ? expected : undefined
+  }
   if (!externalVpc) return expected.revision === run.revision ? expected : undefined
   return expected.source === 'terraform-state' && expected.resources.some(({ kind, enabled, aws_id }) =>
     enabled && stageKinds.vpc.includes(kind) && aws_id === externalVpc) ? expected : undefined
@@ -82,13 +95,14 @@ function coversPlan(resources: ExpectedTopology['resources'], ready: Set<string>
   return [...named].every((id) => ready.has(id)) && ready.size >= named.size + resources.filter(({ aws_id }) => !aws_id).length
 }
 
-export function applyProgress({ inventory, traffic, run, expected, inventoryError, trafficError, disconnected, requesting }: {
+export function applyProgress({ inventory, traffic, run, expected, inventoryError, trafficError, topologyError, disconnected, requesting,
+  now = Date.now() }: {
   inventory?: AwsInventory; traffic?: TrafficSnapshot; run?: TerraformRun; expected?: ExpectedTopology
-  inventoryError?: boolean; trafficError?: boolean; disconnected?: boolean; requesting?: boolean
+  inventoryError?: boolean; trafficError?: boolean; topologyError?: boolean; disconnected?: boolean; requesting?: boolean; now?: number
 }) {
   const operation = terraformOperation(run)
   const awaitingInventory = !requesting && operation === 'apply' && run?.status === 'succeeded'
-  const finishedAt = Date.parse(run?.finished_at ?? run?.updated_at ?? '')
+  const finishedAt = terraformFinishedAt(run)
   const freshInventory = Boolean(inventory && !inventoryError && Date.parse(inventory.collected_at) >= finishedAt
     && (!inventory.stack_id || inventory.stack_id === run?.stack_id))
   const scopedTraffic = traffic && inventory?.vpc && traffic.vpc_id === inventory.vpc.id ? traffic : undefined
@@ -157,7 +171,14 @@ export function applyProgress({ inventory, traffic, run, expected, inventoryErro
     phases.set(id, state)
   }
   const hasTopology = Boolean(plan?.resources.some(({ kind, enabled }) => enabled && stageKinds.vpc.includes(kind)))
-  const completed = awaitingInventory && hasTopology && freshInventory && Boolean(vpc) && !disconnected
+  const completed = awaitingInventory && hasTopology && freshInventory && Boolean(vpc) && !disconnected && !topologyError
     && [...phases.values()].every((state) => state === 'ready' || state === 'skipped')
-  return { operation, phases, completed, hasTopology, awaitingInventory: awaitingInventory && !completed }
+  const needsTraffic = plan?.source !== 'terraform-state'
+    || plan.resources.some(({ kind, enabled }) => enabled && stageKinds.alb.includes(kind))
+  const verification = !awaitingInventory ? undefined : completed ? 'confirmed'
+    : inventoryError || topologyError || (needsTraffic && trafficError) ? 'unavailable'
+    : !Number.isFinite(finishedAt) || now >= finishedAt + terraformVerificationWindow ? 'delayed' : 'waiting'
+  return { operation, phases, completed, hasTopology, awaitingInventory: awaitingInventory && !completed, verification } as const
 }
+
+export type TerraformProgressState = ReturnType<typeof applyProgress>
