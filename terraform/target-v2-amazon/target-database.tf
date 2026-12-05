@@ -77,6 +77,7 @@ resource "aws_route53_record" "db_writer" {
 resource "aws_instance" "etcd_witness" {
   count                       = local.target_count
   ami                         = coalesce(var.target_architecture.ami_id, local.default_ami_id)
+  user_data                   = local.node_user_data
   instance_type               = var.target_architecture.witness_instance_type
   subnet_id                   = aws_subnet.witness[0].id
   vpc_security_group_ids      = [aws_security_group.target["etcd"].id]

@@ -16,10 +16,9 @@ locals {
     for zone, ip in local.monitoring_ips : zone => {
       "/opt/albatross/setup.sh" = replace(templatefile("${path.module}/monitoring/setup.sh.tftpl", {
         prometheus_image = local.prometheus_image, grafana_image = local.grafana_image, loki_image = local.loki_image
-        project          = var.project, region = var.aws_region
+        project          = var.project, region = var.aws_region, telegram_prefix = var.telegram_ssm_prefix
       }), local.comment_lines, "")
       "/opt/albatross/recovery.py" = replace(file("${path.module}/monitoring/recovery.py"), local.comment_lines, "")
-      "/opt/albatross/status.py"   = replace(file("${path.module}/monitoring/status.py"), local.comment_lines, "")
       "/etc/albatross-mon/prometheus.yml" = templatefile("${path.module}/monitoring/prometheus.yml.tftpl", {
         prometheus_targets = jsonencode([for i in values(local.monitoring_ips) : "${i}:9090"])
         grafana_targets    = jsonencode([for i in values(local.monitoring_ips) : "${i}:3000"])
@@ -39,7 +38,7 @@ locals {
       # Telegram 설정이 있을 때만 setup.sh 가 provisioning/alerting 으로 복사해 켭니다.
       "/opt/albatross/telegram.yml" = replace(file("${path.module}/monitoring/grafana/telegram.yml"), local.comment_lines, "")
       "/etc/albatross-mon/grafana/provisioning/dashboards/dashboards.yml"        = file("${path.module}/monitoring/grafana/dashboards.yml")
-      "/etc/albatross-mon/grafana/provisioning/dashboard-files/albatross.json"   = replace(file("${path.module}/monitoring/grafana/albatross-dashboard.json"), "__MONITOR__", upper(zone))
+      "/etc/albatross-mon/grafana/provisioning/dashboard-files/albatross.json"   = jsonencode(jsondecode(replace(file("${path.module}/monitoring/grafana/albatross-dashboard.json"), "__MONITOR__", upper(zone))))
       "/etc/systemd/system/albatross-recovery.service" = templatefile("${path.module}/monitoring/albatross-recovery.service.tftpl", {
         project = var.project, region = var.aws_region
       })
@@ -103,7 +102,7 @@ resource "aws_iam_role_policy" "monitoring_recovery" {
       {
         Effect   = "Allow"
         Action   = ["ssm:GetParameter"]
-        Resource = "arn:aws:ssm:${var.aws_region}:*:parameter/${var.project}/telegram/*"
+        Resource = "arn:aws:ssm:${var.aws_region}:*:parameter${var.telegram_ssm_prefix}/*"
       }
     ]
   })
@@ -151,9 +150,9 @@ resource "aws_instance" "monitoring" {
     ignore_changes = [ami]
 
     # EC2 user data는 압축 후 16KB(16384바이트)까지입니다. 넘으면 서버를 만드는 단계에서 실패하므로 계획 단계에서 먼저 막습니다.
-    # 21000자(base64) = 약 15750바이트. 설정 파일을 늘렸다면 주석·불필요한 파일을 줄이세요.
+    # 21800자(base64) = 약 16125바이트(AWS 한도 16384바이트 = 약 21848자). 설정 파일을 늘렸다면 주석·불필요한 파일을 줄이세요.
     precondition {
-      condition     = length(local.monitoring_user_data[each.key]) <= 21000
+      condition     = length(local.monitoring_user_data[each.key]) <= 21800
       error_message = "monitoring user data too large (limit 16KB). Reduce files in monitoring/."
     }
   }

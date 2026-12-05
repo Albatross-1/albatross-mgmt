@@ -134,6 +134,7 @@ resource "aws_instance" "node" {
   for_each = var.instances
 
   ami                         = coalesce(each.value.ami_id, local.default_ami_id)
+  user_data                   = local.node_user_data
   instance_type               = each.value.instance_type
   key_name                    = aws_key_pair.management.key_name
   associate_public_ip_address = false

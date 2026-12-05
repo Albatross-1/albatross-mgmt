@@ -25,9 +25,9 @@ if [ ! -s /etc/albatross-mon/grafana.env ]; then
   ( umask 077; echo "GF_SECURITY_ADMIN_PASSWORD=$(head -c 64 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 20)" > /etc/albatross-mon/grafana.env )
 fi
 
-# Telegram 알림(선택): 봇 토큰·채팅 ID를 AWS Parameter Store(/${project}/telegram/...)에서 읽습니다.
+# Telegram 알림(선택): 봇 토큰·채팅 ID를 AWS Parameter Store(${telegram_prefix}/...)에서 읽습니다.
 # 없으면 알림 없이 그대로 시작하고, 서버를 다시 켜는 복구 기능은 영향이 없습니다. 토큰은 화면·로그에 쓰지 않습니다.
-tg() { aws ssm get-parameter --region ${region} --name "/${project}/telegram/$1" --with-decryption --query Parameter.Value --output text 2>/dev/null; }
+tg() { aws ssm get-parameter --region ${region} --name "${telegram_prefix}/$1" --with-decryption --query Parameter.Value --output text 2>/dev/null; }
 TG_TOKEN=""; TG_CHAT=""
 for i in 1 2 3 4 5 6; do   # 서버 권한(IAM)이 막 만들어졌을 때를 위해 잠시 재시도
   TG_TOKEN=$(tg bot-token) && TG_CHAT=$(tg chat-id) && break
@@ -51,7 +51,7 @@ if [ -n "$TG_TOKEN" ] && [ -n "$TG_LIST" ]; then
   rm -f /tmp/tg-extra.yml
   echo "[완료] Telegram 알림 켜짐 (받는 채팅 $N곳)"
 else
-  echo "[안내] Telegram 설정(/${project}/telegram/bot-token, chat-id)이 없어 알림 없이 시작합니다."
+  echo "[안내] Telegram 설정(${telegram_prefix}/bot-token, chat-id)이 없어 알림 없이 시작합니다."
 fi
 unset TG_TOKEN TG_CHAT TG_LIST TG_FIRST
 
