@@ -15,11 +15,12 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 import boto3
-from botocore.exceptions import BotoCoreError
+from botocore.exceptions import BotoCoreError, ClientError
 from lark.exceptions import LarkError
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
 from .deployment_console import DashboardConsole, dashboard_console, relay_command
+from .stack_state import api_roots, matches_vpc, owned_scope, state_root
 from .stacks import StackConfig, StackId, VpcId, selected_stack, web_registry_path
 from .terraform_backup_retention import BackupRetention, backup_retention
 from .terraform_configurations import (
@@ -68,6 +69,8 @@ class TerraformTarget(BaseModel):
     variable_editing_enabled: bool = False
     configuration_id: str | None = None
     vpc_id: VpcId | None = None
+    bound_vpc_id: VpcId | None = None
+    web_managed: bool = False
     @model_validator(mode="before")
     @classmethod
     def read_legacy_registry(cls, values):
@@ -114,9 +117,13 @@ def load_runner(stack: StackConfig) -> "TerraformExecutor":
         web_path = web_registry_path()
         if not web_path or not stack.configuration_id:
             raise ExecutionError("stack_observation_only")
+        root = (state_root(api_roots(web_path), stack.state_source) if stack.state_source
+                else web_path.parent / stack.stack_id)
         target = TerraformTarget(stack_id=stack.stack_id, project=stack.project, region=stack.region,
-                                 root=web_path.parent / stack.stack_id, lineage=stack.terraform_lineage,
-                                 configuration_id=stack.configuration_id, vpc_id=stack.vpc_id)
+                                 root=root, lineage=stack.terraform_lineage, web_managed=True,
+                                 configuration_id=stack.configuration_id, vpc_id=None if stack.state_source else stack.vpc_id,
+                                 bound_vpc_id=stack.vpc_id if stack.state_source else None,
+                                 workload_aws_account_id=stack.vpc_owner if stack.state_source else None)
         return TerraformExecutor(target, Path(runtime_dir), executable)
     if not registry_file:
         raise ExecutionError("runner_disabled")
@@ -185,7 +192,13 @@ class TerraformExecutor:
             version = json.loads(state)
             serial = version["serial"]
             lineage = version["lineage"]
-        except (ValueError, KeyError, TypeError):
+            if self.target.bound_vpc_id:
+                scope = owned_scope(version)
+                if (scope.vpc_id, scope.region, scope.project, scope.account) != (
+                    self.target.bound_vpc_id, self.target.region, self.target.project, self.target.workload_aws_account_id,
+                ):
+                    raise ExecutionError("configuration_scope")
+        except (ValueError, KeyError, TypeError, AttributeError):
             raise ExecutionError("state_changed") from None
         if lineage != str(self.target.lineage) or type(serial) is not int or serial < 0:
             raise ExecutionError("state_changed")
@@ -232,10 +245,31 @@ class TerraformExecutor:
         lock = (self.runtime / "execution.lock").open("a+b")
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if self.target.web_managed and selected_stack(self.target.stack_id).terraform_lineage != self.target.lineage:
+                raise ExecutionError("state_changed")
         except BlockingIOError:
             lock.close()
             raise ExecutionError("state_busy") from None
+        except BaseException:
+            lock.close()
+            raise
         return lock
+
+    def check_bound_vpc(self):
+        if not self.target.bound_vpc_id:
+            return
+        from .inventory import describe_vpc
+
+        self.verified_state()
+        scope = owned_scope(json.loads((self.root / "terraform.tfstate").read_bytes()))
+        try:
+            session = self.aws_session()
+            account = session.client("sts", region_name=scope.region).get_caller_identity().get("Account")
+            vpc = describe_vpc(session.client("ec2", region_name=scope.region), scope.vpc_id)
+        except (BotoCoreError, ClientError):
+            raise ExecutionError("sandbox_aws_unavailable") from None
+        if account != scope.account or not vpc or not matches_vpc(scope, self.target.region, vpc):
+            raise ExecutionError("configuration_scope")
 
     def command(self, lock: IO[bytes], *args: str, failure: str, timeout: int | None = 300,
                 console: DashboardConsole | None = None, configuration: Path | None = None) -> bytes:
@@ -358,6 +392,12 @@ class TerraformExecutor:
                 after = item["change"].get("after") or {}
                 if after.get("region") not in (None, self.target.region):
                     raise ExecutionError("configuration_scope")
+                if self.target.bound_vpc_id and (
+                    after.get("vpc_id") not in (None, self.target.bound_vpc_id)
+                    or (item.get("type") == "aws_vpc" and
+                        (actions == ["create"] or after.get("id") != self.target.bound_vpc_id))
+                ):
+                    raise ExecutionError("configuration_scope")
                 if self.target.vpc_id and (item.get("type") in EXTERNAL_VPC_RESOURCES
                                            or after.get("vpc_id") not in (None, self.target.vpc_id)):
                     raise ExecutionError("external_vpc_protected")
@@ -367,6 +407,10 @@ class TerraformExecutor:
                         raise ExecutionError("configuration_scope")
         if self.target.vpc_id and plan.get("variables", {}).get("existing_vpc_id", {}).get("value") != self.target.vpc_id:
             raise ExecutionError("external_vpc_protected")
+        if self.target.bound_vpc_id and (
+            plan.get("planned_values", {}).get("outputs", {}).get("vpc_id", {}).get("value") != self.target.bound_vpc_id
+        ):
+            raise ExecutionError("configuration_scope")
 
     def require_variable_editor(self):
         if not self.target.variable_editing_enabled or self.active_configuration_root() is not None:
@@ -489,7 +533,8 @@ class TerraformExecutor:
         worktree = self.worktree_source() is not None
         choices = [ConfigurationChoice(id=name, label=name) for name in names]
         if worktree:
-            choices.insert(0, ConfigurationChoice(id=WORKTREE, label="Git 작업 트리"))
+            label = "연결한 Terraform 작업 폴더" if self.target.bound_vpc_id else "Git 작업 트리"
+            choices.insert(0, ConfigurationChoice(id=WORKTREE, label=label))
         elif not choices and not self.target.configuration_id:
             choices.append(ConfigurationChoice(id=DEFAULT, label="기본 구성"))
         selected = next((name for name in (active.configuration_id if active else None, self.target.configuration_id)
@@ -498,10 +543,14 @@ class TerraformExecutor:
         return {"active_configuration_id": selected, "configurations": choices}
 
     def configuration_catalog(self):
+        if self.target.bound_vpc_id:
+            return {}
         mode = "existing" if self.target.vpc_id else "new"
         return {name: root for name, root in catalogue().items() if mode in configuration_modes(root)}
 
     def worktree_source(self) -> Path | None:
+        if self.target.bound_vpc_id:
+            return self.root if has_root_files(self.root) else None
         if self.target.configuration_id:
             return None
         if directory := catalog_source():
@@ -583,6 +632,7 @@ class TerraformExecutor:
 
     def open_configuration_draft(self, name: str, plan_id: UUID) -> SavedConfigurationPlan:
         self.resolve_configuration(name)
+        self.check_bound_vpc()
         state = self.verified_state()
         return SavedConfigurationPlan(
             preview=ConfigurationPlan(plan_id=plan_id, configuration_id=name, status="planning"), state=state,
@@ -603,6 +653,7 @@ class TerraformExecutor:
             succeeded = False
             keep_snapshot = False
             try:
+                self.check_bound_vpc()
                 source = self.resolve_configuration(name)
                 configuration = None
                 applied = self.applied_variables()
@@ -885,6 +936,7 @@ class TerraformExecutor:
     def apply_plan(self, lock: IO[bytes], store: TerraformRunStore, run: TerraformRunDetail,
                    approval: str | None, state: StateFingerprint, path: Path,
                    console: DashboardConsole | None) -> TerraformRunDetail:
+        self.check_bound_vpc()
         configuration = None
         approved_values = None
         candidate = None

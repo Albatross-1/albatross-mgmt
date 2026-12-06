@@ -10,10 +10,11 @@ from uuid import uuid4
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .stack_state import ACCOUNT, PROJECT, api_roots, local_states, matches_vpc, read_state
 from .stacks import (
     StackConfig, StackRegistry, VpcId, VpcMode, load_stack_registry, load_web_stack_registry, web_registry_path,
 )
-from .terraform_configurations import CONFIGURATION_ID, catalogue, configuration_modes
+from .terraform_configurations import CONFIGURATION_ID, WORKTREE, catalogue, configuration_modes
 from .terraform_execution import write_runtime_json
 
 
@@ -88,6 +89,93 @@ def vpc_registered(stacks, region: str, vpc_id: str, project_tag: str | None) ->
     ) for stack in stacks)
 
 
+def vpc_metadata(vpc) -> dict:
+    owner = vpc.get("OwnerId", "")
+    project = next((tag["Value"] for tag in vpc.get("Tags", ()) if tag["Key"] == "Project"), "")
+    return {"vpc_owner": owner if ACCOUNT.fullmatch(owner) else None,
+            "vpc_project": project if PROJECT.fullmatch(project) else None}
+
+
+def choose_state(candidates, registry: Path, stack: StackConfig, existing, vpc) -> dict:
+    targets = Path(os.getenv("MGMT_TERRAFORM_TARGETS_FILE", "") or registry.with_name("targets.json"))
+    try:
+        claimed = {target["lineage"] for target in json.loads(targets.read_bytes())}
+    except FileNotFoundError:
+        claimed = set()
+    except (OSError, KeyError, TypeError, ValueError):
+        return {}
+    others = [other for other in existing if other.stack_id != stack.stack_id]
+    claimed.update(str(other.terraform_lineage) for other in others if other.terraform_lineage)
+    projects = {other.project for other in others}
+    matches = [(reference, scope) for reference, scope in candidates if matches_vpc(scope, stack.region, vpc)]
+    if len(matches) != 1:
+        return {}
+    reference, scope = matches.pop()
+    if scope.lineage in claimed or scope.project in projects:
+        return {}
+    return {"state_source": reference, "terraform_lineage": scope.lineage, "project": scope.project,
+            "configuration_id": WORKTREE, **vpc_metadata(vpc)}
+
+
+def empty_web_state(registry: Path, stack: StackConfig) -> bool:
+    root = registry.parent / stack.stack_id
+    if not root.exists() and not root.is_symlink():
+        return not stack.configuration_id
+    if root.resolve() != root or (root / ".terraform.tfstate.lock.info").exists():
+        return False
+    try:
+        current = read_state(root)
+        return (current["lineage"], current["serial"]) == (str(stack.terraform_lineage), 0) and not (
+            current["resources"] or current["outputs"]
+        )
+    except (OSError, KeyError, TypeError, ValueError):
+        return False
+
+
+def link_existing_states(stacks, describe):
+    """Update old web-only VPC cards when their original local workspace is found."""
+    registry = web_registry_path()
+    runtime = os.getenv("MGMT_TERRAFORM_RUN_DIR")
+    pending = [s for s in stacks if s.vpc_mode == "existing" and not s.state_source]
+    if not (registry and runtime and pending and Path(runtime).is_dir()):
+        return stacks
+    from .terraform_execution import TerraformExecutor, TerraformTarget, ExecutionError
+
+    candidates = list(local_states(api_roots(registry)))
+    actions = []
+    for stack in pending:
+        if not any(scope.vpc_id == stack.vpc_id and scope.region == stack.region for _, scope in candidates):
+            continue
+        if (vpc := describe(stack.region, stack.vpc_id)) is not None:
+            actions.append((stack.stack_id, vpc))
+    if not actions:
+        return stacks
+
+    changed = False
+    with registry_lock():
+        web = load_web_stack_registry()
+        for stack_id, vpc in actions:
+            for index, stack in enumerate(web.stacks):
+                if stack.stack_id != stack_id or stack.state_source or not empty_web_state(registry, stack):
+                    continue
+                changes = choose_state(candidates, registry, stack, current_stacks(), vpc)
+                if not changes:
+                    break
+                old = TerraformTarget(stack_id=stack_id, project=stack.project, region=stack.region,
+                                      root=registry.parent / stack_id, lineage=stack.terraform_lineage)
+                try:
+                    with TerraformExecutor(old, Path(runtime), "").reserve():
+                        if not empty_web_state(registry, stack):
+                            break
+                        web.stacks[index] = StackConfig.model_validate({**stack.model_dump(), **changes})
+                        write_runtime_json(registry, web.model_dump(mode="json", exclude_none=True))
+                        changed = True
+                except (OSError, ExecutionError):
+                    pass
+                break
+    return current_stacks() if changed else stacks
+
+
 def initialize_state(registry: Path, stack: StackConfig):
     root = registry.parent / stack.stack_id
     state = {"version": 4, "terraform_version": "1.17.2", "serial": 0, "lineage": str(stack.terraform_lineage),
@@ -105,17 +193,22 @@ def initialize_state(registry: Path, stack: StackConfig):
         staging.rename(root)
 
 
-def register_stack(body: StackCreate, project_tag: str | None) -> StackConfig:
+def register_stack(body: StackCreate, project_tag: str | None, vpc: dict | None = None) -> StackConfig:
     with registry_lock() as registry:
-        if body.vpc_id and vpc_registered(current_stacks(), body.region, body.vpc_id, project_tag):
+        existing = current_stacks()
+        if body.vpc_id and vpc_registered(existing, body.region, body.vpc_id, project_tag):
             raise registration_error(409, "VPC_ALREADY_REGISTERED", "이미 연결된 VPC입니다.")
         if body.configuration_id:
             check_configuration(body.configuration_id, body.vpc_mode)
         stack_id = "stack-" + uuid4().hex[:12]
         stack = StackConfig(stack_id=stack_id, display_name=body.display_name, region=body.region, project=stack_id,
                             vpc_mode=body.vpc_mode, vpc_id=body.vpc_id, configuration_id=body.configuration_id,
-                            terraform_lineage=uuid4())
-        if stack.configuration_id:
+                            terraform_lineage=uuid4(), **(vpc_metadata(vpc) if vpc else {}))
+        if vpc:
+            changes = choose_state(local_states(api_roots(registry)), registry, stack, existing, vpc)
+            if changes:
+                stack = StackConfig.model_validate({**stack.model_dump(), **changes})
+        if stack.configuration_id and not stack.state_source:
             initialize_state(registry, stack)
         web = load_web_stack_registry()
         web.stacks.append(stack)

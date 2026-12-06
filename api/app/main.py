@@ -57,7 +57,9 @@ from .operations import OperationRuns, read_operation_runs
 from .prometheus_ssm import PrometheusRoutes, indexed_stacks
 from .recovery_status import WATCH_FILENAME, RecoveryStatus, RecoveryWatch, read_recovery_status, read_recovery_watch
 from .service_logs import router as service_logs_router
-from .stack_registration import StackCreate, StackUpdate, current_stacks, register_stack, update_stack, vpc_registered
+from .stack_registration import (
+    StackCreate, StackUpdate, current_stacks, link_existing_states, register_stack, update_stack, vpc_registered,
+)
 from .stacks import (
     ExpectedTopology, StackConfig, StackConfigError, StackId, StackList, StackSelection, StackSummary, legacy_stack,
     load_stack_registry, selected_stack, web_registry_path,
@@ -238,10 +240,21 @@ def stacks(response: Response) -> StackList:
     legacy = legacy_stack() if registry is None else None
     configured = registry.stacks if registry else [legacy] if legacy else []
     default_id = registry.default_stack_id if registry else legacy.stack_id if legacy else None
+    if environment == "prod" and registry:
+        configured = link_existing_states(configured, binding_vpc)
     summaries = [stack_summary(stack, observe=environment == "prod")
                  for stack in sorted(configured, key=lambda item: item.stack_id != default_id)]
     response.headers["Cache-Control"] = "no-store"
     return StackList(stacks=summaries, default_stack_id=default_id)
+
+
+def binding_vpc(region: str, vpc_id: str):
+    try:
+        with aws_read_errors("관리 AWS 자격 증명의 VPC 조회 권한을 확인하세요.", "VPC"):
+            return describe_vpc(ec2_client(region), vpc_id)
+    except HTTPException:
+        # The existing card stays visible while AWS login or discovery is unavailable.
+        return None
 
 
 def require_stack_registration(response: Response):
@@ -299,14 +312,14 @@ def stack_templates():
 def create_stack(body: StackCreate) -> StackSummary:
     if body.region not in vpc_regions():
         raise error(422, "REGION_UNAVAILABLE", "이 계정에서 사용할 수 있는 리전을 선택하세요.")
-    project = None
+    project, resource = None, None
     if body.vpc_id:
         with aws_read_errors("관리 AWS 자격 증명의 VPC 조회 권한을 확인하세요.", "VPC"):
             resource = describe_vpc(ec2_client(body.region), body.vpc_id)
         if not resource or resource["State"] != "available":
             raise error(404, "VPC_NOT_FOUND", "선택한 리전에 연결할 수 있는 VPC가 없습니다.")
         project = tag(resource, "Project")
-    summary = stack_summary(register_stack(body, project), observe=False)
+    summary = stack_summary(register_stack(body, project, resource), observe=False)
     summary.vpc_status = "observed" if body.vpc_id else "not_created"
     return summary
 
@@ -439,7 +452,7 @@ def valid_label(value: str) -> bool:
 def prometheus_labels(stack: StackConfig | None) -> tuple[str, str, str]:
     node_label = os.getenv("MGMT_PROMETHEUS_NODE_LABEL", "").strip()
     project_label = os.getenv("MGMT_PROMETHEUS_PROJECT_LABEL", "").strip()
-    project = stack.project if stack else os.getenv("MGMT_AWS_PROJECT", "")
+    project = (stack.vpc_project or stack.project) if stack else os.getenv("MGMT_AWS_PROJECT", "")
     if not project.strip() or not valid_label(node_label) or not valid_label(project_label) or node_label == project_label:
         raise error(503, "METRICS_CONFIG_MISSING", "Prometheus 노드·프로젝트 라벨을 설정하세요.")
     return node_label, project_label, project
@@ -475,8 +488,20 @@ def scoped_az_monitoring(directory: str, stack: StackConfig | None) -> tuple[AzM
     if vpc_id is None:
         return None, []
     path = Path(directory)
-    routes = PrometheusRoutes(path, stack.stack_id, stack.region, vpc_id, indexed_stacks(path))
-    return AzMonitoring(routes, node_label, project_label, project), nodes
+    published = indexed_stacks(path)
+    routes = PrometheusRoutes(path, stack.stack_id, stack.region, vpc_id, published)
+    monitors = None
+    if stack.vpc_mode:
+        monitors = {}
+        for node in nodes:
+            if node.role == "monitoring" and node.availability_zone and node.state == "running":
+                monitors.setdefault(node.availability_zone, set()).add(node.id)
+        route = (published or {}).get(stack.stack_id)
+        if (isinstance(route, dict) and route.get("vpc_id") == vpc_id and route.get("region") == stack.region
+                and isinstance(reported := route.get("project"), str)
+                and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}", reported)):
+            project = reported
+    return AzMonitoring(routes, node_label, project_label, project, monitors), nodes
 
 
 @app.get("/api/stacks/{stack_id}/nodes/{node_id}/logs", response_model=NodeLogs)

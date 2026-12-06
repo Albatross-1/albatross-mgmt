@@ -28,6 +28,7 @@ ERROR_MESSAGES = {
     "configuration_init_failed": "Terraform 구성의 모듈과 공급자를 준비하지 못했습니다.",
     "configuration_unsafe": "웹 실행에서 지원하는 공급자, 로컬 모듈, Terraform 블록만 사용하세요.",
     "external_vpc_protected": "연결한 기존 VPC를 변경하거나 관리 대상으로 가져올 수 없습니다.",
+    "connected_vpc_destroy_protected": "기존 VPC에 연결한 Terraform 작업 폴더에서는 웹 인프라 삭제를 사용할 수 없습니다.",
     "stack_observation_only": "이 VPC는 관측 전용입니다. 호환 Terraform 구성을 연결하세요.",
     "configuration_scope": "VPC의 프로젝트 태그와 리전이 등록된 스택과 일치해야 합니다.",
     "sandbox_unavailable": "VM의 Terraform 격리 실행기를 확인하세요.",
@@ -50,6 +51,7 @@ ERROR_MESSAGES = {
 HTTP_STATUS = {
     "state_busy": 409, "plan_not_found": 404, "plan_expired": 410, "configuration_not_found": 404,
     "service_busy": 409, "service_stop_required": 409, "service_state_unavailable": 409,
+    "connected_vpc_destroy_protected": 409,
     "plan_not_ready": 409, "request_conflict": 409,
     "plan_approval_required": 409, "variable_editing_disabled": 404, "revision_conflict": 409, "stale_plan": 409,
 }
@@ -192,7 +194,7 @@ def execution_status(stack_id: str):
             try:
                 guard_terraform(runner, destroy=True)
             except ExecutionError as exc:
-                if exc.code not in {"service_stop_required", "service_state_unavailable"}:
+                if exc.code not in {"service_stop_required", "service_state_unavailable", "connected_vpc_destroy_protected"}:
                     raise
                 destroy_message = ERROR_MESSAGES[exc.code]
         except ExecutionError as exc:

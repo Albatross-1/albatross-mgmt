@@ -29,6 +29,10 @@ class AzMonitoring:
     node_label: str
     project_label: str
     project: str
+    monitors: dict[str, set[str]] | None = None
+
+    def monitor_ids(self, az: str) -> set[str] | None:
+        return self.monitors.get(az, set()) if self.monitors is not None else None
 
     def outside_scope(self, node: Instance, *, require_running: bool = True) -> MonitoringStatus | None:
         az = node.availability_zone
@@ -44,7 +48,9 @@ class AzMonitoring:
         az = node.availability_zone
         status = self.outside_scope(node)
         if status is None and az is not None:
-            status, endpoint = self.routes.zone(az, monitor_ids={node.id} if node.role == "monitoring" else None)
+            status, endpoint = self.routes.zone(
+                az, monitor_ids={node.id} if node.role == "monitoring" else self.monitor_ids(az),
+            )
             if endpoint is not None:
                 try:
                     if node.role == "monitoring":
@@ -65,7 +71,7 @@ class AzMonitoring:
                                monitoring=with_zone(az, status or AWAITING))
 
     def services_for_zone(self, az: str, node_ids: set[str]) -> tuple[MonitoringStatus, list[ServiceObservation]]:
-        status, endpoint = self.routes.zone(az)
+        status, endpoint = self.routes.zone(az, monitor_ids=self.monitor_ids(az))
         if endpoint is None:
             return status, []
         if not node_ids:

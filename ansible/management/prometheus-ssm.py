@@ -17,10 +17,15 @@ import re
 import signal
 from socketserver import ThreadingUnixStreamServer
 import subprocess
+import sys
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from threading import Event, Lock, Thread
 import time
 from urllib.parse import urlsplit
+
+if not Path(__file__).with_name("stack_state.py").is_file():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "api/app"))
+from stack_state import ACCOUNT, PROJECT, VPC, web_rows, web_state_root, web_state_scope
 
 
 MAX_RESPONSE = 16 * 1024 * 1024
@@ -197,13 +202,19 @@ def monitored_zones(region, monitoring):
     return zones
 
 
-def discover(controller, pinned_vpc, monitoring):
+def discover(controller, pinned_vpc, monitoring, *, web=False):
     scope = controller.scope
     if not any((controller.home / name).is_file() for name in ("config", "credentials")):
         raise Unavailable("aws_login_required")
     if controller.aws("sts", "get-caller-identity").get("Account") != scope.account:
         raise Unavailable("aws_account_mismatch")
-    response = controller.aws("ec2", "describe-vpcs", "--filters", f"Name=tag:Project,Values={scope.project}")
+    if web:
+        response = controller.aws("ec2", "describe-vpcs", "--vpc-ids", pinned_vpc)
+        if not any(vpc.get("VpcId") == pinned_vpc and vpc.get("OwnerId") == scope.account
+                   for vpc in response["Vpcs"]):
+            raise Unavailable("terraform_vpc_mismatch")
+    else:
+        response = controller.aws("ec2", "describe-vpcs", "--filters", f"Name=tag:Project,Values={scope.project}")
     seen = [vpc["VpcId"] for vpc in response["Vpcs"] if tagged(vpc, "Project", scope.project)]
     if pinned_vpc and pinned_vpc not in seen:
         raise Unavailable("terraform_vpc_mismatch")
@@ -239,8 +250,13 @@ def discover(controller, pinned_vpc, monitoring):
             return None, "monitor_pending" if node["State"]["Name"] == "pending" else "monitor_not_running", instance
         return Target(controller, selected, instance), None, instance
 
+    zones = monitored_zones(scope.region, monitoring)
+    if web and monitoring is None:
+        discovered = {az: None for node in nodes if isinstance(az := node.get("Placement", {}).get("AvailabilityZone"), str)
+                      and re.fullmatch(re.escape(scope.region) + r"[a-z]", az)}
+        zones = discovered or zones
     entries = {}
-    for az, expected in monitored_zones(scope.region, monitoring).items():
+    for az, expected in zones.items():
         try:
             entries[az] = select(az, expected)
         except (KeyError, TypeError, ValueError):
@@ -426,6 +442,37 @@ def publish(path, payload):
             name.unlink(missing_ok=True)
 
 
+def web_monitor(args, row, region):
+    roots = {"workspace": args.ops / "terraform"}
+    if args.checkout:
+        roots["checkout"] = args.checkout / "terraform"
+    vpc = row.get("vpc_id")
+    if row.get("state_source") or row["vpc_mode"] == "new":
+        path = web_state_root(row, roots)
+        owned = web_state_scope(row, roots)
+        scope = Scope(row["stack_id"], owned.project, region, owned.account, owned.lineage)
+        vpc, monitoring = state_outputs(path / "terraform.tfstate", scope)
+    else:
+        if not isinstance(vpc, str) or not VPC.fullmatch(vpc):
+            raise Unavailable("vpc_not_created")
+        scope = Scope(row["stack_id"], "", region, "", row["terraform_lineage"])
+        controller = Controller(scope, args.aws, args.aws_home, args.aws_profile)
+        vpcs = controller.aws("ec2", "describe-vpcs", "--vpc-ids", vpc)["Vpcs"]
+        item = next((item for item in vpcs if item.get("VpcId") == vpc), None)
+        if not item:
+            raise Unavailable("terraform_vpc_mismatch")
+        owner = item.get("OwnerId", "")
+        project = next((tag["Value"] for tag in item.get("Tags", []) if tag["Key"] == "Project"), "")
+        if (not ACCOUNT.fullmatch(owner) or not PROJECT.fullmatch(project)
+                or row.get("vpc_owner") not in (None, owner) or row.get("vpc_project") not in (None, project)):
+            raise Unavailable("stack_registration_mismatch")
+        scope = Scope(row["stack_id"], project, region, owner, row["terraform_lineage"])
+        monitoring = None
+    controller = Controller(scope, args.aws, args.aws_home, args.aws_profile)
+    selected, targets = discover(controller, vpc, monitoring, web=True)
+    return selected, targets, scope.project
+
+
 def lookup_routes(args):
     try:
         registered = json.loads((args.ops / "inventory/stacks.json").read_bytes())["stacks"]
@@ -434,6 +481,12 @@ def lookup_routes(args):
     if not isinstance(registered, list):
         return {}
 
+    try:
+        dynamic = web_rows(args.ops)
+    except (OSError, KeyError, TypeError, ValueError):
+        dynamic = []
+    static_ids = {row.get("stack_id") for row in registered if isinstance(row, dict)}
+    registered = [*registered, *(row for row in dynamic if isinstance(row, dict) and row.get("stack_id") not in static_ids)]
     routes = {}
     for row in registered:
         if not isinstance(row, dict):
@@ -444,21 +497,24 @@ def lookup_routes(args):
                 or (args.stack and stack_id != args.stack) or (args.region and region != args.region)):
             continue
         state = args.state or args.ops / "terraform" / stack_id / "terraform.tfstate"
-        vpc, failure = None, None
+        vpc, failure, project = None, None, row.get("project")
         zones = monitored_zones(region, None)
         try:
-            scope = registered_scope(args.ops, stack_id)
-            pinned_vpc, monitoring = state_outputs(state, scope)
-            zones = monitored_zones(scope.region, monitoring)
-            controller = Controller(scope, args.aws, args.aws_home, args.aws_profile)
-            vpc, targets = discover(controller, pinned_vpc, monitoring)
+            if row.get("vpc_mode"):
+                vpc, targets, project = web_monitor(args, row, region)
+            else:
+                scope = registered_scope(args.ops, stack_id)
+                pinned_vpc, monitoring = state_outputs(state, scope)
+                zones = monitored_zones(scope.region, monitoring)
+                controller = Controller(scope, args.aws, args.aws_home, args.aws_profile)
+                vpc, targets = discover(controller, pinned_vpc, monitoring)
         except Unavailable as error:
             failure = str(error)
         except (OSError, KeyError, TypeError, ValueError):
             failure = "scope_data_unavailable"
         if failure:
             targets = {az: (None, failure, None) for az in zones}
-        routes[stack_id] = (region, vpc, targets)
+        routes[stack_id] = (region, vpc, targets, project)
     return routes
 
 
@@ -470,7 +526,7 @@ def supervise(args, stop):
             while not stop.is_set():
                 if lookup is not None and lookup.done():
                     routes = lookup.result()
-                    targets = {(stack, az): target for stack, (_, _, zones) in routes.items() for az, target in zones.items()}
+                    targets = {(stack, az): target for stack, (_, _, zones, _) in routes.items() for az, target in zones.items()}
                     retired = [connection for key in connections.keys() - targets.keys()
                                for connection in connections.pop(key)]
                     for connection in retired:
@@ -489,12 +545,12 @@ def supervise(args, stop):
                 if lookup is None and time.monotonic() >= next_lookup:
                     lookup = executor.submit(lookup_routes, args)
                 stacks = {}
-                for stack, (region, vpc, zones) in routes.items():
+                for stack, (region, vpc, zones, project) in routes.items():
                     statuses = {}
                     for az in zones:
                         prometheus, loki = connections[stack, az]
                         statuses[az] = {**prometheus.snapshot(), "loki": loki.snapshot()}
-                    stacks[stack] = {"vpc_id": vpc, "region": region, "zones": statuses}
+                    stacks[stack] = {"vpc_id": vpc, "region": region, "project": project, "zones": statuses}
                 publish(args.publication / "status.json", {"version": 1, "stacks": stacks})
                 stop.wait(1)
         finally:
@@ -517,6 +573,7 @@ def main():
     parser.add_argument("--aws-home", type=Path)
     parser.add_argument("--aws-profile", default="albatross")
     parser.add_argument("--state", type=Path)
+    parser.add_argument("--checkout", type=Path, default=os.getenv("ALBATROSS_STACK_CHECKOUT"))
     args = parser.parse_args()
     if args.stack and not STACK_ID.fullmatch(args.stack):
         parser.error("--stack must be an existing stack identifier")

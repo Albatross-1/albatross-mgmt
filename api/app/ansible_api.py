@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict
 
 from .ansible_workflow import REVISION, WorkflowError, checkout_source, digest
 from .service_lifecycle import READY, current_observation, service_store, terraform_state
+from .stack_state import deployment_binding
 from .stacks import selected_stack
 from .terraform_api import no_cache
 from .terraform_execution import ExecutionError, configured_origin, load_runner
@@ -24,6 +25,7 @@ ERRORS = {
     "invalid_retry": (409, "이 스택에서 실패한 같은 작업만 재시도할 수 있습니다."),
     "state_busy": (409, "이 스택의 Terraform 또는 서비스 작업이 진행 중입니다."),
     "service_not_ready": (409, "Terraform 구성과 등록된 배포 대상의 준비 상태를 확인한 뒤 시도하세요."),
+    "credentials_missing": (409, "이 VPC를 가동하는 데 필요한 VM의 SSH 키와 애플리케이션 Vault를 확인하세요."),
     "origin_denied": (403, "등록된 관리 화면에서 요청하세요."),
     "invalid_request": (422, "Ansible 요청의 형식을 확인하세요."),
     "source_unavailable": (503, "VM의 Ansible 작업 트리 또는 deploy.yml을 읽을 수 없습니다."),
@@ -71,6 +73,12 @@ def workflow(stack_id: str):
     stack = selected_stack(stack_id)
     revision = os.getenv("MGMT_ANSIBLE_DEPLOY_REVISION", "")
     directory = os.getenv("MGMT_ANSIBLE_WORKTREE_DIR")
+    binding = active_binding(stack)
+    if binding:
+        if binding.get("worktree"):
+            directory = directory or "/opt/albatross/team-ansible-source"
+        else:
+            directory, revision = None, binding.get("revision", "")
     if (not directory and not REVISION.fullmatch(revision)) or not stack or stack.legacy or os.getenv("MGMT_ENV") != "prod":
         raise failure("workflow_disabled")
     try:
@@ -80,6 +88,16 @@ def workflow(stack_id: str):
     except ExecutionError:
         raise failure("workflow_disabled") from None
     raise failure("workflow_disabled")
+
+
+def active_binding(stack):
+    if not stack or not stack.terraform_lineage:
+        return None
+    entry = deployment_binding(os.getenv("MGMT_ANSIBLE_WEB_STATE_DIR"), stack.stack_id)
+    if (entry and entry.get("lineage") == str(stack.terraform_lineage)
+            and (not stack.vpc_id or entry.get("vpc_id") == stack.vpc_id)):
+        return entry
+    return None
 
 
 def current_source(directory, revision):
@@ -113,7 +131,12 @@ def deploy(stack_id: str, body: Deployment, request_id: Annotated[UUID, Header(a
             if store.active(stack_id):
                 raise WorkflowError("deployment_busy")
             state = terraform_state(runner)
-            observation = current_observation(store, stack_id, state.digest)
+            binding = active_binding(selected_stack(stack_id))
+            if binding and body.action == "start" and not binding.get("can_start"):
+                raise WorkflowError("credentials_missing")
+            observation = current_observation(
+                store, stack_id, state.digest, binding.get("vpc_id") if binding else runner.target.bound_vpc_id,
+            )
             if not observation or observation["state"] not in READY:
                 raise WorkflowError("service_not_ready")
             if directory and body.action == "stop":
@@ -141,12 +164,15 @@ def deployments(stack_id: str):
     work = store.active(stack_id)
     observation = None
     busy = False
+    binding = active_binding(selected_stack(stack_id))
     try:
         runner = load_runner(selected_stack(stack_id))
         with runner.reserve():
             pass
         state = terraform_state(runner)
-        observation = current_observation(store, stack_id, state.digest)
+        observation = current_observation(
+            store, stack_id, state.digest, binding.get("vpc_id") if binding else runner.target.bound_vpc_id,
+        )
     except ExecutionError as exc:
         busy = exc.code == "state_busy"
     except (OSError, ValueError, sqlite3.Error):
@@ -157,6 +183,8 @@ def deployments(stack_id: str):
         code = "state_busy"
     elif not revision:
         code = "source_unavailable"
+    elif binding and state in READY and not binding.get("can_start"):
+        code = "credentials_missing"
     runs = store.deployments(stack_id)
     return {
         "stack_id": stack_id, "source_revision": revision, "runs": runs,
@@ -165,7 +193,9 @@ def deployments(stack_id: str):
             "code": code,
             "observed_at": observation["observed_at"] if observation else None,
             "vpc_id": observation["vpc"] if observation else None,
-            "can_start": bool(revision) and not (busy or work) and state in READY,
+            "can_start": bool(revision) and not (busy or work) and state in READY and (
+                binding is None or binding.get("can_start") is True
+            ),
             "can_stop": not (busy or work) and state in READY,
         },
     }

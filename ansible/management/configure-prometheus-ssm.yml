@@ -13,6 +13,7 @@
     prometheus_ssm_aws_profile: "{{ (prometheus_ssm_configured.stdout | from_json).aws_profile }}"
     prometheus_ssm_aws: aws
     prometheus_ssm_python: /usr/bin/python3.12
+    prometheus_ssm_preserve_unit: false
     prometheus_ssm_install_dir: /opt/albatross-prometheus-ssm
     prometheus_ssm_publication: /run/albatross-prometheus-ssm
     prometheus_ssm_plugin_cache: /var/cache/albatross-install/ssm-plugin-1.2.896.0
@@ -69,7 +70,7 @@
         - name: Check the pinned package platform
           ansible.builtin.assert:
             that:
-              - ansible_facts.os_family == 'RedHat'
+              - ansible_facts.os_family in ['RedHat', 'Debian']
               - ansible_facts.architecture == 'x86_64'
             fail_msg: Install the AWS Session Manager plugin for this platform before running the playbook.
 
@@ -83,11 +84,17 @@
 
         - name: Download the AWS-signed x86-64 plugin package by its verified hash
           ansible.builtin.get_url:
-            url: https://s3.amazonaws.com/session-manager-downloads/plugin/1.2.896.0/linux_64bit/session-manager-plugin.rpm
-            dest: "{{ prometheus_ssm_plugin_cache }}/session-manager-plugin.rpm"
-            checksum: sha256:89a4a07fcb92169bdd2f07c2531acd11b84857338172e7638964aaa08fd5f0e3
+            url: "https://s3.amazonaws.com/session-manager-downloads/plugin/1.2.896.0/{{ plugin_path }}"
+            dest: "{{ prometheus_ssm_plugin_cache }}/session-manager-plugin.{{ plugin_extension }}"
+            checksum: "sha256:{{ plugin_hash }}"
             mode: "0644"
-          # AWS signs this RPM with a detached OpenPGP signature. The SHA-256 above is for the verified package.
+          vars:
+            plugin_extension: "{{ 'rpm' if ansible_facts.os_family == 'RedHat' else 'deb' }}"
+            plugin_path: "{{ 'linux_64bit' if ansible_facts.os_family == 'RedHat' else 'ubuntu_64bit' }}/session-manager-plugin.{{ plugin_extension }}"
+            # Both files were verified against the AWS Session Manager signing key.
+            plugin_hash: "{{ '89a4a07fcb92169bdd2f07c2531acd11b84857338172e7638964aaa08fd5f0e3'
+                             if ansible_facts.os_family == 'RedHat'
+                             else '53f51fcc67314a4bf85888a38a3967cd41f8d0f28a60a9469a63acf935ba713e' }}"
           when: not ansible_check_mode
 
         - name: Install the hash-verified local RPM
@@ -95,7 +102,14 @@
             name: "{{ prometheus_ssm_plugin_cache }}/session-manager-plugin.rpm"
             disable_gpg_check: true
             state: present
-          when: not ansible_check_mode
+          when: not ansible_check_mode and ansible_facts.os_family == 'RedHat'
+          notify: Restart Albatross Prometheus SSM
+
+        - name: Install the hash-verified local Debian package
+          ansible.builtin.apt:
+            deb: "{{ prometheus_ssm_plugin_cache }}/session-manager-plugin.deb"
+            state: present
+          when: not ansible_check_mode and ansible_facts.os_family == 'Debian'
           notify: Restart Albatross Prometheus SSM
 
     - name: Prepare the runner directory
@@ -132,6 +146,7 @@
       loop:
         - "{{ playbook_dir }}/prometheus-ssm.py"
         - "{{ playbook_dir }}/../../deploy/scripts/ssm-transport.py"
+        - "{{ playbook_dir }}/../../api/app/stack_state.py"
       notify: Restart Albatross Prometheus SSM
 
     - name: Install the AZ-local SSM systemd unit
@@ -140,6 +155,7 @@
         owner: root
         group: root
         mode: "0644"
+        force: "{{ not prometheus_ssm_preserve_unit | bool }}"
         content: |
           [Unit]
           Description=Albatross AZ-local Prometheus queries over SSM
@@ -154,7 +170,8 @@
           ExecStart={{ prometheus_ssm_python | to_json }} {{ (prometheus_ssm_install_dir ~ '/prometheus-ssm.py') | to_json }} \
             --ops {{ prometheus_ssm_ops | to_json }} --aws {{ prometheus_ssm_aws | to_json }} \
             --aws-home {{ prometheus_ssm_aws_home | to_json }} --aws-profile {{ prometheus_ssm_aws_profile | to_json }} \
-            --publication {{ prometheus_ssm_publication | to_json }} --work /run/albatross-prometheus-ssm-work
+            --publication {{ prometheus_ssm_publication | to_json }} --work /run/albatross-prometheus-ssm-work \
+            --checkout {{ (prometheus_ssm_deploy_dir ~ '/..') | realpath | to_json }}
           RuntimeDirectory=albatross-prometheus-ssm-work
           RuntimeDirectoryMode=0700
           UMask=0077
@@ -168,6 +185,22 @@
           WantedBy=multi-user.target
       notify: Restart Albatross Prometheus SSM
 
+    - name: Prepare the checkout setting directory for older services
+      ansible.builtin.file:
+        path: /etc/systemd/system/albatross-prometheus-ssm.service.d
+        state: directory
+        mode: "0755"
+
+    - name: Connect the observability runner to the team's Terraform checkout
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/albatross-prometheus-ssm.service.d/60-albatross-checkout.conf
+        mode: "0644"
+        force: "{{ not prometheus_ssm_preserve_unit | bool }}"
+        content: |
+          [Service]
+          Environment="ALBATROSS_STACK_CHECKOUT={{ (prometheus_ssm_deploy_dir ~ '/..') | realpath }}"
+      notify: Restart Albatross Prometheus SSM
+
     - name: Apply runner changes
       ansible.builtin.meta: flush_handlers
 
@@ -176,3 +209,9 @@
         name: albatross-prometheus-ssm.service
         state: started
         enabled: true
+
+    - name: Wait for the API's read-only route index
+      ansible.builtin.wait_for:
+        path: "{{ prometheus_ssm_publication }}/status.json"
+        timeout: 15
+      when: not ansible_check_mode

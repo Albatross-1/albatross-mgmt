@@ -5,7 +5,9 @@ from contextlib import closing, contextmanager
 import json
 import os
 from pathlib import Path
+import pwd
 import re
+import runpy
 import shlex
 import shutil
 import sqlite3
@@ -17,6 +19,8 @@ import time
 
 WORKER = "albatross-ansible-web.service"
 SSM = "albatross-ssm-paths.service"
+WORKER_ENV = Path("/etc/albatross/ansible-web.env")
+WORKER_UNIT = Path("/etc/systemd/system") / WORKER
 RUNTIME = Path("/usr/local/lib/albatross/ansible-runtime")
 WORKER_PATH = "deploy/scripts/ansible-web-worker.py"
 RUNTIME_FILES = (
@@ -158,7 +162,8 @@ def secure_directory(path, mode=0o700):
 
 def release_files(source):
     values = {}
-    for name in RUNTIME_FILES:
+    additional = ("api/app/stack_state.py",) if (source / "api/app/stack_state.py").is_file() else ()
+    for name in (*RUNTIME_FILES, *additional):
         path = source / name
         if path.resolve(strict=True) != path:
             raise RolloutError(f"릴리스 실행기 파일에 심볼릭 링크가 있습니다 ({name}).")
@@ -251,6 +256,8 @@ class Rollout:
         if not args.release_root.is_absolute():
             raise RolloutError("릴리스 소스의 절대 경로가 필요합니다.")
         self.source = args.release_root.resolve()
+        self.deploy = getattr(args, "deploy_dir", None)
+        self.docker = getattr(args, "docker", None)
         self.ops = absolute(str(args.ops_dir))
         self.image = args.image
         self.version = args.version
@@ -270,13 +277,97 @@ class Rollout:
         secure_directory(self.directory)
         return json.loads(self.record.read_text(encoding="utf-8"))
 
+    def automatic_settings(self):
+        deploy = self.deploy
+        if not deploy or not (self.source / "api/app/stack_state.py").is_file():
+            return None
+        helpers = runpy.run_path(str(deploy / "scripts/compose_settings.py"))
+        env_file = deploy / ".env"
+        env = helpers["read"](env_file)
+        profile = helpers["monitoring_settings"](env_file, env)
+        expected = helpers["ops_path"](env_file, env)
+        if expected != self.ops:
+            raise RolloutError("웹과 호스트 실행기의 운영 폴더가 일치해야 합니다.")
+        defaults = {
+            "MGMT_ANSIBLE_WEB_STATE_HOST": self.ops / "ansible-workspace",
+            "MGMT_TERRAFORM_RUN_HOST": self.ops / "terraform/runs",
+        }
+        paths = {key: (deploy / (helpers["value"](env.get(key, "")) or default)).resolve()
+                 for key, default in defaults.items()}
+        run_dir = helpers["value"](env.get("MGMT_TERRAFORM_RUN_DIR", "")) or "/srv/team-terraform/runs"
+        if run_dir == "/var/lib/albatross-terraform":
+            host_run_dir = paths["MGMT_TERRAFORM_RUN_HOST"]
+        elif Path(run_dir).is_relative_to("/srv/team-terraform") and ".." not in Path(run_dir).parts:
+            host_run_dir = self.ops / "terraform" / Path(run_dir).relative_to("/srv/team-terraform")
+        else:
+            raise RolloutError("웹과 Ansible에서 사용할 Terraform 잠금 경로를 확인하세요.")
+        info = self.ops.stat()
+        uid = int(helpers["value"](env.get("MGMT_UID", "")) or info.st_uid)
+        gid = int(helpers["value"](env.get("MGMT_GID", "")) or info.st_gid)
+        return {
+            "checkout": str(deploy.parent), "run_dir": str(host_run_dir),
+            "workspace": str(paths["MGMT_ANSIBLE_WEB_STATE_HOST"]), "uid": f"{uid}:{gid}",
+            "aws_home": profile["aws_home"], "aws_profile": profile["aws_profile"],
+        }
+
+    def release_source(self, destination):
+        checkout = self.source / "ansible/deployment"
+        if not (checkout / "deploy.yml").is_file():
+            raise RolloutError("팀 릴리스의 Ansible 배포 소스가 없습니다.")
+        script = destination / "api/app/ansible_workflow.py"
+        revision = command([
+            "/usr/bin/python3.12", "-IB", "-c",
+            "import runpy,sys; from pathlib import Path; m=runpy.run_path(sys.argv[1]); "
+            "print(m['digest'](m['deployment_source'](Path(sys.argv[2]))))",
+            str(script), str(checkout),
+        ], "팀 Ansible 배포 소스를 확인하지 못했습니다.").strip()
+        return {"ansible_source": str(checkout), "source_revision": revision}
+
+    def bootstrap_changes(self, automatic):
+        config_file = self.ops / "ansible-web.json"
+        files = (config_file, WORKER_ENV, WORKER_UNIT)
+        if any(path.exists() or path.is_symlink() for path in files):
+            return []
+        operator = pwd.getpwuid(self.ops.stat().st_uid)
+        if not operator.pw_uid:
+            raise RolloutError("운영 디렉터리의 일반 사용자 소유자를 확인하세요.")
+        workspace = Path(automatic.pop("workspace"))
+        with idle_workspace(workspace):
+            pass
+        destination = installed_release(self.source, self.releases, self.version, [])
+        uid = automatic.pop("uid")
+        docker = self.docker
+        check_image(docker, self.image, uid)
+        config = {
+            "controller_user": operator.pw_name, "controller_home": operator.pw_dir,
+            "container_uid": uid, "docker": docker, "ansible_image": self.image,
+            "ops": str(self.ops), "workspace_state": str(workspace),
+            "console_dir": str(Path(automatic["run_dir"]) / "deployment-console"),
+            **self.release_source(destination), "managed_release_source": True,
+            "artifacts": str(self.ops / "artifacts"), "web_build": str(self.ops / "artifacts/example-fe/dist"),
+            "api_source": str(self.ops / "artifacts/example-be"), "stacks": {}, "automatic": automatic,
+        }
+        environment = update_env("", {
+            "ALBATROSS_ANSIBLE_CONFIG": config_file, "ALBATROSS_ANSIBLE_WORKER": destination / WORKER_PATH,
+            "PYTHONPATH": destination / "api",
+        })
+        values = (json.dumps(config, indent=2) + "\n", environment, (self.source / "deploy/scripts" / WORKER).read_text())
+        return [dict(path=str(path), before=None, after=value, uid=0, gid=0, mode=0o644 if path == WORKER_UNIT else 0o600)
+                for path, value in zip(files, values, strict=True)]
+
     def prepare(self):
         current = unit(WORKER)
         self.directory.mkdir(mode=0o700)
         try:
             if current is None:
-                self.save(dict(phase="optional", changes=[]))
-                print("호스트 Ansible 워커가 설치되지 않은 VM입니다.")
+                if automatic := self.automatic_settings():
+                    changes = self.bootstrap_changes(automatic)
+                    self.save(dict(phase="bootstrap" if changes else "optional", changes=changes))
+                    if not changes:
+                        print("기존 Ansible 설정을 확인했습니다. 호스트 서비스를 등록하면 웹에서 사용할 수 있습니다.")
+                else:
+                    self.save(dict(phase="optional", changes=[]))
+                    print("호스트 Ansible 워커가 설치되지 않은 VM입니다.")
                 return
             _, files, executable = current
             if len(files) != 1 or not all(key in executable for key in ENV_KEYS[:2]):
@@ -302,8 +393,16 @@ class Rollout:
                 "PYTHONPATH": ":".join([str(destination / "api"), *packages]),
             })
             changes = [env_change]
+            if ((automatic := self.automatic_settings()) and "automatic" not in config
+                    and Path(automatic["workspace"]) == workspace):
+                automatic.pop("workspace")
+                automatic.pop("uid")
+                config["automatic"] = automatic
+            if config.get("managed_release_source"):
+                config.update(self.release_source(destination))
             if config.get("ansible_image") != self.image:
                 config["ansible_image"] = self.image
+            if config != json.loads(config_change["before"]):
                 config_change["after"] = json.dumps(config, indent=2, ensure_ascii=False) + "\n"
                 changes.append(config_change)
             changes = [change for change in changes if change["before"] != change["after"]]
@@ -314,7 +413,10 @@ class Rollout:
 
     def apply(self):
         saved = self.load()
-        if saved["phase"] in {"optional", "applied"} or not saved["changes"]:
+        if saved["phase"] == "bootstrap":
+            self.apply_bootstrap(saved)
+            return
+        if saved["phase"] in {"optional", "applied", "bootstrapped"} or not saved["changes"]:
             return
         if saved["phase"] != "prepared":
             raise RolloutError("완료하지 못한 Ansible 워커 갱신을 먼저 복원하세요.")
@@ -348,6 +450,40 @@ class Rollout:
     def service(name, action):
         command(["systemctl", action, name], f"호스트 서비스 {name} {action} 작업에 실패했습니다.", 120)
 
+    def apply_bootstrap(self, saved):
+        secure_directory(WORKER_ENV.parent, 0o755)
+        if unit(WORKER) or any(Path(change["path"]).exists() or Path(change["path"]).is_symlink()
+                               for change in saved["changes"]):
+            raise RolloutError("준비 이후 호스트 Ansible 설정이 생겼습니다. 기존 설정을 확인하세요.")
+        saved["phase"] = "bootstrapping"
+        self.save(saved)
+        try:
+            for change in saved["changes"]:
+                path = Path(change["path"])
+                with path.open("x", encoding="utf-8") as output:
+                    output.write(change["after"])
+                    os.fchmod(output.fileno(), change["mode"])
+            command(["systemctl", "daemon-reload"], "Ansible 서비스 등록을 읽을 수 없습니다.")
+            self.service(WORKER, "enable")
+            self.start_services([WORKER])
+            saved["phase"] = "bootstrapped"
+            self.save(saved)
+        except BaseException:
+            self.restore_bootstrap(saved)
+            raise
+
+    def restore_bootstrap(self, saved):
+        if unit(WORKER):
+            self.service(WORKER, "stop")
+            self.service(WORKER, "disable")
+        for change in reversed(saved["changes"]):
+            path = Path(change["path"])
+            if path.is_file() and not path.is_symlink() and path.read_text(encoding="utf-8") == change["after"]:
+                path.unlink()
+        command(["systemctl", "daemon-reload"], "이전 Ansible 서비스 설정을 읽을 수 없습니다.")
+        saved["phase"] = "restored"
+        self.save(saved)
+
     def start_services(self, active):
         if WORKER in active:
             self.service(WORKER, "start")
@@ -374,10 +510,12 @@ class Rollout:
         saved = self.load()
         if saved["phase"] in {"applying", "applied"}:
             self.restore(saved)
+        if saved["phase"] in {"bootstrapping", "bootstrapped"}:
+            self.restore_bootstrap(saved)
         self.discard()
 
     def finish(self):
-        if self.record.exists() and self.load()["phase"] == "applying":
+        if self.record.exists() and self.load()["phase"] in {"applying", "bootstrapping"}:
             raise RolloutError("완료하지 못한 Ansible 워커 갱신을 먼저 복원하세요.")
         self.discard()
 
@@ -394,6 +532,8 @@ def main():
     parser.add_argument("--ops-dir", type=Path, required=True)
     parser.add_argument("--image", required=True)
     parser.add_argument("--transaction", type=Path, required=True)
+    parser.add_argument("--deploy-dir", type=Path)
+    parser.add_argument("--docker")
     args = parser.parse_args()
     if os.geteuid() != 0:
         parser.exit(1, "호스트 Ansible 워커 갱신에는 관리 권한이 필요합니다.\n")

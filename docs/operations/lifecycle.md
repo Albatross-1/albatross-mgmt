@@ -6,6 +6,12 @@
 
 ## Terraform 연결
 
+웹에서 **기존 VPC**를 연결하면 관리 서버가 그 VPC를 관리하는 로컬 Terraform 작업 폴더를 찾습니다. 검색 범위는 VM의 `deploy/ops/terraform/<폴더>`와 저장소의 `terraform/<폴더>`입니다. `MGMT_OPS_DIR`을 지정했다면 첫 번째 경로는 해당 운영 폴더를 따릅니다. 작업 폴더의 Terraform 구성과 `terraform.tfstate`를 함께 사용합니다.
+
+Terraform 출력의 VPC ID·리전·프로젝트와 state에 기록된 VPC 소유 계정이 AWS 조회 결과와 일치하고 후보가 하나일 때 연결합니다. 기존 카드에 빈 state만 있었다면 새로 등록할 필요 없이 운영 현황을 다시 열면 됩니다. 이름과 state 파일은 그대로 사용합니다. 후보가 여러 개이거나 원본 state를 찾지 못하면 관측 전용 또는 이미 선택한 기존 VPC용 구성으로 남습니다.
+
+자동 연결한 작업 폴더는 **인프라 구성**의 **연결한 Terraform 작업 폴더**에서 확인합니다. 이 경우에도 Plan 검토와 승인이 필요하며 웹에서 기존 VPC 전체를 삭제할 권한은 부여하지 않습니다. 호스트 Ansible 작업에는 같은 state에서 검증한 EC2를 사용합니다. 실행을 시작하려면 그 EC2의 SSH 키와 VM의 `ops/recovery/<스택 ID>/workloads.vault.yml` 및 `vault-password`가 필요합니다. 기존 CLI 프로젝트는 `ops/recovery/<실제 Project>`의 같은 파일도 사용할 수 있습니다. 예시 앱을 처음 배포할 때는 워커에 등록한 배포 자산도 필요합니다.
+
 1. 처음 구성할 때는 [Terraform 구성 목록](../../terraform/README.md)에서 폴더를 고릅니다. 웹에서는 등록한 프로젝트, 리전과 VM의 AWS 인증 및 설치 때 준비한 SSH 공개 키로 바로 계획을 확인합니다. 작업 파일은 `deploy/ops/terraform/`에 생성됩니다.
    CLI에서는 사용할 AWS 프로필과 리전, 프로젝트 및 작업 대상 SSH 공개 키를 지정합니다. 접속 허용 대역이나 기존 스택의 입력을 지정할 때는 VM의 `terraform.tfvars`를 사용합니다.
    기존 스택이 ALB 인증서와 같은 로컬 파일을 참조하면 그 파일도 기존 경로에 준비합니다. 기존 state와 인증서 개인 키는 VM에서 접근 권한을 제한해 보관합니다.
@@ -62,6 +68,8 @@
 브라우저에서 스택·프로젝트·리전을 확인한 뒤 실습합니다. EC2가 모두 SSM에 연결되고 서비스 상태가 확인되면 서비스 가동 버튼이 열립니다.
 
 ### Prometheus·Loki 조회 연결
+
+팀 릴리스의 설치·업데이트는 관리 VM에 기본 SSM 조회 서비스가 필요한 경우 이를 준비합니다. 각 VPC의 모니터링 EC2와 실제 AZ로 연결하며, 관측 전용 카드는 그 VPC에서 확인한 모니터링 EC2를 사용합니다. SSM 조회와 EC2 인벤토리 권한, 그리고 VPC 안의 Prometheus·Loki가 준비돼 있으면 카드별로 해당 지표와 로그를 볼 수 있습니다.
 
 기존 VM에서 AZ별 조회를 사용하려면 `deploy/`에서 아래 순서로 실행합니다. 호스트 설치기는 각 VM의 `deploy/.env`를 읽습니다. Compose는 호스트 서비스가 기본 위치에 `status.json`을 만들면 같은 디렉터리를 API에 연결합니다. 이미 지정한 `MGMT_PROMETHEUS_SSM_HOST`는 운영자 설정을 따릅니다.
 

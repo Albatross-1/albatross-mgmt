@@ -75,6 +75,14 @@ def monitoring_mount_change(settings):
     return {}
 
 
+def manages_monitoring(settings):
+    host = os.environ.get("MGMT_PROMETHEUS_SSM_HOST", settings.get("MGMT_PROMETHEUS_SSM_HOST"))
+    url = os.environ.get("MGMT_PROMETHEUS_URL", settings.get("MGMT_PROMETHEUS_URL", ""))
+    return (host is None and not value(url)) or (
+        host is not None and value(host) == str(PROMETHEUS_SSM_PUBLICATION)
+    )
+
+
 def monitoring_settings(path, settings):
     ops = ops_path(path, settings)
     api_gid = os.environ.get("MGMT_GID") or value(settings.get("MGMT_GID", "")) or "1000"
@@ -178,12 +186,15 @@ def main():
     parser.add_argument("--aws-profile-only", action="store_true")
     parser.add_argument("--runtime-defaults", action="store_true")
     parser.add_argument("--monitoring-settings", action="store_true")
+    parser.add_argument("--manages-monitoring", action="store_true")
     args = parser.parse_args()
     if args.ops_path:
         print(ops_path(args.file.resolve(), read(args.file)))
     elif args.monitoring_settings:
         path = args.file.resolve()
         print(json.dumps(monitoring_settings(path, read(path))))
+    elif args.manages_monitoring:
+        raise SystemExit(0 if manages_monitoring(read(args.file)) else 1)
     elif args.aws_profile_only or args.runtime_defaults:
         path = args.file.resolve()
         old = path.read_text(encoding="utf-8")

@@ -189,6 +189,32 @@ class AzMonitoringTests(TestCase):
         self.assertEqual(response.headers["Cache-Control"], "no-store")
         return response.json()
 
+    def test_web_vpc_checks_monitors_against_selected_vpc_inventory(self):
+        registry = Path(os.environ["MGMT_STACKS_FILE"])
+        seed = json.loads(registry.read_bytes())
+        selected_vpc = "vpc-0123456789abcdef0"
+        seed["stacks"][0].update(vpc_mode="existing", vpc_id=selected_vpc)
+        registry.write_text(json.dumps(seed), encoding="utf-8")
+        self.inventory.return_value = selected_vpc, self.inventory.return_value[1]
+        self.add_monitors()
+        logs = self.server(ZONE_A, loki=True)
+        self.publish(loki=True, vpc=selected_vpc)
+        status_file = self.root / "status.json"
+        index = json.loads(status_file.read_bytes())
+        selected = index["stacks"]["amazon"]
+        selected["project"] = "from-aws-vpc"
+        selected["zones"][ZONE_A]["instance_id"] = "i-monitor-from-another-vpc"
+        selected["zones"][ZONE_A]["loki"]["instance_id"] = "i-monitor-from-another-vpc"
+        status_file.write_text(json.dumps(index))
+        self.assertEqual(self.chart("i-a")["monitoring"]["reason"], "monitor_identity_mismatch")
+        self.assertEqual(self.logs("i-a")["reason"], "monitor_identity_mismatch")
+        self.assertEqual((self.a.calls, logs.calls), ([], []))
+        selected["zones"][ZONE_A]["instance_id"] = "i-monitor-a"
+        selected["zones"][ZONE_A]["loki"]["instance_id"] = "i-monitor-a"
+        status_file.write_text(json.dumps(index))
+        self.logs("i-a")
+        self.assertEqual(len(logs.calls), 1)
+
     def test_loki_uses_only_its_own_az_and_exact_node_scope(self):
         self.add_monitors()
         a_logs, c_logs = self.server(ZONE_A, loki=True), self.server(ZONE_C, loki=True)

@@ -7,6 +7,8 @@ from uuid import UUID
 from fastapi import Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, StringConstraints, model_validator
 
+from .stack_state import REFERENCE
+
 StackId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")]
 VpcId = Annotated[str, StringConstraints(pattern=r"^vpc-[0-9a-f]{8}(?:[0-9a-f]{9})?$")]
 VpcMode = Literal["new", "existing"]
@@ -47,6 +49,9 @@ class StackConfig(BaseModel):
     vpc_id: VpcId | None = None
     configuration_id: str | None = None
     terraform_lineage: UUID | None = None
+    state_source: str | None = Field(default=None, pattern=REFERENCE)
+    vpc_owner: str | None = Field(default=None, pattern=r"^[0-9]{12}$")
+    vpc_project: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$")
     _legacy: bool = PrivateAttr(default=False)
     _includes_vmware: bool = PrivateAttr(default=False)
 
@@ -102,7 +107,9 @@ class WebStackRegistry(BaseModel):
         for item in self.stacks:
             if (not item.vpc_mode or not item.terraform_lineage
                     or (item.vpc_mode == "existing" and not item.vpc_id)
-                    or (item.vpc_mode == "new" and (item.vpc_id or not item.configuration_id))):
+                    or (item.vpc_mode == "new" and (item.vpc_id or not item.configuration_id))
+                    or (item.state_source and (item.vpc_mode != "existing" or not item.vpc_owner
+                                               or item.configuration_id != "worktree"))):
                 raise ValueError("Incomplete web stack registration")
             if item.vpc_id:
                 claim = (item.region, item.vpc_id)

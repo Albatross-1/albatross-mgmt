@@ -39,7 +39,10 @@ if (service, operation) == ("sts", "get-caller-identity"):
         sys.exit("Your session has expired. Please reauthenticate using 'aws login'.")
     output({"Account": "210987654321" if is_second else "123456789012"})
 elif operation == "describe-vpcs":
-    output({"Vpcs": [{"VpcId": vpc, "Tags": [project]}]})
+    if "--vpc-ids" in args:
+        assert args[args.index("--vpc-ids") + 1] == vpc
+    output({"Vpcs": [{"VpcId": vpc, "Tags": [project],
+                      "OwnerId": "210987654321" if is_second else "123456789012"}]})
 elif operation == "describe-instances":
     assert f"Name=vpc-id,Values={vpc}" in args
     nodes = [
@@ -239,6 +242,30 @@ class PrometheusSSMTests(unittest.TestCase):
         self.await_zones((("a", "reason", "terraform_monitor_mismatch"), ("c", "state", "ready"),
                           ("a-loki", "reason", "terraform_monitor_mismatch"), ("c-loki", "state", "ready")))
         self.assertCountEqual((self.root / "sessions").read_text().splitlines(), [f"{C}:9090", f"{C}:3100"])
+
+    def test_web_registered_vpc_gets_its_own_prometheus_and_loki_routes(self):
+        self.write(self.ops / "inventory/stacks.json", {"stacks": []})
+        self.write(self.ops / "terraform/web-stacks.json", {"stacks": [{
+            "stack_id": "web-vpc", "vpc_id": VPC, "region": REGION, "vpc_mode": "existing",
+            "project": "web-vpc", "vpc_project": PROJECT, "vpc_owner": ACCOUNT, "terraform_lineage": "unused",
+        }]})
+        self.start()
+        index = self.publish / "status.json"
+        for attempt in range(200):
+            try:
+                scope = json.loads(index.read_bytes())["stacks"]["web-vpc"]
+                a = scope["zones"][REGION + "a"]
+                if a["state"] == a["loki"]["state"] == "ready":
+                    break
+            except (FileNotFoundError, KeyError):
+                pass
+            time.sleep(0.05)
+        else:
+            self.fail("No scoped Prometheus and Loki sockets for the web VPC")
+        self.assertEqual((scope["vpc_id"], scope["region"], scope["project"]), (VPC, REGION, PROJECT))
+        self.assertEqual((a["instance_id"], a["loki"]["instance_id"]), (A, A))
+        self.assertTrue((self.publish / a["socket"]).is_socket())
+        self.assertTrue((self.publish / a["loki"]["socket"]).is_socket())
 
     def test_expired_login_exposes_no_socket(self):
         (self.root / "expired").touch()

@@ -1,16 +1,22 @@
+import hashlib
 import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import time
 from unittest import TestCase
 from unittest.mock import patch
+from uuid import uuid4
 
 import boto3
 from botocore.stub import Stubber
 from fastapi.testclient import TestClient
 
 from app.main import app, available_vpc_regions, stack_vpc
+from app.ansible_workflow import DeploymentStore
+from app.stack_state import WORKER_INDEX
 from app.stacks import selected_stack
+from app.terraform_execution import ExecutionError, load_runner
 from app.terraform_source_policy import UnsupportedSource, validate_execution_source
 from tests import isolate_management_endpoint
 
@@ -37,6 +43,7 @@ class StackRegistrationTests(TestCase):
                 (source / "albatross-stack.json").write_text('{"vpc_modes":["existing"]}')
         self.enterContext(patch.dict(os.environ, {
             "MGMT_ENV": "prod", "MGMT_AUTH_ORIGIN": ORIGIN, "AWS_REGION": REGION,
+            "HOME": str(self.root),
             "MGMT_STACKS_FILE": str(self.seed), "MGMT_WEB_STACKS_FILE": str(self.web),
             "MGMT_TERRAFORM_CONFIGURATIONS_DIR": str(catalog),
         }, clear=True))
@@ -53,6 +60,120 @@ class StackRegistrationTests(TestCase):
         if project:
             tags.append({"Key": "Project", "Value": project})
         return {"VpcId": vpc_id, "State": "available", "CidrBlock": "10.0.0.0/16", "Tags": tags}
+
+    def owned_workspace(self, name, *, account="123456789012", project="lab", vpc_id=VPC):
+        root = self.root / name
+        root.mkdir()
+        (root / "main.tf").write_text('resource "aws_vpc" "main" {}')
+        lineage = str(uuid4())
+        state = root / "terraform.tfstate"
+        state.write_text(json.dumps({
+            "version": 4, "serial": 22, "lineage": lineage,
+            "outputs": {"management_env": {"value": {"AWS_REGION": REGION, "MGMT_AWS_PROJECT": project}},
+                        "vpc_id": {"value": vpc_id}},
+            "resources": [{"mode": "managed", "type": "aws_vpc", "instances": [{"attributes": {
+                "arn": f"arn:aws:ec2:{REGION}:{account}:vpc/{vpc_id}", "id": vpc_id,
+                "owner_id": account, "cidr_block": "10.0.0.0/16", "tags": {},
+                "tags_all": {"Project": project},
+            }}]}],
+        }))
+        return state, lineage
+
+    def linked_request(self, *, project="lab", account="123456789012", configuration=None):
+        vpc = {**self.aws_vpc(project=project), "OwnerId": account}
+        self.regions()
+        self.stub.add_response("describe_vpcs", {"Vpcs": [vpc]}, {"VpcIds": [VPC]})
+        fields = {"display_name": "Imported VPC", "region": REGION, "vpc_mode": "existing", "vpc_id": VPC}
+        if configuration:
+            fields["configuration_id"] = configuration
+        result = self.client.post("/api/stacks", headers=HEADERS, json=fields)
+        self.assertEqual(result.status_code, 201, result.text)
+        return result.json()
+
+    def test_existing_vpc_reuses_the_only_matching_original_state(self):
+        state, lineage = self.owned_workspace("cli-workspace")
+        self.owned_workspace("different-account", account="987654321012")
+        before = state.read_bytes()
+        result = self.linked_request()
+        stack = selected_stack(result["stack_id"])
+        self.assertTrue(result["terraform_available"])
+        self.assertEqual(result["configuration_id"], "worktree")
+        self.assertEqual((stack.state_source, str(stack.terraform_lineage), stack.project),
+                         ("workspace:cli-workspace", lineage, "lab"))
+        self.assertFalse((self.root / stack.stack_id).exists())
+        self.assertEqual(state.read_bytes(), before)
+        self.stub.assert_no_pending_responses()
+        runs = self.root / "runs"
+        runs.mkdir()
+        with (patch.dict(os.environ, MGMT_TERRAFORM_RUN_DIR=str(runs), MGMT_TERRAFORM_ORIGIN=ORIGIN),
+              patch("app.terraform_execution.shutil.which", return_value="/bin/terraform")):
+            runner = load_runner(stack)
+            self.assertEqual(runner.root, state.parent)
+            self.assertEqual(runner.configurations()["active_configuration_id"], "worktree")
+            same_vpc = {"resource_changes": [], "planned_values": {"outputs": {"vpc_id": {"value": VPC}}}}
+            runner.inspect_plan(same_vpc)
+            same_vpc["planned_values"]["outputs"]["vpc_id"]["value"] = "vpc-00000000000000000"
+            with self.assertRaisesRegex(ExecutionError, "configuration_scope"):
+                runner.inspect_plan(same_vpc)
+
+    def test_ambiguous_states_keep_an_existing_vpc_in_observation_mode(self):
+        self.owned_workspace("one")
+        self.owned_workspace("two")
+        result = self.linked_request()
+        self.assertFalse(result["terraform_available"])
+        self.assertIsNone(selected_stack(result["stack_id"]).state_source)
+
+    def test_deployment_uses_matching_state_and_worker_even_without_a_named_stack_allowlist(self):
+        state, lineage = self.owned_workspace("deployment")
+        result = self.linked_request()
+        stack_id = result["stack_id"]
+        workspace = self.root / "ansible"
+        runs = self.root / "runs"
+        workspace.mkdir()
+        runs.mkdir()
+        self.enterContext(patch.dict(os.environ, {
+            "MGMT_TERRAFORM_RUN_DIR": str(runs), "MGMT_TERRAFORM_ORIGIN": ORIGIN,
+            "MGMT_ANSIBLE_WEB_STATE_DIR": str(workspace),
+        }))
+        self.enterContext(patch("app.terraform_execution.shutil.which", return_value="/bin/terraform"))
+        entry = {"revision": "a" * 64, "lineage": lineage, "vpc_id": VPC, "can_start": True}
+        index = {"version": 1, "observed_at": time(), "stacks": {stack_id: entry}}
+        status_file = workspace / WORKER_INDEX
+        status_file.write_text(json.dumps(index))
+        route = f"/api/stacks/{stack_id}/ansible/deployments"
+        store = DeploymentStore(workspace)
+        fingerprint = hashlib.sha256(state.read_bytes()).hexdigest()
+        store.observe(stack_id, fingerprint, "vpc-00000000000000000", "running", "services_observed")
+        self.assertFalse(self.client.get(route).json()["lifecycle"]["can_start"])
+        store.observe(stack_id, fingerprint, VPC, "running", "services_observed")
+        lifecycle = self.client.get(route).json()["lifecycle"]
+        self.assertTrue(lifecycle["can_start"])
+        self.assertTrue(lifecycle["can_stop"])
+        self.assertEqual(lifecycle["vpc_id"], VPC)
+        entry["vpc_id"] = "vpc-00000000000000000"
+        status_file.write_text(json.dumps(index))
+        self.assertEqual(self.client.get(route).status_code, 503)
+
+    def test_old_web_card_can_acquire_the_original_state_without_replacing_its_placeholder(self):
+        result = self.linked_request(configuration="existing-base")
+        stack_id = result["stack_id"]
+        placeholder = self.root / stack_id / "terraform.tfstate"
+        empty = placeholder.read_bytes()
+        state, lineage = self.owned_workspace("later")
+        before = state.read_bytes()
+        runtime = self.root / "runs"
+        runtime.mkdir()
+        self.enterContext(patch.dict(os.environ, {"MGMT_TERRAFORM_RUN_DIR": str(runtime)}))
+        vpc = {**self.aws_vpc(project="lab"), "OwnerId": "123456789012"}
+        self.stub.add_response("describe_vpcs", {"Vpcs": [vpc]}, {"VpcIds": [VPC]})
+        self.stub.add_response("describe_vpcs", {"Vpcs": [vpc]}, {"VpcIds": [VPC]})
+        listed = self.client.get("/api/stacks")
+        self.assertEqual(listed.status_code, 200, listed.text)
+        updated = selected_stack(stack_id)
+        self.assertEqual((updated.state_source, str(updated.terraform_lineage)), ("workspace:later", lineage))
+        self.assertEqual(placeholder.read_bytes(), empty)
+        self.assertEqual(state.read_bytes(), before)
+        self.stub.assert_no_pending_responses()
 
     def regions(self):
         self.stub.add_response("describe_regions", {"Regions": [{"RegionName": REGION}]}, {"AllRegions": False})

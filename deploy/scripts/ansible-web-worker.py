@@ -22,6 +22,7 @@ from uuid import uuid4
 
 from app.ansible_workflow import DeploymentStore, WorkflowError, digest, pinned_source
 from app.deployment_console import ConsoleSpool, spool_path
+from app.stack_state import WORKER_INDEX, read_state, web_rows, web_state_root, web_state_scope
 
 SCRIPTS = Path(__file__).resolve().parent
 SERVICE_STEPS = ("postgresql", "fastapi", "nginx")
@@ -85,10 +86,10 @@ def load_source(name, path):
 
 
 class Stack:
-    def __init__(self, worker, stack_id):
+    def __init__(self, worker, stack_id, configuration=None):
         self.worker = worker
         self.id = stack_id
-        self.config = worker.config["stacks"][stack_id]
+        self.config = configuration if configuration is not None else worker.config["stacks"][stack_id]
         self.terraform = Path(self.config["terraform_root"])
         self.device = self.config["vpn_device"]
         self.transport = self.config.get("management_transport", "vpn")
@@ -100,7 +101,7 @@ class Stack:
         self.known_hosts = ""
         self.environment = {
             "PATH": "/usr/local/bin:/usr/bin:/bin",
-            "HOME": worker.config["controller_home"],
+            "HOME": self.config.get("aws_home", worker.config["controller_home"]),
             "AWS_CONFIG_FILE": self.config["aws_config"],
             "AWS_SHARED_CREDENTIALS_FILE": self.config["aws_credentials"],
             "AWS_REGION": self.region,
@@ -112,7 +113,12 @@ class Stack:
     @contextmanager
     def reserve(self, wait=0):
         lock_path = Path(self.config["execution_lock"])
-        with lock_path.open("a+b") as lock:
+        try:
+            descriptor = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o660)
+            os.fchown(descriptor, *(int(part) for part in self.worker.uid.split(":")))
+        except FileExistsError:
+            descriptor = os.open(lock_path, os.O_RDWR | os.O_NOFOLLOW)
+        with os.fdopen(descriptor, "r+b") as lock:
             deadline = time.monotonic() + wait
             while True:
                 try:
@@ -148,6 +154,15 @@ class Stack:
         state = (self.terraform / "terraform.tfstate").read_bytes()
         if json.loads(state).get("lineage") != self.config["lineage"]:
             raise Blocked("terraform_scope")
+        if binding := self.config.get("web_binding"):
+            try:
+                current = next(row for row in web_rows(self.worker.ops) if row["stack_id"] == self.id)
+                identity = ("state_source", "terraform_lineage", "vpc_id", "region", "project", "vpc_owner")
+                if (any(current.get(key) != binding.get(key) for key in identity)
+                        or web_state_scope(current, self.worker.roots).vpc_id != self.config["vpc_id"]):
+                    raise ValueError("Selected VPC changed")
+            except (OSError, KeyError, TypeError, ValueError, StopIteration, AttributeError):
+                raise Blocked("terraform_scope") from None
         return state
 
     def outputs(self):
@@ -162,12 +177,18 @@ class Stack:
             raise Blocked("terraform_scope")
         if not isinstance(vpc, str) or not re.fullmatch(r"vpc-[a-f0-9]{8,17}", vpc):
             raise Blocked("terraform_outputs_missing")
+        if self.config.get("vpc_id") and vpc != self.config["vpc_id"]:
+            raise Blocked("terraform_scope")
         if self.transport == "vpn" and (
             not isinstance(endpoint, str) or not re.fullmatch(r"cvpn-endpoint-[a-f0-9]{8,17}", endpoint)
         ):
             raise Blocked("vpn_output_missing")
         vpcs = self.aws("ec2", "describe-vpcs", "--vpc-ids", vpc).get("Vpcs", [])
-        if len(vpcs) != 1 or vpcs[0].get("CidrBlock") != str(self.network) or not self.tagged(vpcs[0]):
+        if (len(vpcs) != 1 or vpcs[0].get("VpcId") != vpc or vpcs[0].get("CidrBlock") != str(self.network)
+                or not self.tagged(vpcs[0]) or (self.config.get("vpc_owner") and
+                                               self.config["vpc_owner"] != vpcs[0].get("OwnerId"))):
+            raise Blocked("terraform_scope")
+        if self.config.get("vpc_owner") and self.aws("sts", "get-caller-identity").get("Account") != self.config["vpc_owner"]:
             raise Blocked("terraform_scope")
         return state, outputs, vpc, endpoint
 
@@ -396,12 +417,95 @@ class Worker:
         self.workspace.path.chmod(0o660)
         self.docker = config["docker"]
         self.image = config["ansible_image"]
-        self.stacks = {key: Stack(self, key) for key in config["stacks"]}
+        self.manual_stacks = {key: Stack(self, key) for key in config["stacks"]}
+        self.stacks = dict(self.manual_stacks)
+        self.automatic = config.get("automatic")
+        self.roots = {"workspace": self.ops / "terraform"}
+        if self.automatic:
+            self.roots["checkout"] = Path(self.automatic["checkout"]) / "terraform"
         scopes = list(self.stacks.values())
         for index, stack in enumerate(scopes):
             for other in scopes[index + 1:]:
                 if stack.network.overlaps(other.network) or stack.device == other.device or stack.project == other.project:
                     raise ValueError("Ansible stack VPN scopes overlap")
+
+    def web_configuration(self, row):
+        scope = web_state_scope(row, self.roots)
+        root = web_state_root(row, self.roots)
+        outputs = read_state(root)["outputs"]
+        hosts = outputs["deployment_inventory"]["value"]["all"]["children"]
+        users = {host.get("ansible_user") for group in hosts.values() for host in group["hosts"].values()}
+        if users == {"ec2-user"}:
+            distribution, release = "Amazon", "2023"
+        elif users == {"ubuntu"}:
+            distribution, release = "Ubuntu", "24.04"
+        else:
+            raise ValueError("Unsupported inventory OS")
+        automatic = self.automatic
+        credentials = self.ops / "recovery" / row["stack_id"]
+        # A CLI-managed project may already have its own VM-local Ansible inputs.
+        if not credentials.exists():
+            credentials = self.ops / "recovery" / scope.project
+        aws = Path(automatic["aws_home"])
+        run_dir = Path(automatic["run_dir"]) / scope.lineage
+        if run_dir.exists() and run_dir.resolve() != run_dir:
+            raise ValueError("Invalid Terraform execution directory")
+        try:
+            run_dir.mkdir(mode=0o700)
+            os.chown(run_dir, *(int(part) for part in self.uid.split(":")))
+        except FileExistsError:
+            pass
+        return {
+            "web_binding": row, "project": scope.project, "region": scope.region, "vpc_id": scope.vpc_id,
+            "vpc_owner": scope.account, "vpc_cidr": scope.cidr, "lineage": scope.lineage, "terraform_root": str(root),
+            "execution_lock": str(run_dir / "execution.lock"), "vpn_device": "", "management_transport": "ssm",
+            "distribution": distribution, "release": release, "ssh_key": str(self.ops / "ssh/team-terraform"),
+            "vault": str(credentials / "workloads.vault.yml"), "vault_password": str(credentials / "vault-password"),
+            "aws_home": str(aws), "aws_config": str(aws / "config"),
+            "aws_credentials": str(aws / "credentials"), "aws_profile": automatic["aws_profile"],
+        }
+
+    def refresh_stacks(self, jobs):
+        if not self.automatic:
+            return
+        try:
+            rows = web_rows(self.ops)
+        except (OSError, KeyError, TypeError, ValueError):
+            rows = []
+        dynamic = {}
+        for row in rows:
+            name = row.get("stack_id", "")
+            if (not isinstance(name, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", name)
+                    or name in self.manual_stacks or not row.get("configuration_id")):
+                continue
+            try:
+                config = self.web_configuration(row)
+                if any(s.config["lineage"] == config["lineage"] for s in [*self.manual_stacks.values(), *dynamic.values()]):
+                    continue
+                existing = self.stacks.get(name)
+                dynamic[name] = existing if existing and existing.config == config else Stack(self, name, config)
+            except (OSError, KeyError, TypeError, ValueError, AttributeError):
+                continue
+        for name, job in jobs.items():
+            if name in self.stacks and not job.done():
+                dynamic[name] = self.stacks[name]
+        self.stacks = {**self.manual_stacks, **dynamic}
+        revision = self.revision or digest({})
+        rows = {name: {"revision": revision, "worktree": self.worktree,
+                       "lineage": s.config["lineage"], "vpc_id": s.config["vpc_id"],
+                       "can_start": all(Path(s.config[key]).is_file() for key in ("ssh_key", "vault", "vault_password"))}
+                for name, s in dynamic.items() if "web_binding" in s.config}
+        path = Path(self.config["workspace_state"]) / WORKER_INDEX
+        with NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as output:
+            pending = Path(output.name)
+            try:
+                json.dump({"version": 1, "observed_at": time.time(), "stacks": rows}, output)
+                output.flush()
+                os.fchown(output.fileno(), *(int(part) for part in self.uid.split(":")))
+                output.close()
+                pending.replace(path)
+            finally:
+                pending.unlink(missing_ok=True)
 
     @staticmethod
     def bind(source, destination, writable=False):
@@ -793,7 +897,10 @@ class Worker:
             return
         code = "services_observed"
         try:
-            if not stack.live_nodes():
+            vpc_id = stack.config.get("vpc_id")
+            if vpc_id:
+                _, _, run["vpc_id"], _ = stack.outputs()
+            if not stack.live_nodes(vpc=vpc_id):
                 service_state, code = "absent", "no_workload_targets"
             else:
                 with TemporaryDirectory(prefix="albatross-observe-") as temporary:
@@ -834,11 +941,20 @@ def main():
 
         signal.signal(signal.SIGTERM, stop)
         signal.signal(signal.SIGINT, stop)
-        with ThreadPoolExecutor(max_workers=len(worker.stacks)) as pool:
+        with ThreadPoolExecutor(max_workers=max(4, len(worker.stacks))) as pool:
             jobs = {}
             observing = set()
             next_observation = dict.fromkeys(worker.stacks, 0)
+            next_refresh = 0
             while not stopped:
+                if time.monotonic() >= next_refresh:
+                    worker.refresh_stacks(jobs)
+                    next_refresh = time.monotonic() + 5
+                for name in jobs.keys() - worker.stacks.keys():
+                    if jobs[name].done():
+                        jobs.pop(name).result()
+                        observing.discard(name)
+                        next_observation.pop(name, None)
                 for name, stack in worker.stacks.items():
                     job = jobs.get(name)
                     if job and not job.done():
@@ -852,7 +968,7 @@ def main():
                     if run := worker.workspace.claim_deployment(name):
                         jobs[name] = pool.submit(worker.deploy, run)
                         next_observation[name] = 0
-                    elif time.monotonic() >= next_observation[name]:
+                    elif time.monotonic() >= next_observation.get(name, 0):
                         jobs[name] = pool.submit(worker.observe, stack)
                         observing.add(name)
                 time.sleep(0.4)

@@ -116,7 +116,7 @@ services: # 기본 5개 서비스와 선택 프로필
       MGMT_ANSIBLE_WEB_STACKS: "${MGMT_ANSIBLE_WEB_STACKS:-amazon,ubuntu}" # 웹에서 배포 가능한 스택 ID
       MGMT_ANSIBLE_DEPLOY_REVISION: "${MGMT_ANSIBLE_DEPLOY_REVISION:-}" # 승인된 Ansible 배포 소스 지문
       MGMT_ANSIBLE_WORKTREE_DIR: "${MGMT_ANSIBLE_WORKTREE_DIR:-}" # Git 작업 트리 배포를 켜는 API 내부 소스 경로
-      MGMT_ANSIBLE_WEB_STATE_DIR: "${MGMT_ANSIBLE_WEB_STATE_HOST:+/var/lib/albatross-ansible-web}" # 호스트 작업 공간을 지정하면 활성화
+      MGMT_ANSIBLE_WEB_STATE_DIR: /var/lib/albatross-ansible-web # 스택 작업과 호스트 실행기 확인 기록
       MGMT_PROMETHEUS_URL: "${MGMT_PROMETHEUS_URL:-}" # 단일 Prometheus를 사용하는 경우의 URL
       MGMT_PROMETHEUS_SSM_DIR: "${MGMT_PROMETHEUS_SSM_HOST:+/run/albatross-prometheus-ssm}" # 호스트 소켓 경로를 지정하면 AZ별 조회 사용
       MGMT_PROMETHEUS_NODE_LABEL: instance_id # EC2 ID 라벨

@@ -142,6 +142,40 @@ class RolloutTests(TestCase):
         self.assert_original()
         self.rollout.finish()
 
+    def test_fresh_vm_installs_the_worker_without_enumerating_vpcs_and_can_roll_back(self):
+        self.config.unlink()
+        self.environment.unlink()
+        unit_file = self.root / "systemd" / runtime.WORKER
+        unit_file.parent.mkdir()
+        (self.args.release_root / "deploy/scripts" / runtime.WORKER).write_text("[Service]\n")
+        deployment = self.args.release_root / "ansible/deployment"
+        deployment.mkdir(parents=True)
+        (deployment / "deploy.yml").write_text("---\n")
+        self.rollout.docker = "/usr/local/bin/docker"
+        self.addCleanup(self.command.reset_mock)
+        self.command.return_value = "a" * 64
+        self.unit.side_effect = lambda name: self.unit_data(name) if unit_file.exists() and name == runtime.WORKER else None
+        operating = SimpleNamespace(pw_uid=1000, pw_name="operator", pw_dir="/home/operator")
+        settings = {"workspace": str(self.workspace), "checkout": "/team", "run_dir": "/runtime",
+                    "uid": "1000:1000", "aws_home": "/awshome", "aws_profile": "default"}
+        with (mock.patch.object(runtime, "WORKER_UNIT", unit_file),
+              mock.patch.object(runtime, "WORKER_ENV", self.environment),
+              mock.patch.object(runtime.pwd, "getpwuid", return_value=operating),
+              mock.patch.object(self.rollout, "automatic_settings", return_value=settings)):
+            self.rollout.prepare()
+            self.assertFalse(unit_file.exists())
+            self.rollout.apply()
+            configured = json.loads(self.config.read_bytes())
+            self.assertEqual(configured["stacks"], {})
+            self.assertEqual(configured["automatic"]["aws_profile"], "default")
+            self.assertEqual(configured["ansible_source"], str(deployment))
+            self.assertEqual(configured["ansible_image"], self.args.image)
+            self.assertTrue(unit_file.exists())
+            self.rollout.rollback()
+            self.assertFalse(self.config.exists())
+            self.assertFalse(unit_file.exists())
+            self.assertTrue(self.workspace.is_dir())
+
     def test_checks_pending_operations_before_preparing_and_again_before_stopping(self):
         self.create_deployment("queued")
         with self.assertRaises(runtime.Busy):

@@ -34,6 +34,7 @@ def mount_paths(settings):
     ops = helpers["ops_path"](env_file, environment)
     return {
         Path("/srv/team-terraform"): ops / "terraform",
+        Path("/opt/albatross/team-terraform-source"): deploy.parent / "terraform",
         Path("/opt/albatross/team-terraform.pub"): ops / "ssh/team-terraform.pub",
         **{Path(container): deploy / (helpers["value"](environment.get(variable, "")) or ops / relative)
            for container, variable, relative in (

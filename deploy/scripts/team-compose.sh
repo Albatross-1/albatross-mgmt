@@ -182,6 +182,31 @@ load_active_release() {
     fi
 }
 
+ensure_vpc_monitoring() {
+    [ -f "$release_root/api/app/stack_state.py" ] || return 0
+    python3.12 scripts/compose_settings.py --manages-monitoring || return 0
+    unit=$(systemctl show albatross-prometheus-ssm --property=ExecStart --value)
+    case "$unit" in
+        *'/opt/albatross-prometheus-ssm/prometheus-ssm.py'*|'') ;;
+        *) return 0 ;;
+    esac
+    installed=/opt/albatross-prometheus-ssm
+    if systemctl is-active --quiet albatross-prometheus-ssm &&
+        cmp -s "$release_root/ansible/management/prometheus-ssm.py" "$installed/prometheus-ssm.py" &&
+        cmp -s "$release_root/api/app/stack_state.py" "$installed/stack_state.py" &&
+        cmp -s "$release_root/deploy/scripts/ssm-transport.py" "$installed/ssm-transport.py" &&
+        [ -f /run/albatross-prometheus-ssm/status.json ]; then
+        return
+    fi
+    set -- -i localhost, "$release_root/ansible/management/configure-prometheus-ssm.yml" \
+        -e "prometheus_ssm_deploy_dir=$deploy_dir" -e "prometheus_ssm_user=${release_operator:-$(id -un)}" \
+        -e prometheus_ssm_preserve_unit=true
+    if [ "$(id -u)" -ne 0 ] && ! sudo -n true 2>/dev/null; then
+        set -- -K "$@"
+    fi
+    ansible-playbook "$@"
+}
+
 as_operator() {
     if [ -n "$release_operator" ]; then
         runuser -u "$release_operator" -- "$@"
@@ -193,7 +218,8 @@ as_operator() {
 host_runtime() {
     set -- python3.12 "$deploy_dir/scripts/team-ansible-runtime.py" "$1" \
         --release-root "$release_root" --version "$candidate_version" --ops-dir "$ops_dir" \
-        --image "$ansible_image" --transaction "$transaction"
+        --image "$ansible_image" --transaction "$transaction" --deploy-dir "$deploy_dir" \
+        --docker "${MGMT_DOCKER_CLI:-$(command -v docker)}"
     if [ "$(id -u)" -ne 0 ]; then
         set -- sudo -n "$@"
     fi
@@ -272,6 +298,8 @@ release_update() (
     release_root=$(printf '%s\n' "$staged" | jq -er '.root')
     release_image_file=$(printf '%s\n' "$staged" | jq -er '.image_file')
     ansible_image=$(printf '%s\n' "$staged" | jq -er '.ansible_image')
+    ensure_vpc_monitoring
+    as_operator python3.12 scripts/compose_settings.py --runtime-defaults >/dev/null
     release_overlay=
     compose --profile '*' config --format json >"$transaction/candidate.json"
     new_overlay=$(mktemp "$ops_dir/releases/compose-overrides.XXXXXX")
@@ -355,7 +383,8 @@ release_update() (
     if [ "$(id -u)" -ne 0 ] && ! sudo -n true 2>/dev/null; then
         sudo -v
     fi
-    if ! systemctl is-active --quiet albatross-terraform-sandbox || [ ! -S /run/albatross-terraform/runner.sock ]; then
+    if ! systemctl is-active --quiet albatross-terraform-sandbox || [ ! -S /run/albatross-terraform/runner.sock ] ||
+        ! cmp -s scripts/terraform-sandbox.py /usr/local/libexec/albatross-terraform-sandbox.py; then
         ensure_terraform_sandbox "$mode"
     fi
     check_idle "$mode"
