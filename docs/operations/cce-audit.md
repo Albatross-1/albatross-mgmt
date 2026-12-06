@@ -1,10 +1,14 @@
 # 팀 VM에서 CCE 점검 준비
 
-관리 VM에서 설치와 AWS 스택 등록을 먼저 마칩니다. 통합 API와 워커는 `ansible/audit/`에서 승인한 Git 커밋의 CCE 소스를 읽습니다. 관리 VM에서 점검 파일만 담은 이미지를 따로 빌드할 필요는 없습니다.
+관리 VM에서 설치와 AWS 스택 등록을 먼저 마칩니다. 팀 릴리스의 API 이미지에는 관리 저장소의 `ansible/audit/` 기본 점검 소스가 들어 있습니다. 팀 설치나 업데이트가 끝나면 웹에서 목록을 바로 확인할 수 있습니다.
 
 1. [팀 설치](team-install.md)로 관리 웹을 기동하고, AWS에서 CCE 대상으로 쓸 스택을 등록합니다.
 2. AZ별 SSM 호스트 실행기가 설치된 VM에서는 등록 VPC별로 접속 가능한 EC2가 CCE 화면에 자동으로 표시됩니다. 기존 수동 인벤토리를 사용하는 VM은 `configure-ssm-paths.yml --tags install`로 SSH 경로를 준비할 수 있습니다. [SSM 연결](lifecycle.md#호스트-워커와-ssm-연결)
-3. 같은 설치 계정의 VM에서 아래 명령으로 CCE 준비를 먼저 검사하고 적용합니다.
+3. CCE 화면에서 대상 EC2와 점검 항목을 확인합니다. 자동 등록한 EC2는 기존 CCE SSH 키가 있으면 그 키를 우선 사용합니다. 키를 따로 지정하지 않은 팀 VM은 설치 때 준비한 Terraform SSH 키를 사용합니다.
+
+## 수동 인벤토리 또는 점검 버전 지정
+
+수동 인벤토리나 별도 SSH 키를 쓰는 VM에서 아래 명령으로 설정을 검사하고 적용합니다.
 
 ```sh
 ansible-playbook -i localhost, ansible/management/prepare-cce-audit.yml --check --diff
@@ -13,7 +17,9 @@ cd deploy
 MGMT_DOCKER_SUDO=1 sh scripts/team-compose.sh deploy
 ```
 
-기본 리비전은 현재 Git 체크아웃의 `HEAD`입니다. 검토된 다른 커밋을 지정하려면 `-e cce_audit_revision=<전체-SHA>`를 사용합니다. 승인한 커밋 객체는 VM의 로컬 점검 Git 저장소로 가져오고 로컬 태그로 유지합니다.
+수동 설치가 기본으로 선택하는 리비전은 현재 Git 체크아웃의 `HEAD`입니다. 검토된 다른 커밋을 지정하려면 `-e cce_audit_revision=<전체-SHA>`를 사용합니다. VM에 이미 지정한 리비전은 팀 업데이트 후에도 유지됩니다.
+
+## 팀 CCE 저장소 동기화
 
 관리 API를 시작하면 팀 CCE 저장소 세 곳의 브랜치를 가져옵니다. 화면에서 저장소와 브랜치를 고른 뒤 **스크립트 동기화**를 누르면 그 범위의 `check/` 파일을 갱신합니다. **현재 적용**에는 선택한 저장소의 브랜치와 커밋이 표시됩니다. 선택은 관리 VM의 모든 스택에 적용되며, **동기화된 점검 항목**에서 실행 전 목록을 볼 수 있습니다. [CCE-UNIX](https://github.com/Albatross-1/CCE-UNIX) · [CCE-WEB](https://github.com/Albatross-1/CCE-WEB) · [CCE-DBMS](https://github.com/Albatross-1/CCE-DBMS)
 

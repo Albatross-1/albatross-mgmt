@@ -7,6 +7,14 @@ on:
         description: Optional image pins relative to deploy/ (releases/<package>.env)
         type: string
         required: false
+      upgrade_from:
+        description: Optional installed version to verify an upgrade from
+        type: string
+        required: false
+      verify_cce:
+        description: Check the CCE catalogue and sources without running a scan
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -18,9 +26,22 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Clone the official public repository
+        env:
+          IMAGE_PACKAGE: ${{ inputs.image_package }}
+          UPGRADE_FROM: ${{ inputs.upgrade_from }}
         run: |
           git clone --no-tags --single-branch --branch "$GITHUB_REF_NAME" https://github.com/Albatross-1/albatross-mgmt.git .
           git checkout --detach "$GITHUB_SHA"
+          if [[ -n "$UPGRADE_FROM" ]]; then
+            [[ "$UPGRADE_FROM" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            [[ "$IMAGE_PACKAGE" =~ ^releases/(v[0-9]+\.[0-9]+\.[0-9]+)\.env$ ]]
+            test -f "deploy/$IMAGE_PACKAGE"
+            test "$UPGRADE_FROM" != "${BASH_REMATCH[1]}"
+            echo "VERIFY_TARGET_VERSION=${BASH_REMATCH[1]}" >> "$GITHUB_ENV"
+            cp deploy/tests/verify_vm_settings.sh "$RUNNER_TEMP/verify-vm-settings.sh"
+            git fetch --no-tags origin "refs/tags/$UPGRADE_FROM"
+            git checkout --detach FETCH_HEAD
+          fi
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -28,12 +49,17 @@ jobs:
       - name: Install from one checkout with anonymous image pulls
         env:
           MGMT_IMAGE_ENV_FILE: ${{ inputs.image_package }}
+          UPGRADE_FROM: ${{ inputs.upgrade_from }}
         run: |
-          if [[ -n "$MGMT_IMAGE_ENV_FILE" ]]; then
+          set --
+          if [[ -n "$UPGRADE_FROM" ]]; then
+            unset MGMT_IMAGE_ENV_FILE
+            set -- -e "team_release_version=$UPGRADE_FROM"
+          elif [[ -n "$MGMT_IMAGE_ENV_FILE" ]]; then
             [[ "$MGMT_IMAGE_ENV_FILE" =~ ^releases/[a-zA-Z0-9][a-zA-Z0-9._-]*\.env$ ]]
             test -f "deploy/$MGMT_IMAGE_ENV_FILE"
           fi
-          ansible-playbook -i localhost, deploy/ansible/install.yml -e team_personal_recovery=true
+          ansible-playbook -i localhost, deploy/ansible/install.yml -e team_personal_recovery=true "$@"
           ops=$(cd deploy && python3.12 scripts/compose_settings.py --ops-path)
           test -O "$ops/releases/active-compose.json"
           test -O "$(jq -er '.overlay' "$ops/releases/active-compose.json")"
@@ -81,7 +107,52 @@ jobs:
         env:
           MGMT_IMAGE_ENV_FILE: ${{ inputs.image_package }}
           MGMT_DOCKER_SUDO: '1'
-        run: bash deploy/tests/verify_vm_settings.sh
+        run: |
+          if [[ -n "${VERIFY_TARGET_VERSION:-}" ]]; then
+            unset MGMT_IMAGE_ENV_FILE
+            bash "$RUNNER_TEMP/verify-vm-settings.sh"
+          else
+            bash deploy/tests/verify_vm_settings.sh
+          fi
+      - name: Verify the CCE catalogue and runners without a scan
+        if: inputs.verify_cce
+        env:
+          MGMT_DOCKER_SUDO: '1'
+        run: |
+          ops=$(cd deploy && python3.12 scripts/compose_settings.py --ops-path)
+          release=$(jq -er '.root' "$ops/releases/active-compose.json")
+          cmp "$release/ansible/management/cce_ssm.py" /opt/albatross-prometheus-ssm/cce_ssm.py
+          sh deploy/scripts/team-compose.sh exec -T worker python -c '
+          from app.audit_runner import load_settings
+          settings = load_settings()
+          assert settings.catalog_ready() and settings.ssm_private_key.is_file()
+          '
+          python - <<'PY'
+          import json
+          from http.cookiejar import CookieJar
+          from pathlib import Path
+          from urllib.request import HTTPCookieProcessor, Request, build_opener
+
+          origin = "http://127.0.0.1:8080"
+          opener = build_opener(HTTPCookieProcessor(CookieJar()))
+          headers = {"Origin": origin, "Content-Type": "application/json"}
+
+          def query(path, body=None):
+              data = json.dumps(body).encode() if body is not None else None
+              with opener.open(Request(origin + path, data=data, headers=headers), timeout=60) as response:
+                  return json.load(response)
+
+          password = Path("deploy/ops/secrets/console-auth/initial-password").read_text().strip()
+          query("/api/auth/login", {"username": "albatross", "password": password})
+          catalogue = query("/api/audit/catalog")
+          assert catalogue["ready"] and catalogue["checks"] and not catalogue["targets"]
+          repositories = {row["id"]: row for row in catalogue["repositories"]}
+          assert set(repositories) == {"unix", "web", "dbms"}
+          assert all(row["branch_status"] == "ready" and "main" in row["branches"] for row in repositories.values())
+          synced = query("/api/audit/catalog/sync", {"repository": "unix", "branch": "main"})
+          assert synced["ready"] and not synced["targets"]
+          assert next(row for row in synced["repositories"] if row["id"] == "unix")["source"]["branch"] == "main"
+          PY
       - name: Validate both Terraform stacks
         run: |
           for stack in amazon ubuntu; do

@@ -11,7 +11,7 @@ cd ~/albatross-mgmt
 MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update
 ```
 
-`update`는 공식 릴리스 태그에서 Compose 소스를 준비하고 같은 릴리스의 이미지를 받습니다. 기존 프로젝트 이름, DB 볼륨, AWS 연결, Terraform 상태와 작업 브랜치의 소스 마운트를 재사용합니다. 설치된 호스트 Ansible 워커 코드와 실행 이미지도 같은 버전으로 맞춥니다. Terraform·서비스 배포·CCE 작업을 마치고 실행하세요.
+`update`는 공식 릴리스 태그에서 Compose 소스를 준비하고 같은 릴리스의 이미지를 받습니다. 기존 프로젝트 이름, DB 볼륨, AWS 연결, Terraform 상태와 작업 브랜치의 소스 마운트를 재사용합니다. 설치된 호스트 Ansible 워커와 팀 기본 SSM 호스트 실행기도 같은 릴리스에 맞춥니다. API 이미지에서 [CCE 기본 소스](cce-audit.md)를 불러옵니다. Terraform·서비스 배포·CCE 작업을 마치고 실행하세요.
 
 버전을 명시하려면 `MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update v0.1.8`처럼 실행합니다. 호환되는 [릴리스 파일](../../deploy/releases/README.md)이 있어야 합니다. 새 서비스의 정상 기동을 확인한 뒤 이 프로젝트에서 이전 릴리스에 속했던 퇴역 컨테이너만 정리합니다. DB 스키마를 바꾸는 릴리스는 배포 전에 별도로 호환성과 DB 백업을 확인합니다.
 

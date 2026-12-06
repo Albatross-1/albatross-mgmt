@@ -7,6 +7,7 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Literal
@@ -31,6 +32,8 @@ class AuditScriptsUnavailable(AuditUnavailable):
 RepositoryId = Literal["unix", "web", "dbms"]
 BRANCH_PREFIX = "refs/heads/"
 ACTIVE_SOURCE = ".albatross-audit-repositories.json"
+RELEASE_BUNDLE = Path("/opt/albatross/image-deploy/cce-audit.bundle")
+RELEASE_BUNDLE_REF = "refs/heads/albatross-cce-release"
 
 
 @dataclass(frozen=True)
@@ -67,6 +70,48 @@ class BranchSource(BaseModel):
     revision: Revision
     base_revision: Revision
     selections: dict[RepositoryId, RepositorySelection]
+
+
+def audit_git(repo: Path, *args, timeout: int = 10, data: bytes | None = None, env: dict | None = None) -> bytes:
+    try:
+        return subprocess.run(
+            ["git", "-c", f"safe.directory={repo}", "-C", str(repo), *args],
+            capture_output=True, stdin=subprocess.DEVNULL if data is None else None, input=data, timeout=timeout,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})}, check=True,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        raise AuditUnavailable("설정한 Git 저장소 또는 고정 커밋을 확인하세요.") from None
+
+
+@lru_cache(maxsize=1)
+def bundled_revision(bundle: Path) -> str:
+    listing = audit_git(bundle.parent, "bundle", "list-heads", str(bundle), RELEASE_BUNDLE_REF)
+    revision, _, ref = listing.strip().partition(b" ")
+    if not re.fullmatch(rb"[0-9a-f]{40}", revision) or ref != RELEASE_BUNDLE_REF.encode("ascii"):
+        raise AuditUnavailable("릴리스에 포함된 CCE 점검 소스를 확인하세요.")
+    return revision.decode("ascii")
+
+
+def audit_base_revision() -> str | None:
+    explicit = os.getenv("MGMT_AUDIT_REVISION", "").strip()
+    return explicit or (bundled_revision(RELEASE_BUNDLE) if RELEASE_BUNDLE.is_file() else None)
+
+
+def seed_bundled_source():
+    repo_setting = os.getenv("MGMT_AUDIT_REPO", "").strip()
+    if not repo_setting or os.getenv("MGMT_AUDIT_REVISION", "").strip() or not RELEASE_BUNDLE.is_file():
+        return
+    repo = Path(repo_setting).resolve()
+    revision = bundled_revision(RELEASE_BUNDLE)
+    with source_lock(repo, exclusive=True):
+        if not (repo / ".git").exists() and not ((repo / "HEAD").is_file() and (repo / "objects").is_dir()):
+            audit_git(repo, "init", "--quiet")
+        pinned = f"refs/albatross/audit-releases/{revision}"
+        try:
+            audit_git(repo, "cat-file", "-e", f"{pinned}^{{commit}}")
+        except AuditUnavailable:
+            audit_git(repo, "fetch", "--no-tags", "--no-write-fetch-head", "--",
+                      str(RELEASE_BUNDLE), f"{RELEASE_BUNDLE_REF}:{pinned}", timeout=25)
 
 
 def external_repositories_enabled() -> bool:

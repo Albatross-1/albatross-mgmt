@@ -192,6 +192,7 @@ services: # 기본 5개 서비스와 선택 프로필
     environment: # CCE 소스·SSH·관리 DB 연결
       <<: [*runtime-env, *db-env, *audit-env] # 공통 설정
       MGMT_AUDIT_SSH_KEY: "${MGMT_AUDIT_SSH_KEY:-/run/audit-auth/node_key}" # 대상 EC2에 등록한 공개 키와 짝인 VM 키 파일
+      MGMT_AUDIT_SSM_SSH_KEY: /run/audit-auth/team-terraform # 자동 등록한 EC2용 기존 Terraform 키
       MGMT_WEB_STACKS_FILE: "${MGMT_PROMETHEUS_SSM_HOST:+/run/albatross-prometheus-ssm/cce-web-stacks.json}" # 워커용 웹 등록 목록
     volumes: # 점검 과정에서 운영 파일은 읽기만 합니다.
       - *db-password # 호스트 DB 비밀번호

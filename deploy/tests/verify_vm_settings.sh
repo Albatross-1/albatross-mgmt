@@ -6,7 +6,13 @@ umask 077
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 compose() { sh deploy/scripts/team-compose.sh "$@"; }
-install_settings() { ansible-playbook -i localhost, deploy/ansible/install.yml --tags "$1"; }
+install_settings() {
+  set -- -i localhost, deploy/ansible/install.yml --tags "$1"
+  if [[ -z "${MGMT_IMAGE_ENV_FILE:-}" ]]; then
+    set -- "$@" -e "team_release_version=$installed_version"
+  fi
+  ansible-playbook "$@"
+}
 
 ops=$(cd deploy && python3.12 scripts/compose_settings.py --ops-path)
 installed_version=$(jq -er '.version' "$ops/releases/active-compose.json")
@@ -77,10 +83,14 @@ printf '%s\n' 'resource "terraform_data" "working_tree" {}' > terraform/release-
 sed -i '/^AWS_PROFILE=/d' "$env_file"
 cp "$env_file" "$fixture/expected-env"
 printf 'AWS_PROFILE=albatross-team\n' >> "$fixture/expected-env"
-compose update
+if [[ -n "${VERIFY_TARGET_VERSION:-}" ]]; then
+  compose update "$VERIFY_TARGET_VERSION"
+else
+  compose update
+fi
 assert_expected_env
 assert_protected_files
-test "$(jq -er '.version' "$ops/releases/active-compose.json")" = "$installed_version"
+test "$(jq -er '.version' "$ops/releases/active-compose.json")" = "${VERIFY_TARGET_VERSION:-$installed_version}"
 test "$(git symbolic-ref -q HEAD || true)" = "$branch"
 test -f terraform/release-update-test/main.tf
 compose exec -T api test -f /opt/albatross/team-terraform-source/release-update-test/main.tf

@@ -5,5 +5,7 @@ app/**/__pycache__/
 !pyproject.toml
 !uv.lock
 !deploy/
+deploy/*
 !deploy/entrypoint.sh
+!deploy/cce-audit.bundle
 !Dockerfile

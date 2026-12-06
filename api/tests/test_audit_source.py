@@ -8,8 +8,8 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from app.audit_runner import CCE_FILES, KISA_FILES, PLAYBOOK_FILES, load_settings
-from app.audit_source import ACTIVE_SOURCE, REPOSITORIES, source_lock
+from app.audit_runner import CCE_FILES, DEFAULT_AUDIT_KEY, KISA_FILES, PLAYBOOK_FILES, load_settings
+from app.audit_source import ACTIVE_SOURCE, RELEASE_BUNDLE_REF, REPOSITORIES, seed_bundled_source, source_lock
 from app.main import app
 from tests import isolate_management_endpoint
 
@@ -98,6 +98,33 @@ class AuditSourceTests(TestCase):
     @staticmethod
     def by_repository(catalog):
         return {row["id"]: row for row in catalog["repositories"]}
+
+    def test_release_bundle_bootstraps_the_catalog_and_preserves_explicit_pins(self):
+        git(self.repo, "update-ref", RELEASE_BUNDLE_REF, self.initial)
+        bundle = self.repo.parent / "cce-audit.bundle"
+        git(self.repo, "bundle", "create", str(bundle), RELEASE_BUNDLE_REF)
+        cold_repo = self.repo.parent / "cold-checkout"
+        cold_repo.mkdir()
+        team_key = self.repo.parent / "team-terraform"
+        team_key.touch()
+        self.enterContext(patch("app.audit_source.RELEASE_BUNDLE", bundle))
+        self.enterContext(patch.dict(os.environ, {
+            "MGMT_AUDIT_REPO": str(cold_repo), "MGMT_AUDIT_SSH_KEY": DEFAULT_AUDIT_KEY,
+            "MGMT_AUDIT_SSM_SSH_KEY": str(team_key),
+        }))
+        seed_bundled_source()
+        self.assertEqual(list(cold_repo.iterdir()), [])
+
+        with patch.dict(os.environ, {"MGMT_AUDIT_REVISION": ""}), TestClient(app) as client:
+            response = client.get(CATALOG)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["revision"], self.initial)
+            self.assertEqual([check["code"] for check in response.json()["checks"]], ["U-01", "WEB-16"])
+            seed_bundled_source()
+            settings = load_settings()
+            self.assertIsNone(settings.private_key)
+            self.assertEqual(settings.ssm_private_key, team_key)
+        self.store.enqueue.assert_not_called()
 
     def test_startup_lists_the_separate_repositories_and_sync_preserves_the_executor(self):
         initial = self.client.get(CATALOG).json()

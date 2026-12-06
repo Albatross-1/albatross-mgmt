@@ -19,7 +19,7 @@ from pydantic import TypeAdapter
 from .audit_models import AuditProgress, AuditRun, CceCheck, NodeId, NodeSettings, Observation, Revision, Web16Change
 from .audit_source import (
     AuditScriptsUnavailable, AuditUnavailable, BranchSource, CceRepository, REPOSITORIES, RepositoryId,
-    RepositorySelection, active_source,
+    RepositorySelection, active_source, audit_base_revision, audit_git,
 )
 from .stack_state import VPC
 from .stacks import StackConfig, load_stack_registry
@@ -30,6 +30,7 @@ CCE_FILES = ("files/cce_checks.py", "tasks/cce-progress.yml")
 SCRIPT_GROUPS = {repository.scope: (repository.directory, repository.prefix) for repository in REPOSITORIES.values()}
 WEB16_PLAYBOOK = "remediate-kisa.yml"
 WEB16_SCRIPT = "files/remediate_kisa.py"
+DEFAULT_AUDIT_KEY = "/run/audit-auth/node_key"
 
 
 @dataclass(frozen=True)
@@ -40,24 +41,14 @@ class AuditSettings:
     known_hosts: Path
     private_key: Path | None
     source: BranchSource | None = None
+    ssm_private_key: Path | None = None
 
     @property
     def base_revision(self) -> str:
         return self.source.base_revision if self.source else self.revision
 
     def git(self, *args, timeout: int = 10, data: bytes | None = None, env: dict | None = None) -> bytes:
-        try:
-            return subprocess.run(
-                ["git", "-c", f"safe.directory={self.repo}", "-C", str(self.repo), *args],
-                capture_output=True,
-                stdin=subprocess.DEVNULL if data is None else None,
-                input=data,
-                timeout=timeout,
-                env={**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})},
-                check=True,
-            ).stdout
-        except (OSError, subprocess.SubprocessError):
-            raise AuditUnavailable("설정한 Git 저장소 또는 고정 커밋을 확인하세요.") from None
+        return audit_git(self.repo, *args, timeout=timeout, data=data, env=env)
 
     def repository_index_entries(self, repository: CceRepository, revision: str) -> list[bytes]:
         listing = self.git("ls-tree", "-rz", revision, "--", "check/")
@@ -315,40 +306,51 @@ def audit_nodes(stack: StackConfig | None) -> dict[str, NodeSettings]:
 
 
 def load_settings(stack: StackConfig | None = None) -> AuditSettings:
+    base_revision = audit_base_revision()
     required = {
         name: os.getenv(name)
-        for name in ("MGMT_AUDIT_REVISION", "MGMT_AUDIT_REPO", "MGMT_AUDIT_KNOWN_HOSTS")
+        for name in ("MGMT_AUDIT_REPO", "MGMT_AUDIT_KNOWN_HOSTS")
     }
-    if not all(required.values()):
+    if not base_revision or not all(required.values()):
         raise AuditUnavailable("점검 저장소, 고정 커밋, 대상 인벤토리와 SSH 호스트 키를 설정하세요.")
     try:
-        revision = TypeAdapter(Revision).validate_python(required["MGMT_AUDIT_REVISION"])
+        revision = TypeAdapter(Revision).validate_python(base_revision)
         repo = Path(required["MGMT_AUDIT_REPO"]).resolve(strict=True)
         nodes = audit_nodes(stack)
         known_hosts = Path(required["MGMT_AUDIT_KNOWN_HOSTS"]).resolve(strict=True)
         private_key_value = os.getenv("MGMT_AUDIT_SSH_KEY")
-        private_key = Path(private_key_value).resolve(strict=True) if private_key_value else None
+        ssm_key_value = os.getenv("MGMT_AUDIT_SSM_SSH_KEY")
+        ssm_key = Path(ssm_key_value).resolve() if ssm_key_value else None
+        ssm_key = ssm_key if ssm_key and ssm_key.is_file() else None
+        if private_key_value == DEFAULT_AUDIT_KEY and ssm_key and not Path(private_key_value).exists():
+            private_key = None
+        else:
+            private_key = Path(private_key_value).resolve(strict=True) if private_key_value else None
         if not repo.is_dir() or not known_hosts.is_file() or (private_key is not None and not private_key.is_file()):
             raise ValueError
     except (OSError, ValueError, TypeError):
         raise AuditUnavailable("CCE 대상 인벤토리 또는 SSH 설정 파일을 확인하세요.") from None
     source = active_source(repo, revision)
-    return AuditSettings(source.revision if source else revision, repo, nodes, known_hosts, private_key, source)
+    return AuditSettings(source.revision if source else revision, repo, nodes, known_hosts, private_key, source, ssm_key)
 
 
 def write_inventory(path: Path, run: AuditRun, node: NodeSettings, settings: AuditSettings, variables: dict | None = None):
     known_hosts = settings.known_hosts
+    private_key = settings.private_key
     proxy_options = []
     if node.ssm:
+        private_key = private_key or settings.ssm_private_key
         directory = os.getenv("MGMT_AUDIT_SSM_DIR", "")
         relay = Path(directory) / node.ssm.socket_name
         if (not directory or not relay.is_socket() or node.ssm.node_id != run.node_id
-                or settings.private_key is None):
+                or private_key is None):
             raise AuditUnavailable("이 EC2의 CCE용 SSM 연결과 SSH 키를 확인하세요.")
         known_hosts = path.parent / "ssm-known-hosts"
         known_hosts.write_text(f"{run.node_id} {node.ssm.host_key}\n", encoding="utf-8")
         proxy = shlex.join([sys.executable, str(Path(__file__).with_name("audit_ssh_proxy.py")), str(relay)])
         proxy_options = ["-o", f"ProxyCommand={proxy}", "-o", "ConnectTimeout=25"]
+    elif private_key is None and settings.ssm_private_key is not None:
+        raise AuditUnavailable("수동 등록한 노드에 사용할 CCE SSH 키를 설정하세요.")
     ssh_args = [
         "-o", "StrictHostKeyChecking=yes",
         "-o", f"UserKnownHostsFile={known_hosts}",
@@ -358,9 +360,9 @@ def write_inventory(path: Path, run: AuditRun, node: NodeSettings, settings: Aud
         "-o", "ForwardAgent=no",
         *proxy_options,
     ]
-    if settings.private_key:
+    if private_key:
         identity = path.parent / "identity"
-        identity.write_bytes(settings.private_key.read_bytes())
+        identity.write_bytes(private_key.read_bytes())
         identity.chmod(0o600)
         ssh_args.extend(["-i", str(identity), "-o", "IdentitiesOnly=yes"])
 
