@@ -67,7 +67,7 @@ class Forwarding:
             time.sleep(3)
         raise TransportError("ssm_nodes_offline")
 
-    def read_host_keys(self, nodes):
+    def read_host_keys(self, nodes, *, allow_partial=False):
         answer = self.stack.aws(
             "ssm", "send-command", "--instance-ids", *sorted(nodes),
             "--document-name", "AWS-RunShellScript", "--timeout-seconds", "45",
@@ -76,24 +76,30 @@ class Forwarding:
         )
         command = answer["Command"]["CommandId"]
         deadline = time.monotonic() + 45
+        keys, completed = {}, set()
         while time.monotonic() < deadline:
             response = self.stack.aws("ssm", "list-command-invocations", "--command-id", command, "--details")
-            keys = {}
             for item in response.get("CommandInvocations", []):
-                if item["InstanceId"] not in nodes:
+                ident = item["InstanceId"]
+                if ident not in nodes:
                     raise TransportError("ssm_host_key_scope")
                 if item["Status"] in {"Pending", "InProgress", "Delayed"}:
                     continue
-                if item["Status"] != "Success" or len(item["CommandPlugins"]) != 1:
-                    raise TransportError("ssm_host_key_unavailable")
-                fields = item["CommandPlugins"][0]["Output"].split()
-                key = " ".join(fields[:2])
+                completed.add(ident)
+                outputs = item.get("CommandPlugins", [])
+                key = ""
+                if item["Status"] == "Success" and len(outputs) == 1:
+                    key = " ".join(outputs[0].get("Output", "").split()[:2])
                 if not HOST_KEY.fullmatch(key):
+                    if allow_partial:
+                        continue
                     raise TransportError("ssm_host_key_unavailable")
-                keys[item["InstanceId"]] = key
-            if set(keys) == set(nodes):
+                keys[ident] = key
+            if len(completed) == len(nodes):
                 return keys
             time.sleep(1)
+        if allow_partial:
+            return keys
         raise TransportError("ssm_host_key_timeout")
 
     def start(self, targets, remote_port=22, *, private_address=False):

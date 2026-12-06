@@ -145,6 +145,7 @@
         mode: "0644"
       loop:
         - "{{ playbook_dir }}/prometheus-ssm.py"
+        - "{{ playbook_dir }}/cce_ssm.py"
         - "{{ playbook_dir }}/../../deploy/scripts/ssm-transport.py"
         - "{{ playbook_dir }}/../../api/app/stack_state.py"
       notify: Restart Albatross Prometheus SSM

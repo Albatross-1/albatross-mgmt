@@ -99,14 +99,18 @@ def main():
     registry = json.loads(registry_path.read_text(encoding="utf-8"))
     mapping = json.loads(args.stack_map)
     stack_ids = [stack["stack_id"] for stack in registry["stacks"]]
-    if not stack_ids or set(mapping) - set(stack_ids):
+    web_registry = args.ops / "terraform/web-stacks.json"
+    web_ids = [stack["stack_id"] for stack in json.loads(web_registry.read_text(encoding="utf-8"))["stacks"]] if web_registry.is_file() else []
+    if not (stack_ids or web_ids) or set(mapping) - set(stack_ids):
         raise ValueError("SSM 게시 디렉터리 매핑은 등록된 스택 ID만 사용해야 합니다.")
+    ssm_dir = value(settings.get("MGMT_PROMETHEUS_SSM_HOST", ""))
+    auto_cce = bool(ssm_dir) and (Path(ssm_dir) / "cce-targets.json").is_file()
     registry_changed = False
     for stack in registry["stacks"]:
         publisher = mapping.get(stack["stack_id"], stack["stack_id"])
         if not STACK_ID.fullmatch(publisher):
             raise ValueError("SSM 인벤토리 ID 형식을 확인하세요.")
-        if not stack.get("audit_nodes_file"):
+        if not stack.get("audit_nodes_file") and (not auto_cce or stack["stack_id"] in mapping):
             stack["audit_nodes_file"] = f"class-{publisher}/audit-aws.json"
             registry_changed = True
 
@@ -160,7 +164,7 @@ def main():
             env_lines.extend(f"{key}={raw}" for key, raw in prepared.items())
             backup_then_write(args.env_file, "\n".join(env_lines) + "\n")
     print(json.dumps({"changed": not pinned or not has_revision or key_changed or registry_changed or env_changed,
-                      "revision": revision, "stacks": stack_ids}, ensure_ascii=False))
+                      "revision": revision, "stacks": [*stack_ids, *web_ids]}, ensure_ascii=False))
 
 
 if __name__ == "__main__":

@@ -30,6 +30,7 @@ x-audit-env: &audit-env # CCE 인벤토리와 점검 소스
   MGMT_AUDIT_VMWARE_NODES: /etc/albatross/vmware.json # VMware 점검 인벤토리
   MGMT_AUDIT_KNOWN_HOSTS: /etc/albatross/ssh-known-hosts # 검증한 SSH 호스트 키
   MGMT_STACKS_FILE: "${MGMT_STACKS_FILE:-}" # 스택 등록 파일. 빈 값은 기존 단일 환경입니다.
+  MGMT_AUDIT_SSM_DIR: "${MGMT_PROMETHEUS_SSM_HOST:+/run/albatross-prometheus-ssm}" # VPC별 CCE 대상과 SSM 경로
 
 x-aws-env: &aws-env # AWS 자격 증명은 VM의 운영 디렉터리에서 읽습니다.
   AWS_REGION: "${AWS_REGION:-ap-northeast-2}" # 기본 AWS 조회 리전
@@ -48,6 +49,13 @@ x-db-password: &db-password # 관리 서비스의 공유 DB 비밀번호 파일
     selinux: z # SELinux 환경에서 관리 서비스들이 읽을 수 있는 공유 레이블
 x-inventory: &inventory "${MGMT_OPS_DIR:-./ops}/inventory:/etc/albatross:ro,z" # 호스트 스택·점검 인벤토리 읽기 전용
 x-audit-ssh: &audit-ssh "${MGMT_OPS_DIR:-./ops}/ssh:/run/audit-auth:ro,z" # 호스트 점검용 SSH 파일 읽기 전용
+x-ssm-routes: &ssm-routes
+  type: bind
+  source: "${MGMT_PROMETHEUS_SSM_HOST:-${MGMT_OPS_DIR:-./ops}/empty}"
+  target: /run/albatross-prometheus-ssm
+  read_only: true
+  bind:
+    create_host_path: false
 x-web-image: &web-image # 웹 게이트웨이와 개인 복구 진입점이 같은 이미지를 사용합니다.
   image: "${MGMT_FE_IMAGE:-ghcr.io/albatross-1/albatross-mgmt-web:${MGMT_IMAGE_TAG:-latest}}" # 공통 배포 태그 또는 FE 이미지 핀
   pull_policy: "${MGMT_IMAGE_PULL_POLICY:-missing}" # 공통 이미지 가져오기 정책
@@ -153,12 +161,7 @@ services: # 기본 5개 서비스와 선택 프로필
       - "${MGMT_ANSIBLE_WEB_STATE_HOST:-${MGMT_OPS_DIR:-./ops}/ansible-workspace}:/var/lib/albatross-ansible-web:rw,z" # 호스트 Ansible 작업 공간
       - "${MGMT_ANSIBLE_WORKTREE_HOST:-../ansible/deployment}:/opt/albatross/team-ansible-source:ro,z" # 팀 서비스 배포 플레이북
       - "${MGMT_TEAM_AWS_CLI_HOST:-${MGMT_OPS_DIR:-./ops}/empty}:/opt/albatross/aws-cli:ro,z" # 설치기가 준비한 AWS CLI
-      - type: bind # AZ별 모니터링 서비스의 상태 파일과 Unix 소켓
-        source: "${MGMT_PROMETHEUS_SSM_HOST:-${MGMT_OPS_DIR:-./ops}/empty}" # 호스트 관측 경로 또는 로컬 빈 디렉터리
-        target: /run/albatross-prometheus-ssm # API 소켓 접근 위치
-        read_only: true # 호스트 소켓과 상태 파일 수정 금지
-        bind: # 호스트 경로 확인 옵션
-          create_host_path: false # 호스트 준비 없이 빈 경로를 만들지 않음
+      - *ssm-routes # 호스트 모니터링과 VPC별 CCE 경로
       - type: bind # Linux 관리 VM CPU 통계
         source: /proc/stat # 호스트 커널 CPU 통계 파일
         target: /run/albatross-host/stat # API가 읽는 CPU 통계 파일
@@ -188,10 +191,12 @@ services: # 기본 5개 서비스와 선택 프로필
     environment: # CCE 소스·SSH·관리 DB 연결
       <<: [*runtime-env, *db-env, *audit-env] # 공통 설정
       MGMT_AUDIT_SSH_KEY: "${MGMT_AUDIT_SSH_KEY:-/run/audit-auth/node_key}" # 대상 EC2에 등록한 공개 키와 짝인 VM 키 파일
+      MGMT_WEB_STACKS_FILE: "${MGMT_PROMETHEUS_SSM_HOST:+/run/albatross-prometheus-ssm/cce-web-stacks.json}" # 워커용 웹 등록 목록
     volumes: # 점검 과정에서 운영 파일은 읽기만 합니다.
       - *db-password # 호스트 DB 비밀번호
       - *inventory # 스택과 점검 인벤토리
       - *audit-ssh # SSH 인증 파일
+      - *ssm-routes # 검증한 EC2별 CCE 연결과 웹 등록 목록
       - "${MGMT_AUDIT_REPO_DIR:-${MGMT_OPS_DIR:-./ops}/ansible}:/srv/audit-checkout:ro,z" # 승인된 점검 소스
     depends_on: # 워커 시작 순서 조건
       schema: # DB 초기화 작업

@@ -1,9 +1,11 @@
 import json
 import os
+import socket
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest import TestCase
+from unittest import TestCase, skipUnless
 from unittest.mock import patch
 
 import boto3
@@ -179,6 +181,53 @@ class StackTests(TestCase):
             store.return_value.current_runs.return_value = []
             self.assertEqual(self.client.get("/api/audit/runs").status_code, 200)
         self.assertEqual(set(store.return_value.current_runs.call_args.args[0]), {ROCKY_NODE})
+
+    @skipUnless(os.name == "posix", "CCE SSM sockets run on Linux")
+    def test_automatic_audit_targets_are_shared_by_worker_and_scoped_by_vpc(self):
+        fixture = self.config["stacks"][1]
+        fixture["vpc_id"] = VPC
+        fixture.pop("audit_nodes_file")
+        self.config["stacks"][0].pop("audit_nodes_file")
+        second_vpc = "vpc-00000000000000002"
+        lineage = "fa92628c-e102-4a4e-b0e1-fb0f8a7d689b"
+        (self.root / "stacks.json").write_text(json.dumps(self.config), encoding="utf-8")
+        projected = self.root / "cce-web-stacks.json"
+        projected.write_text(json.dumps({"stacks": [{
+            "stack_id": "web-vpc", "display_name": "Web VPC", "region": REGION, "project": "web-project",
+            "vpc_mode": "existing", "vpc_id": second_vpc, "terraform_lineage": lineage,
+        }]}), encoding="utf-8")
+
+        def targets(node, vpc, project, serial=None):
+            return {"vpc_id": vpc, "region": REGION, "project": project, "terraform_lineage": serial,
+                    "observed_at": time.time(), "nodes": {node: {
+                        "name": "same-name", "address": "192.0.2.8", "ssh_user": "ubuntu", "ssh_port": 22,
+                        "ssm": {"region": REGION, "vpc_id": vpc, "node_id": node, "host_key": "ssh-ed25519 AAAA"},
+                    }}}
+
+        for node in (ROCKY_NODE, UBUNTU_NODE):
+            relay = self.enterContext(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
+            relay.bind(str(self.root / f"cce-{REGION}-{node}.sock"))
+
+        publication = self.root / "cce-targets.json"
+        entries = {
+            "rocky": targets(ROCKY_NODE, VPC, "test-rocky"),
+            "web-vpc": targets(UBUNTU_NODE, second_vpc, "web-project", lineage),
+        }
+        publication.write_text(json.dumps({"version": 1, "stacks": entries}), encoding="utf-8")
+        with patch.dict(os.environ, {"MGMT_WEB_STACKS_FILE": str(projected), "MGMT_AUDIT_SSM_DIR": str(self.root)}):
+            with patch("app.audit_api.store") as store:
+                store.return_value.current_runs.return_value = []
+                self.assertEqual(self.client.get("/api/audit/runs?stack_id=web-vpc").status_code, 200)
+                self.assertEqual(set(store.return_value.current_runs.call_args.args[0]), {UBUNTU_NODE})
+                self.assertEqual(self.client.get("/api/audit/runs?stack_id=rocky").status_code, 200)
+                self.assertEqual(set(store.return_value.current_runs.call_args.args[0]), {ROCKY_NODE})
+
+            entries["web-vpc"]["vpc_id"] = VPC
+            publication.write_text(json.dumps({"version": 1, "stacks": entries}), encoding="utf-8")
+            with patch("app.audit_api.store") as store:
+                store.return_value.current_runs.return_value = []
+                self.assertEqual(self.client.get("/api/audit/runs?stack_id=web-vpc").status_code, 200)
+                self.assertEqual(store.return_value.current_runs.call_args.args[0], {})
 
     def test_recovery_file_rejects_wrong_project_or_vpc_and_does_not_use_legacy_path(self):
         record = RecoveryStatus(region=REGION, project="test-rocky", vpc_id=VPC, primary_id=ROCKY_NODE,

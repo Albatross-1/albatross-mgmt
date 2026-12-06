@@ -5,6 +5,7 @@ import re
 import shlex
 import signal
 import subprocess
+import sys
 import tarfile
 import time
 from collections.abc import Callable
@@ -168,10 +169,41 @@ def vmware_nodes() -> dict[str, NodeSettings]:
         raise AuditUnavailable("VMware 노드 인벤토리 파일을 확인하세요.") from None
 
 
+def automatic_audit_targets() -> dict:
+    directory = os.getenv("MGMT_AUDIT_SSM_DIR", "")
+    if not directory:
+        return {}
+    try:
+        snapshot = json.loads((Path(directory) / "cce-targets.json").read_bytes())
+        return snapshot["stacks"] if snapshot["version"] == 1 and isinstance(snapshot["stacks"], dict) else {}
+    except (OSError, KeyError, TypeError, ValueError):
+        return {}
+
+
+def automatic_stack_nodes(stack: StackConfig, publication: dict, node_registry) -> dict[str, NodeSettings]:
+    entry = publication.get(stack.stack_id)
+    if not isinstance(entry, dict):
+        return {}
+    try:
+        lineage = str(stack.terraform_lineage) if stack.terraform_lineage else None
+        vpc = entry["vpc_id"]
+        if ((entry["region"], entry["project"], entry["terraform_lineage"]) != (stack.region, stack.project, lineage)
+                or stack.vpc_id not in (None, vpc) or not 0 <= time.time() - entry["observed_at"] <= 90):
+            return {}
+        nodes = node_registry.validate_python(entry["nodes"])
+        directory = Path(os.environ["MGMT_AUDIT_SSM_DIR"])
+        return {key: value for key, value in nodes.items() if value.ssm and not value.allow_auditd_repair
+                and (value.ssm.region, value.ssm.vpc_id, value.ssm.node_id) == (stack.region, vpc, key)
+                and (directory / value.ssm.socket_name).is_socket()}
+    except (OSError, KeyError, TypeError, ValueError):
+        return {}
+
+
 def audit_nodes(stack: StackConfig | None) -> dict[str, NodeSettings]:
     node_registry = TypeAdapter(dict[NodeId, NodeSettings])
     registry = load_stack_registry()
     seen = set()
+    publication = automatic_audit_targets()
     if registry is None:
         if stack is not None and not stack.legacy:
             raise AuditUnavailable("스택 등록이 변경되었습니다. 점검 대상을 다시 조회하세요.")
@@ -185,12 +217,14 @@ def audit_nodes(stack: StackConfig | None) -> dict[str, NodeSettings]:
             raise AuditUnavailable("스택 등록이 변경되었습니다. 점검 대상을 다시 조회하세요.")
         nodes = {}
         for registered in registry.stacks:
-            if registered.audit_nodes_file is None:
-                continue
+            current = {}
             try:
-                current = node_registry.validate_json(registered.audit_nodes_file.read_bytes())
+                if registered.audit_nodes_file:
+                    current = node_registry.validate_json(registered.audit_nodes_file.read_bytes())
             except FileNotFoundError:
-                continue
+                pass
+            if not current:
+                current = automatic_stack_nodes(registered, publication, node_registry)
             if seen.intersection(current):
                 raise ValueError("Duplicate node identity in stack registry")
             seen.update(current)
@@ -200,7 +234,7 @@ def audit_nodes(stack: StackConfig | None) -> dict[str, NodeSettings]:
     local_nodes = vmware_nodes()
     if (seen if registry else nodes.keys()) & local_nodes.keys():
         raise ValueError("Duplicate AWS and VMware node identity")
-    if stack is None or stack.includes_vmware:
+    if stack is None or (stack.includes_vmware and not (stack.vpc_id or stack.vpc_mode or stack.stack_id in publication)):
         nodes.update(local_nodes)
     return nodes
 
@@ -227,13 +261,26 @@ def load_settings(stack: StackConfig | None = None) -> AuditSettings:
 
 
 def write_inventory(path: Path, run: AuditRun, node: NodeSettings, settings: AuditSettings, variables: dict | None = None):
+    known_hosts = settings.known_hosts
+    proxy_options = []
+    if node.ssm:
+        directory = os.getenv("MGMT_AUDIT_SSM_DIR", "")
+        relay = Path(directory) / node.ssm.socket_name
+        if (not directory or not relay.is_socket() or node.ssm.node_id != run.node_id
+                or settings.private_key is None):
+            raise AuditUnavailable("이 EC2의 CCE용 SSM 연결과 SSH 키를 확인하세요.")
+        known_hosts = path.parent / "ssm-known-hosts"
+        known_hosts.write_text(f"{run.node_id} {node.ssm.host_key}\n", encoding="utf-8")
+        proxy = shlex.join([sys.executable, str(Path(__file__).with_name("audit_ssh_proxy.py")), str(relay)])
+        proxy_options = ["-o", f"ProxyCommand={proxy}", "-o", "ConnectTimeout=25"]
     ssh_args = [
         "-o", "StrictHostKeyChecking=yes",
-        "-o", f"UserKnownHostsFile={settings.known_hosts}",
+        "-o", f"UserKnownHostsFile={known_hosts}",
         "-o", f"HostKeyAlias={run.node_id}",
         "-o", "BatchMode=yes",
         "-o", "PreferredAuthentications=publickey",
         "-o", "ForwardAgent=no",
+        *proxy_options,
     ]
     if settings.private_key:
         identity = path.parent / "identity"

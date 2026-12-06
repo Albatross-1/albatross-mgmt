@@ -203,6 +203,8 @@ ensure_vpc_monitoring() {
         cmp -s "$release_root/ansible/management/prometheus-ssm.py" "$installed/prometheus-ssm.py" &&
         cmp -s "$release_root/api/app/stack_state.py" "$installed/stack_state.py" &&
         cmp -s "$release_root/deploy/scripts/ssm-transport.py" "$installed/ssm-transport.py" &&
+        { [ ! -f "$release_root/ansible/management/cce_ssm.py" ] ||
+            cmp -s "$release_root/ansible/management/cce_ssm.py" "$installed/cce_ssm.py"; } &&
         [ -f /run/albatross-prometheus-ssm/status.json ]; then
         return
     fi

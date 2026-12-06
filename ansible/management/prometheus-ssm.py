@@ -563,6 +563,8 @@ def supervise(args, stop):
 
 
 def main():
+    from cce_ssm import supervise as supervise_cce
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ops", type=Path, required=True)
     parser.add_argument("--publication", type=Path, required=True)
@@ -585,7 +587,18 @@ def main():
     stop = Event()
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())
-    supervise(args, stop)
+
+    def cce_controller(row):
+        scope = Scope(row["stack_id"], row["project"], row["region"], "", "")
+        return Controller(scope, args.aws, args.aws_home, args.aws_profile)
+
+    cce = Thread(target=supervise_cce, args=(args, stop, cce_controller, ssm.Forwarding, publish), daemon=True)
+    cce.start()
+    try:
+        supervise(args, stop)
+    finally:
+        stop.set()
+        cce.join(timeout=5)
 
 
 if __name__ == "__main__":

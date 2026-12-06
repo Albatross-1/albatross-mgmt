@@ -21,6 +21,18 @@ class ScapPolicy(BaseModel):
     profile: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.-]+$")]
 
 
+class AuditSsmRoute(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    region: Annotated[str, StringConstraints(pattern=r"^[a-z]{2}(?:-[a-z0-9]+)+-[0-9]+$", max_length=32)]
+    vpc_id: Annotated[str, StringConstraints(pattern=r"^vpc-[a-f0-9]{8}(?:[a-f0-9]{9})?$")]
+    node_id: Annotated[str, StringConstraints(pattern=r"^i-[a-f0-9]{8}(?:[a-f0-9]{9})?$")]
+    host_key: Annotated[str, StringConstraints(pattern=r"^ssh-ed25519 [A-Za-z0-9+/]+={0,2}$", max_length=160)]
+
+    @property
+    def socket_name(self) -> str:
+        return f"cce-{self.region}-{self.node_id}.sock"
+
+
 class NodeSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=256)
@@ -29,9 +41,10 @@ class NodeSettings(BaseModel):
     ssh_port: int = Field(ge=1, le=65535)
     allow_auditd_repair: bool = False
     scap: ScapPolicy | None = None
+    ssm: AuditSsmRoute | None = None
 
     def fingerprint(self) -> str:
-        return sha256(self.model_dump_json().encode()).hexdigest()
+        return sha256(self.model_dump_json(exclude={"ssm"} if self.ssm is None else None).encode()).hexdigest()
 
 
 class AuditTarget(BaseModel):
