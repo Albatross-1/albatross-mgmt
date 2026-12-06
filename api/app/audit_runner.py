@@ -17,6 +17,7 @@ from tempfile import TemporaryDirectory
 from pydantic import TypeAdapter
 
 from .audit_models import AuditProgress, AuditRun, CceCheck, NodeId, NodeSettings, Observation, Revision, Web16Change
+from .stack_state import VPC
 from .stacks import StackConfig, load_stack_registry
 
 PLAYBOOK_FILES = ("audit.yml", "recheck.yml", "files/audit_node.py")
@@ -180,16 +181,32 @@ def automatic_audit_targets() -> dict:
         return {}
 
 
-def automatic_stack_nodes(stack: StackConfig, publication: dict, node_registry) -> dict[str, NodeSettings]:
+def automatic_stack_entry(stack: StackConfig, publication: dict) -> dict | None:
     entry = publication.get(stack.stack_id)
     if not isinstance(entry, dict):
-        return {}
+        return None
     try:
         lineage = str(stack.terraform_lineage) if stack.terraform_lineage else None
         vpc = entry["vpc_id"]
-        if ((entry["region"], entry["project"], entry["terraform_lineage"]) != (stack.region, stack.project, lineage)
-                or stack.vpc_id not in (None, vpc) or not 0 <= time.time() - entry["observed_at"] <= 90):
-            return {}
+        if (not isinstance(vpc, str) or not VPC.fullmatch(vpc)
+                or (entry["region"], entry["project"], entry["terraform_lineage"]) != (stack.region, stack.project, lineage)
+                or not 0 <= time.time() - entry["observed_at"] <= 90):
+            return None
+        if "registered_vpc_id" in entry:
+            if entry["registered_vpc_id"] != stack.vpc_id:
+                return None
+        elif stack.vpc_id not in (None, vpc):
+            return None
+        return entry
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def automatic_stack_nodes(stack: StackConfig, entry: dict | None, node_registry) -> dict[str, NodeSettings]:
+    if entry is None or entry.get("conflict"):
+        return {}
+    try:
+        vpc = entry["vpc_id"]
         nodes = node_registry.validate_python(entry["nodes"])
         directory = Path(os.environ["MGMT_AUDIT_SSM_DIR"])
         return {key: value for key, value in nodes.items() if value.ssm and not value.allow_auditd_repair
@@ -217,14 +234,18 @@ def audit_nodes(stack: StackConfig | None) -> dict[str, NodeSettings]:
             raise AuditUnavailable("스택 등록이 변경되었습니다. 점검 대상을 다시 조회하세요.")
         nodes = {}
         for registered in registry.stacks:
+            automatic = automatic_stack_entry(registered, publication)
+            replaced_or_conflicted = automatic is not None and (
+                automatic.get("conflict") or registered.vpc_id not in (None, automatic["vpc_id"])
+            )
             current = {}
             try:
-                if registered.audit_nodes_file:
+                if registered.audit_nodes_file and not replaced_or_conflicted:
                     current = node_registry.validate_json(registered.audit_nodes_file.read_bytes())
             except FileNotFoundError:
                 pass
             if not current:
-                current = automatic_stack_nodes(registered, publication, node_registry)
+                current = automatic_stack_nodes(registered, automatic, node_registry)
             if seen.intersection(current):
                 raise ValueError("Duplicate node identity in stack registry")
             seen.update(current)

@@ -189,6 +189,8 @@ class StackTests(TestCase):
         fixture.pop("audit_nodes_file")
         self.config["stacks"][0].pop("audit_nodes_file")
         second_vpc = "vpc-00000000000000002"
+        replacement_vpc = "vpc-00000000000000003"
+        replacement_node = "i-00000000000000003"
         lineage = "fa92628c-e102-4a4e-b0e1-fb0f8a7d689b"
         (self.root / "stacks.json").write_text(json.dumps(self.config), encoding="utf-8")
         projected = self.root / "cce-web-stacks.json"
@@ -204,7 +206,7 @@ class StackTests(TestCase):
                         "ssm": {"region": REGION, "vpc_id": vpc, "node_id": node, "host_key": "ssh-ed25519 AAAA"},
                     }}}
 
-        for node in (ROCKY_NODE, UBUNTU_NODE):
+        for node in (ROCKY_NODE, UBUNTU_NODE, replacement_node):
             relay = self.enterContext(socket.socket(socket.AF_UNIX, socket.SOCK_STREAM))
             relay.bind(str(self.root / f"cce-{REGION}-{node}.sock"))
 
@@ -228,6 +230,23 @@ class StackTests(TestCase):
                 store.return_value.current_runs.return_value = []
                 self.assertEqual(self.client.get("/api/audit/runs?stack_id=web-vpc").status_code, 200)
                 self.assertEqual(store.return_value.current_runs.call_args.args[0], {})
+
+            fixture["audit_nodes_file"] = "rocky-nodes.json"
+            (self.root / "stacks.json").write_text(json.dumps(self.config), encoding="utf-8")
+            entries["rocky"] = {**targets(replacement_node, replacement_vpc, "test-rocky"),
+                                "registered_vpc_id": VPC}
+            entries["web-vpc"] = targets(UBUNTU_NODE, second_vpc, "web-project", lineage)
+            publication.write_text(json.dumps({"version": 1, "stacks": entries}), encoding="utf-8")
+            self.assertEqual(set(load_settings().nodes), {replacement_node, UBUNTU_NODE})
+            with patch("app.audit_api.store") as store:
+                store.return_value.current_runs.return_value = []
+                for stack_id, expected in (("rocky", {replacement_node}), ("web-vpc", {UBUNTU_NODE})):
+                    self.assertEqual(self.client.get(f"/api/audit/runs?stack_id={stack_id}").status_code, 200)
+                    self.assertEqual(set(store.return_value.current_runs.call_args.args[0]), expected)
+
+            entries["rocky"].update(vpc_id=second_vpc, nodes={}, conflict=True)
+            publication.write_text(json.dumps({"version": 1, "stacks": entries}), encoding="utf-8")
+            self.assertEqual(set(load_settings().nodes), {UBUNTU_NODE})
 
     def test_recovery_file_rejects_wrong_project_or_vpc_and_does_not_use_legacy_path(self):
         record = RecoveryStatus(region=REGION, project="test-rocky", vpc_id=VPC, primary_id=ROCKY_NODE,

@@ -1,8 +1,9 @@
 """Publish enrolled CCE targets and open SSH over SSM only when a worker connects."""
 
+from collections import defaultdict
 import ipaddress
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import select
 import socket
@@ -10,8 +11,9 @@ from socketserver import BaseRequestHandler, TCPServer, ThreadingMixIn
 from tempfile import TemporaryDirectory
 from threading import Thread
 import time
+from uuid import UUID
 
-from stack_state import ACCOUNT, VPC, owned_scope, read_state, web_rows, web_state_scope
+from stack_state import ACCOUNT, VPC, owned_scope, read_state, state_root, web_rows, web_state_scope
 
 
 INSTANCE = re.compile(r"i-[a-f0-9]{8}(?:[a-f0-9]{9})?")
@@ -22,28 +24,103 @@ SSH_USERS = {"Amazon Linux": "ec2-user", "Ubuntu": "ubuntu", "Rocky Linux": "roc
 ROUTE_AGE = 90
 
 
+def legacy_state_scope(args, row, workspace):
+    try:
+        targets = json.loads((workspace / "targets.json").read_bytes())
+    except FileNotFoundError:
+        return None
+    if not isinstance(targets, list) or not all(isinstance(target, dict) for target in targets):
+        raise ValueError("Invalid CCE Terraform target registry")
+    matches = [target for target in targets if target.get("stack_id") == row["stack_id"]]
+    if not matches:
+        return None
+    target, = matches
+    account = target.get("workload_aws_account_id") or target.get("aws_account_id") or row.get("vpc_owner")
+    if not account:
+        return None
+    if not ACCOUNT.fullmatch(account) or row.get("vpc_owner") not in (None, account):
+        raise ValueError("CCE Terraform account changed")
+    if (target["region"], target["project"]) != (row["region"], row["project"]):
+        raise ValueError("CCE Terraform target does not match the registered stack")
+    if args.state and args.stack == row["stack_id"]:
+        root = args.state.parent
+    else:
+        mounted = PurePosixPath(target["root"])
+        if mounted.parent != PurePosixPath("/srv/team-terraform"):
+            return None
+        root = state_root({"workspace": workspace}, f"workspace:{mounted.name}")
+    scope = owned_scope(read_state(root))
+    if (scope.lineage, scope.region, scope.project, scope.account) != (
+        str(UUID(target["lineage"])), row["region"], row["project"], account,
+    ):
+        raise ValueError("CCE Terraform state does not match the registered target")
+    return scope
+
+
 def registered_vpc(args, row):
-    vpc, owner = row.get("vpc_id"), row.get("vpc_owner")
-    project = row.get("vpc_project")
-    if not row.get("vpc_mode") or row.get("state_source"):
-        project = project or row["project"]
-    if row.get("state_source") or not vpc:
-        if row.get("vpc_mode"):
-            roots = {"workspace": args.ops / "terraform"}
-            if args.checkout:
-                roots["checkout"] = args.checkout / "terraform"
-            scope = web_state_scope(row, roots)
-        else:
-            root = args.state.parent if args.state and args.stack == row["stack_id"] else (
-                args.ops / "terraform" / row["stack_id"]
-            )
-            scope = owned_scope(read_state(root))
-            if (scope.region, scope.project) != (row["region"], row["project"]):
-                raise ValueError("CCE Terraform scope does not match the registered stack")
-        vpc, owner, project = scope.vpc_id, scope.account, scope.project
-    if not isinstance(vpc, str) or not VPC.fullmatch(vpc):
-        raise ValueError("CCE requires a registered VPC")
-    return vpc, owner, project
+    original, owner = row.get("vpc_id"), row.get("vpc_owner")
+    workspace = args.ops / "terraform"
+    if row.get("vpc_mode"):
+        local_root = workspace / row["stack_id"]
+        state_file = local_root / "terraform.tfstate"
+        if original and not row.get("state_source"):
+            if not row.get("configuration_id") or not state_file.is_file() or not any(
+                resource["mode"] == "managed" and resource["type"] == "aws_vpc"
+                for resource in read_state(local_root)["resources"]
+            ):
+                return original, owner, row.get("vpc_project")
+        roots = {"workspace": workspace}
+        if args.checkout:
+            roots["checkout"] = args.checkout / "terraform"
+        if not original and (not state_file.is_file() or not read_state(local_root)["outputs"]):
+            return None
+        scope = web_state_scope(row, roots, follow_vpc_replacement=True)
+        return scope.vpc_id, scope.account, scope.project
+
+    scope = legacy_state_scope(args, row, workspace)
+    if scope:
+        return scope.vpc_id, scope.account, scope.project
+    if not original:
+        root = args.state.parent if args.state and args.stack == row["stack_id"] else workspace / row["stack_id"]
+        scope = owned_scope(read_state(root))
+        if (scope.region, scope.project) != (row["region"], row["project"]):
+            raise ValueError("CCE Terraform scope does not match the registered stack")
+        return scope.vpc_id, scope.account, scope.project
+    return original, owner, row.get("vpc_project") or row["project"]
+
+
+def resolve_stacks(args, rows):
+    registered, resolved, claimed = defaultdict(set), {}, defaultdict(set)
+    identities = set()
+    for row in rows:
+        stack_id, region = row.get("stack_id", ""), row.get("region", "")
+        if (not isinstance(stack_id, str) or not STACK.fullmatch(stack_id)
+                or not isinstance(region, str) or not REGION.fullmatch(region)):
+            continue
+        if args.region and args.region != region:
+            continue
+        if stack_id in identities:
+            raise ValueError("Duplicate CCE stack registration")
+        identities.add(stack_id)
+        original = row.get("vpc_id")
+        if original:
+            if not isinstance(original, str) or not VPC.fullmatch(original):
+                continue
+            registered[region, original].add(stack_id)
+        try:
+            scope = registered_vpc(args, row)
+        except (OSError, KeyError, TypeError, ValueError) as error:
+            print(f"{stack_id}: CCE enrollment pending ({type(error).__name__})", flush=True)
+            continue
+        if scope:
+            resolved[stack_id] = row, scope
+            claimed[region, scope[0]].add(stack_id)
+
+    for stack_id, (row, scope) in resolved.items():
+        key = (row["region"], scope[0])
+        owners = registered.get(key, claimed[key])
+        if not args.stack or args.stack == stack_id:
+            yield row, scope, owners == {stack_id}
 
 
 def tag(item, name):
@@ -157,16 +234,17 @@ def refresh(args, controller_for, forwarding, publish, connections, keys):
     static, web = registry(args)
     publish(args.publication / "cce-web-stacks.json", {"stacks": web})
     stacks, routes = {}, set()
-    for row in (*static, *web):
-        stack_id, region = row.get("stack_id", ""), row.get("region", "")
-        if (not STACK.fullmatch(stack_id) or not REGION.fullmatch(region)
-                or (args.stack and args.stack != stack_id) or (args.region and args.region != region)
-                or stack_id in stacks):
-            continue
-        if row.get("vpc_mode") == "new" and not (args.ops / "terraform" / stack_id / "terraform.tfstate").is_file():
+    for row, (vpc, owner, project), exclusive in resolve_stacks(args, (*static, *web)):
+        stack_id, region = row["stack_id"], row["region"]
+        entry = stacks[stack_id] = {
+            "registered_vpc_id": row.get("vpc_id"), "vpc_id": vpc, "region": region, "project": row["project"],
+            "terraform_lineage": row.get("terraform_lineage"), "conflict": not exclusive,
+            "nodes": {}, "observed_at": time.time(),
+        }
+        if not exclusive:
+            print(f"{stack_id}: CCE VPC is already claimed by another stack", flush=True)
             continue
         try:
-            vpc, owner, project = registered_vpc(args, row)
             controller = controller_for(row)
             nodes = discover(controller, vpc, owner, project)
             missing = sorted(node for node in nodes if (region, vpc, node) not in keys)
@@ -192,10 +270,7 @@ def refresh(args, controller_for, forwarding, publish, connections, keys):
                     "region": region, "vpc_id": vpc, "node_id": node, "host_key": keys[identity],
                 }}
                 routes.add(identity)
-            stacks[stack_id] = {
-                "vpc_id": vpc, "region": region, "project": row["project"],
-                "terraform_lineage": row.get("terraform_lineage"), "nodes": targets, "observed_at": time.time(),
-            }
+            entry.update(nodes=targets, observed_at=time.time())
         except (OSError, KeyError, TypeError, ValueError, RuntimeError) as error:
             print(f"{stack_id}: CCE enrollment pending ({type(error).__name__})", flush=True)
     publish(args.publication / "cce-targets.json", {"version": 1, "stacks": stacks})

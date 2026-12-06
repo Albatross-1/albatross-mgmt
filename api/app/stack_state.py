@@ -110,11 +110,12 @@ def web_state_root(row: dict, roots) -> Path:
     return state_root(roots, reference)
 
 
-def web_state_scope(row: dict, roots) -> StateScope:
+def web_state_scope(row: dict, roots, *, follow_vpc_replacement: bool = False) -> StateScope:
     scope = owned_scope(read_state(web_state_root(row, roots)))
     if (scope.lineage, scope.region, scope.project) != (row["terraform_lineage"], row["region"], row["project"]):
         raise ValueError("Registered Terraform state scope changed")
-    if row.get("vpc_id") and (scope.vpc_id, scope.account) != (row["vpc_id"], row.get("vpc_owner")):
+    if row.get("vpc_id") and (scope.account != row.get("vpc_owner")
+                              or (not follow_vpc_replacement and scope.vpc_id != row["vpc_id"])):
         raise ValueError("Registered Terraform VPC changed")
     return scope
 
