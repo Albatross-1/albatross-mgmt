@@ -15,7 +15,7 @@ MGMT_DOCKER_SUDO=1 sh scripts/team-compose.sh deploy
 
 기본 리비전은 현재 Git 체크아웃의 `HEAD`입니다. 검토된 다른 커밋을 지정하려면 `-e cce_audit_revision=<전체-SHA>`를 사용합니다. 승인한 커밋 객체는 VM의 로컬 점검 Git 저장소로 가져오고 로컬 태그로 유지합니다.
 
-관리 API를 시작하면 설정된 Git 원격의 브랜치 목록을 가져옵니다. 기본 원격은 `Albatross-1/albatross-mgmt`이며, 관리 VM의 `MGMT_AUDIT_BRANCH_REMOTE`에서 점검 구성을 담은 다른 신뢰 가능한 HTTPS Git 저장소를 지정할 수 있습니다. 웹에서 브랜치를 선택해 **스크립트 동기화**를 누르면 검증된 최신 커밋이 그 VM의 모든 스택에 적용됩니다. **현재 적용**과 **동기화된 점검 항목**에서 결과를 확인할 수 있습니다. 점검 실행은 대상을 선택하고 별도로 요청합니다.
+관리 API를 시작하면 팀 CCE 저장소 세 곳의 브랜치를 가져옵니다. 화면에서 저장소와 브랜치를 고른 뒤 **스크립트 동기화**를 누르면 그 범위의 `check/` 파일을 갱신합니다. **현재 적용**에는 선택한 저장소의 브랜치와 커밋이 표시됩니다. 선택은 관리 VM의 모든 스택에 적용되며, **동기화된 점검 항목**에서 실행 전 목록을 볼 수 있습니다. [CCE-UNIX](https://github.com/Albatross-1/CCE-UNIX) · [CCE-WEB](https://github.com/Albatross-1/CCE-WEB) · [CCE-DBMS](https://github.com/Albatross-1/CCE-DBMS)
 
 기본 설정은 `deploy/.env`의 `MGMT_OPS_DIR`에 있는 `terraform/*/terraform.tfstate`와 `ssh/team-terraform`을 사용합니다. 외부 상태는 `cce_terraform_state_files` 변수에 절대 경로 목록으로 넘깁니다. 적용된 EC2에 연결된 공개 키의 기록을 검증한 뒤에만 `ssh/node_key`를 준비합니다. 키가 이미 있으면 유지하고 일치 여부를 확인합니다. 스택별 `audit_nodes_file`에 이미 값이 있으면 그대로 사용합니다. 호스트 SSM의 게시 ID가 다르면 `cce_inventory_stack_ids`에 해당 매핑을 넣습니다. 예를 들어 등록 ID가 `amazon`이고 게시 ID가 `albatross-amazon`이면 `-e '{"cce_inventory_stack_ids":{"amazon":"albatross-amazon"}}'`을 사용합니다.
 

@@ -9,13 +9,11 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from app.audit_runner import CCE_FILES, KISA_FILES, PLAYBOOK_FILES, load_settings
-from app.audit_source import ACTIVE_SOURCE, source_lock
+from app.audit_source import ACTIVE_SOURCE, REPOSITORIES, source_lock
 from app.main import app
 from tests import isolate_management_endpoint
 
 
-REMOTE = "https://cce.test.invalid/albatross-mgmt.git"
-FEATURE = "feat/cce-unix-al2023"
 SYNC = "/api/audit/catalog/sync"
 CATALOG = "/api/audit/catalog"
 
@@ -24,41 +22,72 @@ def git(directory, *arguments):
     return subprocess.check_output(["git", "-C", str(directory), *arguments], text=True).strip()
 
 
+def commit(directory, message):
+    git(directory, "add", "--all")
+    git(directory, "-c", "user.name=CCE Test", "-c", "user.email=test@example.invalid", "commit", "-qm", message)
+    return git(directory, "rev-parse", "HEAD")
+
+
+def write(directory, path, content):
+    destination = directory / path
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(content, encoding="utf-8")
+
+
 @skipUnless(os.name == "posix", "CCE branch activation uses the Linux API's shared file lock")
 class AuditSourceTests(TestCase):
     def setUp(self):
         isolate_management_endpoint(self)
         root = Path(self.enterContext(TemporaryDirectory(prefix="cce-git-")))
-        self.remote = root / "remote"
+        management = root / "management"
         self.repo = root / "checkout"
-        for directory in (self.remote, self.repo):
+        remotes = {repo_id: root / spec.name for repo_id, spec in REPOSITORIES.items()}
+        for directory in (management, self.repo, *remotes.values()):
             directory.mkdir()
             git(directory, "init", "-q", "-b", "main")
-        audit = self.remote / "ansible/audit"
+        audit = management / "ansible/audit"
         for path in (*PLAYBOOK_FILES, *KISA_FILES, *CCE_FILES):
-            file = audit / path
-            file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_text("# fixture\n", encoding="utf-8")
-        self.write_checks(audit, ["U-01"])
-        self.initial = self.commit("Initial CCE list")
-        git(self.remote, "checkout", "-qb", FEATURE)
-        self.write_checks(audit, ["U-01", "U-02"])
-        self.feature = self.commit("New CCE check")
-        git(self.remote, "checkout", "-qb", "other/incomplete")
-        (audit / "tasks/cce-progress.yml").unlink()
-        self.commit("Incomplete CCE branch")
-        git(self.repo, "fetch", "-q", str(self.remote), "main:refs/heads/pinned")
+            write(audit, path, "# management executor\n")
+        write(audit, "files/checks/unix/U-01.sh", "# bundled check\n")
+        write(audit, "files/kisa_controls.json", json.dumps([
+            {"id": code, "scope": scope, "title": code, "method": "automatic", "built_in": code == "WEB-16"}
+            for code, scope in (("U-01", "linux"), ("U-02", "linux"), ("U-03", "linux"), ("WEB-16", "nginx"))
+        ]))
+        self.initial = commit(management, "Initial CCE list")
+        git(self.repo, "fetch", "-q", str(management), "main:refs/heads/pinned")
+        git(self.repo, "update-ref", "refs/albatross/audit-incoming", self.initial)
+        write(self.repo, ".albatross-audit-source.json", json.dumps({
+            "branch": "feat/old-management-branch", "revision": "b" * 40,
+            "remote": "https://github.com/Albatross-1/albatross-mgmt.git", "base_revision": self.initial,
+        }))
+
+        self.unix = remotes["unix"]
+        write(self.unix, "check/U-01.sh", "# separate Unix repository\n")
+        write(self.unix, "check/U-02.sh", "# second Unix check\n")
+        write(self.unix, "check/lib/load.sh", "# external shared helper\n")
+        write(self.unix, "fix/U-03.sh", "# must never be copied\n")
+        (self.unix / "check/U-03.sh").symlink_to("../fix/U-03.sh")
+        write(self.unix, "audit.yml", "# must never replace the executor\n")
+        self.unix_main = commit(self.unix, "External Unix checks")
+        git(self.unix, "branch", "feature/unix")
+
+        for repo_id in ("web", "dbms"):
+            write(remotes[repo_id], "README.md", "# No check scripts on main\n")
+            commit(remotes[repo_id], "Initialize repository")
+        git(remotes["web"], "checkout", "-qb", "feature/web")
+        write(remotes["web"], "check/WEB-16.sh", "# external Web check\n")
+        self.web_tip = commit(remotes["web"], "Add a Web check")
+
         # Run real Git discovery and fetch against a disposable local repository.
-        remote_settings = {
-            "GIT_CONFIG_COUNT": "1",
-            "GIT_CONFIG_KEY_0": f"url.{self.remote.as_uri()}.insteadOf",
-            "GIT_CONFIG_VALUE_0": REMOTE,
-        }
+        remote_settings = {"GIT_CONFIG_COUNT": str(len(remotes))}
+        for number, (repo_id, spec) in enumerate(REPOSITORIES.items()):
+            remote_settings[f"GIT_CONFIG_KEY_{number}"] = f"url.{remotes[repo_id].as_uri()}.insteadOf"
+            remote_settings[f"GIT_CONFIG_VALUE_{number}"] = spec.remote
         nodes, hosts = root / "nodes.json", root / "known-hosts"
         nodes.write_text("{}", encoding="utf-8")
         hosts.touch()
         self.enterContext(patch.dict(os.environ, {
-            "PATH": os.environ["PATH"], "MGMT_ENV": "prod", "MGMT_AUDIT_BRANCH_REMOTE": REMOTE,
+            "PATH": os.environ["PATH"], "MGMT_ENV": "prod", "MGMT_AUDIT_EXTERNAL_REPOSITORIES": "1",
             "MGMT_AUDIT_REPO": str(self.repo), "MGMT_AUDIT_REVISION": self.initial,
             "MGMT_AUDIT_NODES": str(nodes), "MGMT_AUDIT_KNOWN_HOSTS": str(hosts), **remote_settings,
         }, clear=True))
@@ -66,56 +95,60 @@ class AuditSourceTests(TestCase):
         self.store.has_pending_jobs.return_value = False
         self.client = self.enterContext(TestClient(app))
 
-    def commit(self, message):
-        git(self.remote, "add", "--all")
-        git(self.remote, "-c", "user.name=CCE Test", "-c", "user.email=test@example.invalid", "commit", "-qm", message)
-        return git(self.remote, "rev-parse", "HEAD")
-
     @staticmethod
-    def write_checks(audit, codes):
-        directory = audit / "files/checks/unix"
-        directory.mkdir(parents=True, exist_ok=True)
-        for code in codes:
-            (directory / f"{code}.sh").write_text("# fixture\n", encoding="utf-8")
-        (audit / "files/kisa_controls.json").write_text(json.dumps([
-            {"id": code, "scope": "linux", "title": f"Check {code}", "method": "automatic"}
-            for code in codes
-        ]), encoding="utf-8")
+    def by_repository(catalog):
+        return {row["id"]: row for row in catalog["repositories"]}
 
-    def test_startup_lists_all_branches_and_sync_persists_selected_commit(self):
+    def test_startup_lists_the_separate_repositories_and_sync_preserves_the_executor(self):
         initial = self.client.get(CATALOG).json()
-        self.assertEqual(initial["branch_status"], "ready")
-        self.assertEqual(initial["branches"], [FEATURE, "main", "other/incomplete"])
-        self.assertIsNone(initial["branch"])
+        repos = self.by_repository(initial)
+        self.assertEqual({key: item["branches"] for key, item in repos.items()}, {
+            "unix": ["feature/unix", "main"], "web": ["feature/web", "main"], "dbms": ["main"],
+        })
+        self.assertTrue(all(row["branch_status"] == "ready" and row["source"] is None for row in repos.values()))
         self.assertEqual(initial["revision"], self.initial)
 
-        applied = self.client.post(SYNC, json={"branch": FEATURE})
+        applied = self.client.post(SYNC, json={"repository": "unix", "branch": "main"})
         self.assertEqual(applied.status_code, 200, applied.text)
-        self.assertEqual(applied.json()["branch"], FEATURE)
-        self.assertEqual(applied.json()["revision"], self.feature)
-        self.assertEqual([check["code"] for check in applied.json()["checks"]], ["U-01", "U-02"])
-        self.assertEqual(load_settings().revision, self.feature)
-        self.assertEqual(self.client.get(CATALOG).json()["branch"], FEATURE)
-        self.assertEqual(self.client.post(SYNC, json={}).json()["revision"], self.feature)
+        self.assertEqual(self.by_repository(applied.json())["unix"]["source"],
+                         {"branch": "main", "revision": self.unix_main})
+        self.assertEqual([check["code"] for check in applied.json()["checks"]], ["U-01", "U-02", "WEB-16"])
+        settings = load_settings()
+        self.assertEqual(settings.revision, applied.json()["revision"])
+        self.assertEqual(git(self.repo, "show", f"{settings.audit_tree}:audit.yml"), "# management executor")
+        self.assertEqual(git(self.repo, "show", f"{settings.audit_tree}:files/checks/unix/U-01.sh"),
+                         "# separate Unix repository")
+        self.assertEqual(settings.unix_support_files(), ("files/checks/unix/lib/load.sh",))
+        self.assertNotIn("fix/", git(self.repo, "ls-tree", "-r", "--name-only", settings.audit_tree))
+        self.assertEqual(self.client.post(SYNC, json={}).json()["revision"], settings.revision)
         self.store.enqueue.assert_not_called()
 
-        git(self.remote, "checkout", "-q", FEATURE)
-        self.write_checks(self.remote / "ansible/audit", ["U-01", "U-02", "U-03"])
-        updated_tip = self.commit("Update the same branch")
-        refreshed = self.client.post(SYNC, json={"branch": FEATURE})
+        again = self.client.post(SYNC, json={"repository": "unix", "branch": "main"})
+        self.assertEqual(again.json()["revision"], settings.revision)
+        self.assertEqual(self.client.post(SYNC, json={"repository": "web", "branch": "main"}).status_code, 422)
+        web = self.client.post(SYNC, json={"repository": "web", "branch": "feature/web"})
+        self.assertEqual(web.status_code, 200, web.text)
+        repos = self.by_repository(web.json())
+        self.assertEqual(repos["web"]["source"], {"branch": "feature/web", "revision": self.web_tip})
+        self.assertEqual(repos["unix"]["source"]["revision"], self.unix_main)
+
+        (self.unix / "check/U-01.sh").unlink()
+        updated_tip = commit(self.unix, "Remove an old check")
+        refreshed = self.client.post(SYNC, json={"repository": "unix", "branch": "main"})
         self.assertEqual(refreshed.status_code, 200, refreshed.text)
-        self.assertEqual(refreshed.json()["revision"], updated_tip)
-        self.assertEqual(git(self.repo, "rev-parse", f"refs/albatross/audit-revisions/{self.feature}"), self.feature)
+        self.assertEqual([check["code"] for check in refreshed.json()["checks"]], ["U-02", "WEB-16"])
+        self.assertEqual(self.by_repository(refreshed.json())["unix"]["source"]["revision"], updated_tip)
 
     def test_invalid_branch_and_active_jobs_preserve_the_current_revision(self):
-        for branch in ("other/incomplete", "--upload-pack=bad"):
-            self.assertEqual(self.client.post(SYNC, json={"branch": branch}).status_code, 422)
+        for repository, branch in (("dbms", "main"), ("unix", "feature/web"), ("unix", "--upload-pack=bad")):
+            self.assertEqual(self.client.post(SYNC, json={"repository": repository, "branch": branch}).status_code, 422)
+        selection = {"repository": "unix", "branch": "main"}
         self.store.has_pending_jobs.return_value = True
-        self.assertEqual(self.client.post(SYNC, json={"branch": FEATURE}).status_code, 409)
+        self.assertEqual(self.client.post(SYNC, json=selection).status_code, 409)
 
         self.store.has_pending_jobs.return_value = False
         with source_lock(self.repo, exclusive=False):
-            self.assertEqual(self.client.post(SYNC, json={"branch": FEATURE}).status_code, 409)
+            self.assertEqual(self.client.post(SYNC, json=selection).status_code, 409)
         self.assertFalse((self.repo / ACTIVE_SOURCE).exists())
         self.assertEqual(load_settings().revision, self.initial)
         self.store.enqueue.assert_not_called()

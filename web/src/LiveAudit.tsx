@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { AuditCheckList, AuditScopeTags } from './AuditCheckPlan'
 import { auditScopeLabel, pendingRun, selectedCceScopes, startScans, syncCatalog, useAuditCatalog, useAuditRuns } from './auditApi'
-import type { AuditRun, AuditScope, ScanScope } from './auditApi'
+import type { AuditRun, AuditScope, CceRepository, ScanScope } from './auditApi'
 import { useServiceHealth } from './serviceHealth'
 import { formatDateTime } from './time'
 import { StatusMark } from './visuals'
@@ -29,6 +29,7 @@ export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onRepo
   const { catalog, error: catalogError, reload: reloadCatalog } = useAuditCatalog(true)
   const [operation, setOperation] = useState<'sync' | 'scan'>()
   const [error, setError] = useState<string>()
+  const [repositoryChoice, setRepositoryChoice] = useState<CceRepository['id']>('unix')
   const [branchDraft, setBranchDraft] = useState<string>()
   const [selected, setSelected] = useState<string[]>(nodeId ? [nodeId] : [])
   const [scope, setScope] = useState<ScanScope>(initialScope === 'fastapi' ? 'auto' : initialScope)
@@ -48,8 +49,12 @@ export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onRepo
   const busyNodes = new Set(runs.filter(pendingRun).map((run) => run.node_id))
   const missingNode = nodeId && catalog && !catalog.targets.some(({ id }) => id === nodeId)
   const validScope = scope === 'auto' || Boolean(catalog?.scopes?.some(({ id }) => id === scope))
-  const branches = catalog?.branches ?? []
-  const branchChoice = branchDraft ?? catalog?.branch ?? ''
+  const repositories = catalog?.repositories ?? []
+  const repository = repositories.find(({ id }) => id === repositoryChoice) ?? repositories[0]
+  const branches = repository?.branches ?? []
+  const source = repository?.source
+  const revision = source?.revision ?? catalog?.revision
+  const branchChoice = branchDraft ?? source?.branch ?? ''
   const branch = branches.includes(branchChoice) ? branchChoice : ''
 
   function targetScopes(id: string) {
@@ -64,7 +69,7 @@ export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onRepo
     setError(undefined)
     setOperation('sync')
     try {
-      const applied = await syncCatalog(branch || undefined)
+      const applied = await syncCatalog(repository && branch ? { repository: repository.id, branch } : undefined)
       setBranchDraft(undefined)
       reloadCatalog(applied)
     } catch (failure) {
@@ -98,13 +103,27 @@ export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onRepo
             <header className="panel-heading"><h2 id="live-catalog-title">Git 점검 스크립트</h2></header>
             <div className="panel-body audit-catalog">
               <div className="audit-catalog-version">
-                {catalog && <p>현재 적용 <strong>{catalog.branch ?? '고정 커밋'}</strong> <code title={catalog.revision}>{catalog.revision.slice(0, 12)}</code></p>}
+                {revision && <p>현재 적용 <strong>{source && repository ? `${repository.name} / ${source.branch}` : '관리 앱 기본 점검'}</strong> <code title={revision}>{revision.slice(0, 12)}</code></p>}
                 <p className="subtle" role="status">
-                  {operation === 'sync' ? '동기화 중' : catalog ? catalog.ready ? '동기화 완료' : '동기화 필요' : catalogError ? '점검 설정 필요' : '점검 설정 조회 중'}
+                  {operation === 'sync' ? '동기화 중' : catalog ? catalog.ready ? source ? '동기화 완료' : '기본 점검 준비됨' : '동기화 필요' : catalogError ? '점검 설정 필요' : '점검 설정 조회 중'}
                 </p>
-                {catalog?.branch_status === 'unavailable' && <p className="subtle">스크립트 동기화를 누르면 브랜치를 다시 조회합니다.</p>}
+                {repository?.branch_status === 'unavailable' && <p className="subtle">스크립트 동기화를 누르면 브랜치를 다시 조회합니다.</p>}
               </div>
               <div className="audit-catalog-controls">
+                {repository && <div className="audit-branch-control">
+                  <label htmlFor="audit-repository">CCE 저장소</label>
+                  <span className="select-wrap"><select id="audit-repository" className="form-control" value={repository.id}
+                    disabled={Boolean(operation)} onChange={(event) => {
+                      const choice = repositories.find(({ id }) => id === event.target.value)
+                      if (choice) {
+                        setRepositoryChoice(choice.id)
+                        setBranchDraft(undefined)
+                        setError(undefined)
+                      }
+                    }}>
+                    {repositories.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+                  </select><ChevronDown size={16} aria-hidden="true" /></span>
+                </div>}
                 {branches.length > 0 && <div className="audit-branch-control">
                   <label htmlFor="audit-branch">Git 브랜치</label>
                   <span className="select-wrap"><select id="audit-branch" className="form-control" value={branch}

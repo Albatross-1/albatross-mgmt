@@ -9,7 +9,7 @@ import sys
 import tarfile
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,14 +17,17 @@ from tempfile import TemporaryDirectory
 from pydantic import TypeAdapter
 
 from .audit_models import AuditProgress, AuditRun, CceCheck, NodeId, NodeSettings, Observation, Revision, Web16Change
-from .audit_source import AuditUnavailable, BranchSource, active_source
+from .audit_source import (
+    AuditScriptsUnavailable, AuditUnavailable, BranchSource, CceRepository, REPOSITORIES, RepositoryId,
+    RepositorySelection, active_source,
+)
 from .stack_state import VPC
 from .stacks import StackConfig, load_stack_registry
 
 PLAYBOOK_FILES = ("audit.yml", "recheck.yml", "files/audit_node.py")
 KISA_FILES = ("tasks/kisa-stage.yml", "files/kisa_controls.py", "files/kisa_controls.json")
 CCE_FILES = ("files/cce_checks.py", "tasks/cce-progress.yml")
-SCRIPT_GROUPS = {"linux": ("unix", "U"), "nginx": ("web", "WEB"), "postgresql": ("db", "D")}
+SCRIPT_GROUPS = {repository.scope: (repository.directory, repository.prefix) for repository in REPOSITORIES.values()}
 WEB16_PLAYBOOK = "remediate-kisa.yml"
 WEB16_SCRIPT = "files/remediate_kisa.py"
 
@@ -42,19 +45,68 @@ class AuditSettings:
     def base_revision(self) -> str:
         return self.source.base_revision if self.source else self.revision
 
-    def git(self, *args, timeout: int = 10) -> bytes:
+    def git(self, *args, timeout: int = 10, data: bytes | None = None, env: dict | None = None) -> bytes:
         try:
-            proc = subprocess.run(
+            return subprocess.run(
                 ["git", "-c", f"safe.directory={self.repo}", "-C", str(self.repo), *args],
                 capture_output=True,
-                stdin=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL if data is None else None,
+                input=data,
                 timeout=timeout,
-                env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+                env={**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})},
                 check=True,
-            )
+            ).stdout
         except (OSError, subprocess.SubprocessError):
             raise AuditUnavailable("설정한 Git 저장소 또는 고정 커밋을 확인하세요.") from None
-        return proc.stdout
+
+    def repository_index_entries(self, repository: CceRepository, revision: str) -> list[bytes]:
+        listing = self.git("ls-tree", "-rz", revision, "--", "check/")
+        scope_dir = f"files/checks/{repository.directory}/".encode("ascii")
+        check_name = re.compile(rb"%s-[0-9]{2}\.sh" % repository.prefix.encode("ascii"))
+        helper_name = re.compile(rb"(?:cce_result\.sh|lib/[a-z]+\.sh)")
+        entries = []
+        found_check = False
+        for entry in filter(None, listing.split(b"\0")):
+            metadata, _, path = entry.partition(b"\t")
+            mode, kind, blob = metadata.split()
+            if kind != b"blob" or mode not in (b"100644", b"100755") or not path.startswith(b"check/"):
+                continue
+            relative = path.removeprefix(b"check/")
+            check = bool(check_name.fullmatch(relative))
+            if check or (repository.scope == "linux" and helper_name.fullmatch(relative)):
+                entries.append(mode + b" " + blob + b"\t" + scope_dir + relative + b"\0")
+                found_check |= check
+        if not found_check:
+            raise AuditScriptsUnavailable(f"{repository.name}의 선택한 브랜치에 점검 쉘 스크립트가 없습니다.")
+        return entries
+
+    def assemble_checks(self, selections: dict[RepositoryId, RepositorySelection]) -> str:
+        base = replace(self, revision=self.base_revision, source=None)
+        base_tree = self.git("rev-parse", "--verify", f"{base.audit_tree}^{{tree}}").decode("ascii").strip()
+        changes = []
+        for repo_id, selection in selections.items():
+            repository = REPOSITORIES[repo_id]
+            listing = self.git("ls-tree", "-rz", base_tree, "--", f"files/checks/{repository.directory}/")
+            for entry in filter(None, listing.split(b"\0")):
+                path = entry.partition(b"\t")[2]
+                changes.append(b"0 " + b"0" * 40 + b"\t" + path + b"\0")
+            changes.extend(self.repository_index_entries(repository, selection.revision))
+        with TemporaryDirectory(prefix="albatross-audit-index-") as directory:
+            env = {"GIT_INDEX_FILE": str(Path(directory) / "index")}
+            self.git("read-tree", base_tree, env=env)
+            self.git("update-index", "-z", "--index-info", data=b"".join(changes), env=env)
+            tree = self.git("write-tree", env=env).decode("ascii").strip()
+        if tree == base_tree:
+            return base.revision
+        identity = {
+            f"GIT_{role}_{key}": value
+            for role in ("AUTHOR", "COMMITTER")
+            for key, value in (("NAME", "Albatross CCE"), ("EMAIL", "cce@albatross.invalid"),
+                               ("DATE", "2000-01-01T00:00:00Z"))
+        }
+        return self.git(
+            "commit-tree", tree, "-p", base.revision, "-m", "Albatross CCE check bundle", env=identity,
+        ).decode("ascii").strip()
 
     @cached_property
     def audit_tree(self) -> str:

@@ -6,11 +6,16 @@ export type CceScope = 'linux' | 'nginx' | 'postgresql'
 export type ScanScope = 'auto' | CceScope
 export type AuditScope = ScanScope | 'fastapi'
 export type CceCheck = { code: string; scope: CceScope; title: string; script?: string | null }
+export type CceRepository = {
+  id: 'unix' | 'web' | 'dbms'
+  name: string
+  branches: string[]
+  branch_status: 'disabled' | 'ready' | 'unavailable'
+  source: { branch: string; revision: string } | null
+}
 export type Catalog = {
   revision: string
-  branch?: string | null
-  branches?: string[]
-  branch_status?: 'disabled' | 'ready' | 'unavailable'
+  repositories?: CceRepository[]
   ready: boolean
   web16_ready?: boolean
   targets: AuditTarget[]
@@ -107,7 +112,8 @@ function post<T>(path: string, body: object = {}) {
 }
 
 export const getCatalog = (signal: AbortSignal) => auditRequest<Catalog>('/catalog', { signal })
-export const syncCatalog = (branch?: string) => post<Catalog>('/catalog/sync', branch ? { branch } : {})
+export const syncCatalog = (source?: { repository: CceRepository['id']; branch: string }) =>
+  post<Catalog>('/catalog/sync', source ?? {})
 export const startScans = (nodeIds: string[], scope: ScanScope = 'auto') => post<AuditRun[]>('/runs', {
   node_ids: nodeIds, ...(scope === 'auto' ? {} : { audit_scope: scope }),
 })

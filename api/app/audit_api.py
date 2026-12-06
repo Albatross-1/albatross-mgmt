@@ -8,8 +8,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from .audit_models import AuditDetail, AuditRun, AuditTarget, CceCheck, ScopeOption, StartScans, Web16Plan
 from .audit_runner import AuditSettings, AuditUnavailable, load_settings
 from .audit_source import (
-    BRANCH_PREFIX, AuditSourceBusy, BranchIndex, BranchSource, active_source, configured_remote, discover_branches,
-    publish_source, source_lock,
+    BRANCH_PREFIX, REPOSITORIES, AuditScriptsUnavailable, AuditSourceBusy, BranchIndex, BranchSource, RepositoryId,
+    RepositorySelection, active_source, discover_branches, external_repositories_enabled, publish_source, source_lock,
 )
 from .audit_store import AuditStore, PendingRun, StaleRecheck, StaleRepair, StaleWeb16Plan
 from .database_settings import database_dsn
@@ -36,11 +36,17 @@ SCOPES = [
 ]
 
 
-class Catalog(BaseModel):
-    revision: str
-    branch: str | None
+class RepositoryCatalog(BaseModel):
+    id: RepositoryId
+    name: str
     branches: list[str]
     branch_status: Literal["disabled", "ready", "unavailable"]
+    source: RepositorySelection | None
+
+
+class Catalog(BaseModel):
+    revision: str
+    repositories: list[RepositoryCatalog]
     ready: bool
     web16_ready: bool
     targets: list[AuditTarget]
@@ -50,6 +56,7 @@ class Catalog(BaseModel):
 
 class SyncCatalog(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    repository: RepositoryId | None = None
     branch: str | None = Field(default=None, min_length=1, max_length=1024)
 
 
@@ -60,14 +67,19 @@ def store() -> AuditStore:
         raise AuditUnavailable(str(exc)) from None
 
 
-def describe_catalog(settings: AuditSettings, branch_index: BranchIndex) -> Catalog:
+def describe_catalog(settings: AuditSettings, indexes: dict[RepositoryId, BranchIndex]) -> Catalog:
     try:
         checks = settings.scan_checks() or []
     except AuditUnavailable:
         checks = []
+    selected = settings.source.selections if settings.source else {}
     return Catalog(
-        revision=settings.revision, branch=settings.source.branch if settings.source else None,
-        branches=list(branch_index.branches), branch_status=branch_index.status,
+        revision=settings.revision,
+        repositories=[
+            RepositoryCatalog(id=repo_id, name=REPOSITORIES[repo_id].name, branches=list(index.branches),
+                              branch_status=index.status, source=selected.get(repo_id))
+            for repo_id, index in indexes.items()
+        ],
         ready=bool(checks), web16_ready=bool(checks) and settings.web16_ready(),
         scopes=SCOPES, checks=checks,
         targets=[
@@ -85,7 +97,7 @@ Settings = Annotated[AuditSettings, Depends(scoped_settings)]
 
 
 def queue_settings(settings: Settings):
-    if configured_remote() is None:
+    if not external_repositories_enabled():
         yield settings
         return
     try:
@@ -103,51 +115,60 @@ QueueSettings = Annotated[AuditSettings, Depends(queue_settings)]
 
 @router.get("/catalog")
 def catalog(request: Request, settings: Settings) -> Catalog:
-    return describe_catalog(settings, getattr(request.app.state, "audit_branch_index", BranchIndex()))
+    return describe_catalog(settings, getattr(request.app.state, "audit_branch_index", {}))
 
 
 @router.post("/catalog/sync", dependencies=[Depends(json_request)])
 def sync_catalog(request: Request, settings: Settings, body: SyncCatalog | None = None) -> Catalog:
-    branch_index = discover_branches()
-    if branch_index.status == "unavailable":
-        previous = getattr(request.app.state, "audit_branch_index", BranchIndex())
-        branch_index = BranchIndex("unavailable", previous.branches)
-    request.app.state.audit_branch_index = branch_index
-    branch = body.branch if body else None
-    if branch is None:
+    previous = getattr(request.app.state, "audit_branch_index", {})
+    indexes = {
+        repo_id: BranchIndex("unavailable", previous[repo_id].branches)
+        if index.status == "unavailable" and repo_id in previous else index
+        for repo_id, index in discover_branches().items()
+    }
+    request.app.state.audit_branch_index = indexes
+    if not body or body.branch is None:
         settings.sync()
-        return describe_catalog(settings, branch_index)
+        return describe_catalog(settings, indexes)
+    repo_id = body.repository
+    if repo_id is None or repo_id not in indexes:
+        raise HTTPException(status_code=422, detail="CCE 점검 저장소를 선택하세요.")
+    repository, branch_index = REPOSITORIES[repo_id], indexes[repo_id]
     if branch_index.status == "unavailable":
-        raise HTTPException(status_code=503, detail="Git 저장소의 브랜치를 불러오지 못했습니다.")
-    if branch not in branch_index.branches:
+        raise HTTPException(status_code=503, detail=f"{repository.name}의 브랜치를 불러오지 못했습니다.")
+    if body.branch not in branch_index.branches:
         raise HTTPException(status_code=422, detail="Git 저장소에서 조회한 브랜치를 선택하세요.")
-    remote = configured_remote()
-    if remote is None:
-        raise HTTPException(status_code=503, detail="CCE Git 저장소 설정을 확인하세요.")
     try:
         with source_lock(settings.repo, exclusive=True):
-            ref = f"{BRANCH_PREFIX}{branch}"
-            incoming = "refs/albatross/audit-incoming"
+            ref = f"{BRANCH_PREFIX}{body.branch}"
+            incoming = f"refs/albatross/audit-repository-incoming/{repo_id}"
             settings.git("check-ref-format", ref)
             settings.git(
                 "fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head",
-                "--", remote, f"+{ref}:{incoming}", timeout=45,
+                "--", repository.remote, f"+{ref}:{incoming}", timeout=45,
             )
-            revision = settings.git("rev-parse", "--verify", f"{incoming}^{{commit}}").decode("ascii").strip()
-            source = BranchSource(remote=remote, branch=branch, revision=revision, base_revision=settings.base_revision)
-            candidate = replace(settings, revision=revision, source=source)
-            result = describe_catalog(candidate, branch_index)
-            if not result.ready:
-                raise HTTPException(status_code=422, detail="선택한 브랜치에 CCE 점검 파일과 목록이 갖춰져 있지 않습니다.")
+            tip = settings.git("rev-parse", "--verify", f"{incoming}^{{commit}}").decode("ascii").strip()
             current = active_source(settings.repo, settings.base_revision)
+            selections = (current.selections if current else {}) | {
+                repo_id: RepositorySelection(branch=body.branch, revision=tip),
+            }
+            revision = settings.assemble_checks(selections)
+            source = BranchSource(revision=revision, base_revision=settings.base_revision, selections=selections)
+            candidate = replace(settings, revision=revision, source=source)
+            result = describe_catalog(candidate, indexes)
+            if not any(check.scope == repository.scope and check.script for check in result.checks):
+                raise HTTPException(status_code=422, detail=f"{repository.name}에서 실행 목록에 맞는 점검 항목을 찾지 못했습니다.")
             current_revision = current.revision if current else settings.base_revision
             if current_revision != revision and store().has_pending_jobs():
                 raise HTTPException(status_code=409, detail="대기 중이거나 실행 중인 CCE 작업이 끝난 뒤 동기화하세요.")
+            settings.git("update-ref", f"refs/albatross/audit-repository/{repo_id}/{tip}", tip)
             settings.git("update-ref", f"refs/albatross/audit-revisions/{revision}", revision)
             publish_source(settings.repo, source)
             return result
     except AuditSourceBusy as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
+    except AuditScriptsUnavailable as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
 @router.get("/runs")
