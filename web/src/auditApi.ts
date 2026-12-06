@@ -8,6 +8,9 @@ export type AuditScope = ScanScope | 'fastapi'
 export type CceCheck = { code: string; scope: CceScope; title: string; script?: string | null }
 export type Catalog = {
   revision: string
+  branch?: string | null
+  branches?: string[]
+  branch_status?: 'disabled' | 'ready' | 'unavailable'
   ready: boolean
   web16_ready?: boolean
   targets: AuditTarget[]
@@ -104,7 +107,7 @@ function post<T>(path: string, body: object = {}) {
 }
 
 export const getCatalog = (signal: AbortSignal) => auditRequest<Catalog>('/catalog', { signal })
-export const syncCatalog = () => post<Catalog>('/catalog/sync')
+export const syncCatalog = (branch?: string) => post<Catalog>('/catalog/sync', branch ? { branch } : {})
 export const startScans = (nodeIds: string[], scope: ScanScope = 'auto') => post<AuditRun[]>('/runs', {
   node_ids: nodeIds, ...(scope === 'auto' ? {} : { audit_scope: scope }),
 })
@@ -143,7 +146,13 @@ export function useAuditCatalog(active: boolean) {
     return () => { controller.abort(); window.clearTimeout(timer) }
   }, [active, request])
 
-  return { ...state, reload: () => setRequest((previous) => previous + 1) }
+  return {
+    ...state,
+    reload: (catalog?: Catalog) => {
+      if (catalog) setState({ catalog })
+      setRequest((previous) => previous + 1)
+    },
+  }
 }
 
 export function useAuditRuns() {

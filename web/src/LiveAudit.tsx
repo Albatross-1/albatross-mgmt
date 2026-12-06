@@ -29,6 +29,7 @@ export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onRepo
   const { catalog, error: catalogError, reload: reloadCatalog } = useAuditCatalog(true)
   const [operation, setOperation] = useState<'sync' | 'scan'>()
   const [error, setError] = useState<string>()
+  const [branchDraft, setBranchDraft] = useState<string>()
   const [selected, setSelected] = useState<string[]>(nodeId ? [nodeId] : [])
   const [scope, setScope] = useState<ScanScope>(initialScope === 'fastapi' ? 'auto' : initialScope)
   const jobs = useAuditRuns()
@@ -47,6 +48,9 @@ export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onRepo
   const busyNodes = new Set(runs.filter(pendingRun).map((run) => run.node_id))
   const missingNode = nodeId && catalog && !catalog.targets.some(({ id }) => id === nodeId)
   const validScope = scope === 'auto' || Boolean(catalog?.scopes?.some(({ id }) => id === scope))
+  const branches = catalog?.branches ?? []
+  const branchChoice = branchDraft ?? catalog?.branch ?? ''
+  const branch = branches.includes(branchChoice) ? branchChoice : ''
 
   function targetScopes(id: string) {
     const names = (servicesByNode.get(id) ?? []).filter(({ kind }) => kind === 'service').map(({ name }) => name)
@@ -54,14 +58,15 @@ export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onRepo
   }
 
   const plannedScopes = new Set(selected.flatMap(targetScopes))
-  const plannedChecks = (catalog?.checks ?? []).filter((check) => plannedScopes.has(check.scope))
+  const plannedChecks = (catalog?.checks ?? []).filter((check) => !selected.length || plannedScopes.has(check.scope))
 
   async function sync() {
     setError(undefined)
     setOperation('sync')
     try {
-      await syncCatalog()
-      reloadCatalog()
+      const applied = await syncCatalog(branch || undefined)
+      setBranchDraft(undefined)
+      reloadCatalog(applied)
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : '스크립트 동기화에 실패했습니다.')
     } finally {
@@ -92,11 +97,24 @@ export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onRepo
           <section className="card panel" aria-labelledby="live-catalog-title">
             <header className="panel-heading"><h2 id="live-catalog-title">Git 점검 스크립트</h2></header>
             <div className="panel-body audit-catalog">
-              <p className="subtle" role="status">
-                {operation === 'sync' ? '동기화 중' : catalog ? catalog.ready ? '동기화 완료' : '동기화 필요' : catalogError ? '점검 설정 필요' : '점검 설정 조회 중'}
-                {catalog && <code title={catalog.revision}> · {catalog.revision.slice(0, 12)}</code>}
-              </p>
-              <button className="btn btn-outline ops-button" type="button" disabled={!catalog || Boolean(operation)} onClick={() => void sync()}><RefreshCw size={16} aria-hidden="true" />스크립트 동기화</button>
+              <div className="audit-catalog-version">
+                {catalog && <p>현재 적용 <strong>{catalog.branch ?? '고정 커밋'}</strong> <code title={catalog.revision}>{catalog.revision.slice(0, 12)}</code></p>}
+                <p className="subtle" role="status">
+                  {operation === 'sync' ? '동기화 중' : catalog ? catalog.ready ? '동기화 완료' : '동기화 필요' : catalogError ? '점검 설정 필요' : '점검 설정 조회 중'}
+                </p>
+                {catalog?.branch_status === 'unavailable' && <p className="subtle">스크립트 동기화를 누르면 브랜치를 다시 조회합니다.</p>}
+              </div>
+              <div className="audit-catalog-controls">
+                {branches.length > 0 && <div className="audit-branch-control">
+                  <label htmlFor="audit-branch">Git 브랜치</label>
+                  <span className="select-wrap"><select id="audit-branch" className="form-control" value={branch}
+                    disabled={Boolean(operation)} onChange={(event) => setBranchDraft(event.target.value)}>
+                    <option value="">현재 버전</option>
+                    {branches.map((name) => <option key={name} value={name}>{name}</option>)}
+                  </select><ChevronDown size={16} aria-hidden="true" /></span>
+                </div>}
+                <button className="btn btn-outline ops-button" type="button" disabled={!catalog || Boolean(operation)} onClick={() => void sync()}><RefreshCw size={16} aria-hidden="true" />스크립트 동기화</button>
+              </div>
             </div>
           </section>
           <section className="card panel" aria-labelledby="live-targets-title">
@@ -132,7 +150,7 @@ export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onRepo
                 })}
               </ul>
             ) : <p className="panel-body subtle">등록된 점검 대상 없음</p>}
-            <AuditCheckList checks={plannedChecks} />
+            <AuditCheckList checks={plannedChecks} label={selected.length ? '선택한 서버의 기본 점검 항목' : '동기화된 점검 항목'} />
             <footer className="run-controls">
               <button className="btn btn-solid ops-button" type="button" disabled={!catalog?.ready || !validScope || !selected.length || selected.some((id) => busyNodes.has(id)) || Boolean(operation)}
                 onClick={() => void scan()}><Play size={16} aria-hidden="true" />점검 실행</button>

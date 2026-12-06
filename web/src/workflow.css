@@ -169,6 +169,11 @@ dialog .button-group { justify-content: flex-end; }
   .report-body, .cost-chart { padding: 12px; }
 }
 .audit-catalog { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.audit-catalog-version { min-width: 0; overflow-wrap: anywhere; }
+.audit-catalog-version p { margin: 0; }
+.audit-catalog-controls { display: flex; width: 100%; flex-wrap: wrap; align-items: end; gap: 8px 12px; }
+.audit-branch-control { display: grid; flex: 1 1 12rem; min-width: 0; gap: 4px; }
+.audit-branch-control .select-wrap { width: 100%; }
 .audit-scope { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--light-line); font-size: .8125rem; }
 .audit-scope select { min-height: 44px; }
 .audit-scope-hint { margin: 0; padding: 9px 16px; font-size: .8125rem; }

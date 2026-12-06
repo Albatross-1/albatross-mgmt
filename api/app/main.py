@@ -33,6 +33,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 
 from .audit_api import router as audit_router
 from .audit_runner import AuditUnavailable, load_settings, vmware_nodes
+from .audit_source import discover_branches
 from .audit_store import AuditStore
 from .auth import (
     BOOTSTRAP_FILE_VAR, initialize_console_auth, require_management_access, require_same_origin, router as auth_router,
@@ -79,12 +80,14 @@ management_host_sampler = ManagementHostSampler()
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI):
+async def lifespan(app: FastAPI):
     if os.getenv(BOOTSTRAP_FILE_VAR):
         try:
             await asyncio.to_thread(initialize_console_auth)
         except HTTPException:
             raise RuntimeError("관리 콘솔 인증 초기화에 실패했습니다. 비밀번호 파일과 관리 DB를 확인하세요.") from None
+    if os.getenv("MGMT_ENV") == "prod":
+        app.state.audit_branch_index = await asyncio.to_thread(discover_branches)
     if os.getenv("MGMT_ENV") != "prod" or not (os.getenv("MGMT_STACKS_FILE") or all(traffic_probe_settings())):
         yield
         return

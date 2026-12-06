@@ -26,6 +26,7 @@ x-auth-env: &auth-env # 동일 출처 로그인과 개인 복구 공통 설정
 x-audit-env: &audit-env # CCE 인벤토리와 점검 소스
   MGMT_AUDIT_REPO: /srv/audit-checkout # 컨테이너의 점검 Git 작업 공간
   MGMT_AUDIT_REVISION: "${MGMT_AUDIT_REVISION:-}" # 승인된 점검 소스의 전체 Git SHA
+  MGMT_AUDIT_BRANCH_REMOTE: "${MGMT_AUDIT_BRANCH_REMOTE-https://github.com/Albatross-1/albatross-mgmt.git}" # CCE 화면에서 조회할 Git 원격
   MGMT_AUDIT_NODES: "${MGMT_AUDIT_NODES_FILE:-/etc/albatross/audit-aws.json}" # 스택 등록을 끈 단일 환경의 AWS 점검 인벤토리
   MGMT_AUDIT_VMWARE_NODES: /etc/albatross/vmware.json # VMware 점검 인벤토리
   MGMT_AUDIT_KNOWN_HOSTS: /etc/albatross/ssh-known-hosts # 검증한 SSH 호스트 키

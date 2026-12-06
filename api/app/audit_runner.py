@@ -17,6 +17,7 @@ from tempfile import TemporaryDirectory
 from pydantic import TypeAdapter
 
 from .audit_models import AuditProgress, AuditRun, CceCheck, NodeId, NodeSettings, Observation, Revision, Web16Change
+from .audit_source import AuditUnavailable, BranchSource, active_source
 from .stack_state import VPC
 from .stacks import StackConfig, load_stack_registry
 
@@ -28,10 +29,6 @@ WEB16_PLAYBOOK = "remediate-kisa.yml"
 WEB16_SCRIPT = "files/remediate_kisa.py"
 
 
-class AuditUnavailable(Exception):
-    pass
-
-
 @dataclass(frozen=True)
 class AuditSettings:
     revision: str
@@ -39,6 +36,11 @@ class AuditSettings:
     nodes: dict[str, NodeSettings]
     known_hosts: Path
     private_key: Path | None
+    source: BranchSource | None = None
+
+    @property
+    def base_revision(self) -> str:
+        return self.source.base_revision if self.source else self.revision
 
     def git(self, *args, timeout: int = 10) -> bytes:
         try:
@@ -278,7 +280,8 @@ def load_settings(stack: StackConfig | None = None) -> AuditSettings:
             raise ValueError
     except (OSError, ValueError, TypeError):
         raise AuditUnavailable("CCE 대상 인벤토리 또는 SSH 설정 파일을 확인하세요.") from None
-    return AuditSettings(revision, repo, nodes, known_hosts, private_key)
+    source = active_source(repo, revision)
+    return AuditSettings(source.revision if source else revision, repo, nodes, known_hosts, private_key, source)
 
 
 def write_inventory(path: Path, run: AuditRun, node: NodeSettings, settings: AuditSettings, variables: dict | None = None):

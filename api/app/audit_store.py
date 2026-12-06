@@ -164,6 +164,16 @@ class AuditStore:
                     WHERE state = 'succeeded';
             """)
 
+    def has_pending_jobs(self) -> bool:
+        with self.connect() as connection:
+            return connection.execute("""
+                SELECT EXISTS (
+                    SELECT 1 FROM albatross_audit_run WHERE state IN ('queued', 'running')
+                    UNION ALL
+                    SELECT 1 FROM albatross_web16_plan WHERE state IN ('queued', 'running')
+                ) AS pending
+            """).fetchone()["pending"]
+
     def enqueue(
         self, targets: dict[str, NodeSettings], revision: str, repair_of: UUID | None = None,
         *, audit_scope: AuditScope = "auto", recheck_of: UUID | None = None, web16_plan_id: UUID | None = None,

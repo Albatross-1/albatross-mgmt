@@ -137,7 +137,7 @@
 - 관리 호스트는 등록 스택의 실제 VPC에서 실행 중이며 SSM으로 접속할 수 있는 EC2를 찾는다. API와 점검 워커는 같은 읽기 전용 대상 목록을 사용하고, 생성 시각과 스택·리전·VPC·EC2 범위를 검증한다. 호스트는 EC2별 SSM SSH 경로를 점검 시 열며 기존 수동 등록 경로도 지원한다.
 - 등록된 Terraform state에서 VPC가 교체되면 CCE는 같은 state의 리전·계정·프로젝트를 대조해 새 VPC의 EC2를 조회한다. 다른 스택이 등록한 VPC는 해당 스택에서만 점검할 수 있다. 두 state가 같은 미등록 VPC를 가리키면 두 스택 모두 점검 대상이 비어 있다.
 
-1. `GET /api/audit/catalog`에서 등록 노드와 현재 준비된 실행 범위를 조회한다. `POST /api/audit/catalog/sync`는 승인된 저장소에서 `MGMT_AUDIT_REVISION`의 커밋을 동기화한다.
+1. 관리 API 시작 시 `MGMT_AUDIT_BRANCH_REMOTE`의 모든 브랜치 이름을 조회한다. `GET /api/audit/catalog`는 등록 노드와 점검 항목, 조회한 `branches`, 적용한 `branch`와 `revision`을 반환한다. `POST /api/audit/catalog/sync`에 `{"branch":"브랜치명"}`을 보내면 설정된 원격에서 해당 브랜치의 최신 커밋을 가져온다. 점검 목록을 검증한 뒤 API와 워커가 공유하는 점검 저장소에 적용 버전을 저장한다. 본문에 브랜치가 없으면 현재 버전을 동기화한다. 실행 중이거나 대기 중인 CCE 작업이 있으면 커밋 변경 요청에 409를 반환한다. 이 설정은 관리 VM의 모든 스택에 공통 적용된다.
 2. `POST /api/audit/runs`는 노드 ID와 선택 범위를 검증하고 노드별 작업을 등록한다. 워커가 OS·서비스 확인, 스크립트 전송, 점검 및 결과 수집의 실제 진행을 저장한다.
 3. `GET /api/audit/runs`와 `GET /api/audit/runs/{run_id}`로 작업 상태, 항목별 증적, 판정 방식과 점검 시각을 읽는다. `POST /api/audit/runs/{run_id}/recheck`는 최근 실행 범위를 다시 확인한다.
 4. `WEB-16`은 `web16-plan`에서 읽은 파일과 변경 계획을 확인하고 승인한 계획 ID로 적용한다. 현재 점검 결과, 등록 정보, 고정 커밋과 설정 지문을 대조한 후 같은 Nginx 범위를 재점검한다. auditd 조치는 별도 승인된 노드에 적용한다.

@@ -7,13 +7,13 @@ export function AuditScopeTags({ scopes }: { scopes: CceScope[] }) {
   </span>
 }
 
-export function AuditCheckList({ checks }: { checks: CceCheck[] }) {
+export function AuditCheckList({ checks, label = '선택한 서버의 기본 점검 항목' }: { checks: CceCheck[]; label?: string }) {
   if (!checks.length) return null
 
   const groups = (['linux', 'nginx', 'postgresql'] as const).filter((scope) => checks.some((check) => check.scope === scope))
   return (
     <details className="audit-check-plan">
-      <summary>선택한 서버의 기본 점검 항목 <span className="subtle">{checks.length}종</span></summary>
+      <summary>{label} <span className="subtle">{checks.length}종</span></summary>
       {groups.map((scope) => <section key={scope}>
         <h3>{auditScopeLabels[scope]}</h3>
         <ul>{checks.filter((check) => check.scope === scope).map((check) => <li key={check.code}>
