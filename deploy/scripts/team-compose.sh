@@ -153,6 +153,14 @@ deploy_services() {
     compose up --detach --no-build --wait --wait-timeout 180 "$@"
 }
 
+run_host_playbook() {
+    if [ -n "${MGMT_ANSIBLE_PLAYBOOK_PYTHON:-}" ]; then
+        "$MGMT_ANSIBLE_PLAYBOOK_PYTHON" -m ansible.cli.playbook "$@"
+    else
+        ansible-playbook "$@"
+    fi
+}
+
 ensure_terraform_sandbox() {
     if systemctl is-active --quiet albatross-terraform-sandbox &&
         [ -S /run/albatross-terraform/runner.sock ] &&
@@ -161,9 +169,9 @@ ensure_terraform_sandbox() {
     fi
     check_idle "$@"
     if sudo -n true 2>/dev/null; then
-        ansible-playbook -i localhost, ansible/configure-terraform-sandbox.yml
+        run_host_playbook -i localhost, ansible/configure-terraform-sandbox.yml
     else
-        ansible-playbook -i localhost, -K ansible/configure-terraform-sandbox.yml
+        run_host_playbook -i localhost, -K ansible/configure-terraform-sandbox.yml
     fi
     test -S /run/albatross-terraform/runner.sock
 }
@@ -204,7 +212,7 @@ ensure_vpc_monitoring() {
     if [ "$(id -u)" -ne 0 ] && ! sudo -n true 2>/dev/null; then
         set -- -K "$@"
     fi
-    ansible-playbook "$@"
+    run_host_playbook "$@"
 }
 
 as_operator() {

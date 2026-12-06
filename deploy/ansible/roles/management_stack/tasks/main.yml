@@ -17,6 +17,7 @@
     MGMT_DOCKER_SUDO: '0'
     MGMT_RELEASE_OPERATOR: "{{ team_operator }}"
     MGMT_IMAGE_ENV_FILE: "{{ lookup('ansible.builtin.env', 'MGMT_IMAGE_ENV_FILE') }}"
+    MGMT_ANSIBLE_PLAYBOOK_PYTHON: "{{ ansible_playbook_python }}"
   register: team_deployment
   changed_when: team_deployment.stderr is search('Created|Recreated|Started|Restarted')
   when: not ansible_check_mode
