@@ -10,17 +10,20 @@ from pathlib import Path
 from uuid import uuid4
 
 PLAYBOOKS = (
-    "deploy.yml", "prepare-hosts.yml", "deploy-observability.yml", "deploy-scap.yml",
+    "deploy.yml", "prepare-hosts.yml", "deploy-scap.yml",
     "deploy-db.yml", "deploy-api.yml", "deploy-web.yml", "deploy-priority-proxy.yml", "backup-db.yml",
 )
 ROLE_NAMES = ("example_db", "example_api", "example_web", "priority_proxy")
 SUPPORT_FILES = (
-    "files/postgres_recovery.py", "files/extract_ubuntu_scap.py", "files/service_health.py",
-    "tasks/db-aws-cli.yml", "templates/telegraf.conf.j2", "templates/telegraf.service.j2",
+    "files/postgres_recovery.py", "files/extract_ubuntu_scap.py", "tasks/db-aws-cli.yml",
     "vars/Ubuntu.yml", "callback_plugins/albatross_progress.py", "verify-example-deployment.yml",
 )
 PATRONI_DEPLOYMENT_FILES = ("deploy-patroni-app-db.yml", "tasks/read-patroni-db-role.yml")
-TELEGRAF_LOG_FILES = ("tasks/telegraf-nginx-log-access.yml",)
+OPTIONAL_DEPLOYMENT_FILES = (
+    "deploy-monitoring-access.yml", "tasks/prepare-postgresql-uuid.yml",
+    "deploy-observability.yml", "files/service_health.py", "tasks/telegraf-nginx-log-access.yml",
+    "templates/telegraf.conf.j2", "templates/telegraf.service.j2",
+)
 RUNNING = ("queued", "running")
 REVISION = re.compile(r"[0-9a-f]{64}")
 PUBLIC_PATH = re.compile(r"[a-zA-Z0-9_./-]{1,180}")
@@ -51,10 +54,13 @@ def digest(files):
 def deployment_source(root: Path) -> dict[str, str]:
     root = root.resolve(strict=True)
     paths = {root / name for name in (*PLAYBOOKS, *SUPPORT_FILES)}
-    for support in (PATRONI_DEPLOYMENT_FILES, TELEGRAF_LOG_FILES):
-        optional_paths = {root / name for name in support}
-        if any(path.exists() or path.is_symlink() for path in optional_paths):
-            paths.update(optional_paths)
+    patroni_paths = {root / name for name in PATRONI_DEPLOYMENT_FILES}
+    if any(path.exists() or path.is_symlink() for path in patroni_paths):
+        paths.update(patroni_paths)
+    for name in OPTIONAL_DEPLOYMENT_FILES:
+        path = root / name
+        if path.exists() or path.is_symlink():
+            paths.add(path)
     for role in ROLE_NAMES:
         prefix = root / "roles" / role
         paths.add(prefix / "tasks/main.yml")

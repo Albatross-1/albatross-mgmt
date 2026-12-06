@@ -11,6 +11,11 @@ from app.ansible_workflow import (
     digest, pinned_source,
 )
 
+LEGACY_MONITORING_FILES = (
+    "deploy-observability.yml", "files/service_health.py",
+    "templates/telegraf.conf.j2", "templates/telegraf.service.j2",
+)
+
 
 class DeploymentStoreTests(unittest.TestCase):
     def setUp(self):
@@ -62,7 +67,9 @@ class DeploymentStoreTests(unittest.TestCase):
             self.assertEqual(connection.execute("SELECT old_row FROM versions").fetchone(), ("preserved",))
 
     def test_release_pin_covers_role_variables_and_trusted_probes(self):
-        for name in (*PLAYBOOKS, *SUPPORT_FILES, *(f"roles/{role}/tasks/main.yml" for role in ROLE_NAMES)):
+        names = (*PLAYBOOKS, *SUPPORT_FILES, *LEGACY_MONITORING_FILES,
+                 *(f"roles/{role}/tasks/main.yml" for role in ROLE_NAMES))
+        for name in names:
             path = self.path / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("# release content\n", encoding="utf-8")
@@ -73,7 +80,25 @@ class DeploymentStoreTests(unittest.TestCase):
         revision = digest(snapshot)
         self.assertEqual(pinned_source(self.path, revision), snapshot)
         self.assertIn("roles/example_db/vars/Amazon.yml", snapshot)
+        self.assertTrue(set(LEGACY_MONITORING_FILES).issubset(snapshot))
         values.write_text("packages: [postgresql]\n", encoding="utf-8")
+        with self.assertRaisesRegex(WorkflowError, "source_changed"):
+            pinned_source(self.path, revision)
+
+    def test_release_accepts_monitoring_installed_by_terraform(self):
+        names = set((*PLAYBOOKS, *SUPPORT_FILES, *(f"roles/{role}/tasks/main.yml" for role in ROLE_NAMES)))
+        names.difference_update(LEGACY_MONITORING_FILES)
+        names.update(("deploy-monitoring-access.yml", "tasks/prepare-postgresql-uuid.yml"))
+        files = dict.fromkeys(names, "# release content\n")
+        for name, content in files.items():
+            path = self.path / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+
+        revision = digest(files)
+        self.assertEqual(pinned_source(self.path, revision), files)
+
+        (self.path / "deploy-monitoring-access.yml").write_text("# edited access playbook\n", encoding="utf-8")
         with self.assertRaisesRegex(WorkflowError, "source_changed"):
             pinned_source(self.path, revision)
 

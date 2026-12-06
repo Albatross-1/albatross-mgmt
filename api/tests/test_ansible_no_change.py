@@ -6,7 +6,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, skipUnless
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 
@@ -61,6 +61,42 @@ class AnsibleNoChangeTest(TestCase):
             "lifecycle_hosts": "db:db_standby", "lifecycle_unit": "patroni",
             "lifecycle_port": 5432, "lifecycle_action": "start",
         })
+
+    def test_deploy_mounts_telegraf_only_for_the_legacy_install_playbook(self):
+        path = Path(__file__).resolve().parents[2] / "deploy" / "scripts" / "ansible-web-worker.py"
+        spec = importlib.util.spec_from_file_location("ansible_web_worker", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            for name in ("source", "artifacts"):
+                (root / name).mkdir()
+            for name in ("artifacts/uv", "vault", "vault-password"):
+                (root / name).touch()
+            worker = module.Worker.__new__(module.Worker)
+            worker.config = {"artifacts": root / "artifacts", "github_releases": True}
+            worker.container = Mock(return_value=["fixture"])
+            worker.remove_container = Mock()
+            worker.releases = Mock(DOWNLOAD_WINDOW=30)
+            stack = Mock(project="amazon")
+            stack.config = {
+                "ssh_key": root / "ssh", "vault": root / "vault", "vault_password": root / "vault-password",
+                "distribution": "Amazon", "release": "2023",
+            }
+            run = {"run_id": str(uuid4()), "vpc_id": "vpc-fixture"}
+            with patch.object(module.subprocess, "Popen") as launch:
+                process = launch.return_value.__enter__.return_value
+                process.poll.return_value = process.returncode = 0
+                self.assertEqual(worker.exec_playbook(run, stack, root, "deploy.yml"), 0)
+                artifact = (root / "artifacts/telegraf", "/assets/telegraf")
+                self.assertNotIn(artifact, worker.container.call_args.args[4])
+
+                (root / "source/deploy-observability.yml").touch()
+                with self.assertRaisesRegex(module.Blocked, "artifacts_missing"):
+                    worker.exec_playbook(run, stack, root, "deploy.yml")
+                artifact[0].touch()
+                self.assertEqual(worker.exec_playbook(run, stack, root, "deploy.yml"), 0)
+                self.assertIn(artifact, worker.container.call_args.args[4])
 
     def test_host_worker_loads_deployment_helpers_without_extra_pythonpath(self):
         deploy = Path(__file__).resolve().parents[2] / "deploy"

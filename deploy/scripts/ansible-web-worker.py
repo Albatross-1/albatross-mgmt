@@ -540,6 +540,7 @@ class Worker:
         snapshot = root / "source"
         probes = root / "probes" if (root / "probes").is_dir() else snapshot
         deployment = dispatch == "deploy.yml"
+        legacy_monitoring = (snapshot / "deploy-observability.yml").is_file()
         needs_vault = deployment or (dispatch == "/trusted/verify.yml" and tag != "identity")
         inventory = root / "deployment.json"
         if dispatch == "/trusted/verify.yml" and tag != "identity" and (root / "active-db.json").exists():
@@ -564,14 +565,17 @@ class Worker:
             vault_args = ["--vault-password-file", "/credentials/password", "-e", "@/credentials/vars"]
         if deployment:
             artifacts = Path(self.config["artifacts"])
-            required = [artifacts / "uv", artifacts / "telegraf"]
+            required = [artifacts / "uv"]
+            mounts.append((artifacts / "uv", "/assets/uv"))
+            if legacy_monitoring:
+                required.append(artifacts / "telegraf")
+                mounts.append((artifacts / "telegraf", "/assets/telegraf"))
             if not self.config.get("github_releases"):
                 web, api = Path(self.config["web_build"]), Path(self.config["api_source"])
                 required.extend((web / "index.html", api / "uv.lock"))
                 mounts.extend(((web, "/assets/web"), (api, "/assets/api")))
             if any(not path.is_file() for path in required):
                 raise Blocked("artifacts_missing")
-            mounts.extend(((artifacts / "uv", "/assets/uv"), (artifacts / "telegraf", "/assets/telegraf")))
         release_socket = root / "github.sock"
         if deployment and release_socket.is_socket():
             mounts.append((release_socket, "/runtime/github.sock"))
@@ -584,11 +588,13 @@ class Worker:
             }
         extra = {
             "api_source_dir": "/assets/api", "web_build_dir": "/assets/web",
-            "api_uv_binary": "/assets/uv", "telegraf_binary": "/assets/telegraf",
+            "api_uv_binary": "/assets/uv",
             "albatross_expected_distribution": stack.config["distribution"],
             "albatross_expected_release": stack.config["release"],
             **(variables or {}),
         }
+        if legacy_monitoring:
+            extra["telegraf_binary"] = "/assets/telegraf"
         if deployment and release_socket.is_socket():
             extra["github_release_socket"] = "/runtime/github.sock"
         arguments = [
@@ -781,7 +787,9 @@ class Worker:
         self.verify_services(run, stack, root, db, record, start=installed, patroni=patroni)
 
     def configure_logs(self, run, stack, root, record):
-        if not (root / "source/tasks/telegraf-nginx-log-access.yml").is_file():
+        source = root / "source"
+        if (not (source / "deploy-observability.yml").is_file()
+                or not (source / "tasks/telegraf-nginx-log-access.yml").is_file()):
             return
         groups = json.loads((root / "deployment.json").read_bytes())["all"]["children"]
         routes = any("albatross_loki" in host for group in groups.values() for host in group["hosts"].values())
