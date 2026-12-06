@@ -263,12 +263,10 @@ class TerraformExecutor:
         self.verified_state()
         scope = owned_scope(json.loads((self.root / "terraform.tfstate").read_bytes()))
         try:
-            session = self.aws_session()
-            account = session.client("sts", region_name=scope.region).get_caller_identity().get("Account")
-            vpc = describe_vpc(session.client("ec2", region_name=scope.region), scope.vpc_id)
+            vpc = describe_vpc(self.aws_session().client("ec2", region_name=scope.region), scope.vpc_id)
         except (BotoCoreError, ClientError):
             raise ExecutionError("sandbox_aws_unavailable") from None
-        if account != scope.account or not vpc or not matches_vpc(scope, self.target.region, vpc):
+        if not vpc or not matches_vpc(scope, self.target.region, vpc):
             raise ExecutionError("configuration_scope")
 
     def command(self, lock: IO[bytes], *args: str, failure: str, timeout: int | None = 300,
@@ -632,7 +630,6 @@ class TerraformExecutor:
 
     def open_configuration_draft(self, name: str, plan_id: UUID) -> SavedConfigurationPlan:
         self.resolve_configuration(name)
-        self.check_bound_vpc()
         state = self.verified_state()
         return SavedConfigurationPlan(
             preview=ConfigurationPlan(plan_id=plan_id, configuration_id=name, status="planning"), state=state,

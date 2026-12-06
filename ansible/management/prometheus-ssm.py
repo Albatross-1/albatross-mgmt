@@ -206,14 +206,14 @@ def discover(controller, pinned_vpc, monitoring, *, web=False):
     scope = controller.scope
     if not any((controller.home / name).is_file() for name in ("config", "credentials")):
         raise Unavailable("aws_login_required")
-    if controller.aws("sts", "get-caller-identity").get("Account") != scope.account:
-        raise Unavailable("aws_account_mismatch")
     if web:
         response = controller.aws("ec2", "describe-vpcs", "--vpc-ids", pinned_vpc)
         if not any(vpc.get("VpcId") == pinned_vpc and vpc.get("OwnerId") == scope.account
                    for vpc in response["Vpcs"]):
             raise Unavailable("terraform_vpc_mismatch")
     else:
+        if controller.aws("sts", "get-caller-identity").get("Account") != scope.account:
+            raise Unavailable("aws_account_mismatch")
         response = controller.aws("ec2", "describe-vpcs", "--filters", f"Name=tag:Project,Values={scope.project}")
     seen = [vpc["VpcId"] for vpc in response["Vpcs"] if tagged(vpc, "Project", scope.project)]
     if pinned_vpc and pinned_vpc not in seen:

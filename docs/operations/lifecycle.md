@@ -8,7 +8,7 @@
 
 웹에서 **기존 VPC**를 연결하면 관리 서버가 그 VPC를 관리하는 로컬 Terraform 작업 폴더를 찾습니다. 검색 범위는 VM의 `deploy/ops/terraform/<폴더>`와 저장소의 `terraform/<폴더>`입니다. `MGMT_OPS_DIR`을 지정했다면 첫 번째 경로는 해당 운영 폴더를 따릅니다. 작업 폴더의 Terraform 구성과 `terraform.tfstate`를 함께 사용합니다.
 
-Terraform 출력의 VPC ID·리전·프로젝트와 state에 기록된 VPC 소유 계정이 AWS 조회 결과와 일치하고 후보가 하나일 때 연결합니다. 기존 카드에 빈 state만 있었다면 새로 등록할 필요 없이 운영 현황을 다시 열면 됩니다. 이름과 state 파일은 그대로 사용합니다. 후보가 여러 개이거나 원본 state를 찾지 못하면 관측 전용 또는 이미 선택한 기존 VPC용 구성으로 남습니다.
+Terraform 출력의 VPC ID·리전·프로젝트와 state에 기록된 VPC 소유자가 기존 AWS VPC 조회 결과와 일치하고 후보가 하나일 때 연결합니다. VPC 조회와 실행에는 팀원 각자가 VM에 설정한 AWS 프로필을 사용합니다. 기존 카드에 빈 state만 있었다면 운영 현황을 다시 열면 됩니다. 이름과 state 파일은 그대로 사용합니다. 후보가 여러 개이거나 원본 state를 찾지 못하면 관측 전용 또는 이미 선택한 기존 VPC용 구성으로 남습니다.
 
 자동 연결한 작업 폴더는 **인프라 구성**의 **연결한 Terraform 작업 폴더**에서 확인합니다. 이 경우에도 Plan 검토와 승인이 필요하며 웹에서 기존 VPC 전체를 삭제할 권한은 부여하지 않습니다. 호스트 Ansible 작업에는 같은 state에서 검증한 EC2를 사용합니다. 실행을 시작하려면 그 EC2의 SSH 키와 VM의 `ops/recovery/<스택 ID>/workloads.vault.yml` 및 `vault-password`가 필요합니다. 기존 CLI 프로젝트는 `ops/recovery/<실제 Project>`의 같은 파일도 사용할 수 있습니다. 예시 앱을 처음 배포할 때는 워커에 등록한 배포 자산도 필요합니다.
 

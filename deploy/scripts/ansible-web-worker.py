@@ -188,8 +188,6 @@ class Stack:
                 or not self.tagged(vpcs[0]) or (self.config.get("vpc_owner") and
                                                self.config["vpc_owner"] != vpcs[0].get("OwnerId"))):
             raise Blocked("terraform_scope")
-        if self.config.get("vpc_owner") and self.aws("sts", "get-caller-identity").get("Account") != self.config["vpc_owner"]:
-            raise Blocked("terraform_scope")
         return state, outputs, vpc, endpoint
 
     def tagged(self, resource):

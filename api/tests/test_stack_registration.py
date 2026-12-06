@@ -110,6 +110,14 @@ class StackRegistrationTests(TestCase):
             runner = load_runner(stack)
             self.assertEqual(runner.root, state.parent)
             self.assertEqual(runner.configurations()["active_configuration_id"], "worktree")
+            self.stub.add_response("describe_vpcs", {
+                "Vpcs": [{**self.aws_vpc(project="lab"), "OwnerId": "123456789012"}],
+            }, {"VpcIds": [VPC]})
+            with patch.object(runner, "aws_session") as session:
+                session.return_value.client.return_value = self.ec2
+                runner.check_bound_vpc()
+                session.return_value.client.assert_called_once_with("ec2", region_name=REGION)
+            self.stub.assert_no_pending_responses()
             same_vpc = {"resource_changes": [], "planned_values": {"outputs": {"vpc_id": {"value": VPC}}}}
             runner.inspect_plan(same_vpc)
             same_vpc["planned_values"]["outputs"]["vpc_id"]["value"] = "vpc-00000000000000000"

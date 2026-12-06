@@ -35,6 +35,8 @@ def output(value):
     print(json.dumps(value))
 
 if (service, operation) == ("sts", "get-caller-identity"):
+    if (root / "deny-sts").exists():
+        sys.exit("STS unavailable for the web VPC fixture")
     if (root / "expired").exists():
         sys.exit("Your session has expired. Please reauthenticate using 'aws login'.")
     output({"Account": "210987654321" if is_second else "123456789012"})
@@ -245,6 +247,7 @@ class PrometheusSSMTests(unittest.TestCase):
 
     def test_web_registered_vpc_gets_its_own_prometheus_and_loki_routes(self):
         self.write(self.ops / "inventory/stacks.json", {"stacks": []})
+        (self.root / "deny-sts").touch()
         self.write(self.ops / "terraform/web-stacks.json", {"stacks": [{
             "stack_id": "web-vpc", "vpc_id": VPC, "region": REGION, "vpc_mode": "existing",
             "project": "web-vpc", "vpc_project": PROJECT, "vpc_owner": ACCOUNT, "terraform_lineage": "unused",
