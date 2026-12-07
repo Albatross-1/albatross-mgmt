@@ -16,8 +16,7 @@ ACCOUNT = "123456789012"
 VPC = "vpc-00000000000000001"
 A, B, C = (f"i-{number:017x}" for number in (1, 2, 3))
 
-AWS = r"""#!/usr/bin/env python3
-import json
+AWS = r"""import json
 from pathlib import Path
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -115,7 +114,7 @@ class PrometheusSSMTests(unittest.TestCase):
             {**stack, "workload_aws_account_id": ACCOUNT, "lineage": "fixture-lineage"},
         ])
         self.aws = self.root / "aws"
-        self.aws.write_text(AWS, encoding="utf-8")
+        self.aws.write_text(f"#!{sys.executable}\n" + AWS, encoding="utf-8")
         self.aws.chmod(0o700)
         self.process = None
 
