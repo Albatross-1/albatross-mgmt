@@ -37,7 +37,7 @@ const guidance: Record<string, OperationGuidance> = {
   service_state_unavailable: { reason: '서비스 작업 상태를 확인하지 못했습니다.', next: '관리 VM의 Ansible 실행기와 작업 기록을 확인하세요.' },
   workflow_disabled: { reason: '이 VPC에 Ansible 배포 버전이나 실행기가 설정되지 않았습니다.', next: '관리 VM의 Ansible 설정과 실행기 상태를 확인하세요.' },
   source_unavailable: { reason: '등록한 Ansible 파일을 읽을 수 없습니다.', next: '관리 VM의 Ansible 폴더와 deploy.yml을 확인하세요.' },
-  credentials_missing: { reason: '이 VPC에 배포할 SSH 키 또는 Vault 설정이 준비되지 않았습니다.', next: '관리 VM에 이 VPC의 SSH 키와 Vault 파일이 있는지 확인하세요.' },
+  credentials_missing: { reason: '이 VPC에 배포할 SSH 키 또는 Vault 설정이 준비되지 않았습니다.', next: '관리 VM에 이 VPC의 SSH 키가 있는지 확인하세요. Vault는 처음 가동할 때만 자동으로 만들며, 이미 배포한 스택이나 파일이 하나만 남은 경우에는 기존 Vault와 암호 파일을 복원하세요.' },
   inventory_mismatch: { reason: '등록된 서버 정보가 현재 AWS와 일치하지 않습니다.', next: '관리 VM의 인벤토리에서 EC2 ID, 역할, 사설 IP를 현재 VPC의 Terraform 출력과 대조하세요.' },
   inventory_configuration_invalid: { reason: 'Terraform의 배포 인벤토리 설정이 올바르지 않습니다.', next: '관리 VM에서 배포 대상의 역할 그룹과 사설 SSH 설정을 확인하세요.' },
   ec2_stopped: { reason: '중지된 EC2가 있어 서비스를 가동할 수 없습니다.', next: 'AWS에서 해당 EC2를 시작한 뒤 서비스 가동을 다시 누르세요.' },

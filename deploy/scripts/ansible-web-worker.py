@@ -8,6 +8,7 @@ import ipaddress
 import json
 import os
 import re
+import secrets
 import signal
 import socket
 import subprocess
@@ -38,6 +39,17 @@ class Blocked(RuntimeError):
     def __init__(self, code, step=None):
         super().__init__(code)
         self.step = step
+
+
+VAULT_APP_NAME = "albatross_app"
+
+
+def vault_ready(config):
+    """Vault 한 쌍이 있거나, 둘 다 없고 자동 생성 대상일 때만 가동을 허용한다."""
+    files = [Path(config[key]) for key in ("vault", "vault_password")]
+    if all(path.is_file() for path in files):
+        return True
+    return config.get("vault_generate") is True and not any(os.path.lexists(path) for path in files)
 
 
 def command(arguments, *, timeout=45, env=None, capture=True):
@@ -458,8 +470,11 @@ class Worker:
         automatic = self.automatic
         credentials = self.ops / "recovery" / row["stack_id"]
         # A CLI-managed project may already have its own VM-local Ansible inputs.
-        if not credentials.exists():
-            credentials = self.ops / "recovery" / scope.project
+        # Generated credentials are only created under the stack's own directory.
+        generate = True
+        project_credentials = self.ops / "recovery" / scope.project
+        if not credentials.exists() and project_credentials.exists():
+            credentials, generate = project_credentials, False
         aws = Path(automatic["aws_home"])
         run_dir = Path(automatic["run_dir"]) / scope.lineage
         if run_dir.exists() and run_dir.resolve() != run_dir:
@@ -475,6 +490,7 @@ class Worker:
             "execution_lock": str(run_dir / "execution.lock"), "vpn_device": "", "management_transport": "ssm",
             "distribution": distribution, "release": release, "ssh_key": str(self.ops / "ssh/team-terraform"),
             "vault": str(credentials / "workloads.vault.yml"), "vault_password": str(credentials / "vault-password"),
+            "vault_generate": generate,
             "aws_home": str(aws), "aws_config": str(aws / "config"),
             "aws_credentials": str(aws / "credentials"), "aws_profile": automatic["aws_profile"],
         }
@@ -507,7 +523,7 @@ class Worker:
         revision = self.revision or digest({})
         rows = {name: {"revision": revision, "worktree": self.worktree,
                        "lineage": s.config["lineage"], "vpc_id": s.config["vpc_id"],
-                       "can_start": all(Path(s.config[key]).is_file() for key in ("ssh_key", "vault", "vault_password"))}
+                       "can_start": Path(s.config["ssh_key"]).is_file() and vault_ready(s.config)}
                 for name, s in dynamic.items() if "web_binding" in s.config}
         path = Path(self.config["workspace_state"]) / WORKER_INDEX
         with NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as output:
@@ -551,6 +567,60 @@ class Worker:
         for ident in containers.splitlines():
             if re.fullmatch(r"[0-9a-f]{12,64}", ident):
                 self.remove_container(ident)
+
+    def ensure_vault(self, run, stack, observed):
+        """처음 가동하는 스택에 Vault가 없으면 만든다. 기존 파일은 절대 덮어쓰지 않는다."""
+        vault, password = Path(stack.config["vault"]), Path(stack.config["vault_password"])
+        if vault.is_file() and password.is_file():
+            return False
+        if (stack.config.get("vault_generate") is not True or vault.parent != password.parent
+                or os.path.lexists(vault) or os.path.lexists(password) or observed != "not_deployed"
+                or self.workspace.has_succeeded(stack.id, run["run_id"])):
+            raise Blocked("credentials_missing")
+        owner = tuple(int(part) for part in self.uid.split(":"))
+        directory = vault.parent
+        if not directory.exists():
+            directory.mkdir(mode=0o700, parents=True)
+            os.chown(directory, *owner)
+        values = {
+            "db_app_name": VAULT_APP_NAME, "db_app_role": VAULT_APP_NAME,
+            "db_app_password": secrets.token_hex(24), "api_secret_key": secrets.token_hex(32),
+            "api_first_superuser": f"admin@{stack.id}.local", "api_first_superuser_password": secrets.token_hex(24),
+            "api_uv_binary": "/assets/uv", "telegraf_binary": "/assets/telegraf",
+        }
+        with TemporaryDirectory(prefix=".vault-", dir=directory) as temporary:
+            work = Path(temporary)
+            os.chown(work, *owner)
+            for name, content in (("password", secrets.token_hex(32) + "\n"), ("vars.yml", json.dumps(values, indent=2) + "\n")):
+                target = work / name
+                fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as output:
+                    output.write(content)
+                os.chown(target, *owner)
+            launch = self.container(f"albatross-vault-{run['run_id']}", "none", work, {}, [(work, "/vault", True)],
+                                    "ansible-vault", ["encrypt", "/vault/vars.yml", "--vault-password-file", "/vault/password"])
+            try:
+                command(launch)
+            except (OSError, subprocess.SubprocessError):
+                raise Blocked("vault_generation_failed") from None
+            finally:
+                self.remove_container(f"albatross-vault-{run['run_id']}")
+            if not (work / "vars.yml").read_bytes().startswith(b"$ANSIBLE_VAULT;"):
+                raise Blocked("vault_generation_failed")
+            created = []
+            try:
+                for source, target in ((work / "password", password), (work / "vars.yml", vault)):
+                    os.link(source, target)  # 대상이 이미 있으면 실패하므로 덮어쓰지 않는다.
+                    created.append(target)
+            except FileExistsError:
+                for target in created:
+                    target.unlink(missing_ok=True)
+                raise Blocked("credentials_missing") from None
+            except OSError:
+                for target in created:
+                    target.unlink(missing_ok=True)
+                raise Blocked("vault_generation_failed") from None
+        return True
 
     def exec_playbook(self, run, stack, root, dispatch, tag=None, on_tick=None, variables=None):
         snapshot = root / "source"
@@ -901,6 +971,8 @@ class Worker:
                             self.configure_logs(run, stack, root, checkpoint)
                             outcome = "already_running"
                         else:
+                            if self.ensure_vault(run, stack, observed):
+                                checkpoint("deployment", "running", "vault_generated")
                             checkpoint("deployment", "running", "playbook_started")
                             with self.prepare_release(root):
                                 self.start(run, stack, root, targets, db, checkpoint, installed=installed and not worktree)

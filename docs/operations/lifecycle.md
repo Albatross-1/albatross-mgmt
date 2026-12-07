@@ -10,7 +10,9 @@
 
 Terraform 출력의 VPC ID·리전·프로젝트와 state에 기록된 VPC 소유자가 기존 AWS VPC 조회 결과와 일치하고 후보가 하나일 때 연결합니다. VPC 조회와 실행에는 팀원 각자가 VM에 설정한 AWS 프로필을 사용합니다. 기존 카드에 빈 state만 있었다면 운영 현황을 다시 열면 됩니다. 이름과 state 파일은 그대로 사용합니다. 후보가 여러 개이거나 원본 state를 찾지 못하면 관측 전용 또는 이미 선택한 기존 VPC용 구성으로 남습니다.
 
-자동 연결한 작업 폴더는 **인프라 구성**의 **연결한 Terraform 작업 폴더**에서 확인합니다. 이 경우에도 Plan 검토와 승인이 필요하며 웹에서 기존 VPC 전체를 삭제할 권한은 부여하지 않습니다. 호스트 Ansible 작업에는 같은 state에서 검증한 EC2를 사용합니다. 실행을 시작하려면 그 EC2의 SSH 키와 VM의 `ops/recovery/<스택 ID>/workloads.vault.yml` 및 `vault-password`가 필요합니다. 기존 CLI 프로젝트는 `ops/recovery/<실제 Project>`의 같은 파일도 사용할 수 있습니다. 예시 앱을 처음 배포할 때는 워커에 등록한 배포 자산도 필요합니다.
+자동 연결한 작업 폴더는 **인프라 구성**의 **연결한 Terraform 작업 폴더**에서 확인합니다. 이 경우에도 Plan 검토와 승인이 필요하며 웹에서 기존 VPC 전체를 삭제할 권한은 부여하지 않습니다. 호스트 Ansible 작업에는 같은 state에서 검증한 EC2를 사용합니다. 실행을 시작하려면 그 EC2의 SSH 키와 VM의 `ops/recovery/<스택 ID>/workloads.vault.yml` 및 `vault-password`가 필요합니다. 기존 CLI 프로젝트는 `ops/recovery/<실제 Project>`의 같은 파일도 사용할 수 있습니다.
+
+처음 가동하는 스택에 두 파일이 모두 없으면 워커가 `ops/recovery/<스택 ID>/`에 만듭니다. 암호 파일은 무작위 값이고, Vault는 이 암호로 `ansible-vault`를 실행해 암호화합니다. 앱 DB 계정(`albatross_app`)과 `admin@<스택 ID>.local` 관리자 이메일 같은 값은 기본값을 채우고, 비밀번호와 `api_secret_key`는 무작위로 생성합니다. 기존 파일은 덮어쓰지 않습니다. 파일이 하나만 있거나, 서비스가 이미 설치됐거나, 이전에 배포에 성공한 기록이 있거나, `ops/recovery/<실제 Project>`를 쓰는 스택이면 만들지 않고 `credentials_missing`으로 멈춥니다. 이 경우 기존 Vault와 암호 파일을 복원하세요. 예시 앱을 처음 배포할 때는 워커에 등록한 배포 자산도 필요합니다.
 
 1. 처음 구성할 때는 [Terraform 구성 목록](../../terraform/README.md)에서 폴더를 고릅니다. 웹에서는 등록한 프로젝트, 리전과 VM의 AWS 인증 및 설치 때 준비한 SSH 공개 키로 바로 계획을 확인합니다. 작업 파일은 `deploy/ops/terraform/`에 생성됩니다.
    CLI에서는 사용할 AWS 프로필과 리전, 프로젝트 및 작업 대상 SSH 공개 키를 지정합니다. 접속 허용 대역이나 기존 스택의 입력을 지정할 때는 VM의 `terraform.tfvars`를 사용합니다.

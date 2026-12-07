@@ -242,9 +242,176 @@ class AnsibleNoChangeTest(TestCase):
             worker.inspect_services = Mock(return_value=("stopped", True))
             worker.prepare_release = Mock(return_value=nullcontext())
             worker.start = Mock()
+            worker.ensure_vault = Mock(return_value=False)
             files = {"deploy.yml": "# fixed source"}
             worker.deploy({"run_id": str(uuid4()), "stack_id": stack.id, "source_kind": "worktree",
                            "source_revision": module.digest(files), "source_files": files,
                            "action": "start", "vpc_id": "vpc-fixture"})
             worker.start.assert_called_once()
             self.assertFalse(worker.start.call_args.kwargs["installed"])
+
+
+def load_worker():
+    path = Path(__file__).resolve().parents[2] / "deploy" / "scripts" / "ansible-web-worker.py"
+    spec = importlib.util.spec_from_file_location("ansible_web_worker", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@skipUnless(sys.platform == "linux", "The Ansible host worker uses Linux file locking")
+class VaultGenerationTest(TestCase):
+    def setUp(self):
+        self.module = load_worker()
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.directory = self.root / "recovery" / "amazon"
+        self.vault = self.directory / "workloads.vault.yml"
+        self.password = self.directory / "vault-password"
+        self.worker = self.module.Worker.__new__(self.module.Worker)
+        self.worker.uid = f"{os.getuid()}:{os.getgid()}"
+        self.worker.workspace = Mock()
+        self.worker.workspace.has_succeeded.return_value = False
+        self.worker.container = Mock(side_effect=lambda *arguments: ["docker", *arguments[-1]])
+        self.worker.remove_container = Mock()
+        self.stack = Mock()
+        self.stack.id = "amazon"
+        self.stack.config = {"vault": str(self.vault), "vault_password": str(self.password), "vault_generate": True}
+        self.run = {"run_id": str(uuid4())}
+
+    def encrypt(self, arguments, **_options):
+        # ansible-vault 컨테이너 대신 같은 위치의 평문을 암호화된 것처럼 바꾼다.
+        work = Path(self.worker.container.call_args.args[4][0][0])
+        (work / "vars.yml").write_text("$ANSIBLE_VAULT;1.1;AES256\n" + (work / "vars.yml").read_text())
+
+    def test_creates_encrypted_vault_and_password_for_first_start(self):
+        with patch.object(self.module, "command", side_effect=self.encrypt) as run:
+            self.assertTrue(self.worker.ensure_vault(self.run, self.stack, "not_deployed"))
+        self.assertEqual(run.call_args.args[0][:2], ["docker", "encrypt"])
+        self.assertEqual(self.worker.container.call_args.args[1], "none")
+        for path in (self.vault, self.password):
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertTrue(self.vault.read_bytes().startswith(b"$ANSIBLE_VAULT;"))
+        self.assertEqual(list(self.directory.glob(".vault-*")), [])
+
+    def test_vault_values_follow_the_agreed_defaults(self):
+        captured = {}
+
+        def encrypt(arguments, **options):
+            work = Path(self.worker.container.call_args.args[4][0][0])
+            captured.update(json.loads((work / "vars.yml").read_text()))
+            self.encrypt(arguments)
+
+        with patch.object(self.module, "command", side_effect=encrypt):
+            self.worker.ensure_vault(self.run, self.stack, "not_deployed")
+        self.assertEqual(captured["api_first_superuser"], "admin@amazon.local")
+        self.assertEqual((captured["api_uv_binary"], captured["telegraf_binary"]), ("/assets/uv", "/assets/telegraf"))
+        self.assertRegex(captured["db_app_name"], r"^[a-z_][a-z0-9_]{0,62}$")
+        self.assertNotEqual(captured["db_app_role"], "postgres")
+        passwords = {captured[key] for key in ("db_app_password", "api_secret_key", "api_first_superuser_password")}
+        self.assertEqual(len(passwords), 3)
+
+    def test_existing_pair_is_left_untouched(self):
+        self.directory.mkdir(parents=True)
+        self.vault.write_text("operator vault")
+        self.password.write_text("operator password")
+        with patch.object(self.module, "command") as run:
+            self.assertFalse(self.worker.ensure_vault(self.run, self.stack, "stopped"))
+        run.assert_not_called()
+        self.assertEqual((self.vault.read_text(), self.password.read_text()), ("operator vault", "operator password"))
+
+    def test_single_file_blocks_without_overwriting_it(self):
+        self.directory.mkdir(parents=True)
+        for kept in (self.vault, self.password):
+            kept.write_text("operator value")
+            with self.subTest(kept=kept.name), patch.object(self.module, "command") as run:
+                with self.assertRaisesRegex(self.module.Blocked, "^credentials_missing$"):
+                    self.worker.ensure_vault(self.run, self.stack, "not_deployed")
+                run.assert_not_called()
+                self.assertEqual(kept.read_text(), "operator value")
+                self.assertEqual(sorted(path.name for path in self.directory.iterdir()), [kept.name])
+            kept.unlink()
+
+    def test_blocks_when_services_exist_or_a_prior_run_succeeded(self):
+        with patch.object(self.module, "command") as run:
+            for observed in ("stopped", "partial", "running"):
+                with self.subTest(observed=observed), self.assertRaisesRegex(self.module.Blocked, "^credentials_missing$"):
+                    self.worker.ensure_vault(self.run, self.stack, observed)
+            self.worker.workspace.has_succeeded.return_value = True
+            with self.assertRaisesRegex(self.module.Blocked, "^credentials_missing$"):
+                self.worker.ensure_vault(self.run, self.stack, "not_deployed")
+        run.assert_not_called()
+        self.assertFalse(self.directory.exists())
+
+    def test_never_generates_for_manual_or_cli_project_credentials(self):
+        self.stack.config["vault_generate"] = False
+        with self.assertRaisesRegex(self.module.Blocked, "^credentials_missing$"):
+            self.worker.ensure_vault(self.run, self.stack, "not_deployed")
+        del self.stack.config["vault_generate"]
+        with self.assertRaisesRegex(self.module.Blocked, "^credentials_missing$"):
+            self.worker.ensure_vault(self.run, self.stack, "not_deployed")
+        self.assertFalse(self.directory.exists())
+
+    def test_failed_encryption_leaves_no_files(self):
+        with patch.object(self.module, "command", side_effect=self.module.subprocess.CalledProcessError(1, "docker")):
+            with self.assertRaisesRegex(self.module.Blocked, "^vault_generation_failed$"):
+                self.worker.ensure_vault(self.run, self.stack, "not_deployed")
+        self.assertEqual(list(self.directory.iterdir()), [])
+
+    def test_file_that_appears_during_generation_is_not_replaced(self):
+        def encrypt(arguments, **options):
+            self.encrypt(arguments)
+            self.password.write_text("created meanwhile")
+
+        with patch.object(self.module, "command", side_effect=encrypt):
+            with self.assertRaisesRegex(self.module.Blocked, "^credentials_missing$"):
+                self.worker.ensure_vault(self.run, self.stack, "not_deployed")
+        self.assertEqual(self.password.read_text(), "created meanwhile")
+        self.assertFalse(self.vault.exists())
+
+    def test_can_start_accepts_a_missing_pair_only_when_generation_is_allowed(self):
+        config = dict(self.stack.config)
+        self.assertTrue(self.module.vault_ready(config))
+        self.assertFalse(self.module.vault_ready({**config, "vault_generate": False}))
+        self.directory.mkdir(parents=True)
+        self.vault.write_text("operator vault")
+        self.assertFalse(self.module.vault_ready(config))
+        self.password.write_text("operator password")
+        self.assertTrue(self.module.vault_ready({**config, "vault_generate": False}))
+
+    def test_start_generates_before_the_playbook_and_records_it(self):
+        worker = self.worker
+        worker.console = self.root
+        worker.revision = "a" * 64
+        worker.stacks = {self.stack.id: self.stack}
+        self.stack.reserve.return_value = nullcontext()
+        self.stack.state.return_value = b"state"
+        worker.prepare = Mock(return_value=nullcontext((b"state", {}, "database", set())))
+        worker.inspect_services = Mock(return_value=("not_deployed", False))
+        worker.prepare_release = Mock(return_value=nullcontext())
+        order = []
+        worker.ensure_vault = Mock(side_effect=lambda *a: order.append("vault") or True)
+        worker.start = Mock(side_effect=lambda *a, **k: order.append("start"))
+        run_id = str(uuid4())
+        worker.deploy({"run_id": run_id, "stack_id": "amazon", "source_kind": "release", "source_revision": worker.revision,
+                       "action": "start", "vpc_id": "vpc-fixture"})
+        self.assertEqual(order, ["vault", "start"])
+        worker.ensure_vault.assert_called_once_with(worker.ensure_vault.call_args.args[0], self.stack, "not_deployed")
+        worker.workspace.record.assert_any_call(run_id, "deployment", "running", "vault_generated")
+
+
+class DeploymentStoreHistoryTest(TestCase):
+    def test_has_succeeded_ignores_the_current_and_other_stacks(self):
+        from app.ansible_workflow import DeploymentStore
+
+        with TemporaryDirectory() as folder:
+            store = DeploymentStore(folder)
+            first = store.submit("amazon", "r1", "a" * 64, None)["run_id"]
+            self.assertFalse(store.has_succeeded("amazon", first))
+            store.claim_deployment("amazon")
+            store.record(first, "deployment", "succeeded", "deployment_succeeded", finished="succeeded")
+            second = store.submit("amazon", "r2", "a" * 64, None)["run_id"]
+            self.assertFalse(store.has_succeeded("amazon", first))
+            self.assertTrue(store.has_succeeded("amazon", second))
+            self.assertFalse(store.has_succeeded("ubuntu", second))
