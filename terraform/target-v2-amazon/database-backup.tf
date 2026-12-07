@@ -1,8 +1,13 @@
 # PostgreSQL의 사설 이름과 S3 백업. 수업 DB 배치는 terraform_test/test03_postgre/main.tf,
 # 서비스 설치는 ansible_test/test07_postgre_role/postgre_setup.yml 참고. Route 53·S3는 추가 구성.
 locals {
-  primary_db_name = one([for name, node in var.instances : name if node.role == "db"])
-  db_app_networks = [for zone in var.zones : zone.app_cidr]
+  primary_db_name         = one([for name, node in var.instances : name if node.role == "db"])
+  db_app_networks         = [for zone in var.zones : zone.app_cidr]
+  create_db_backup_bucket = var.enable_db_backups && var.albatross_retained_db_backup_bucket == null
+  db_backup_bucket_name   = local.create_db_backup_bucket ? aws_s3_bucket.database[0].id : var.albatross_retained_db_backup_bucket
+  db_backup_bucket_arn = local.create_db_backup_bucket ? aws_s3_bucket.database[0].arn : (
+    var.enable_db_backups ? "arn:${data.aws_partition.database_backup[0].partition}:s3:::${local.db_backup_bucket_name}" : null
+  )
 }
 
 resource "aws_route53_zone" "private" {
@@ -37,16 +42,39 @@ variable "force_destroy_db_backup_bucket" {
   nullable    = false
 }
 
+variable "albatross_retained_db_backup_bucket" {
+  description = "웹 실행기가 이 스택의 삭제 이력에서 확인한 기존 DB 백업 S3 버킷 이름입니다."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.albatross_retained_db_backup_bucket == null || can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", var.albatross_retained_db_backup_bucket))
+    error_message = "Use a valid S3 bucket name."
+  }
+}
+
+data "aws_caller_identity" "database_backup" {
+  count = local.create_db_backup_bucket ? 1 : 0
+}
+
+data "aws_partition" "database_backup" {
+  count = var.enable_db_backups && !local.create_db_backup_bucket ? 1 : 0
+}
+
 resource "aws_s3_bucket" "database" {
-  # 실습용 true를 apply로 상태에 먼저 기록해야 삭제 때 객체 버전까지 비워진다.
-  count         = var.enable_db_backups ? 1 : 0
-  bucket_prefix = "${var.project}-db-"
+  count         = local.create_db_backup_bucket ? 1 : 0
+  bucket_prefix = "${var.team_defaults.db_backup_bucket_prefix}-${data.aws_caller_identity.database_backup[0].account_id}-${trim(substr(var.project, 0, 10), "-")}-"
   force_destroy = var.force_destroy_db_backup_bucket
-  tags          = { Name = "${var.project}-database-backups" }
+  tags          = { Name = "${var.project}-database-backups", AlbatrossDatabaseBackup = "true" }
+
+  lifecycle {
+    # 새 이름 규칙은 새 버킷에만 적용한다.
+    ignore_changes = [bucket_prefix]
+  }
 }
 
 resource "aws_s3_bucket_public_access_block" "database" {
-  count                   = var.enable_db_backups ? 1 : 0
+  count                   = local.create_db_backup_bucket ? 1 : 0
   bucket                  = aws_s3_bucket.database[0].id
   block_public_acls       = true
   ignore_public_acls      = true
@@ -55,7 +83,7 @@ resource "aws_s3_bucket_public_access_block" "database" {
 }
 
 resource "aws_s3_bucket_versioning" "database" {
-  count  = var.enable_db_backups ? 1 : 0
+  count  = local.create_db_backup_bucket ? 1 : 0
   bucket = aws_s3_bucket.database[0].id
 
   versioning_configuration {
@@ -64,7 +92,7 @@ resource "aws_s3_bucket_versioning" "database" {
 }
 
 resource "aws_s3_bucket_server_side_encryption_configuration" "database" {
-  count  = var.enable_db_backups ? 1 : 0
+  count  = local.create_db_backup_bucket ? 1 : 0
   bucket = aws_s3_bucket.database[0].id
 
   rule {
@@ -75,7 +103,7 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "database" {
 }
 
 resource "aws_s3_bucket_policy" "database" {
-  count  = var.enable_db_backups ? 1 : 0
+  count  = local.create_db_backup_bucket ? 1 : 0
   bucket = aws_s3_bucket.database[0].id
   policy = jsonencode({
     Version = "2012-10-17"
@@ -131,18 +159,18 @@ resource "aws_iam_role_policy" "database" {
       {
         Effect   = "Allow"
         Action   = ["s3:PutObject", "s3:AbortMultipartUpload"]
-        Resource = "${aws_s3_bucket.database[0].arn}/backups/*"
+        Resource = "${local.db_backup_bucket_arn}/backups/*"
       }
       ] : [
       {
         Effect   = "Allow"
         Action   = ["s3:GetObject"]
-        Resource = "${aws_s3_bucket.database[0].arn}/backups/*"
+        Resource = "${local.db_backup_bucket_arn}/backups/*"
       },
       {
         Effect   = "Allow"
         Action   = ["s3:PutObject"]
-        Resource = "${aws_s3_bucket.database[0].arn}/receipts/*"
+        Resource = "${local.db_backup_bucket_arn}/receipts/*"
       }
     ]
   })

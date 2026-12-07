@@ -2,7 +2,7 @@
 # terraform_test/test02_basic/example/main.tf 참고. 여기서는 파일 대신 구조화된 출력을 제공한다.
 locals {
   db_backup_destination = var.enable_db_backups ? {
-    backup_bucket  = aws_s3_bucket.database[0].id
+    backup_bucket  = local.db_backup_bucket_name
     backup_region  = var.aws_region
     backup_project = var.project
   } : {}
@@ -101,6 +101,11 @@ output "database_recovery" {
     primary_availability_zone = var.zones[var.instances[local.primary_db_name].zone].availability_zone
     restore_ids               = [for name, item in var.instances : aws_instance.node[name].id if item.role == "db_restore"]
   }) : null
+}
+
+output "retained_database_backup_bucket" {
+  description = "현재 VPC가 기존 백업 버킷을 참조할 때만 그 버킷 이름을 내보냅니다."
+  value       = var.enable_db_backups ? var.albatross_retained_db_backup_bucket : null
 }
 
 output "client_vpn_id" {

@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 import boto3
+import psycopg
 from botocore.exceptions import BotoCoreError, ClientError
 from lark.exceptions import LarkError
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
@@ -22,17 +23,19 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 from .deployment_console import DashboardConsole, dashboard_console, relay_command
 from .stack_state import api_roots, matches_vpc, owned_scope, state_root
 from .stacks import StackConfig, StackId, VpcId, selected_stack, web_registry_path
-from .terraform_backup_retention import BackupRetention, backup_retention
+from .terraform_backup_retention import (
+    BUCKET_NAME, RETAINED_BUCKET_VARIABLE, BackupRetention, backup_retention,
+    registered_backup_bucket, retained_bucket_exists,
+)
 from .terraform_configurations import (
     APPROVAL as CONFIGURATION_APPROVAL, DEFAULT, WORKTREE, AppliedConfiguration, ConfigurationApplyAttempt,
     ConfigurationChoice, ConfigurationPlan,
-    SavedConfigurationPlan, catalog_source, catalogue, configuration_modes, has_root_files, snapshot_source, validate_backend,
-    validate_sandbox_root, without_legacy_account_guard,
-    ROOT_FILES, TEAM_DEFAULTS_FILE,
+    ROOT_FILES, TEAM_DEFAULTS_FILE, SavedConfigurationPlan, catalog_source, catalogue, configuration_modes,
+    has_root_files, parse_configuration, snapshot_source, validate_backend, validate_sandbox_root, without_legacy_account_guard,
 )
 from .terraform_runs import ACTIVE, RunStatus, TerraformEvent, TerraformRunDetail, TerraformRunStore
 from .terraform_sandbox import sandbox_socket
-from .terraform_source_policy import EXTERNAL_VPC_RESOURCES
+from .terraform_source_policy import EXTERNAL_VPC_RESOURCES, blocks
 from .terraform_variables import (
     APPROVED_PLAN_EVIDENCE, DESIRED_COUNT, AppliedVariables, EditableVariable, EditableVariables,
     PlannedResourceChange, SavedVariablePlan, StateFingerprint, VariablePlanPreview, VariablePlanRequest, VariableValues,
@@ -45,6 +48,11 @@ logger = logging.getLogger(__name__)
 SOURCE = "dashboard"
 PLAN_TTL = timedelta(minutes=5)
 Operation = Literal["apply", "destroy"]
+BACKUP_REUSE_PLAN_ERRORS = {
+    "backup_reuse_history_unavailable": "이 스택의 DB 백업 보존 이력을 읽지 못했습니다.",
+    "backup_reuse_ambiguous": "이 스택에서 마지막으로 보존한 DB 백업 버킷을 한 개로 확인하지 못했습니다.",
+    "backup_reuse_unavailable": "보존한 DB 백업 S3를 확인하지 못했습니다. 해당 버킷의 리전과 AWS 조회 권한을 확인하세요.",
+}
 NONEMPTY_BUCKET = re.compile(r"deleting S3 Bucket \(([a-z0-9][a-z0-9.-]{1,61}[a-z0-9])\):.*\bBucketNotEmpty\b")
 
 
@@ -356,10 +364,13 @@ class TerraformExecutor:
         return result.stdout
 
     def plan(self, lock: IO[bytes], path: Path, console: DashboardConsole | None = None,
-             *, values: VariableValues | None = None, configuration: Path | None = None) -> dict:
+             *, values: VariableValues | None = None, configuration: Path | None = None,
+             retained_backup_bucket: str | None = None) -> dict:
         state = self.state_option(configuration)
         variables = (f"-var={DESIRED_COUNT}={values.ingress_desired_count}",) if values else ()
         variables += self.scope_variables()
+        if retained_backup_bucket:
+            variables += (f"-var={RETAINED_BUCKET_VARIABLE}={retained_backup_bucket}",)
         options = {"configuration": configuration} if configuration is not None else {}
         if configuration is None:
             self.remove_legacy_account_guard(self.root)
@@ -640,7 +651,40 @@ class TerraformExecutor:
         if stored.state != state:
             raise ExecutionError("stale_plan")
 
-    def prepare_configuration_plan(self, lock: IO[bytes], stored: SavedConfigurationPlan):
+    def find_retained_backup(self, configuration: Path, store: TerraformRunStore) -> str | None:
+        source = configuration / "database-backup.tf"
+        if not source.is_file() or not any(
+            RETAINED_BUCKET_VARIABLE in group for group in blocks(
+                parse_configuration(source.read_bytes(), json_format=False), "variable",
+            )
+        ):
+            return None
+        state = json.loads((self.root / "terraform.tfstate").read_bytes())
+        if any(
+            resource["mode"] == "managed" and resource["type"] == "aws_s3_bucket"
+            and resource["name"] == "database" and resource["instances"]
+            for resource in state["resources"]
+        ):
+            return None
+        attached_bucket = registered_backup_bucket(state, self.target.project, self.target.region)
+        if attached_bucket:
+            buckets = [attached_bucket]
+        else:
+            try:
+                buckets = store.retained_backup_buckets(self.target.stack_id)
+            except psycopg.Error:
+                raise ExecutionError("backup_reuse_history_unavailable") from None
+        if not buckets:
+            return None
+        if len(buckets) != 1 or not BUCKET_NAME.fullmatch(buckets[0]):
+            raise ExecutionError("backup_reuse_ambiguous")
+        bucket = buckets[0]
+        try:
+            return bucket if retained_bucket_exists(self.aws_session(), bucket, self.target.region) else None
+        except (BotoCoreError, ClientError, ValueError, KeyError):
+            raise ExecutionError("backup_reuse_unavailable") from None
+
+    def prepare_configuration_plan(self, lock: IO[bytes], stored: SavedConfigurationPlan, store: TerraformRunStore):
         with lock:
             plan_id = stored.preview.plan_id
             name = stored.preview.configuration_id
@@ -670,7 +714,12 @@ class TerraformExecutor:
                 else:
                     self.validate_registered_root()
                 self.check_configuration_state(stored, self.verified_state())
+                stored.retained_backup_bucket = self.find_retained_backup(configuration or self.root, store)
+                if console and stored.retained_backup_bucket:
+                    console.append("log", stream="stdout",
+                                   text=f"DB 백업 S3 재사용 예정 · {stored.retained_backup_bucket}")
                 plan = self.plan(lock, self.configuration_plan, console, values=values,
+                                 retained_backup_bucket=stored.retained_backup_bucket,
                                  **self.configuration_options(configuration))
                 self.inspect_plan(plan)
                 self.check_configuration_state(stored, self.verified_state())
@@ -696,7 +745,8 @@ class TerraformExecutor:
                 failure = error_code(exc)
                 stored.preview = ConfigurationPlan(plan_id=plan_id, configuration_id=name, status="failed", error=failure)
                 if console:
-                    console.append("log", stream="stderr", text=f"Terraform Plan 실패 ({failure}).")
+                    message = BACKUP_REUSE_PLAN_ERRORS.get(failure, f"Terraform Plan 실패 ({failure}).")
+                    console.append("log", stream="stderr", text=message)
             finally:
                 if not keep_snapshot:
                     self.configuration_plan.unlink(missing_ok=True)
@@ -849,7 +899,13 @@ class TerraformExecutor:
         self.invalidate_configuration_plan()
         if retention.backup_addresses:
             self.detach_backup_state(lock, retention, expected)
-            for bucket in sorted(retention.buckets):
+        retained_buckets = set(retention.buckets)
+        if active and active.retained_backup_bucket:
+            retained = state.get("outputs", {}).get("retained_database_backup_bucket", {}).get("value")
+            if retained == active.retained_backup_bucket:
+                retained_buckets.add(active.retained_backup_bucket)
+        if retained_buckets:
+            for bucket in sorted(retained_buckets):
                 run = self.update(store, run, "retain_backup", "running", "backup_bucket_retained", bucket,
                                   event_status="succeeded")
             if console:
@@ -864,6 +920,8 @@ class TerraformExecutor:
         if applied.plan_id and (configuration is None or active.configuration_id == WORKTREE):
             variables = (f"-var={DESIRED_COUNT}={applied.values.ingress_desired_count}",)
         variables += self.scope_variables()
+        if active and active.retained_backup_bucket:
+            variables += (f"-var={RETAINED_BUCKET_VARIABLE}={active.retained_backup_bucket}",)
         self.command(lock, "destroy", "-auto-approve", "-input=false", "-lock-timeout=0s", "-no-color",
                      *self.state_option(configuration), *variables, failure="destroy_failed", timeout=None,
                      console=console, **self.configuration_options(configuration))
@@ -947,7 +1005,8 @@ class TerraformExecutor:
             self.configuration_plan.rename(path)
             self.invalidate_variable_plan()
             run = self.update(store, run, "verify_plan", "running")
-            candidate = AppliedConfiguration(plan_id=run.run_id, configuration_id=name)
+            candidate = AppliedConfiguration(plan_id=run.run_id, configuration_id=name,
+                                             retained_backup_bucket=stored.retained_backup_bucket)
         elif approval == APPROVED_PLAN_EVIDENCE:
             stored = self.verify_variable_plan(run.run_id, state)
             approved_values = stored.draft.values

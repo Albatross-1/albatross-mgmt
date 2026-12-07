@@ -59,13 +59,19 @@ variable "project" {
 }
 
 variable "team_defaults" {
-  description = "팀 공통 VPC 대역 및 사설 DNS 기본값입니다. VM별 입력이 우선합니다."
+  description = "팀 공통 VPC 대역, 사설 DNS, DB 백업 버킷 접두사입니다."
   type = object({
-    vpc_cidr        = optional(string, "10.40.0.0/16")
-    internal_domain = optional(string, "amazon.albatross.test")
+    vpc_cidr                = optional(string, "10.40.0.0/16")
+    internal_domain         = optional(string, "amazon.albatross.test")
+    db_backup_bucket_prefix = optional(string, "albatross-db")
   })
   default  = {}
   nullable = false
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{0,10}[a-z0-9]$", var.team_defaults.db_backup_bucket_prefix))
+    error_message = "Use a 2 to 12 character S3 prefix with lowercase letters, numbers, or hyphens."
+  }
 }
 
 variable "vpc_cidr" {

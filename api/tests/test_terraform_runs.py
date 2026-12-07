@@ -68,6 +68,34 @@ class TerraformHistoryTests(TestCase):
                 self.assertEqual([event["seq"] for event in detail["events"]], [1, 2])
                 self.assertEqual(detail["events"][-1]["aws_id"], "vpc-0123456789abcdef0")
 
+    @skipUnless(TEST_DSN, "Set ALBATROSS_TERRAFORM_TEST_DSN to an isolated PostgreSQL database")
+    def test_retained_backup_lookup_uses_the_latest_retention_for_one_stack(self):
+        store = TerraformRunStore(TEST_DSN)
+        store.initialize()
+        now = datetime.now(UTC)
+        stack_id = f"backup-{uuid4().hex}"
+        sibling_id = f"backup-{uuid4().hex}"
+
+        def retention(stack, observed_at, *buckets, source="dashboard"):
+            run_id = uuid4()
+            self.addCleanup(self.remove_run, store, run_id)
+            store.record(TerraformRunDetail(
+                run_id=run_id, stack_id=stack, source=source, external_run_id=str(run_id), revision="fixture",
+                status="failed", started_at=observed_at, finished_at=observed_at, updated_at=observed_at,
+                events=[TerraformEvent(
+                    seq=seq, source=source, step="retain_backup", status="succeeded", observed_at=observed_at,
+                    aws_id=bucket, evidence="backup_bucket_retained",
+                ) for seq, bucket in enumerate(buckets, start=1)],
+            ))
+
+        self.assertEqual(store.retained_backup_buckets(stack_id), [])
+        retention(stack_id, now, "previous-backup")
+        retention(stack_id, now + timedelta(seconds=1), "current-backup-a", "current-backup-b")
+        retention(sibling_id, now + timedelta(seconds=2), "other-vpc-backup")
+        retention(stack_id, now + timedelta(seconds=3), "ci-backup", source="ci")
+        self.assertCountEqual(store.retained_backup_buckets(stack_id), ["current-backup-a", "current-backup-b"])
+        self.assertEqual(store.retained_backup_buckets(sibling_id), ["other-vpc-backup"])
+
     @staticmethod
     def remove_run(store, run_id):
         with store.connect() as connection:

@@ -79,6 +79,22 @@ class DatabaseBackupTests(TestCase):
 
     @patch("app.database_backup.boto3.client")
     @patch("app.database_backup.latest_backup", side_effect=CutoverError("no matching backup"))
+    def test_reconnected_backup_is_visible_only_for_the_current_vpc(self, latest, _client):
+        revision, state = self.state(self.configuration)
+        state["resources"] = [item for item in state["resources"] if item["type"] != "aws_s3_bucket"]
+        with patch("app.database_backup.verified_dashboard_state", return_value=(revision, state)):
+            state["outputs"]["retained_database_backup_bucket"] = {"value": "another-vpcs-backup"}
+            self.assertEqual(read_database_backup(self.stack).status, "not_configured")
+            state["outputs"]["retained_database_backup_bucket"] = {"value": self.configuration["backup_bucket"]}
+            result = read_database_backup(self.stack)
+            self.assertEqual((result.status, result.vpc_id), ("no_backup", "vpc-a"))
+            self.assertEqual(result.destination.bucket_name, self.configuration["backup_bucket"])
+            state["resources"] = []
+            self.assertIsNone(read_database_backup(self.stack).destination)
+        latest.assert_called_once()
+
+    @patch("app.database_backup.boto3.client")
+    @patch("app.database_backup.latest_backup", side_effect=CutoverError("no matching backup"))
     def test_preserves_configured_bucket_when_no_backup_is_verified(self, _latest, _client):
         with patch("app.database_backup.verified_dashboard_state", return_value=self.state(self.configuration)):
             result = read_database_backup(self.stack)

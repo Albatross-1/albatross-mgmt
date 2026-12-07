@@ -3,21 +3,41 @@ import json
 import os
 import shutil
 import sys
+from datetime import UTC, datetime
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, skipUnless
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
+from botocore.exceptions import ClientError
 from fastapi import BackgroundTasks, HTTPException
 
 from app import terraform_api as api
-from app.terraform_configurations import ConfigurationPlanRequest, catalogue, snapshot_source, validate_sandbox_root
+from app.terraform_backup_retention import backup_retention
+from app.terraform_configurations import (
+    APPROVAL, ConfigurationPlanRequest, catalogue, snapshot_source, validate_sandbox_root,
+)
 from app.terraform_execution import TerraformExecutor, TerraformTarget
+from app.terraform_runs import TerraformRunDetail, TerraformRunStore
 from tests import start_terraform_sandbox
 
 
 class ConfigurationFilesTests(TestCase):
+    def test_new_bucket_name_is_still_preserved_without_the_recovery_output(self):
+        bucket = "albatross-db-123456789012-fixture-backup"
+        state = {"resources": [{
+            "mode": "managed", "type": "aws_s3_bucket", "name": "database",
+            "instances": [{"index_key": 0, "attributes": {"id": bucket, "tags_all": {
+                "Project": "fixture", "Name": "fixture-database-backups", "AlbatrossDatabaseBackup": "true",
+            }}}],
+        }]}
+        retained = backup_retention(state, "fixture", "ap-northeast-2")
+        self.assertEqual(retained.buckets, {bucket})
+        self.assertEqual(retained.backup_addresses, {"aws_s3_bucket.database[0]"})
+        self.assertFalse(backup_retention(state, "another-project", "ap-northeast-2").buckets)
+
     def test_existing_applied_ip_lookup_remains_compatible_without_provider_account_guard(self):
         with TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -106,6 +126,134 @@ class History:
 
     def record(self, run):
         self.runs[(run.stack_id, run.run_id)] = run
+
+
+@skipUnless(sys.platform == "linux", "Uses the Linux Terraform state lock")
+class RetainedBackupPlanTests(TestCase):
+    bucket = "legacy-db-retained-fixture"
+
+    def setUp(self):
+        directory = self.enterContext(TemporaryDirectory())
+        self.root = Path(directory)
+        self.state = self.root / "state"
+        runtime = self.root / "runtime"
+        self.source = self.root / "target-v2-amazon"
+        for path in (self.state, runtime, self.source):
+            path.mkdir(mode=0o700)
+        (self.state / "main.tf").write_text("")
+        product = Path(__file__).resolve().parents[2] / "terraform" / "target-v2-amazon"
+        shutil.copyfile(product / "database-backup.tf", self.source / "database-backup.tf")
+        self.target = TerraformTarget(stack_id="fixture-amazon", project="fixture", region="ap-northeast-2",
+                                      root=self.state, lineage=uuid4())
+        self.write_state([])
+        self.runner = TerraformExecutor(self.target, runtime, "terraform")
+        self.store = Mock(spec=TerraformRunStore)
+        self.store.list.return_value = []
+        self.store.retained_backup_buckets.return_value = [self.bucket]
+        self.s3 = Mock()
+        self.s3.head_bucket.return_value = {"BucketRegion": self.target.region}
+        sts = Mock()
+        sts.get_caller_identity.return_value = {"Account": "123456789012"}
+        session = Mock()
+        session.client.side_effect = lambda service, **kwargs: {"sts": sts, "s3": self.s3}[service]
+        self.aws = self.enterContext(patch.object(self.runner, "aws_session", return_value=session))
+        self.enterContext(patch.object(api, "runner_and_store", return_value=(self.runner, self.store)))
+        self.enterContext(patch.object(api, "guard_terraform"))
+        self.enterContext(patch.object(self.runner, "prepare_isolated_root"))
+        self.enterContext(patch.dict(os.environ, MGMT_TERRAFORM_CONFIGURATIONS_DIR=str(self.root),
+                                     MGMT_DEPLOY_CONSOLE_DIR=""))
+
+    def write_state(self, resources, outputs=None):
+        (self.state / "terraform.tfstate").write_text(json.dumps({
+            "lineage": str(self.target.lineage), "serial": 0, "outputs": outputs or {}, "resources": resources,
+        }))
+
+    def prepare(self):
+        def terraform(_lock, operation, *args, **kwargs):
+            if operation == "plan":
+                self.runner.configuration_plan.touch()
+                return b""
+            self.assertEqual(operation, "show")
+            return json.dumps({"format_version": "1.2", "complete": True, "applyable": True}).encode()
+
+        tasks = BackgroundTasks()
+        with patch.object(self.runner, "command", side_effect=terraform) as command:
+            request = ConfigurationPlanRequest(configuration_id=self.source.name)
+            preview = api.prepare_configuration_plan(self.target.stack_id, request, tasks)
+            asyncio.run(tasks())
+        return self.runner.read_configuration_plan(preview.plan_id), command
+
+    def test_plan_uses_only_the_selected_stacks_existing_bucket(self):
+        saved, command = self.prepare()
+        self.assertEqual(saved.preview.status, "ready")
+        self.assertEqual(saved.retained_backup_bucket, self.bucket)
+        self.store.retained_backup_buckets.assert_called_once_with(self.target.stack_id)
+        self.s3.head_bucket.assert_called_once_with(Bucket=self.bucket, ExpectedBucketOwner="123456789012")
+        self.assertIn(f"-var=albatross_retained_db_backup_bucket={self.bucket}", command.call_args_list[0].args)
+
+    def test_missing_bucket_uses_the_new_bucket_plan(self):
+        self.s3.head_bucket.side_effect = ClientError({"ResponseMetadata": {"HTTPStatusCode": 404}}, "HeadBucket")
+        saved, command = self.prepare()
+        self.assertEqual(saved.preview.status, "ready")
+        self.assertIsNone(saved.retained_backup_bucket)
+        self.assertFalse(any(arg.startswith("-var=albatross_retained_db_backup_bucket=")
+                             for arg in command.call_args_list[0].args[1:]))
+
+    def test_unverified_bucket_stops_the_plan(self):
+        for status, headers in ((403, {}), (404, {"x-amz-bucket-region": self.target.region})):
+            with self.subTest(status=status):
+                self.s3.head_bucket.side_effect = ClientError({"ResponseMetadata": {
+                    "HTTPStatusCode": status, "HTTPHeaders": headers,
+                }}, "HeadBucket")
+                saved, command = self.prepare()
+                self.assertEqual((saved.preview.status, saved.preview.error), ("failed", "backup_reuse_unavailable"))
+                command.assert_not_called()
+        self.s3.head_bucket.side_effect = None
+        self.s3.head_bucket.return_value = {"BucketRegion": "us-east-1"}
+        saved, command = self.prepare()
+        self.assertEqual(saved.preview.error, "backup_reuse_unavailable")
+        command.assert_not_called()
+
+    def test_plan_does_not_switch_a_bucket_already_managed_in_state(self):
+        self.write_state([{"mode": "managed", "type": "aws_s3_bucket", "name": "database",
+                           "instances": [{"attributes": {"id": "current-db-bucket"}}]}])
+        saved, _ = self.prepare()
+        self.assertEqual(saved.preview.status, "ready")
+        self.assertIsNone(saved.retained_backup_bucket)
+        self.aws.assert_not_called()
+        self.store.retained_backup_buckets.assert_not_called()
+
+    def test_no_history_requires_no_aws_backup_lookup(self):
+        self.store.retained_backup_buckets.return_value = []
+        saved, _ = self.prepare()
+        self.assertEqual(saved.preview.status, "ready")
+        self.assertIsNone(saved.retained_backup_bucket)
+        self.aws.assert_not_called()
+
+    def test_approved_plan_and_later_destroy_keep_the_retained_bucket(self):
+        saved, _ = self.prepare()
+        run = TerraformRunDetail(
+            run_id=saved.preview.plan_id, stack_id=self.target.stack_id, source="dashboard",
+            external_run_id=str(saved.preview.plan_id), revision="fixture", status="queued",
+            updated_at=datetime.now(UTC), events=[],
+        )
+        with BytesIO() as lock, patch.object(self.runner, "command") as command:
+            self.runner.apply_plan(lock, self.store, run, APPROVAL, saved.state, self.root / "approved.tfplan", None)
+        self.assertEqual(command.call_args.args[-1], str(self.root / "approved.tfplan"))
+        self.assertEqual(self.runner.applied_configuration().retained_backup_bucket, self.bucket)
+
+        self.write_state([{"mode": "managed", "type": "terraform_data", "name": "fixture", "instances": [{}]}],
+                         {"retained_database_backup_bucket": {"value": self.bucket}})
+        with (
+            BytesIO() as lock, patch("app.service_lifecycle.guard_terraform"),
+            patch.object(self.runner, "detach_backup_state") as detach,
+            patch.object(self.runner, "command", side_effect=lambda *_args, **_options: self.write_state([])) as command,
+        ):
+            finished = self.runner.destroy(lock, self.store, run, None)
+        detach.assert_not_called()
+        self.assertIn(f"-var=albatross_retained_db_backup_bucket={self.bucket}", command.call_args.args)
+        event, = finished.events
+        self.assertEqual((event.evidence, event.aws_id), ("backup_bucket_retained", self.bucket))
 
 
 @skipUnless(sys.platform == "linux" and shutil.which("terraform"), "Requires Linux and Terraform")

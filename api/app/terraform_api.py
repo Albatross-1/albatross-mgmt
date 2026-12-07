@@ -316,7 +316,7 @@ def prepare_configuration_plan(stack_id: str, body: ConfigurationPlanRequest, ba
         stored = runner.open_configuration_draft(body.configuration_id, uuid4())
         runner.invalidate_configuration_plan()
         runner.write_configuration_plan(stored)
-        background.add_task(runner.prepare_configuration_plan, lock, stored)
+        background.add_task(runner.prepare_configuration_plan, lock, stored, store)
         return stored.preview
     except ExecutionError as exc:
         lock.close()

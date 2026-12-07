@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import argparse
 from pathlib import Path
 from typing import Annotated, Literal
@@ -107,6 +109,26 @@ class TerraformRunStore:
                 return None
             events = self.events(connection, run_id)
         return TerraformRunDetail.model_validate({**run, "events": list(events.values())})
+
+    def retained_backup_buckets(self, stack_id: str) -> list[str]:
+        with self.connect() as connection:
+            rows = connection.execute("""
+                WITH retained AS (
+                    SELECT event.run_id, event.seq, event.observed_at, event.aws_id
+                    FROM albatross_terraform_run AS run
+                    JOIN albatross_terraform_run_event AS event ON event.run_id = run.run_id
+                    WHERE run.stack_id = %s AND run.source = 'dashboard'
+                      AND event.source = 'dashboard' AND event.step = 'retain_backup'
+                      AND event.status = 'succeeded' AND event.evidence = 'backup_bucket_retained'
+                      AND event.aws_id IS NOT NULL
+                )
+                SELECT DISTINCT aws_id FROM retained
+                WHERE run_id = (
+                    SELECT run_id FROM retained ORDER BY observed_at DESC, run_id DESC, seq DESC LIMIT 1
+                )
+                LIMIT 2
+            """, (stack_id,))
+            return [row["aws_id"] for row in rows]
 
     @staticmethod
     def events(connection, run_id: UUID) -> dict[int, TerraformEvent]:

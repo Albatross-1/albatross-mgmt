@@ -85,7 +85,8 @@ def read_database_backup(stack: StackConfig) -> DatabaseBackup:
         if resource["mode"] == "managed" and resource["type"] in {"aws_vpc", "aws_instance", "aws_s3_bucket"}
         for item in resource["instances"] if not item.get("deposed") and item["attributes"].get("id")
     }
-    if ("aws_s3_bucket", backup.backup_bucket) not in managed_ids:
+    retained = state["outputs"].get("retained_database_backup_bucket", {}).get("value")
+    if ("aws_s3_bucket", backup.backup_bucket) not in managed_ids and retained != backup.backup_bucket:
         result.status = "not_configured"
         return result
     if not {("aws_vpc", backup.vpc_id), ("aws_instance", backup.primary_id)} <= managed_ids:

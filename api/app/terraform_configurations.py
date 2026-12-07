@@ -47,12 +47,14 @@ class ConfigurationPlan(BaseModel):
 class AppliedConfiguration(BaseModel):
     plan_id: UUID
     configuration_id: str = Field(pattern=CONFIGURATION_ID)
+    retained_backup_bucket: str | None = None
 
 
 class SavedConfigurationPlan(BaseModel):
     preview: ConfigurationPlan
     state: StateFingerprint
     isolated: bool = False
+    retained_backup_bucket: str | None = None
 
 
 class ConfigurationApplyAttempt(BaseModel):
