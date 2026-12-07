@@ -40,6 +40,10 @@ jobs:
             echo "VERIFY_TARGET_VERSION=${BASH_REMATCH[1]}" >> "$GITHUB_ENV"
             cp deploy/tests/verify_vm_settings.sh "$RUNNER_TEMP/verify-vm-settings.sh"
             git fetch --no-tags origin "refs/tags/$UPGRADE_FROM"
+            if ! git cat-file -e FETCH_HEAD:deploy/scripts/team-release.py; then
+              git show "$GITHUB_SHA:deploy/releases/$UPGRADE_FROM.env" > "$RUNNER_TEMP/prior-release.env"
+              echo 'VERIFY_LEGACY_UPGRADE=1' >> "$GITHUB_ENV"
+            fi
             git checkout --detach FETCH_HEAD
           fi
       - uses: actions/setup-python@v5
@@ -51,6 +55,15 @@ jobs:
           MGMT_IMAGE_ENV_FILE: ${{ inputs.image_package }}
           UPGRADE_FROM: ${{ inputs.upgrade_from }}
         run: |
+          install_console() {
+            ansible-playbook -i localhost, deploy/ansible/install.yml -e team_personal_recovery=true "$@"
+          }
+          database_volume() {
+            local postgres
+            postgres=$(sudo docker ps -q --filter label=com.docker.compose.project=albatross-mgmt --filter label=com.docker.compose.service=postgres)
+            test -n "$postgres"
+            sudo docker inspect --format '{{range .Mounts}}{{if and (eq .Type "volume") (eq .Destination "/var/lib/postgresql")}}{{.Name}}{{end}}{{end}}' "$postgres"
+          }
           set --
           if [[ -n "$UPGRADE_FROM" ]]; then
             unset MGMT_IMAGE_ENV_FILE
@@ -59,7 +72,19 @@ jobs:
             [[ "$MGMT_IMAGE_ENV_FILE" =~ ^releases/[a-zA-Z0-9][a-zA-Z0-9._-]*\.env$ ]]
             test -f "deploy/$MGMT_IMAGE_ENV_FILE"
           fi
-          ansible-playbook -i localhost, deploy/ansible/install.yml -e team_personal_recovery=true "$@"
+          if [[ "${VERIFY_LEGACY_UPGRADE:-}" == 1 ]]; then
+            install_console --tags bootstrap,settings
+            cat "$RUNNER_TEMP/prior-release.env" >> deploy/.env
+            install_console --tags deploy
+            curl -fsS http://127.0.0.1:8080/api/health | jq -e '.status == "ok"'
+            previous_volume=$(database_volume)
+            test -n "$previous_volume"
+            git checkout --detach "$GITHUB_SHA"
+            MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update "$VERIFY_TARGET_VERSION"
+            test "$(database_volume)" = "$previous_volume"
+          else
+            install_console "$@"
+          fi
           ops=$(cd deploy && python3.12 scripts/compose_settings.py --ops-path)
           test -O "$ops/releases/active-compose.json"
           test -O "$(jq -er '.overlay' "$ops/releases/active-compose.json")"
@@ -69,7 +94,7 @@ jobs:
           curl -fsS http://127.0.0.1:8080/ > /dev/null
           curl -fsS http://127.0.0.1:8080/api/health | jq -e '.status == "ok"'
           curl -fsS http://127.0.0.1:8080/api/auth/password/recovery | jq -e '.enabled == true'
-          test ! -d deploy/ops/sources
+          if [[ "${VERIFY_LEGACY_UPGRADE:-}" != 1 ]]; then test ! -d deploy/ops/sources; fi
           fixture="catalogue-test-$GITHUB_RUN_ID"
           mkdir "terraform/$fixture"
           printf '%s\n' 'resource "terraform_data" "test" {}' > "terraform/$fixture/main.tf"
@@ -148,10 +173,13 @@ jobs:
           assert catalogue["ready"] and catalogue["checks"] and not catalogue["targets"]
           repositories = {row["id"]: row for row in catalogue["repositories"]}
           assert set(repositories) == {"unix", "web", "dbms"}
-          assert all(row["branch_status"] == "ready" and "main" in row["branches"] for row in repositories.values())
-          synced = query("/api/audit/catalog/sync", {"repository": "unix", "branch": "main"})
+          assert all(row["branches"] == [] and row["source"] is None for row in repositories.values())
+          synced = query("/api/audit/catalog/sync", {})
           assert synced["ready"] and not synced["targets"]
-          assert next(row for row in synced["repositories"] if row["id"] == "unix")["source"]["branch"] == "main"
+          assert all(
+              row["branch_status"] == "ready" and "main" in row["branches"] and row["source"]["branch"] == "main"
+              for row in synced["repositories"]
+          )
           PY
       - name: Validate both Terraform stacks
         run: |
