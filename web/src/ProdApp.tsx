@@ -13,6 +13,8 @@ import { useStackDirectory } from './stackScope'
 import type { ManagedStack } from './stackScope'
 import { StackSelector } from './StackSelector'
 import { StackRegistryControls } from './StackRegistryControls'
+import { operationGuidance } from './operationGuidance'
+import type { OperationGuidance } from './operationGuidance'
 
 const LiveReports = lazy(() => import('./LiveReports').then(({ LiveReports }) => ({ default: LiveReports })))
 
@@ -29,7 +31,11 @@ export default function ProdApp({ account }: { account: ReactNode }) {
       {refresh && <div className="console-stack-tools">{refresh}</div>}
       <StackSelector stacks={directory.stacks} active={directory.active?.stack_id} inventory={inventory} onSelect={directory.select} />
     </>
-  const views = <ManagementViews stack={directory.active} renderSelector={renderSelector}
+  const operationPrerequisite = !directory.active ? operationGuidance(directory.loading ? 'loading'
+    : directory.error ? 'directory_unavailable' : 'stack_unselected')
+    : !aws.available ? operationGuidance(aws.status === 'checking' ? 'loading'
+      : aws.status === 'unavailable' ? 'aws_check_failed' : 'aws_login_required') : undefined
+  const views = <ManagementViews stack={directory.active} renderSelector={renderSelector} operationPrerequisite={operationPrerequisite}
     awsAvailable={aws.available && (Boolean(directory.active) || !directory.registryAvailable && !directory.loading && !directory.error)}
     awsVersion={aws.version}
     awsNotice={<>{awsNotice}{directory.error && <p role="alert" className="panel-body subtle">{directory.error}{' '}
@@ -52,9 +58,9 @@ export default function ProdApp({ account }: { account: ReactNode }) {
   </AppShell>
 }
 
-function ManagementViews({ stack, renderSelector, awsAvailable, awsVersion, awsNotice }: {
+function ManagementViews({ stack, renderSelector, awsAvailable, awsVersion, awsNotice, operationPrerequisite }: {
   stack?: ManagedStack; renderSelector: (inventory?: AwsInventory, refresh?: ReactNode) => ReactNode
-  awsAvailable: boolean; awsVersion: number; awsNotice: ReactNode
+  awsAvailable: boolean; awsVersion: number; awsNotice: ReactNode; operationPrerequisite?: OperationGuidance
 }) {
   const { page, incidentReport, incidentId } = useRoute('home')
   const stackId = stack?.stack_id
@@ -80,7 +86,8 @@ function ManagementViews({ stack, renderSelector, awsAvailable, awsVersion, awsN
     <>
       <div hidden={page !== 'overview'}>
         <LiveOverview active={page === 'overview'} stack={stack} renderStackSelector={renderSelector} onAudit={openAudit}
-          awsAvailable={awsAvailable} awsVersion={awsVersion} awsNotice={page === 'overview' ? awsNotice : null} />
+          awsAvailable={awsAvailable} awsVersion={awsVersion} operationPrerequisite={operationPrerequisite}
+          awsNotice={page === 'overview' ? awsNotice : null} />
       </div>
       <Fragment key={stackId ?? ''}>
         {page === 'audit' && <LiveAudit stackSelector={stackSelector} nodeId={selection.audit?.nodeId} initialScope={selection.audit?.scope} onReport={openReport} />}

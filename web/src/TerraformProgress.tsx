@@ -157,9 +157,9 @@ export function terraformProgressStatus(progress: TerraformProgressState, run: T
   return { ...runMarks[run.status], label: step || label + ' ' + runMarks[run.status].label }
 }
 
-export function TerraformProgress({ inventory, run, progress = applyProgress({ inventory }), status, working, albObservationError, demoStage, onDemoStart, controls, actions }: {
+export function TerraformProgress({ inventory, run, progress = applyProgress({ inventory }), status, working, albObservationError, showStages = true, demoStage, onDemoStart, controls, actions }: {
   inventory?: AwsInventory; run?: TerraformRun; progress?: TerraformProgressState; status?: ResourceStatus; working?: boolean
-  albObservationError?: boolean; demoStage?: number | null; onDemoStart?: () => void; controls?: ReactNode; actions?: ReactNode
+  albObservationError?: boolean; showStages?: boolean; demoStage?: number | null; onDemoStart?: () => void; controls?: ReactNode; actions?: ReactNode
 }) {
   const phase = demoStage == null ? stages.map(({ id }) => progress.phases.get(id) ?? 'waiting')
     : stages.map((_, index): PhaseState => index < demoStage ? 'ready' : index === demoStage ? 'checking' : 'waiting')
@@ -192,7 +192,7 @@ export function TerraformProgress({ inventory, run, progress = applyProgress({ i
       {runError && <p role="alert">{runError}
         {lastEvent?.evidence === 'backup_bucket_not_empty' && lastEvent.aws_id && <> <code>{lastEvent.aws_id}</code></>}
       </p>}
-      {progressing && progress.operation !== 'destroy' ? <>
+      {showStages && progressing && progress.operation !== 'destroy' ? <>
         <div className="console-progress-line">
           <progress aria-label="인프라 배포 단계" aria-valuetext={`전체 ${applicable}단계 중 ${finished}단계 확인`} value={finished} max={applicable || stages.length} />
           <span aria-hidden="true">{finished}/{applicable}</span>

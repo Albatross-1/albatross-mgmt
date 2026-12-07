@@ -365,7 +365,8 @@ html:has(.console-overview) { scrollbar-gutter: stable; }
 .console-terraform h2 { font-size: clamp(1.15rem, 2vw, 1.6rem); font-weight: 700; }
 .console-terraform p, .console-terraform header p, .console-progress-line { color: var(--muted); font-size: .83rem; }
 .console-terraform-body { display: grid; justify-items: start; gap: 8px; padding: 14px clamp(13px, 2.2vw, 26px); }
-.console-terraform-actions { display: grid; gap: 8px; }
+.console-terraform-actions { display: grid; }
+.console-terraform-actions .console-operation-feedback:has(> div) { margin-block-start: 8px; }
 .console-terraform-actions .inventory-actions { align-items: center; }
 .console-terraform-summary { display: grid; place-items: center; flex: none; }
 .console-terraform-summary .status-mark { inline-size: 30px; block-size: 30px; }
@@ -517,6 +518,14 @@ html:has(.console-overview) { scrollbar-gutter: stable; }
 .console-destroy-state { display: flex; align-items: center; gap: 7px; }
 .console-destroy-state > svg { flex: none; }
 .console-destroy-state.is-error { color: var(--bad); }
+.console-operation-feedback > div {
+  display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft);
+}
+.console-operation-feedback > div > svg { flex: none; margin-top: 2px; color: var(--muted); }
+.console-operation-feedback p { margin: 2px 0 0; overflow-wrap: anywhere; }
+.console-operation-feedback p:last-child { color: var(--muted); }
+.console-service-feedback:has(.console-operation-feedback > div) { padding: 12px 16px 0; }
 @media (prefers-reduced-motion: no-preference) {
   .console-destroy-loader > svg { animation: console-spin 800ms linear infinite; }
   .inventory-refresh[aria-busy='true'] > svg { animation: console-spin 800ms linear infinite; }

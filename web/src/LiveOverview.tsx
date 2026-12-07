@@ -28,6 +28,8 @@ import { NodeStatusList } from './TopologyNodeCard'
 import { ServiceDeployPanel, useOperationRuns } from './OperationRunsPanel'
 import { InfrastructureConsole } from './InfrastructureConsole'
 import { AnsibleDeployment } from './AnsibleDeployment'
+import { operationGuidance } from './operationGuidance'
+import type { OperationGuidance } from './operationGuidance'
 import { NodeLogsPanel, ServiceLogsPanel } from './ServiceLogsPanel'
 import { nodeLogServices } from './serviceLogs'
 import { ProvisioningPanel } from './ProvisioningPanel'
@@ -228,10 +230,10 @@ type OverviewHeaderState = { stackId?: string; awsVersion: number; inventory?: A
 type LiveOverviewProps = {
   active: boolean; stack?: ManagedStack; renderStackSelector: (inventory?: AwsInventory, refresh?: ReactNode) => ReactNode
   onAudit: (id: string, scope?: AuditScope) => void
-  awsAvailable: boolean; awsVersion: number; awsNotice: ReactNode
+  awsAvailable: boolean; awsVersion: number; awsNotice: ReactNode; operationPrerequisite?: OperationGuidance
 }
 
-export function LiveOverview({ active, stack, renderStackSelector, onAudit, awsAvailable, awsVersion, awsNotice }: LiveOverviewProps) {
+export function LiveOverview({ active, stack, renderStackSelector, onAudit, awsAvailable, awsVersion, awsNotice, operationPrerequisite }: LiveOverviewProps) {
   const stackId = stack?.stack_id
   const [refreshRequest, setRefreshRequest] = useState(0)
   const [header, setHeader] = useState<OverviewHeaderState>()
@@ -265,14 +267,14 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit, awsA
       {renderStackSelector(inventory, refresh)}
       {awsNotice}
       <LiveOverviewContent key={stackId ?? ''} active={active} stack={stack} onAudit={onAudit} awsAvailable={awsAvailable} awsVersion={awsVersion}
-        refreshRequest={refreshRequest} onHeaderChange={setHeader} />
+        operationPrerequisite={operationPrerequisite} refreshRequest={refreshRequest} onHeaderChange={setHeader} />
     </div>
   )
 }
 
 const emptyInventory: InventoryState = { loading: true }
 
-function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion, refreshRequest, onHeaderChange }: Omit<LiveOverviewProps, 'renderStackSelector' | 'awsNotice'> & {
+function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion, operationPrerequisite, refreshRequest, onHeaderChange }: Omit<LiveOverviewProps, 'renderStackSelector' | 'awsNotice'> & {
   refreshRequest: number; onHeaderChange: (state: OverviewHeaderState) => void
 }) {
   const stackId = stack?.stack_id
@@ -447,12 +449,14 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
         <Cloud size={18} aria-hidden="true" /><div><strong>관측 전용 VPC</strong>
           <p>이 VPC의 AWS 리소스를 조회합니다. 운영 Plan을 실행하려면 호환되는 Terraform 구성을 연결하세요.</p></div>
       </div>}
-      {awsAvailable && terraformAvailable && (stack || inventory && (!inventory.vpc || provisioning)) && <TerraformProgress inventory={inventory} run={terraform.run}
-        progress={progress} status={progressStatus} working={working} albObservationError={Boolean(albStructure.error)}
-        controls={stack && <TerraformSourceControl key={stack.stack_id} stack={stack} active={active} />}
-        actions={stack && <TerraformActions key={'terraform-actions:' + stack.stack_id} stack={stack} active={active} run={terraform.run} serviceBusy={serviceBusy}
+      <TerraformProgress inventory={inventory} run={terraform.run} progress={progress} status={terraformAvailable ? progressStatus : undefined}
+        working={working} albObservationError={Boolean(albStructure.error)}
+        showStages={awsAvailable && terraformAvailable && Boolean(stack || inventory && (!inventory.vpc || provisioning))}
+        controls={awsAvailable && terraformAvailable && stack && <TerraformSourceControl key={stack.stack_id} stack={stack} active={active} />}
+        actions={<TerraformActions stack={stack} active={active} run={terraform.run} serviceBusy={serviceBusy}
+          prerequisite={operationPrerequisite ?? (terraformAvailable ? undefined : operationGuidance('stack_observation_only'))}
           onRun={terraform.track} onApplyPending={setApplyPending} onPlanningChange={setPlanPending} onBusyChange={setTerraformBusy}
-          onViewConsole={() => setConsoleRequest((previous) => previous + 1)} />} />}
+          onViewConsole={() => setConsoleRequest((previous) => previous + 1)} />} />
       {awsAvailable && (inventory || error) && <StackMonitoring infrastructure={infrastructure} zones={zones}
         hasVpc={Boolean(inventory?.vpc)} failed={Boolean(serviceHealth.error)} />}
       {inventory?.vpc && !provisioning && <InventorySummary
@@ -512,8 +516,8 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
       <div className="console-observation-grid">
         {stackId && <InfrastructureConsole key={'infrastructure-console:' + stackId} stackId={stackId}
           active={active} openRequest={consoleRequest} />}
-        {awsAvailable && stack && <AnsibleDeployment key={stack.stack_id} stackId={stack.stack_id} active={active}
-          terraformBusy={terraformBusy || terraformActive || applyPending} onBusyChange={setServiceBusy} onObservation={setDeployment} />}
+        <AnsibleDeployment stackId={stackId} active={active} prerequisite={operationPrerequisite} observationOnly={!terraformAvailable}
+          terraformBusy={terraformBusy || terraformActive || applyPending} onBusyChange={setServiceBusy} onObservation={setDeployment} />
         {awsAvailable && !stackId && provisioning && <ProvisioningPanel key={inventory?.vpc?.id} inventory={inventory} services={observedServices} healthAt={serviceHealth.collectedAt} />}
         {inventory?.vpc && <ServiceDeployPanel state={operationRuns} />}
         <RecoveryPanel status={recovery} watch={recoveryQuery.watch} error={recoveryQuery.error ?? recoveryQuery.watchError}

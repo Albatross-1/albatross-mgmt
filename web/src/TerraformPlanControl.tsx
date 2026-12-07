@@ -23,10 +23,11 @@ function requestMessage(error: unknown) {
   return 'Terraform 응답을 불러오지 못했습니다. 다시 시도하세요.'
 }
 
-export function TerraformPlanControl({ root, stack, active, enabled, variableEditing, onRun, onApplyPending, onPlanningChange, onBusyChange, onViewConsole, onExecutionBlocked }: {
+export function TerraformPlanControl({ root, stack, active, enabled, variableEditing, onRun, onApplyPending, onPlanningChange, onBusyChange, onViewConsole, onExecutionBlocked, onTrigger }: {
   root: string; stack: ManagedStack; active: boolean; enabled: boolean; variableEditing: boolean
   onRun: (run: TerraformRun) => void; onApplyPending: (pending: boolean) => void; onPlanningChange: (pending: boolean) => void
   onBusyChange: (busy: boolean) => void; onViewConsole: () => void; onExecutionBlocked: () => void
+  onTrigger: (blocked: boolean) => void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const request = useRef<AbortController | null>(null)
@@ -226,7 +227,10 @@ export function TerraformPlanControl({ root, stack, active, enabled, variableEdi
   const dismissBlocked = Boolean(running || pendingPlan && !planError)
 
   return <>
-    <button type="button" className="btn btn-solid ops-button" disabled={!enabled || busy} onClick={() => {
+    <button type="button" className="btn btn-solid ops-button" aria-haspopup={enabled && !busy ? 'dialog' : undefined} onClick={() => {
+      const blocked = !enabled || busy || Boolean(request.current)
+      onTrigger(blocked)
+      if (blocked || dialog.current?.open) return
       setMode('configuration')
       setLegacyOnly(false)
       resetConfiguration()

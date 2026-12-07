@@ -1,16 +1,16 @@
-import { CircleAlert, CircleSlash, Clock3 } from 'lucide-react'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { ResourceMark } from './visuals'
-import type { ResourceStatus } from './visuals'
 import type { ManagedStack } from './stackScope'
+import { OperationFeedback } from './OperationFeedback'
+import { operationGuidance } from './operationGuidance'
+import type { OperationGuidance } from './operationGuidance'
 import { postTerraform as post, readTerraform as read, TerraformRequestError } from './terraformActionApi'
 import { TerraformPlanControl } from './TerraformPlanControl'
 import type { TerraformRun } from './terraformProgressState'
 import { terraformRunActive } from './terraformProgressState'
 
 type Execution = {
-  enabled: boolean; busy: boolean; variable_editing_enabled?: boolean; message?: string
-  destroy_allowed?: boolean; destroy_message?: string; preserves_database_backup?: boolean
+  enabled: boolean; busy: boolean; variable_editing_enabled?: boolean; message?: string; code?: string | null
+  destroy_allowed?: boolean; destroy_message?: string; destroy_code?: string | null; preserves_database_backup?: boolean
 }
 
 export const executionErrors: Record<string, string> = {
@@ -34,28 +34,28 @@ export const executionErrors: Record<string, string> = {
   runner_error: 'Terraform 실행기 설정을 확인하세요.',
 }
 
-export function TerraformActions({ stack, active, run, serviceBusy, onRun, onApplyPending, onPlanningChange, onBusyChange, onViewConsole }: {
-  stack: ManagedStack; active: boolean; run?: TerraformRun; onRun: (run: TerraformRun) => void
+export function TerraformActions({ stack, active, prerequisite, run, serviceBusy, onRun, onApplyPending, onPlanningChange, onBusyChange, onViewConsole }: {
+  stack?: ManagedStack; active: boolean; prerequisite?: OperationGuidance; run?: TerraformRun; onRun: (run: TerraformRun) => void
   onApplyPending: (pending: boolean) => void; onPlanningChange: (pending: boolean) => void
   serviceBusy: boolean; onBusyChange: (busy: boolean) => void; onViewConsole: () => void
 }) {
-  const root = '/api/stacks/' + encodeURIComponent(stack.stack_id) + '/terraform'
+  const root = stack && '/api/stacks/' + encodeURIComponent(stack.stack_id) + '/terraform'
+  const enabledScope = active && !prerequisite && Boolean(root)
   const destroyDialog = useRef<HTMLDialogElement>(null)
   const destroyDialogId = useId()
   const destroyRequest = useRef<AbortController | null>(null)
   const [execution, setExecution] = useState<Execution>()
   const [executionRefresh, setExecutionRefresh] = useState(0)
-  const [statusError, setStatusError] = useState(false)
+  const [statusError, setStatusError] = useState<OperationGuidance>()
   const [destroying, setDestroying] = useState(false)
-  const [destroyError, setDestroyError] = useState('')
+  const [selectedFeedback, setSelectedFeedback] = useState<'apply' | 'destroy'>()
+  const [destroyError, setDestroyError] = useState<OperationGuidance>()
   const [planBusy, setPlanBusy] = useState(false)
   const runActive = terraformRunActive(run)
   const executionBusy = Boolean(execution?.busy)
   const busy = destroying || planBusy || runActive || executionBusy
   const refreshExecution = useCallback(() => {
-    setExecution((previous) => previous && {
-      ...previous, enabled: false, message: 'Terraform 실행 가능 여부 다시 확인 중',
-    })
+    setExecution(undefined)
     setExecutionRefresh((previous) => previous + 1)
   }, [])
 
@@ -66,40 +66,56 @@ export function TerraformActions({ stack, active, run, serviceBusy, onRun, onApp
 
   useEffect(() => () => destroyRequest.current?.abort(), [])
   useEffect(() => {
-    if (!active) destroyDialog.current?.close()
-  }, [active])
+    if (!enabledScope) destroyDialog.current?.close()
+  }, [enabledScope])
 
   useEffect(() => {
-    if (!active) return
+    if (!enabledScope || !root) {
+      setExecution(undefined)
+      setStatusError(undefined)
+      return
+    }
+    const endpoint = root + '/execution'
     const controller = new AbortController()
     let timer: number | undefined
     async function update() {
       try {
-        const result = await read<Execution>(root + '/execution', { signal: controller.signal })
+        const result = await read<Execution>(endpoint, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) })
         if (!controller.signal.aborted) {
           setExecution(result)
-          setStatusError(false)
+          setStatusError(undefined)
         }
-      } catch {
-        if (!controller.signal.aborted) setStatusError(true)
+      } catch (error) {
+        if (!controller.signal.aborted) setStatusError(error instanceof TerraformRequestError
+          ? operationGuidance(error.code, error.message, error.status) : operationGuidance())
       } finally {
         if (!controller.signal.aborted) timer = window.setTimeout(update, 5000)
       }
     }
     void update()
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [active, root, runActive, executionRefresh])
+  }, [enabledScope, root, runActive, executionRefresh])
 
-  const disabled = !active || !execution?.enabled || executionBusy || runActive || serviceBusy || statusError
-  const deleteDisabled = disabled || planBusy || destroying || execution?.destroy_allowed !== true
+  const commonBlock = prerequisite ?? (!stack ? operationGuidance('stack_unselected')
+    : !active ? operationGuidance('loading')
+    : destroying || destroyRequest.current ? operationGuidance('submitting')
+    : serviceBusy ? operationGuidance('service_busy')
+    : runActive ? operationGuidance('terraform_running')
+    : executionBusy ? operationGuidance(execution?.code ?? 'state_busy', execution?.message)
+    : statusError ?? (!execution ? operationGuidance('loading')
+      : execution.enabled !== true ? operationGuidance(execution.code, execution.message, undefined, operationGuidance('runner_disabled'))
+      : undefined))
+  const applyBlock = commonBlock ?? (planBusy ? operationGuidance('plan_running') : undefined)
+  const deleteBlock = applyBlock ?? (execution?.destroy_allowed !== true
+    ? operationGuidance(execution?.destroy_code, execution?.destroy_message, undefined, operationGuidance('deletion_unavailable')) : undefined)
 
   async function destroy() {
-    if (!destroyDialog.current?.open || deleteDisabled || destroyRequest.current) return
+    if (!stack || !root || !destroyDialog.current?.open || deleteBlock || destroyRequest.current) return
     const controller = new AbortController()
     destroyRequest.current = controller
     destroyDialog.current.close()
     setDestroying(true)
-    setDestroyError('')
+    setDestroyError(undefined)
     try {
       const destroyRun = await post<TerraformRun>(root + '/destroy', undefined, controller.signal)
       if (controller.signal.aborted) return
@@ -108,10 +124,14 @@ export function TerraformActions({ stack, active, run, serviceBusy, onRun, onApp
       onViewConsole()
     } catch (error) {
       if (controller.signal.aborted) return
+      setSelectedFeedback('destroy')
       if (error instanceof TerraformRequestError) {
-        setDestroyError(error.message)
+        setDestroyError(operationGuidance(error.code, error.message, error.status))
         if (error.status === 409) refreshExecution()
-      } else setDestroyError('삭제 요청 결과를 확인하지 못했습니다. 실행 기록을 확인하세요.')
+      } else setDestroyError({
+        reason: '삭제 요청의 결과를 확인하지 못했습니다.',
+        next: '인프라 실행 콘솔과 실행 기록을 확인한 뒤 다시 시도하세요.',
+      })
     } finally {
       if (destroyRequest.current === controller) {
         destroyRequest.current = null
@@ -120,27 +140,23 @@ export function TerraformActions({ stack, active, run, serviceBusy, onRun, onApp
     }
   }
 
-  const availability: ResourceStatus | undefined = statusError ? { label: 'Terraform 실행 가능 여부 조회 실패', tone: 'bad', icon: CircleAlert }
-    : !execution ? { label: 'Terraform 실행 가능 여부 조회 중', tone: 'blue' }
-    : (executionBusy || serviceBusy) && !runActive && !destroying ? { label: execution.message ?? '이 스택에서 다른 작업 실행 중', tone: 'muted', icon: Clock3 }
-    : !execution.enabled ? { label: execution.message ?? 'Terraform 실행 비활성', tone: 'muted', icon: CircleSlash }
-    : undefined
-
   return <div className="console-terraform-actions">
     <div className="inventory-actions">
-      <TerraformPlanControl key={stack.stack_id} root={root} stack={stack} active={active}
-        enabled={!disabled && !destroying} variableEditing={execution?.variable_editing_enabled === true}
+      {stack && root ? <TerraformPlanControl key={stack.stack_id} root={root} stack={stack} active={enabledScope}
+        enabled={!commonBlock} variableEditing={execution?.variable_editing_enabled === true}
         onRun={onRun} onApplyPending={onApplyPending} onPlanningChange={onPlanningChange} onBusyChange={setPlanBusy} onViewConsole={onViewConsole}
-        onExecutionBlocked={refreshExecution} />
-      <button type="button" className="btn btn-danger ops-button" aria-haspopup="dialog"
-        onClick={() => destroyDialog.current?.showModal()}
-        aria-busy={destroying} disabled={deleteDisabled}>{destroying ? '삭제 요청 중' : '인프라 삭제'}</button>
-      {availability && <ResourceMark status={availability} />}
-      {!availability && execution?.destroy_message && <span className="subtle">{execution.destroy_message}</span>}
+        onExecutionBlocked={refreshExecution} onTrigger={(blocked) => setSelectedFeedback(blocked ? 'apply' : undefined)} />
+        : <button type="button" className="btn btn-solid ops-button" onClick={() => setSelectedFeedback('apply')}>인프라 구성</button>}
+      <button type="button" className="btn btn-danger ops-button" aria-haspopup={!deleteBlock ? 'dialog' : undefined}
+        onClick={() => {
+          setDestroyError(undefined)
+          if (deleteBlock) setSelectedFeedback('destroy')
+          else { setSelectedFeedback(undefined); destroyDialog.current?.showModal() }
+        }} aria-busy={destroying}>인프라 삭제</button>
     </div>
-    <span className="visually-hidden" role="status">{availability?.label}</span>
-    {destroyError && <p className="console-destroy-state is-error" role="alert">{destroyError}</p>}
-    <dialog ref={destroyDialog} className="console-terraform-dialog" role="alertdialog"
+    <OperationFeedback action={selectedFeedback === 'apply' ? '인프라 구성' : selectedFeedback === 'destroy' ? '인프라 삭제' : undefined}
+      guidance={selectedFeedback === 'apply' ? applyBlock : destroyError ?? deleteBlock} />
+    {stack && <dialog ref={destroyDialog} className="console-terraform-dialog" role="alertdialog"
       aria-labelledby={destroyDialogId} aria-describedby={destroyDialogId + '-description'}>
       <h3 id={destroyDialogId}>인프라를 삭제할까요?</h3>
       <div id={destroyDialogId + '-description'}>
@@ -152,9 +168,9 @@ export function TerraformActions({ stack, active, run, serviceBusy, onRun, onApp
       </div>
       <div className="inventory-actions">
         <button type="button" className="btn btn-outline ops-button" onClick={() => destroyDialog.current?.close()}>취소</button>
-        <button type="button" className="btn btn-danger ops-button" disabled={deleteDisabled}
+        <button type="button" className="btn btn-danger ops-button" disabled={Boolean(deleteBlock)}
           onClick={() => void destroy()}>삭제 실행</button>
       </div>
-    </dialog>
+    </dialog>}
   </div>
 }
