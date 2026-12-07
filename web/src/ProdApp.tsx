@@ -22,10 +22,13 @@ export default function ProdApp({ account }: { account: ReactNode }) {
   const aws = useAwsConnection()
   const awsNotice = <AwsLoginNotice page={page} connection={aws} />
   const emptyRegistry = directory.registryAvailable && !directory.stacks.length && !directory.loading && !directory.error
-  const renderSelector = (inventory?: AwsInventory) => page === 'overview' && directory.registryAvailable
+  const renderSelector = (inventory?: AwsInventory, refresh?: ReactNode) => page === 'overview' && directory.registryAvailable
     ? <StackRegistryControls stacks={directory.stacks} active={directory.active?.stack_id} inventory={inventory}
-      empty={emptyRegistry} onSelect={directory.select} onSaved={directory.refresh} />
-    : <StackSelector stacks={directory.stacks} active={directory.active?.stack_id} inventory={inventory} onSelect={directory.select} />
+      empty={emptyRegistry} refresh={refresh} onSelect={directory.select} onSaved={directory.refresh} />
+    : <>
+      {refresh && <div className="console-stack-tools">{refresh}</div>}
+      <StackSelector stacks={directory.stacks} active={directory.active?.stack_id} inventory={inventory} onSelect={directory.select} />
+    </>
   const views = <ManagementViews stack={directory.active} renderSelector={renderSelector}
     awsAvailable={aws.available && (Boolean(directory.active) || !directory.registryAvailable && !directory.loading && !directory.error)}
     awsVersion={aws.version}
@@ -50,7 +53,7 @@ export default function ProdApp({ account }: { account: ReactNode }) {
 }
 
 function ManagementViews({ stack, renderSelector, awsAvailable, awsVersion, awsNotice }: {
-  stack?: ManagedStack; renderSelector: (inventory?: AwsInventory) => ReactNode
+  stack?: ManagedStack; renderSelector: (inventory?: AwsInventory, refresh?: ReactNode) => ReactNode
   awsAvailable: boolean; awsVersion: number; awsNotice: ReactNode
 }) {
   const { page, incidentReport, incidentId } = useRoute('home')

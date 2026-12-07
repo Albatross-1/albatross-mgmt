@@ -1,6 +1,6 @@
 import { Plus, X } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
-import type { FormEvent } from 'react'
+import type { FormEvent, ReactNode } from 'react'
 import type { AwsInventory } from './awsInventory'
 import type { ManagedStack } from './stackScope'
 import { StackSelector } from './StackSelector'
@@ -10,8 +10,9 @@ import type { DiscoveredVpc, VpcMode, VpcTemplate } from './stackRegistryApi'
 type Task = { kind: 'register' } | { kind: 'settings'; stack: ManagedStack }
 type Lookup<T> = { values?: T[]; error?: string }
 
-export function StackRegistryControls({ stacks, active, inventory, empty, onSelect, onSaved }: {
+export function StackRegistryControls({ stacks, active, inventory, empty, refresh, onSelect, onSaved }: {
   stacks: ManagedStack[]; active?: string; inventory?: AwsInventory; empty: boolean
+  refresh?: ReactNode
   onSelect: (id: string) => void; onSaved: (preferredStackId?: string) => void
 }) {
   const [task, setTask] = useState<Task>()
@@ -25,10 +26,13 @@ export function StackRegistryControls({ stacks, active, inventory, empty, onSele
   return <>
     <div className="console-stack-tools">
       {empty && <p><strong>등록된 VPC가 없습니다.</strong> 새 VPC를 준비하거나 AWS에서 사용 중인 VPC를 연결하세요.</p>}
-      <button ref={addButton} className="btn btn-solid ops-button" type="button"
-        aria-haspopup="dialog" onClick={(event) => open(event.currentTarget, { kind: 'register' })}>
-        <Plus size={16} aria-hidden="true" />VPC 추가
-      </button>
+      <div className="console-stack-actions" role="group" aria-label="VPC 도구">
+        <button ref={addButton} className="btn btn-solid ops-button" type="button"
+          aria-haspopup="dialog" onClick={(event) => open(event.currentTarget, { kind: 'register' })}>
+          <Plus size={16} aria-hidden="true" />VPC 추가
+        </button>
+        {refresh}
+      </div>
     </div>
     <StackSelector stacks={stacks} active={active} inventory={inventory} onSelect={onSelect}
       onSettings={(stack, button) => open(button, { kind: 'settings', stack })} />

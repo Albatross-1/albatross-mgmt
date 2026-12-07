@@ -19,7 +19,7 @@ const inventory = {
   subnets: [subnet, { ...subnet, id: 'subnet-c' }], instances: [{ id: 'i-a', state: 'running' }],
   nat_gateways: [], gateway_status: { nat_gateways: 'observed' },
 }
-const traffic = { vpc_id: 'vpc-a', collected_at: after, edges: [] }
+const traffic = { vpc_id: 'vpc-a', collected_at: after, edges: [], health: [] }
 const expected = { stack_id: 'amazon', revision: 'rev-a', resources: [
   { kind: 'vpc', key: 'vpc-a', aws_id: 'vpc-a', enabled: true },
   { kind: 'subnet', key: 'subnet-a', aws_id: 'subnet-a', enabled: true },
@@ -109,6 +109,63 @@ test('waits for enabled NAT and EC2 resources and does not count route tables as
   assert.deepEqual(['subnet', 'nat', 'ec2'].map((id) => result.phases.get(id)), ['checking', 'checking', 'checking'])
   const unknownNat = applyProgress({ ...snapshot, inventory: { ...inventory, gateway_status: { nat_gateways: 'unavailable' } } })
   assert.equal(unknownNat.completed, false)
+})
+
+test('counts a stopped managed EC2 without using its instance health check', () => {
+  const stopped = { ...inventory.instances[0], state: 'stopped', aws_status_checks: { status: 'observed', instance: 'impaired' } }
+  const result = applyProgress({ ...snapshot, inventory: { ...inventory, instances: [stopped] } })
+  assert.equal(result.phases.get('ec2'), 'ready')
+  assert.equal(result.completed, true)
+  for (const state of ['shutting-down', 'terminated']) {
+    assert.equal(applyProgress({ ...snapshot, inventory: { ...inventory, instances: [{ ...stopped, state }] } }).completed, false)
+  }
+})
+
+const configuredAlb = { ...expected, source: 'terraform-state', resources: [
+  ...expected.resources, { kind: 'aws_lb', key: 'edge', aws_id: 'alb-a', enabled: true },
+  { kind: 'aws_lb_target_group', key: 'group', aws_id: 'targetgroup-a', enabled: true },
+], links: [{ kind: 'alb_target_registration', from_key: 'group', to_key: 'i-a' }] }
+const registeredAlb = { ...traffic, stack_id: 'amazon', edges: [
+  { arn: 'alb-a', state: 'active', groups: [{ arn: 'targetgroup-a', target_type: 'instance' }] },
+], health: [{ group_arn: 'targetgroup-a', targets: [{ id: 'i-a', node_id: 'i-a', state: 'unhealthy' }] }],
+  probes: [{ status_code: 503 }], probe_error: 'service unavailable' }
+
+test('confirms ALB configuration independently of EC2 and target health and web probes', () => {
+  const result = applyProgress({ ...snapshot, expected: configuredAlb, traffic: registeredAlb,
+    inventory: { ...inventory, instances: [{ ...inventory.instances[0], state: 'stopped' }] } })
+  assert.equal(result.phases.get('alb'), 'ready')
+  assert.equal(result.completed, true)
+  assert.equal(applyProgress({ ...snapshot, expected: configuredAlb, traffic: registeredAlb,
+    inventory: { ...inventory, instances: [...inventory.instances, { id: 'i-other', state: 'pending' }] } }).phases.get('alb'), 'ready')
+})
+
+test('rejects a missing expected ALB registration and out-of-scope traffic', () => {
+  const complete = (traffic) => applyProgress({ ...snapshot, expected: configuredAlb, traffic }).completed
+  const group = registeredAlb.health[0]
+  assert.equal(complete({ ...registeredAlb, stack_id: 'ubuntu' }), false)
+  assert.equal(complete({ ...registeredAlb, vpc_id: 'vpc-other' }), false)
+  assert.equal(complete({ ...registeredAlb, collected_at: before }), false)
+  assert.equal(complete({ ...registeredAlb, health: [] }), false)
+  assert.equal(complete({ ...registeredAlb, health: [{ ...group, targets: [] }] }), false)
+  assert.equal(complete({ ...registeredAlb, health: [{ ...group, targets: [{ ...group.targets[0], node_id: 'i-other', id: 'i-other' }] }] }), false)
+  assert.equal(complete({ ...registeredAlb, health: [{ ...group, targets: [{ ...group.targets[0], reason: 'Target.NotRegistered' }] }] }), false)
+  const [edge] = registeredAlb.edges
+  assert.equal(complete({ ...registeredAlb, edges: [{ ...edge, groups: [] }, { ...edge, arn: 'alb-other' }] }), false)
+})
+
+test('verifies matching state IDs on stacks with no recorded Terraform execution', () => {
+  const apply = (overrides = {}) => applyProgress({ ...snapshot, run: undefined, expected: configuredAlb, traffic: registeredAlb, ...overrides })
+  const observed = apply()
+  assert.equal(observed.hasTopology, true)
+  assert.deepEqual([...observed.phases.values()], ['ready', 'ready', 'skipped', 'ready', 'ready'])
+  assert.equal(observed.completed, false)
+  assert.notEqual(apply({ inventory: { ...inventory, instances: [{ id: 'i-unrelated', state: 'running' }] } }).phases.get('ec2'), 'ready')
+  assert.notEqual(apply({ inventory: { ...inventory, vpc: { ...inventory.vpc, id: 'vpc-other' } } }).phases.get('ec2'), 'ready')
+  assert.notEqual(apply({ traffic: { ...registeredAlb, health: [{ ...registeredAlb.health[0], targets: [] }] } }).phases.get('alb'), 'ready')
+  assert.notEqual(apply({ trafficError: true }).phases.get('alb'), 'ready')
+  assert.equal(apply({ expected: { ...configuredAlb, links: [] }, traffic: {
+    ...registeredAlb, health: [{ ...registeredAlb.health[0], targets: [] }],
+  } }).phases.get('alb'), 'ready')
 })
 
 test('requires the exact route table association from Terraform state', () => {

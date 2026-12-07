@@ -22,7 +22,7 @@ import { TerraformActions } from './TerraformActions'
 import { TerraformSourceControl } from './TerraformSourceControl'
 import type { ManagedStack } from './stackScope'
 import { fetchNodeMetrics } from './metricsData'
-import { compareAvailabilityZones, computeStatus, isMonitoringWitness, monitoringForNode, monitoringStatus, monitoringUnavailable, serviceStatus } from './monitoringStatus'
+import { compareAvailabilityZones, computeStatus, isMonitoringWitness, monitoringConnectionStatus, monitoringForNode, monitoringStatus, monitoringUnavailable, serviceStatus } from './monitoringStatus'
 import type { DeploymentObservation, MonitoringObservation, NodeStatuses } from './monitoringStatus'
 import { NodeStatusList } from './TopologyNodeCard'
 import { ServiceDeployPanel, useOperationRuns } from './OperationRunsPanel'
@@ -41,7 +41,7 @@ import { formatTime } from './time'
 import { useAlbTraffic } from './trafficData'
 import type { AlbTarget, TrafficSnapshot } from './trafficData'
 import { useVmwareInventory } from './vmwareInventory'
-import { ResourceMark, StatusMark, WorkloadMark } from './visuals'
+import { ResourceMark, WorkloadMark } from './visuals'
 import type { ResourceStatus, Tone } from './visuals'
 import { runningServiceNames, serviceNames } from './workloadIdentity'
 
@@ -226,7 +226,8 @@ function InstanceDetails({ instance, subnet, local, statuses, workloads, service
 type InventoryState = { inventory?: AwsInventory; loading: boolean; error?: string }
 type OverviewHeaderState = { stackId?: string; awsVersion: number; inventory?: AwsInventory; loading: boolean }
 type LiveOverviewProps = {
-  active: boolean; stack?: ManagedStack; renderStackSelector: (inventory?: AwsInventory) => ReactNode; onAudit: (id: string, scope?: AuditScope) => void
+  active: boolean; stack?: ManagedStack; renderStackSelector: (inventory?: AwsInventory, refresh?: ReactNode) => ReactNode
+  onAudit: (id: string, scope?: AuditScope) => void
   awsAvailable: boolean; awsVersion: number; awsNotice: ReactNode
 }
 
@@ -238,6 +239,10 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit, awsA
   const inventory = current?.inventory
   const region = stack?.region || inventory?.region
   const loading = current?.loading ?? true
+  const refresh = awsAvailable && <button className="btn btn-outline ops-button inventory-refresh" type="button"
+    disabled={loading} aria-busy={loading} title="AWS 구성 새로고침" onClick={() => setRefreshRequest((previous) => previous + 1)}>
+    <RefreshCw size={16} aria-hidden="true" />새로고침
+  </button>
 
   return (
     <div className="page overview-page console-overview">
@@ -256,16 +261,8 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit, awsA
             </>}
           </p>
         </div>
-        {awsAvailable && <div className="console-overview-actions">
-          <div className="inventory-actions">
-            <button className="btn btn-solid ops-button inventory-refresh" type="button" disabled={loading} aria-busy={loading}
-              title="AWS 구성 새로고침" onClick={() => setRefreshRequest((previous) => previous + 1)}>
-              <RefreshCw size={16} aria-hidden="true" />새로고침
-            </button>
-          </div>
-        </div>}
       </header>
-      {renderStackSelector(inventory)}
+      {renderStackSelector(inventory, refresh)}
       {awsNotice}
       <LiveOverviewContent key={stackId ?? ''} active={active} stack={stack} onAudit={onAudit} awsAvailable={awsAvailable} awsVersion={awsVersion}
         refreshRequest={refreshRequest} onHeaderChange={setHeader} />
@@ -288,22 +285,25 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
   const [serviceBusy, setServiceBusy] = useState(false)
   const [deployment, setDeployment] = useState<DeploymentObservation>()
   const [consoleRequest, setConsoleRequest] = useState(0)
+  const vpcId = state.inventory?.vpc?.id
 
   const terraformAvailable = stack?.terraform_available !== false
   const terraform = useTerraformRun(stackId, active && awsAvailable && terraformAvailable, refreshRequest)
-  const expected = useExpectedTopology(stackId, active && awsAvailable && terraformAvailable, terraform.run, refreshRequest)
+  const expected = useExpectedTopology(stackId, active && awsAvailable && terraformAvailable, terraform.run, refreshRequest, vpcId)
   const terraformActive = terraformRunActive(terraform.run)
   useTerraformVerificationDeadline(terraform.run)
-  const traffic = useAlbTraffic(state.inventory?.vpc?.id, refreshRequest)
+  const traffic = useAlbTraffic(vpcId, refreshRequest, { stackId })
+  const albStructure = useAlbTraffic(active && terraformAvailable ? vpcId : undefined, refreshRequest, { stackId, includeProbes: false })
+  const mapTraffic = albStructure.snapshot ?? traffic.snapshot
   const [albTimeline, setAlbTimeline] = useState(emptyAlbTimeline)
   const trafficSnapshot = traffic.snapshot
   const trafficInventory = state.inventory?.instances
   useEffect(() => {
     if (trafficSnapshot) setAlbTimeline((previous) => observeAlb(previous, trafficSnapshot, trafficInventory))
   }, [trafficSnapshot, trafficInventory])
-  const alb = state.inventory?.vpc?.id && albTimeline.vpcId === state.inventory.vpc.id ? albTimeline : emptyAlbTimeline
-  const progress = applyProgress({ inventory: state.inventory, traffic: traffic.snapshot,
-    run: terraform.run, expected: expected.topology, topologyError: expected.error, inventoryError: Boolean(state.error), trafficError: Boolean(traffic.error),
+  const alb = vpcId && albTimeline.vpcId === vpcId ? albTimeline : emptyAlbTimeline
+  const progress = applyProgress({ stackId, inventory: state.inventory, traffic: albStructure.snapshot,
+    run: terraform.run, expected: expected.topology, topologyError: expected.error, inventoryError: Boolean(state.error), trafficError: Boolean(albStructure.error),
     disconnected: terraform.error, requesting: applyPending })
   const progressStatus = terraformProgressStatus(progress, terraform.run,
     { planning: planPending, requesting: applyPending, disconnected: terraform.error })
@@ -334,7 +334,6 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
   }, [active, awsAvailable, awsVersion, refreshRequest, stackId])
 
   const { inventory, loading, error } = state
-  const vpcId = inventory?.vpc?.id
   const completedDestroy = progress.operation === 'destroy' && terraform.run?.status === 'succeeded' ? terraform.run.run_id : undefined
   const backup = useDatabaseBackup(active && awsAvailable ? stackId : undefined, vpcId, completedDestroy)
   const selection = selectedResource?.kind === 's3' && selectedResource.id !== backup?.destination?.bucket_name ? undefined : selectedResource
@@ -387,7 +386,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
   }), [evidence])
   const targetsByNode = useMemo(() => {
     const nodes = new Map<string, AlbTarget[]>()
-    for (const group of traffic.snapshot?.health ?? []) {
+    for (const group of mapTraffic?.health ?? []) {
       for (const target of group.targets) {
         if (!target.node_id) continue
         const registrations = nodes.get(target.node_id) ?? []
@@ -396,7 +395,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
       }
     }
     return nodes
-  }, [traffic.snapshot?.health])
+  }, [mapTraffic?.health])
   const selectedId = selection?.kind === 'node' ? selection.id : undefined
   const vm = vmware.nodes.find(({ id }) => id === selectedId)
   const instance = vm ?? inventory?.instances.find(({ id }) => id === selectedId)
@@ -449,7 +448,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
           <p>이 VPC의 AWS 리소스를 조회합니다. 운영 Plan을 실행하려면 호환되는 Terraform 구성을 연결하세요.</p></div>
       </div>}
       {awsAvailable && terraformAvailable && (stack || inventory && (!inventory.vpc || provisioning)) && <TerraformProgress inventory={inventory} run={terraform.run}
-        progress={progress} status={progressStatus} working={working}
+        progress={progress} status={progressStatus} working={working} albObservationError={Boolean(albStructure.error)}
         controls={stack && <TerraformSourceControl key={stack.stack_id} stack={stack} active={active} />}
         actions={stack && <TerraformActions key={'terraform-actions:' + stack.stack_id} stack={stack} active={active} run={terraform.run} serviceBusy={serviceBusy}
           onRun={terraform.track} onApplyPending={setApplyPending} onPlanningChange={setPlanPending} onBusyChange={setTerraformBusy}
@@ -466,7 +465,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
       />}
       {vmware.error && <p className="panel-body subtle" role="alert">{vmware.error}</p>}
       {(inventory?.vpc || vmware.nodes.length > 0) && (
-        <OverviewWorkbench selection={selection} detailTitle={witness ? 'EC2 상세' : undefined} onClose={closeDetails} map={<ArchitectureMap inventory={inventory} traffic={traffic.snapshot} backup={backup}
+        <OverviewWorkbench selection={selection} detailTitle={witness ? 'EC2 상세' : undefined} onClose={closeDetails} map={<ArchitectureMap inventory={inventory} traffic={mapTraffic} backup={backup}
           local={vmware.nodes} serviceNamesByNode={serviceNamesByNode} databaseLinks={databaseLinks}
           selection={selection} onSelect={setSelection} nodeStatus={statusFor} />}>
           {selection?.kind === 'node' ? <>
@@ -486,7 +485,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
                   node={{ id: instance.id, name: instance.name }} availabilityZone={instance.availability_zone} />)}
             </Fragment>}
           </> : selection && <>
-            <NetworkInspector selection={selection} inventory={inventory} traffic={traffic.snapshot} backup={backup} onSelect={setSelection} />
+            <NetworkInspector selection={selection} inventory={inventory} traffic={mapTraffic} backup={backup} onSelect={setSelection} />
             {active && stackId && selection.kind === 'alb' && <ServiceLogsPanel key={selection.id} stackId={stackId} kinds={['proxy']} />}
           </>}
         </OverviewWorkbench>
@@ -533,19 +532,15 @@ function StackMonitoring({ infrastructure, zones, hasVpc, failed }: {
   return <section className="card panel console-stack-observation" aria-label="인프라 및 모니터링 상태">
     <div className="console-observation-state"><Cloud size={16} aria-hidden="true" /><strong>{infrastructure.label}</strong>
       <span aria-hidden="true"><ResourceMark status={infrastructure} /></span></div>
-    {hasVpc && <div className="console-observation-zones">
-      {zones.map(([zone, observation]) => {
-        const status = monitoringStatus[observation.status]
-        return <span className="console-observation-state" key={zone}>
-          <code title={zone}>AZ {zone.slice(-1).toUpperCase()}</code>
-          <StatusMark tone={status.tone} icon={status.icon} />
-          <span>{status.label}</span>
-        </span>
-      })}
-      {zones.length === 0 && <span className="console-observation-state"><Activity size={16} aria-hidden="true" />
+    {hasVpc && (zones.length ? <ul className="console-observation-zones" aria-label="가용 영역별 모니터링">
+      {zones.map(([zone, observation]) => <li className="console-observation-state" key={zone}>
+        <code title={zone}>AZ {zone.slice(-1).toUpperCase()}</code>
+        <ResourceMark status={monitoringConnectionStatus(observation)} />
+        <ResourceMark status={monitoringStatus[observation.status]} />
+      </li>)}
+    </ul> : <span className="console-observation-state"><Activity size={16} aria-hidden="true" />
         {failed ? '모니터링 조회 불가' : '모니터링 상태 확인 대기'}
-      </span>}
-    </div>}
+    </span>)}
   </section>
 }
 

@@ -28,37 +28,39 @@ export function useTerraformVerificationDeadline(run?: TerraformRun) {
   }, [deadline])
 }
 
-export function useExpectedTopology(stackId: string | undefined, active: boolean, run?: TerraformRun, refresh = 0) {
+export function useExpectedTopology(stackId: string | undefined, active: boolean, run?: TerraformRun, refresh = 0, vpcId?: string) {
   const pendingApply = run?.status === 'succeeded' && terraformOperation(run) === 'apply' ? run : undefined
   const observation = pendingApply?.run_id
   const appliedRevision = pendingApply?.result_revision ?? pendingApply?.revision
-  const [record, setRecord] = useState<{ stackId: string; topology?: ExpectedTopology; observation?: string; error?: boolean }>()
+  const retryOnMissing = !run || Boolean(observation)
+  const [record, setRecord] = useState<{ stackId: string; vpcId?: string; topology?: ExpectedTopology; observation?: string; error?: boolean }>()
   useEffect(() => {
     if (!active || !stackId) return
+    const scope = { stackId, vpcId, observation }
     const controller = new AbortController()
     let timer: number | undefined
     async function load() {
       try {
-        const response = await fetch('/api/stacks/' + encodeURIComponent(stackId!) + '/expected-topology', {
+        const response = await fetch('/api/stacks/' + encodeURIComponent(scope.stackId) + '/expected-topology', {
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]), cache: 'no-store',
         })
         if (!response.ok) throw new Error('Terraform 기대 구성 조회 실패')
         const value = await response.json()
         if (value?.stack_id === stackId && Array.isArray(value.resources) && (!pendingApply || topologyForRun(value, pendingApply))) {
-          if (!controller.signal.aborted) setRecord({ stackId: stackId!, topology: value, observation })
+          if (!controller.signal.aborted) setRecord({ ...scope, topology: value })
           return
         }
-        if (!controller.signal.aborted) setRecord({ stackId: stackId!, observation })
+        if (!controller.signal.aborted) setRecord(scope)
       } catch {
-        if (!controller.signal.aborted) setRecord({ stackId: stackId!, observation, error: true })
+        if (!controller.signal.aborted) setRecord({ ...scope, error: true })
       }
-      if (observation && !controller.signal.aborted) timer = window.setTimeout(load, 5_000)
+      if (retryOnMissing && !controller.signal.aborted) timer = window.setTimeout(load, 5_000)
     }
     void load()
     return () => { controller.abort(); window.clearTimeout(timer) }
-    // Only a different run, revision, or explicit refresh restarts observation.
-  }, [active, stackId, observation, appliedRevision, refresh]) // eslint-disable-line react-hooks/exhaustive-deps
-  return record?.stackId === stackId && record?.observation === observation
+    // A refresh of the same run does not restart an in-flight request.
+  }, [active, stackId, vpcId, observation, appliedRevision, retryOnMissing, refresh]) // eslint-disable-line react-hooks/exhaustive-deps
+  return record?.stackId === stackId && record?.vpcId === vpcId && record?.observation === observation
     ? { topology: record?.topology, error: record?.error } : {}
 }
 
@@ -155,9 +157,9 @@ export function terraformProgressStatus(progress: TerraformProgressState, run: T
   return { ...runMarks[run.status], label: step || label + ' ' + runMarks[run.status].label }
 }
 
-export function TerraformProgress({ inventory, run, progress = applyProgress({ inventory }), status, working, demoStage, onDemoStart, controls, actions }: {
+export function TerraformProgress({ inventory, run, progress = applyProgress({ inventory }), status, working, albObservationError, demoStage, onDemoStart, controls, actions }: {
   inventory?: AwsInventory; run?: TerraformRun; progress?: TerraformProgressState; status?: ResourceStatus; working?: boolean
-  demoStage?: number | null; onDemoStart?: () => void; controls?: ReactNode; actions?: ReactNode
+  albObservationError?: boolean; demoStage?: number | null; onDemoStart?: () => void; controls?: ReactNode; actions?: ReactNode
 }) {
   const phase = demoStage == null ? stages.map(({ id }) => progress.phases.get(id) ?? 'waiting')
     : stages.map((_, index): PhaseState => index < demoStage ? 'ready' : index === demoStage ? 'checking' : 'waiting')
@@ -197,8 +199,13 @@ export function TerraformProgress({ inventory, run, progress = applyProgress({ i
         </div>
         <ol className="console-terraform-steps">
           {stages.map(({ id, title, Icon }, index) => {
-            const mark = phase[index] === 'checking' && !demo && !working
-              ? { label: '재확인 대기', tone: 'muted', icon: Clock3 } as const : marks[phase[index]]
+            const state = phase[index]
+            let mark = marks[state]
+            if (!demo && id === 'alb' && albObservationError && (state === 'checking' || state === 'waiting')) {
+              mark = { label: 'ALB 구성 조회 불가', tone: 'muted', icon: Unplug }
+            } else if (!demo && !working && state === 'checking') {
+              mark = { label: '재확인 대기', tone: 'muted', icon: Clock3 }
+            }
             return <li key={id} data-stage={mark.tone}>
               <Icon size={17} aria-hidden="true" /><strong>{title}</strong><ResourceMark status={mark} />
             </li>

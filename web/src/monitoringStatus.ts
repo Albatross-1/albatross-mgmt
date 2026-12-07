@@ -1,4 +1,4 @@
-import { Check, LoaderCircle } from 'lucide-react'
+import { Check, Link2, LoaderCircle, LockKeyhole, Unplug } from 'lucide-react'
 import type { AwsInstance } from './awsInventory'
 import type { ServiceObservation } from './serviceHealth'
 import type { ResourceStatus } from './visuals'
@@ -16,6 +16,16 @@ export const monitoringStatus: Record<MonitoringStatus, ResourceStatus> = {
   unavailable: { label: '조회 불가', tone: 'muted' },
   permission_denied: { label: '조회 불가 · 권한 필요', tone: 'muted' },
   not_monitored: { label: '수집 대상 아님', tone: 'muted' },
+}
+
+export function monitoringConnectionStatus({ status, reason }: MonitoringObservation): ResourceStatus {
+  if (status === 'observed' || status === 'awaiting_samples' || reason === 'scrape_failed') {
+    return { label: '모니터링 연결 확인', tone: 'good', icon: Link2 }
+  }
+  if (status === 'preparing') return { label: '모니터링 연결 준비 중', tone: 'blue', icon: Link2 }
+  if (status === 'permission_denied') return { label: '모니터링 연결 확인 권한 필요', tone: 'muted', icon: LockKeyhole }
+  if (status === 'not_monitored') return { label: '모니터링 연결 대상 아님', tone: 'muted', icon: Link2 }
+  return { label: '모니터링 연결 미확인', tone: 'muted', icon: Unplug }
 }
 
 const zoneOrder: Record<string, number> = { a: 0, c: 1, b: 2 }

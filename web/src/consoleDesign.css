@@ -102,6 +102,7 @@ html:has(.console-overview) { scrollbar-gutter: stable; }
 .console-stack-switch small { color: var(--muted); font-size: .72rem; }
 .console-stack-scope { text-align: end; }
 .console-stack-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.console-stack-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .console-stack-tools > p { flex: 1 1 18rem; margin: 0; }
 .console-stack-tools > p strong { display: block; }
 .console-stack-dialog { inline-size: min(580px, calc(100% - 24px)); }
@@ -127,7 +128,6 @@ html:has(.console-overview) { scrollbar-gutter: stable; }
 @container (max-width: 400px) {
   .console-stack-fields-identity { grid-template-columns: minmax(0, 1fr); }
 }
-.console-overview-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: end; gap: 4px 12px; }
 .console-overview-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-block-size: 1.5em; }
 .console-overview-interval { padding-inline: 7px; border-radius: 6px; background: var(--surface-soft); color: var(--muted); font-size: .78rem; }
 .console-overview-meta .inventory-updated { color: var(--muted); font-size: .78rem; white-space: nowrap; }
@@ -154,10 +154,11 @@ html:has(.console-overview) { scrollbar-gutter: stable; }
 .console-topology-heading > div { display: flex; flex-wrap: wrap; gap: 5px; }
 .console-stack-observation, .console-observation-zones { display: flex; flex-wrap: wrap; align-items: center; gap: 7px 14px; }
 .console-stack-observation { justify-content: space-between; padding: 9px 13px; }
+.console-observation-zones { list-style: none; margin: 0; padding: 0; }
 .console-observation-state { display: inline-flex; align-items: center; gap: 5px; font-size: .8rem; }
 .console-observation-state > svg { flex: none; color: var(--blue-dark); }
 .console-observation-state code { color: var(--muted); }
-.console-observation-state .status-mark { width: 19px; height: 19px; }
+.console-observation-state .console-resource-mark .status-mark { width: 19px; height: 19px; }
 .console-close { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--muted); }
 .console-close:hover, .flow-resource-button:hover, .flow-map-vpc-button:hover { color: var(--blue-dark); background: var(--blue-bg); border-color: var(--blue-border); }
 
@@ -569,7 +570,6 @@ html:has(.console-overview) { scrollbar-gutter: stable; }
   .console-map-detail { scroll-margin-block-start: 8px; }
 }
 @media (max-width: 570px) {
-  .console-overview-actions { justify-content: start; }
   .console-stack-select { grid-template-columns: minmax(0, 1fr); padding: 7px 8px; }
   .console-stack-icon { display: none; }
   .console-stack-scope { text-align: start; }
