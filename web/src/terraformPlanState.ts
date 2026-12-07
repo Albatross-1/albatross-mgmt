@@ -14,11 +14,13 @@ export type TerraformConfigurations = { configurations: Configuration[]; active_
 export type TerraformConfigurationPlan = Omit<TerraformPlan, 'status'> & {
   configuration_id: string
   status: TerraformPlan['status'] | 'no_changes'
+  blocked_changes?: { address: string; action: string }[]
 }
 type ReviewedPlan = TerraformPlan | TerraformConfigurationPlan
 
 export const terraformChangeLabels: Record<string, string> = {
   create: '생성', update: '수정', delete: '삭제', read: '조회', 'no-op': '변경 없음',
+  replace: '교체', move: '이동', import: '가져오기', unsupported: '지원되지 않는 변경',
 }
 
 export function planInput(variables: TerraformVariable[], draft: Record<string, string>) {

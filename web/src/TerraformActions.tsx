@@ -117,7 +117,8 @@ export function TerraformActions({ stack, active, prerequisite, run, serviceBusy
     setDestroying(true)
     setDestroyError(undefined)
     try {
-      const destroyRun = await post<TerraformRun>(root + '/destroy', undefined, controller.signal)
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])
+      const destroyRun = await post<TerraformRun>(root + '/destroy', undefined, signal)
       if (controller.signal.aborted) return
       if (!destroyRun.run_id || destroyRun.stack_id !== stack.stack_id) throw new Error('선택한 스택의 삭제 실행을 확인하지 못했습니다.')
       onRun(destroyRun)
@@ -128,10 +129,13 @@ export function TerraformActions({ stack, active, prerequisite, run, serviceBusy
       if (error instanceof TerraformRequestError) {
         setDestroyError(operationGuidance(error.code, error.message, error.status))
         if (error.status === 409) refreshExecution()
-      } else setDestroyError({
-        reason: '삭제 요청의 결과를 확인하지 못했습니다.',
-        next: '인프라 실행 콘솔과 실행 기록을 확인한 뒤 다시 시도하세요.',
-      })
+      } else {
+        setDestroyError({
+          reason: '삭제 요청의 결과를 확인하지 못했습니다.',
+          next: '인프라 실행 콘솔과 실행 기록을 확인한 뒤 다시 시도하세요.',
+        })
+        refreshExecution()
+      }
     } finally {
       if (destroyRequest.current === controller) {
         destroyRequest.current = null
@@ -143,7 +147,7 @@ export function TerraformActions({ stack, active, prerequisite, run, serviceBusy
   return <div className="console-terraform-actions">
     <div className="inventory-actions">
       {stack && root ? <TerraformPlanControl key={stack.stack_id} root={root} stack={stack} active={enabledScope}
-        enabled={!commonBlock} variableEditing={execution?.variable_editing_enabled === true}
+        block={commonBlock} variableEditing={execution?.variable_editing_enabled === true}
         onRun={onRun} onApplyPending={onApplyPending} onPlanningChange={onPlanningChange} onBusyChange={setPlanBusy} onViewConsole={onViewConsole}
         onExecutionBlocked={refreshExecution} onTrigger={(blocked) => setSelectedFeedback(blocked ? 'apply' : undefined)} />
         : <button type="button" className="btn btn-solid ops-button" onClick={() => setSelectedFeedback('apply')}>인프라 구성</button>}
@@ -166,6 +170,7 @@ export function TerraformActions({ stack, active, prerequisite, run, serviceBusy
         <p>선택한 스택에서 Terraform이 관리하는 AWS 리소스를 삭제합니다.</p>
         {execution?.preserves_database_backup === true && <p>등록된 DB 백업 S3와 저장된 객체 버전은 보존합니다.</p>}
       </div>
+      <OperationFeedback action="인프라 삭제" guidance={deleteBlock} />
       <div className="inventory-actions">
         <button type="button" className="btn btn-outline ops-button" onClick={() => destroyDialog.current?.close()}>취소</button>
         <button type="button" className="btn btn-danger ops-button" disabled={Boolean(deleteBlock)}

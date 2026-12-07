@@ -617,6 +617,28 @@ class TerraformExecutionTests(TestCase):
             self.assertFalse(runner.configuration_root(discarded.plan_id).exists())
             self.assertFalse(runner.configuration_apply_path.exists())
 
+    def test_blocked_configuration_plan_reports_only_resource_addresses_and_actions(self):
+        runner = load_runner(selected_stack(self.stacks[0]))
+        source = runner.root / "main.tf"
+        original = source.read_text().replace('  triggers_replace', '  for_each = toset(["private-index"])\n  triggers_replace')
+        source.write_text(original)
+        self.assertEqual(self.apply()["status"], "succeeded")
+        before = self.state()
+        for content, action in ((original.replace('"old"', '"replacement"'), "replace"),
+                                ("# Resource removed\n", "delete")):
+            with self.subTest(action=action):
+                source.write_text(content)
+                response = self.post("configuration-plans", {"configuration_id": "default"})
+                self.assertEqual(response.status_code, 202, response.text)
+                plan_id = response.json()["plan_id"]
+                plan = self.client.get(self.route(f"configuration-plans/{plan_id}")).json()
+                self.assertEqual((plan["status"], plan["error"]), ("failed", "apply_destructive"))
+                self.assertEqual(plan["blocked_changes"], [{"address": "terraform_data.fixture[*]", "action": action}])
+                self.assertNotIn("private-index", json.dumps(plan))
+                self.assertFalse(runner.configuration_plan.exists())
+                self.assertEqual(self.post(f"configuration-plans/{plan_id}/confirm").status_code, 409)
+                self.assertEqual(self.state(), before)
+
     def test_web_plan_rejects_executable_extensions_before_terraform_starts(self):
         catalog = self.root / "terraform"
         source = catalog / "fixture"

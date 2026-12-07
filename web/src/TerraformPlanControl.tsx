@@ -11,6 +11,9 @@ import { activeConfiguration, canApprovePlan, configurationChangeCounts, hasPlan
 import type { TerraformRun } from './terraformProgressState'
 import { formatTime } from './time'
 import { TerraformConfigurationSelect } from './TerraformConfigurationSelect'
+import { OperationFeedback } from './OperationFeedback'
+import { operationGuidance } from './operationGuidance'
+import type { OperationGuidance } from './operationGuidance'
 
 type Mode = 'configuration' | 'variables'
 type ReviewedPlan = TerraformPlan | TerraformConfigurationPlan
@@ -23,12 +26,13 @@ function requestMessage(error: unknown) {
   return 'Terraform 응답을 불러오지 못했습니다. 다시 시도하세요.'
 }
 
-export function TerraformPlanControl({ root, stack, active, enabled, variableEditing, onRun, onApplyPending, onPlanningChange, onBusyChange, onViewConsole, onExecutionBlocked, onTrigger }: {
-  root: string; stack: ManagedStack; active: boolean; enabled: boolean; variableEditing: boolean
+export function TerraformPlanControl({ root, stack, active, block, variableEditing, onRun, onApplyPending, onPlanningChange, onBusyChange, onViewConsole, onExecutionBlocked, onTrigger }: {
+  root: string; stack: ManagedStack; active: boolean; block?: OperationGuidance; variableEditing: boolean
   onRun: (run: TerraformRun) => void; onApplyPending: (pending: boolean) => void; onPlanningChange: (pending: boolean) => void
   onBusyChange: (busy: boolean) => void; onViewConsole: () => void; onExecutionBlocked: () => void
   onTrigger: (blocked: boolean) => void
 }) {
+  const enabled = !block
   const dialog = useRef<HTMLDialogElement>(null)
   const request = useRef<AbortController | null>(null)
   const planVersion = useRef(0)
@@ -71,16 +75,17 @@ export function TerraformPlanControl({ root, stack, active, enabled, variableEdi
     if (!open || !active) return
     const controller = new AbortController()
     async function load() {
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])
       try {
         if (useCatalog) {
-          const result = await readTerraform<TerraformConfigurations>(root + '/configurations', { signal: controller.signal })
+          const result = await readTerraform<TerraformConfigurations>(root + '/configurations', { signal })
           if (controller.signal.aborted) return
           const current = activeConfiguration(result)
           if (!current) throw new Error('Invalid configuration list')
           setCatalog(result)
           setSelected(current)
         } else {
-          const result = await readTerraform<TerraformVariables>(root + '/variables', { signal: controller.signal })
+          const result = await readTerraform<TerraformVariables>(root + '/variables', { signal })
           if (controller.signal.aborted) return
           if (!result.revision || !Array.isArray(result.variables)) throw new Error('Invalid variables response')
           setConfiguration(result)
@@ -222,6 +227,13 @@ export function TerraformPlanControl({ root, stack, active, enabled, variableEdi
   }
 
   const canApprove = !expired && canApprovePlan(plan, Date.now())
+  const failed = plan?.status === 'failed'
+  const blocksApply = failed && plan.error === 'apply_destructive'
+  const blockedChanges = blocksApply && 'configuration_id' in plan && Array.isArray(plan.blocked_changes) ? plan.blocked_changes : []
+  const planFailure = failed && !blocksApply ? operationGuidance(plan.error, undefined, undefined, {
+    reason: '계획을 만들지 못했습니다.',
+    next: '인프라 실행 콘솔에서 원인을 확인한 뒤 다시 시도하세요.',
+  }) : undefined
   const loaded = useCatalog ? catalog : configuration
   const waiting = !loaded && !loadError || running === 'plan' || Boolean(pendingPlan)
   const dismissBlocked = Boolean(running || pendingPlan && !planError)
@@ -270,11 +282,16 @@ export function TerraformPlanControl({ root, stack, active, enabled, variableEdi
       </div>}
       {loadError && <p className="console-destroy-state is-error" role="alert">{loadError}</p>}
       {planError && <p className="console-destroy-state is-error" role="alert">{planError}</p>}
-      {plan?.status === 'failed' && <p className="console-destroy-state is-error" role="alert">
-        {plan.error === 'apply_destructive'
-          ? '삭제·교체·가져오기 또는 리소스 이동이 포함된 계획은 이 화면에서 적용할 수 없습니다. 실행 콘솔에서 변경을 확인하세요.'
-          : '계획을 만들지 못했습니다. 실행 콘솔을 확인하세요.'}
+      {blocksApply && <p className="console-destroy-state is-error" role="alert">
+        {blockedChanges.length
+          ? '아래 리소스 변경 때문에 이 계획을 적용할 수 없습니다. Terraform 파일과 기존 인프라를 확인하세요.'
+          : '삭제·교체·가져오기 또는 리소스 이동이 포함된 계획은 이 화면에서 적용할 수 없습니다. 실행 콘솔에서 변경을 확인하세요.'}
       </p>}
+      {blockedChanges.length > 0 && <ul className="console-plan-changes" aria-label="적용을 막은 리소스 변경" tabIndex={0}>
+        {blockedChanges.map(({ address, action }, index) => <li key={address + ':' + index}>
+          <code>{address}</code><span>{terraformChangeLabels[action] ?? terraformChangeLabels.unsupported}</span>
+        </li>)}
+      </ul>}
       {plan?.status === 'no_changes' && <div className="console-destroy-result" role="status">
         <p><strong>변경 없음</strong></p>
         <p>{configurationChangeCounts(plan.changes)}</p>
@@ -291,6 +308,7 @@ export function TerraformPlanControl({ root, stack, active, enabled, variableEdi
             <span>계획 만료 <time dateTime={plan.expires_at ?? undefined}>{formatTime(deadline)} KST</time></span></p>
             : <p className="console-destroy-state is-error" role="alert">계획의 만료 시각을 확인할 수 없습니다.</p>}
       </div>}
+      <OperationFeedback action="인프라 구성" guidance={busy ? undefined : block ?? planFailure} />
       <div className="inventory-actions">
         <button type="button" className="btn btn-outline ops-button" autoFocus disabled={dismissBlocked} onClick={() => dialog.current?.close()}>닫기</button>
         {!legacyOnly && variableEditing && <button type="button" className="btn btn-text ops-button" disabled={busy}

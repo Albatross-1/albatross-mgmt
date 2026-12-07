@@ -29,7 +29,7 @@ from .terraform_backup_retention import (
 )
 from .terraform_configurations import (
     APPROVAL as CONFIGURATION_APPROVAL, DEFAULT, WORKTREE, AppliedConfiguration, ConfigurationApplyAttempt,
-    ConfigurationChoice, ConfigurationPlan,
+    BlockedAction, BlockedResourceChange, ConfigurationChoice, ConfigurationPlan,
     ROOT_FILES, TEAM_DEFAULTS_FILE, SavedConfigurationPlan, catalog_source, catalogue, configuration_modes,
     has_root_files, parse_configuration, snapshot_source, validate_backend, validate_sandbox_root, without_legacy_account_guard,
 )
@@ -54,6 +54,38 @@ BACKUP_REUSE_PLAN_ERRORS = {
     "backup_reuse_unavailable": "보존한 DB 백업 S3를 확인하지 못했습니다. 해당 버킷의 리전과 AWS 조회 권한을 확인하세요.",
 }
 NONEMPTY_BUCKET = re.compile(r"deleting S3 Bucket \(([a-z0-9][a-z0-9.-]{1,61}[a-z0-9])\):.*\bBucketNotEmpty\b")
+
+
+SAFE_RESOURCE_ADDRESS = re.compile(r"[\w.\[\]*-]{1,512}")
+
+
+def plan_address(address: str) -> str:
+    return re.sub(r'\["(?:[^"\\]|\\.)*"\]', "[*]", address)
+
+
+def blocking_resource_action(item: dict) -> BlockedAction | None:
+    change = item["change"]
+    actions = change["actions"]
+    if "delete" in actions:
+        return "replace" if "create" in actions else "delete"
+    if item.get("previous_address"):
+        return "move"
+    if change.get("importing"):
+        return "import"
+    if not actions or set(actions) - {"create", "update", "read", "no-op"}:
+        return "unsupported"
+    return None
+
+
+def public_blocked_changes(plan: dict) -> list[BlockedResourceChange]:
+    blocked = []
+    for item in plan.get("resource_changes", ()):
+        action = blocking_resource_action(item)
+        if action and isinstance(item.get("address"), str):
+            address = plan_address(item["address"])
+            if SAFE_RESOURCE_ADDRESS.fullmatch(address):
+                blocked.append(BlockedResourceChange(address=address, action=action))
+    return blocked
 
 
 class ExecutionError(Exception):
@@ -394,11 +426,10 @@ class TerraformExecutor:
         return (f"-state={self.root / 'terraform.tfstate'}",) if configuration is not None else ()
 
     def inspect_plan(self, plan: dict):
-        known = {"create", "update", "read", "no-op"}
         for item in plan.get("resource_changes", ()):
-            actions = item["change"]["actions"]
-            if not actions or set(actions) - known or item.get("previous_address") or item["change"].get("importing"):
+            if blocking_resource_action(item):
                 raise ExecutionError("apply_destructive")
+            actions = item["change"]["actions"]
             if self.target.configuration_id and item.get("mode") == "managed":
                 after = item["change"].get("after") or {}
                 if after.get("region") not in (None, self.target.region):
@@ -695,6 +726,7 @@ class TerraformExecutor:
                 console.append("run", status="running", exit_code=None)
             succeeded = False
             keep_snapshot = False
+            plan = None
             try:
                 self.check_bound_vpc()
                 source = self.resolve_configuration(name)
@@ -734,7 +766,7 @@ class TerraformExecutor:
                 elif plan.get("applyable") is True:
                     self.configuration_plan.chmod(0o600)
                     changes = [PlannedResourceChange(
-                        address=re.sub(r'\["(?:[^"\\]|\\.)*"\]', "[*]", item["address"]),
+                        address=plan_address(item["address"]),
                         actions=item["change"]["actions"],
                     ) for item in plan.get("resource_changes", ()) if item["change"]["actions"] != ["no-op"]]
                     stored.preview = ConfigurationPlan(plan_id=plan_id, configuration_id=name, status="ready",
@@ -745,7 +777,9 @@ class TerraformExecutor:
                 succeeded = True
             except (ExecutionError, OSError, ValueError, KeyError, TypeError) as exc:
                 failure = error_code(exc)
-                stored.preview = ConfigurationPlan(plan_id=plan_id, configuration_id=name, status="failed", error=failure)
+                blocked = public_blocked_changes(plan) if failure == "apply_destructive" and plan is not None else []
+                stored.preview = ConfigurationPlan(plan_id=plan_id, configuration_id=name, status="failed",
+                                                   error=failure, blocked_changes=blocked)
                 if console:
                     message = BACKUP_REUSE_PLAN_ERRORS.get(failure, f"Terraform Plan 실패 ({failure}).")
                     console.append("log", stream="stderr", text=message)

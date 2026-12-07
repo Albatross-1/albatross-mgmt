@@ -35,11 +35,20 @@ class ConfigurationPlanRequest(BaseModel):
     configuration_id: str = Field(pattern=CONFIGURATION_ID)
 
 
+BlockedAction = Literal["delete", "replace", "move", "import", "unsupported"]
+
+
+class BlockedResourceChange(BaseModel):
+    address: str = Field(min_length=1, max_length=512)
+    action: BlockedAction
+
+
 class ConfigurationPlan(BaseModel):
     plan_id: UUID
     configuration_id: str = Field(pattern=CONFIGURATION_ID)
     status: Literal["planning", "ready", "no_changes", "failed"]
     changes: list[PlannedResourceChange] = Field(default_factory=list)
+    blocked_changes: list[BlockedResourceChange] = Field(default_factory=list)
     expires_at: AwareDatetime | None = None
     error: str | None = None
 

@@ -453,7 +453,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
         working={working} albObservationError={Boolean(albStructure.error)}
         showStages={awsAvailable && terraformAvailable && Boolean(stack || inventory && (!inventory.vpc || provisioning))}
         controls={awsAvailable && terraformAvailable && stack && <TerraformSourceControl key={stack.stack_id} stack={stack} active={active} />}
-        actions={<TerraformActions stack={stack} active={active} run={terraform.run} serviceBusy={serviceBusy}
+        actions={<TerraformActions key={stack?.stack_id} stack={stack} active={active} run={terraform.run} serviceBusy={serviceBusy}
           prerequisite={operationPrerequisite ?? (terraformAvailable ? undefined : operationGuidance('stack_observation_only'))}
           onRun={terraform.track} onApplyPending={setApplyPending} onPlanningChange={setPlanPending} onBusyChange={setTerraformBusy}
           onViewConsole={() => setConsoleRequest((previous) => previous + 1)} />} />
