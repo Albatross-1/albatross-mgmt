@@ -175,6 +175,13 @@ class DeploymentStore:
                                      (stack, *RUNNING)).fetchone()
         return self.response(row) if row else None
 
+    def has_succeeded(self, stack, excluding):
+        # 완료한 실행이 있는 스택은 DB 계정이 이미 만들어졌을 수 있다.
+        with self.transaction() as connection:
+            row = connection.execute("SELECT 1 FROM deployments WHERE stack=? AND id<>? AND status='succeeded' LIMIT 1",
+                                     (stack, excluding)).fetchone()
+        return row is not None
+
     def observation(self, stack):
         with self.transaction() as connection:
             row = connection.execute("SELECT * FROM service_observations WHERE stack=?", (stack,)).fetchone()
