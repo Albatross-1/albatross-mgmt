@@ -1,5 +1,6 @@
 import os
 import shutil
+import ssl
 import subprocess
 import sys
 import time
@@ -22,10 +23,13 @@ def start_terraform_sandbox(test, root):
         test.skipTest("Requires Bubblewrap for selectable Terraform configurations")
     script = Path(__file__).resolve().parents[2] / "deploy/scripts/terraform-sandbox.py"
     socket = root / "sandbox.sock"
-    process = subprocess.Popen([
+    command = [
         sys.executable, str(script), "--socket", str(socket), "--fixture-root", str(root),
         "--terraform", shutil.which("terraform"), "--bwrap", bubblewrap,
-    ])
+    ]
+    if ca_file := ssl.get_default_verify_paths().cafile:
+        command.extend(("--ca", ca_file))
+    process = subprocess.Popen(command)
 
     def stop():
         if process.poll() is None:
