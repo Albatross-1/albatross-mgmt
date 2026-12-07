@@ -312,11 +312,15 @@ class TerraformExecutor:
             raise ExecutionError("configuration_scope")
 
     def command(self, lock: IO[bytes], *args: str, failure: str, timeout: int | None = 300,
-                console: DashboardConsole | None = None, configuration: Path | None = None) -> bytes:
+                console: DashboardConsole | None = None, configuration: Path | None = None,
+                data_directory: Path | None = None) -> bytes:
         with ExitStack() as context:
             if configuration is None:
                 command = (self.executable, *args)
                 environment = self.environment
+                if data_directory is not None:
+                    environment = {**environment, "TF_DATA_DIR": str(data_directory),
+                                   "TF_PLUGIN_CACHE_DIR": str(self.plugin_cache)}
                 plan_output = None
             else:
                 command, environment, plan_output = self.sandbox_command(context, lock, args, configuration)
@@ -904,8 +908,8 @@ class TerraformExecutor:
         if current.backup_addresses or current.other_addresses != retention.other_addresses:
             raise ExecutionError("backup_retention_failed")
 
-    def destroy(self, lock: IO[bytes], store: TerraformRunStore,
-                run: TerraformRunDetail, console: DashboardConsole | None) -> TerraformRunDetail:
+    def destroy(self, lock: IO[bytes], store: TerraformRunStore, run: TerraformRunDetail,
+                console: DashboardConsole | None, *, data_directory: Path) -> TerraformRunDetail:
         from .service_lifecycle import guard_terraform, terraform_state
         from .terraform_ecs_cleanup import queue_task_definitions
 
@@ -924,14 +928,23 @@ class TerraformExecutor:
         has_deletions = bool(retention.other_addresses)
         active = None
         configuration = None
+        command_options = {}
         if has_deletions:
             active = self.applied_configuration()
             configuration = self.active_configuration_root(active)
             if configuration is None:
                 self.validate_registered_root()
                 self.remove_legacy_account_guard(self.root)
+                if self.plugin_cache.is_symlink():
+                    raise ExecutionError("configuration_init_failed")
+                self.plugin_cache.mkdir(mode=0o700, exist_ok=True)
+                # A registered root can point at a provider cache visible only to host Terraform.
+                command_options = {"data_directory": data_directory}
+                self.command(lock, "init", "-backend=false", "-input=false", "-lockfile=readonly", "-no-color",
+                             failure="configuration_init_failed", **command_options)
             else:
                 self.prepare_isolated_root(lock, configuration)
+                command_options = self.configuration_options(configuration)
         self.invalidate_variable_plan()
         self.invalidate_configuration_plan()
         if retention.backup_addresses:
@@ -961,7 +974,7 @@ class TerraformExecutor:
             variables += (f"-var={RETAINED_BUCKET_VARIABLE}={active.retained_backup_bucket}",)
         self.command(lock, "destroy", "-auto-approve", "-input=false", "-lock-timeout=0s", "-no-color",
                      *self.state_option(configuration), *variables, failure="destroy_failed", timeout=None,
-                     console=console, **self.configuration_options(configuration))
+                     console=console, **command_options)
         self.verified_state()
         remaining = json.loads(path.read_bytes())["resources"]
         if any(resource["mode"] == "managed" and resource["instances"] for resource in remaining):
@@ -984,13 +997,15 @@ class TerraformExecutor:
                 state = self.verified_state()
                 if operation == "destroy":
                     run = self.update(store, run, operation, "running")
-                    run = self.destroy(lock, store, run, console)
+                    run = self.destroy(lock, store, run, console, data_directory=path.parent / "terraform-data")
                 else:
                     run = self.apply_plan(lock, store, run, approval, state, path, console)
             except (ExecutionError, OSError, ValueError, KeyError, TypeError) as exc:
                 failure = error_code(exc)
                 if console:
-                    console.append("log", stream="stderr", text=f"Terraform run failed ({failure}).")
+                    message = ("Terraform 공급자나 모듈을 준비하지 못했습니다. 관리 VM의 레지스트리 연결과 .terraform.lock.hcl을 확인하세요."
+                               if failure == "configuration_init_failed" else f"Terraform run failed ({failure}).")
+                    console.append("log", stream="stderr", text=message)
                 # Read back steps written by apply_plan before appending a terminal event.
                 run = store.detail(self.target.stack_id, run.run_id) or run
                 self.update(store, run, operation, "failed", failure,

@@ -249,7 +249,7 @@ class RetainedBackupPlanTests(TestCase):
             patch.object(self.runner, "detach_backup_state") as detach,
             patch.object(self.runner, "command", side_effect=lambda *_args, **_options: self.write_state([])) as command,
         ):
-            finished = self.runner.destroy(lock, self.store, run, None)
+            finished = self.runner.destroy(lock, self.store, run, None, data_directory=self.root / "provider-data")
         detach.assert_not_called()
         self.assertIn(f"-var=albatross_retained_db_backup_bucket={self.bucket}", command.call_args.args)
         event, = finished.events

@@ -149,11 +149,13 @@ class EcsCleanupTests(TestCase):
         run = SimpleNamespace(run_id=self.run_id)
 
         def execute(_lock, *args, **_kwargs):
+            if args[0] == "init":
+                return b""
             self.assertEqual(args[:2], ("destroy", "-auto-approve"))
             self.assertEqual(read_journal(self.path)[self.arn].run_id, self.run_id)
             self.state(runner)
 
         with patch.object(runner, "command", side_effect=execute) as command:
             with runner.reserve() as lock:
-                runner.destroy(lock, Mock(), run, console=None)
-        command.assert_called_once()
+                runner.destroy(lock, Mock(), run, console=None, data_directory=runner.runtime / "provider-data")
+        self.assertEqual([call.args[1] for call in command.call_args_list], ["init", "destroy"])

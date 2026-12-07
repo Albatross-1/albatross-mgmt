@@ -117,16 +117,71 @@ class TerraformExecutionTests(TestCase):
         self.assertEqual(self.apply()["status"], "succeeded")
         bucket = self.add_database_backup_state()
 
-        done = self.destroy()
+        # The synthetic S3 state has no actual AWS provider dependency or credentials.
+        real_command = TerraformExecutor.command
+
+        def command(executor, lock, operation, *args, **options):
+            if operation == "init":
+                return b""
+            return real_command(executor, lock, operation, *args, **options)
+
+        with patch.object(TerraformExecutor, "command", autospec=True, side_effect=command):
+            done = self.destroy()
 
         self.assertEqual(done["status"], "succeeded", done["events"])
         retained, = [event for event in done["events"] if event["step"] == "retain_backup"]
         self.assertEqual((retained["status"], retained["evidence"], retained["aws_id"]),
                          ("succeeded", "backup_bucket_retained", bucket))
+        self.assertEqual(self.store.retained_backup_buckets(self.stacks[0]), [bucket])
+        self.assertEqual(self.store.retained_backup_buckets(self.stacks[0], incomplete_only=True), [])
         self.assertEqual(self.state()["resources"], [])
         backup = self.client.get(f"/api/stacks/{self.stacks[0]}/database-backup").json()
         self.assertEqual(backup["status"], "not_configured")
         self.assertIsNone(backup["destination"])
+
+    def test_registered_root_destroy_rebuilds_dependencies_without_reusing_host_links(self):
+        self.assertEqual(self.apply()["status"], "succeeded")
+        runner = load_runner(selected_stack(self.stacks[0]))
+        host_link = runner.root / ".terraform" / "providers" / "host-only"
+        host_link.parent.mkdir(parents=True, exist_ok=True)
+        host_link.symlink_to(self.root / "unmounted-host-cache")
+        real_run = TerraformExecutor.run_command
+        operations = []
+
+        def run(lock, operation, command, environment, directory, **options):
+            operations.append((operation, environment.get("TF_DATA_DIR")))
+            if operation == "destroy" and ("init", environment["TF_DATA_DIR"]) not in operations:
+                raise ExecutionError("destroy_failed")
+            return real_run(lock, operation, command, environment, directory, **options)
+
+        with patch.object(TerraformExecutor, "run_command", side_effect=run):
+            finished = self.destroy()
+
+        self.assertEqual(finished["status"], "succeeded", finished["events"])
+        (init, preparation), (destroy, execution) = operations
+        self.assertEqual((init, destroy), ("init", "destroy"))
+        self.assertEqual(execution, preparation)
+        self.assertNotEqual(execution, str(host_link.parent.parent))
+        self.assertFalse(Path(execution).exists())
+        self.assertTrue(host_link.is_symlink())
+        self.assertEqual(self.state()["resources"], [])
+
+    def test_registered_root_provider_failure_keeps_backup_in_state(self):
+        self.assertEqual(self.apply()["status"], "succeeded")
+        self.add_database_backup_state()
+        before = self.state()
+
+        def unavailable(_runner, _lock, operation, *_args, **_options):
+            if operation == "init":
+                raise ExecutionError("configuration_init_failed")
+            raise ExecutionError("destroy_failed")
+
+        with patch.object(TerraformExecutor, "command", autospec=True, side_effect=unavailable):
+            failed = self.destroy()
+
+        self.assertEqual((failed["status"], failed["events"][-1]["evidence"]), ("failed", "configuration_init_failed"))
+        self.assertFalse(any(event["step"] == "retain_backup" for event in failed["events"]))
+        self.assertEqual(self.state(), before)
 
     def test_destroy_finishes_if_only_the_retained_backup_remains(self):
         bucket = self.add_database_backup_state()
@@ -149,13 +204,14 @@ class TerraformExecutionTests(TestCase):
 
     def test_destroy_does_not_report_success_if_other_resources_remain(self):
         self.assertEqual(self.apply()["status"], "succeeded")
-        self.add_database_backup_state()
+        bucket = self.add_database_backup_state()
 
         with patch.object(TerraformExecutor, "command", return_value=b""):
             done = self.destroy()
 
         self.assertEqual(done["status"], "failed")
         self.assertEqual(done["events"][-1]["evidence"], "destroy_incomplete")
+        self.assertEqual(self.store.retained_backup_buckets(self.stacks[0], incomplete_only=True), [bucket])
         self.assertEqual([resource["type"] for resource in self.state()["resources"]], ["terraform_data"])
 
     def test_destroy_preserves_a_real_error_from_an_unrelated_bucket(self):
@@ -167,7 +223,12 @@ class TerraformExecutionTests(TestCase):
         })
         (self.root / self.stacks[0] / "terraform.tfstate").write_text(json.dumps(state))
 
-        with patch.object(TerraformExecutor, "command", side_effect=ExecutionError("backup_bucket_not_empty", unrelated)):
+        def fail_destroy(_runner, _lock, operation, *_args, **_options):
+            if operation == "destroy":
+                raise ExecutionError("backup_bucket_not_empty", unrelated)
+            return b""
+
+        with patch.object(TerraformExecutor, "command", autospec=True, side_effect=fail_destroy):
             done = self.destroy()
 
         self.assertEqual(done["status"], "failed")

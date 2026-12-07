@@ -24,6 +24,7 @@ export const executionErrors: Record<string, string> = {
   plan_failed: 'Terraform 계획을 만들지 못했습니다.',
   apply_failed: 'Terraform 구성을 완료하지 못했습니다. 실행 기록과 현재 상태를 확인하세요.',
   destroy_failed: 'Terraform 삭제를 완료하지 못했습니다. 실행 기록과 현재 상태를 확인하세요.',
+  configuration_init_failed: 'Terraform 공급자나 모듈을 준비하지 못했습니다. 관리 VM의 레지스트리 연결과 Terraform 잠금 파일을 확인하세요.',
   backup_bucket_not_empty: '백업 또는 버전이 들어 있는 S3 버킷의 삭제가 AWS에서 거부됐습니다.',
   backup_retention_failed: 'DB 백업 S3를 삭제 대상에서 분리하지 못했습니다. 실행 기록을 확인하세요.',
   destroy_incomplete: 'Terraform 실행 뒤 관리 리소스가 남아 있습니다. 실행 기록을 확인하세요.',

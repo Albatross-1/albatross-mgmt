@@ -70,12 +70,36 @@ class DatabaseBackupTests(TestCase):
     def test_detached_backup_is_absent_even_with_a_stale_recovery_output(self, client):
         revision, state = self.state(self.configuration)
         state["resources"] = [item for item in state["resources"] if item["type"] != "aws_s3_bucket"]
-        with patch("app.database_backup.verified_dashboard_state", return_value=(revision, state)):
+        with (patch("app.database_backup.verified_dashboard_state", return_value=(revision, state)),
+              patch("app.database_backup.database_dsn", return_value="fixture"),
+              patch("app.database_backup.TerraformRunStore") as store):
+            store.return_value.retained_backup_buckets.return_value = []
             response = read_database_backup(self.stack)
         self.assertEqual(response.status, "not_configured")
         self.assertIsNone(response.destination)
         self.assertIsNone(response.vpc_id)
         client.assert_not_called()
+
+    @patch("app.database_backup.boto3.client")
+    @patch("app.database_backup.latest_backup", side_effect=CutoverError("no matching backup"))
+    def test_preserved_backup_remains_visible_when_destroy_failed_and_vpc_is_still_managed(self, latest, _client):
+        revision, state = self.state(self.configuration)
+        state["resources"] = [resource for resource in state["resources"] if resource["type"] != "aws_s3_bucket"]
+        with (patch("app.database_backup.verified_dashboard_state", return_value=(revision, state)),
+              patch("app.database_backup.database_dsn", return_value="fixture"),
+              patch("app.database_backup.TerraformRunStore") as store):
+            history = store.return_value.retained_backup_buckets
+            history.return_value = [self.configuration["backup_bucket"]]
+            observed = read_database_backup(self.stack)
+            self.assertEqual((observed.status, observed.vpc_id), ("no_backup", "vpc-a"))
+            self.assertEqual(observed.destination.bucket_name, self.configuration["backup_bucket"])
+            history.assert_called_once_with("amazon", incomplete_only=True)
+
+            history.reset_mock()
+            state["resources"] = []
+            self.assertIsNone(read_database_backup(self.stack).destination)
+            history.assert_not_called()
+        latest.assert_called_once()
 
     @patch("app.database_backup.boto3.client")
     @patch("app.database_backup.latest_backup", side_effect=CutoverError("no matching backup"))

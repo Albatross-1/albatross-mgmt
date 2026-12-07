@@ -110,11 +110,11 @@ class TerraformRunStore:
             events = self.events(connection, run_id)
         return TerraformRunDetail.model_validate({**run, "events": list(events.values())})
 
-    def retained_backup_buckets(self, stack_id: str) -> list[str]:
+    def retained_backup_buckets(self, stack_id: str, *, incomplete_only: bool = False) -> list[str]:
         with self.connect() as connection:
             rows = connection.execute("""
                 WITH retained AS (
-                    SELECT event.run_id, event.seq, event.observed_at, event.aws_id
+                    SELECT event.run_id, event.seq, event.observed_at, event.aws_id, run.status AS run_status
                     FROM albatross_terraform_run AS run
                     JOIN albatross_terraform_run_event AS event ON event.run_id = run.run_id
                     WHERE run.stack_id = %s AND run.source = 'dashboard'
@@ -126,8 +126,9 @@ class TerraformRunStore:
                 WHERE run_id = (
                     SELECT run_id FROM retained ORDER BY observed_at DESC, run_id DESC, seq DESC LIMIT 1
                 )
+                AND (NOT %s OR run_status IN ('queued', 'running', 'failed'))
                 LIMIT 2
-            """, (stack_id,))
+            """, (stack_id, incomplete_only))
             return [row["aws_id"] for row in rows]
 
     @staticmethod

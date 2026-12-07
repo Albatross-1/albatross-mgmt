@@ -3,13 +3,16 @@ from datetime import UTC, datetime
 from typing import Literal
 
 import boto3
+import psycopg
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from pydantic import AwareDatetime, BaseModel, Field
 
+from .database_settings import database_dsn
 from .db_cutover import CutoverError, RecoveryConfig
 from .db_recovery import latest_backup
 from .stacks import StackConfig
+from .terraform_runs import TerraformRunStore
 from .terraform_topology import verified_dashboard_state
 
 
@@ -86,11 +89,21 @@ def read_database_backup(stack: StackConfig) -> DatabaseBackup:
         for item in resource["instances"] if not item.get("deposed") and item["attributes"].get("id")
     }
     retained = state["outputs"].get("retained_database_backup_bucket", {}).get("value")
-    if ("aws_s3_bucket", backup.backup_bucket) not in managed_ids and retained != backup.backup_bucket:
-        result.status = "not_configured"
-        return result
+    linked = ("aws_s3_bucket", backup.backup_bucket) in managed_ids or retained == backup.backup_bucket
     if not {("aws_vpc", backup.vpc_id), ("aws_instance", backup.primary_id)} <= managed_ids:
+        if not linked:
+            result.status = "not_configured"
         return result
+    if not linked:
+        # A failed destroy can detach the bucket while both the VPC and DB are still managed.
+        try:
+            preserved = (not retained and backup.backup_bucket in
+                         TerraformRunStore(database_dsn()).retained_backup_buckets(stack.stack_id, incomplete_only=True))
+        except (psycopg.Error, ValueError):
+            return result
+        if not preserved:
+            result.status = "not_configured"
+            return result
     result.vpc_id = backup.vpc_id
     result.destination = BackupDestination(bucket_name=backup.backup_bucket, region=backup.backup_region,
                                            configured_source_instance_id=backup.primary_id)
