@@ -1,12 +1,18 @@
 variable "team_defaults" {
   description = "VM별 입력이 준비되지 않은 새 팀 스택의 기본 인프라 설정입니다."
   type = object({
-    vpc_cidr              = optional(string, "10.92.0.0/16")
-    internal_domain       = optional(string, "ubuntu-v2.albatross.test")
-    instance_type         = optional(string, "t3.small")
-    witness_instance_type = optional(string, "t3.small")
+    vpc_cidr                = optional(string, "10.92.0.0/16")
+    internal_domain         = optional(string, "ubuntu-v2.albatross.test")
+    instance_type           = optional(string, "t3.small")
+    witness_instance_type   = optional(string, "t3.small")
+    db_backup_bucket_prefix = optional(string, "albatross-db")
   })
   default = {}
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{0,10}[a-z0-9]$", var.team_defaults.db_backup_bucket_prefix))
+    error_message = "Use a 2 to 12 character S3 prefix with lowercase letters, numbers, or hyphens."
+  }
 }
 
 data "aws_availability_zones" "team_app" {

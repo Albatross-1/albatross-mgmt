@@ -57,6 +57,7 @@
         PGUSER: postgres
       register: backup
       when: not ansible_check_mode and (not patroni_backup or albatross_patroni_role.stdout == 'writer')
+      changed_when: backup.rc == 0 and 'backup_id' in (backup.stdout | from_json)
       failed_when: backup.rc != 0 or 'backup_id' not in (backup.stdout | from_json)
 
     - name: 완료된 백업의 메타데이터 표시
@@ -66,9 +67,9 @@
       ansible.builtin.debug:
         msg: "{{ backup.stdout | from_json }}"
 
-    # 두 Patroni 노드에 같은 일정을 설치하고 서비스가 실행 시점에 자신의 역할을 확인한다.
+    # 두 Patroni 노드는 실행 시점에 역할을 확인한다. 단일 DB에도 기본으로 같은 일정을 둔다.
     - name: 백업 가능한 PostgreSQL 서버에 일일 일정 등록
-      when: patroni_backup or (db_backup_daily | default(false) | bool)
+      when: patroni_backup or (db_backup_daily | default(true) | bool)
       block:
         - name: 논리 백업 서비스 설치
           ansible.builtin.copy:

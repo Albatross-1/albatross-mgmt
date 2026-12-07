@@ -55,6 +55,8 @@ Terraform이 네트워크와 서버를 만들면 모니터링 서비스는 첫 �
 
 기존 팀 설치에서 **AWS 로그인 → Terraform 실행 대상 준비**로 등록한 **Ubuntu 24.04 v2** 스택은 이미 생성된 실행 입력과 state를 사용합니다. 이 스택에서는 **기본 구성** 또는 **Git 작업 트리**를 선택할 수 있습니다.
 
+새 DB 백업 버킷에는 `team.auto.tfvars`의 `albatross-db` 접두사가 붙습니다. AWS 계정과 스택마다 실제 버킷 이름은 달라집니다. 웹에서 VPC를 삭제해도 백업 버킷은 남으며, 같은 스택을 다시 구성할 때 이어 씁니다. 서비스 가동을 마치면 현재 Primary가 초기 백업과 매일 오전 3시(KST) 백업을 같은 버킷에 저장합니다. [DB 백업 운영 가이드](../../ansible/docs/db-operations.md#patroni의-s3-백업)
+
 ### Terraform CLI에서 실행
 
 AWS CLI에 로그인한 관리 서버에서 Terraform 1.11 이상 2.0 미만을 준비한 뒤 이 디렉터리에서 실행합니다. 기존 `terraform.tfvars`에 프로젝트와 리전이 있으면 해당 값으로 `terraform plan`을 실행하세요.
