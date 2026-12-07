@@ -159,6 +159,32 @@ class StackRegistrationTests(TestCase):
         self.assertTrue(lifecycle["can_start"])
         self.assertTrue(lifecycle["can_stop"])
         self.assertEqual(lifecycle["vpc_id"], VPC)
+
+        request_headers = {**HEADERS, "X-Albatross-Ansible": "1", "Idempotency-Key": str(uuid4())}
+        store.observe(stack_id, fingerprint, VPC, "unknown", "inventory_mismatch")
+        rejected = self.client.post(route, json={"action": "stop"}, headers=request_headers)
+        self.assertEqual(rejected.status_code, 409)
+        self.assertEqual(rejected.json()["detail"]["reason_code"], "inventory_mismatch")
+        self.assertIsNone(store.active(stack_id))
+
+        store.observe(stack_id, fingerprint, VPC, "partial", "ec2_stopped")
+        lifecycle = self.client.get(route).json()["lifecycle"]
+        self.assertFalse(lifecycle["can_start"])
+        self.assertTrue(lifecycle["can_stop"])
+        self.assertEqual(lifecycle["start_block_code"], "ec2_stopped")
+        self.assertIsNone(lifecycle["stop_block_code"])
+        rejected = self.client.post(route, json={"action": "start"}, headers=request_headers)
+        self.assertEqual(rejected.status_code, 409)
+        self.assertEqual(rejected.json()["detail"]["reason_code"], "ec2_stopped")
+        self.assertIsNone(store.active(stack_id))
+
+        queued = self.client.post(route, json={"action": "stop"}, headers=request_headers)
+        self.assertEqual(queued.status_code, 202, queued.text)
+        self.assertEqual(store.active(stack_id)["action"], "stop")
+        lifecycle = self.client.get(route).json()["lifecycle"]
+        self.assertEqual(lifecycle["start_block_code"], "deployment_busy")
+        self.assertEqual(lifecycle["stop_block_code"], "deployment_busy")
+
         entry["vpc_id"] = "vpc-00000000000000000"
         status_file.write_text(json.dumps(index))
         self.assertEqual(self.client.get(route).status_code, 503)

@@ -32,9 +32,37 @@ ERRORS = {
 }
 
 
-def failure(code):
+READINESS_MESSAGES = {
+    "awaiting_observation": "선택한 VPC의 배포 대상을 아직 확인하지 못했습니다. 대상 확인이 끝난 뒤 다시 시도하세요.",
+    "no_workload_targets": "선택한 VPC에 등록된 서비스 EC2가 없습니다. 인프라 구성과 스택 등록을 확인하세요.",
+    "ec2_stopped": "선택한 VPC에 전원이 꺼진 서비스 EC2가 있습니다. AWS에서 해당 EC2를 시작하고 실행 중으로 바뀐 뒤 다시 가동하세요.",
+    "ec2_state_changing": "서비스 EC2의 시작·중지·종료가 진행 중입니다. AWS에서 각 서버의 전원 상태가 확정된 뒤 다시 시도하세요.",
+    "inventory_mismatch": "Terraform의 배포 대상과 AWS 인스턴스 ID·프로젝트·역할 또는 사설 IP가 다릅니다. 선택 VPC의 Terraform 상태와 EC2를 확인하세요.",
+    "inventory_configuration_invalid": "Terraform의 배포 인벤토리를 읽지 못했습니다. Web·API·DB 역할 그룹과 사설 SSH 설정을 확인하세요.",
+    "aws_lookup_failed": "관리 VM에서 선택 VPC의 AWS 리소스를 조회하지 못했습니다. AWS 로그인과 EC2 조회 권한을 확인하세요.",
+    "terraform_scope": "등록된 VPC와 Terraform 상태가 일치하지 않습니다. VPC 설정과 해당 작업 폴더를 확인하세요.",
+    "terraform_outputs_missing": "배포에 필요한 Terraform 출력이 없습니다. 선택한 VPC의 인프라 구성을 확인하세요.",
+    "state_changed": "스택의 Terraform 상태가 변경됐습니다. 운영 현황을 다시 조회하고 선택한 VPC를 확인하세요.",
+    "ssm_nodes_offline": "실행 중인 EC2에 SSM으로 접속할 수 없습니다. EC2의 SSM Agent와 접속 경로를 확인하세요.",
+    "ssh_or_os_unverified": "실행 중인 EC2의 SSH 접속 또는 OS를 확인하지 못했습니다. VM의 SSH 키와 EC2 환경을 확인하세요.",
+    "observation_failed": "배포 대상 상태를 확인하는 중 오류가 발생했습니다. 관리 VM의 Ansible 실행기 상태를 확인하세요.",
+}
+
+
+def failure(code, *, reason_code=None):
     status, message = ERRORS[code]
-    return HTTPException(status, detail={"code": code, "message": message}, headers={"Cache-Control": "no-store"})
+    detail = {"code": code, "message": READINESS_MESSAGES.get(reason_code, message)}
+    if reason_code:
+        detail["reason_code"] = reason_code
+    return HTTPException(status, detail=detail, headers={"Cache-Control": "no-store"})
+
+
+def observation_block_code(observation, action):
+    if not observation:
+        return "awaiting_observation"
+    if observation["state"] not in READY or (action == "start" and observation["code"] == "ec2_stopped"):
+        return observation["code"]
+    return None
 
 
 class AnsibleRoute(APIRoute):
@@ -137,8 +165,8 @@ def deploy(stack_id: str, body: Deployment, request_id: Annotated[UUID, Header(a
             observation = current_observation(
                 store, stack_id, state.digest, binding.get("vpc_id") if binding else runner.target.bound_vpc_id,
             )
-            if not observation or observation["state"] not in READY:
-                raise WorkflowError("service_not_ready")
+            if reason := observation_block_code(observation, body.action):
+                raise failure("service_not_ready", reason_code=reason)
             if directory and body.action == "stop":
                 # Stopping uses the host worker's installed lifecycle playbook.
                 revision, files = digest({}), {}
@@ -148,9 +176,11 @@ def deploy(stack_id: str, body: Deployment, request_id: Annotated[UUID, Header(a
     except WorkflowError as exc:
         raise failure(exc.code) from None
     except ExecutionError as exc:
-        raise failure("state_busy" if exc.code == "state_busy" else "service_not_ready") from None
+        if exc.code == "state_busy":
+            raise failure("state_busy") from None
+        raise failure("service_not_ready", reason_code=exc.code) from None
     except (OSError, ValueError, sqlite3.Error):
-        raise failure("service_not_ready") from None
+        raise failure("service_not_ready", reason_code="observation_failed") from None
 
 
 @router.get("/deployments")
@@ -163,28 +193,30 @@ def deployments(stack_id: str):
         revision = ""
     work = store.active(stack_id)
     observation = None
-    busy = False
-    binding = active_binding(selected_stack(stack_id))
+    execution_block = None
+    stack = selected_stack(stack_id)
+    binding = active_binding(stack)
     try:
-        runner = load_runner(selected_stack(stack_id))
+        runner = load_runner(stack)
         with runner.reserve():
-            pass
-        state = terraform_state(runner)
-        observation = current_observation(
-            store, stack_id, state.digest, binding.get("vpc_id") if binding else runner.target.bound_vpc_id,
-        )
+            state = terraform_state(runner)
+            observation = current_observation(
+                store, stack_id, state.digest, binding.get("vpc_id") if binding else runner.target.bound_vpc_id,
+            )
     except ExecutionError as exc:
-        busy = exc.code == "state_busy"
+        execution_block = exc.code
     except (OSError, ValueError, sqlite3.Error):
-        pass
+        execution_block = "observation_failed"
     state = observation["state"] if observation else "unknown"
-    code = observation["code"] if observation else "awaiting_observation"
-    if busy and not work:
-        code = "state_busy"
-    elif not revision:
-        code = "source_unavailable"
-    elif binding and state in READY and not binding.get("can_start"):
-        code = "credentials_missing"
+    common_block = "deployment_busy" if work else execution_block
+    start_block = common_block or observation_block_code(observation, "start")
+    stop_block = common_block or observation_block_code(observation, "stop")
+    if start_block is None:
+        if not revision:
+            start_block = "source_unavailable"
+        elif binding and not binding.get("can_start"):
+            start_block = "credentials_missing"
+    code = start_block or stop_block or observation["code"]
     runs = store.deployments(stack_id)
     return {
         "stack_id": stack_id, "source_revision": revision, "runs": runs,
@@ -193,10 +225,10 @@ def deployments(stack_id: str):
             "code": code,
             "observed_at": observation["observed_at"] if observation else None,
             "vpc_id": observation["vpc"] if observation else None,
-            "can_start": bool(revision) and not (busy or work) and state in READY and (
-                binding is None or binding.get("can_start") is True
-            ),
-            "can_stop": not (busy or work) and state in READY,
+            "can_start": start_block is None,
+            "can_stop": stop_block is None,
+            "start_block_code": start_block,
+            "stop_block_code": stop_block,
         },
     }
 

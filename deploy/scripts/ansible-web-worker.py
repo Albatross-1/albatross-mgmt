@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from urllib.parse import urlsplit
@@ -28,6 +28,10 @@ SCRIPTS = Path(__file__).resolve().parent
 SERVICE_STEPS = ("postgresql", "fastapi", "nginx")
 SERVICE_TARGETS = {"postgresql": ("db:db_restore", 5432), "fastapi": ("api", 8000), "nginx": ("web", 80)}
 CALLBACK_STEPS = ("preflight", "prepare_hosts", "telegraf", "scap", *SERVICE_STEPS, "initial_backup")
+
+
+def service_hosts(unit, patroni):
+    return "db:db_standby" if unit == "postgresql" and patroni else SERVICE_TARGETS[unit][0]
 
 
 class Blocked(RuntimeError):
@@ -277,9 +281,9 @@ class Stack:
             command(["systemctl", "start", service], capture=False)
         return hostname, remote[0][0] != hostname
 
-    def inventory(self, outputs, vpc, root, *, include_loki=False):
+    def inventory(self, outputs, vpc, root, *, action="observe"):
         try:
-            files = self.worker.sync.deployment_files(outputs, self.worker.ops, include_loki=include_loki)
+            files = self.worker.sync.deployment_files(outputs, self.worker.ops, include_loki=action == "start")
             inventory = json.loads(files["deployment.json"])
             groups = inventory["all"]["children"]
             for url in inventory["all"]["vars"].get("loki_push_urls", []):
@@ -303,20 +307,32 @@ class Stack:
                     )
                     targets[node_id] = (address, role)
         except (AttributeError, KeyError, TypeError, ValueError):
-            raise Blocked("inventory_mismatch") from None
+            raise Blocked("inventory_configuration_invalid") from None
+        stopped = self.stopped_targets(targets, vpc)
+        if stopped and action == "start":
+            raise Blocked("ec2_stopped")
+        for group in groups.values():
+            hosts = group["hosts"]
+            for node_id in stopped.intersection(hosts):
+                del hosts[node_id]
+        contents = root / "deployment.json"
+        contents.write_text(json.dumps(inventory), encoding="utf-8")
+        contents.chmod(0o644)
+        return targets, stopped
+
+    def stopped_targets(self, targets, vpc):
         include_standby = any(role == "db_standby" for _, role in targets.values())
         live = self.live_nodes(include_standby=include_standby, vpc=vpc)
         if targets.keys() != live.keys() or any(
             node.get("VpcId") != vpc or not self.tagged(node) or node.get("PrivateIpAddress") != targets[node_id][0]
-            or node.get("State", {}).get("Name") != "running"
             or not any(tag["Key"] == "Role" and tag["Value"] == targets[node_id][1] for tag in node.get("Tags", []))
             for node_id, node in live.items()
         ):
             raise Blocked("inventory_mismatch")
-        contents = root / "deployment.json"
-        contents.write_text(json.dumps(inventory), encoding="utf-8")
-        contents.chmod(0o644)
-        return targets
+        states = {node_id: node.get("State", {}).get("Name") for node_id, node in live.items()}
+        if set(states.values()) - {"running", "stopped"}:
+            raise Blocked("ec2_state_changing")
+        return {node_id for node_id, state in states.items() if state == "stopped"}
 
     def enroll(self, vpc, targets, root):
         location = root / "known-hosts"
@@ -668,10 +684,13 @@ class Worker:
             record("vpn", "succeeded", "vpn_profile_refreshed" if changed else "vpn_tcp_443_verified")
 
         record("inventory", "running", "inventory_check")
-        targets = stack.inventory(outputs, vpc, root, include_loki=run.get("action") == "start")
-        if stack.transport == "ssm":
+        action = run.get("action", "observe")
+        targets, stopped = stack.inventory(outputs, vpc, root, action=action)
+        running = {node: target for node, target in targets.items() if node not in stopped}
+        if stack.transport == "ssm" and running:
             record("transport", "running", "ssm_check")
-        with stack.connections(vpc, targets, root) as ports:
+        connections = stack.connections(vpc, running, root) if running else nullcontext({})
+        with connections as ports:
             inventory_file = root / "deployment.json"
             inventory = json.loads(inventory_file.read_bytes())
             groups = inventory["all"]["children"]
@@ -684,16 +703,19 @@ class Worker:
                 record("transport", "succeeded", "ssm_transport_verified")
             if stack.state() != state:
                 raise Blocked("terraform_state_changed")
-            record("inventory", "succeeded", "ssm_ssh_verified" if ports else "vpn_private_22_verified")
+            if running:
+                record("inventory", "succeeded", "ssm_ssh_verified" if ports else "vpn_private_22_verified")
+                record("ssh", "running", "ssh_check")
+                if not Path(stack.config["ssh_key"]).is_file():
+                    raise Blocked("credentials_missing")
+                if self.exec_playbook(run, stack, root, "/trusted/verify.yml", tag="identity") != 0:
+                    raise Blocked("ssh_or_os_unverified")
+                record("ssh", "succeeded", "ssh_and_os_verified")
+            else:
+                record("inventory", "succeeded", "ec2_stopped")
 
-            record("ssh", "running", "ssh_check")
-            if not Path(stack.config["ssh_key"]).is_file():
-                raise Blocked("credentials_missing")
-            if self.exec_playbook(run, stack, root, "/trusted/verify.yml", tag="identity") != 0:
-                raise Blocked("ssh_or_os_unverified")
-            record("ssh", "succeeded", "ssh_and_os_verified")
-            if run.get("action") == "stop":
-                # Stopping checks every registered DB unit, even when writer DNS is unavailable.
+            # Stop and degraded observation check each reachable DB without resolving the writer.
+            if action == "stop" or stopped:
                 db = next(node for node, (_, role) in targets.items() if role == "db")
             else:
                 db = stack.active_database(outputs, targets)
@@ -702,7 +724,9 @@ class Worker:
                 path = root / "active-db.json"
                 path.write_text(json.dumps(inventory), encoding="utf-8")
                 path.chmod(0o644)
-            yield state, targets, db
+            yield state, targets, db, stopped
+            if stopped and stack.stopped_targets(targets, vpc) != stopped:
+                raise Blocked("ec2_state_changing")
 
     @contextmanager
     def prepare_release(self, root):
@@ -718,10 +742,10 @@ class Worker:
             raise Blocked(str(exc), "source") from None
 
     def service(self, run, stack, root, unit, action, db, *, patroni=False):
-        hosts, port = SERVICE_TARGETS[unit]
+        hosts, port = service_hosts(unit, patroni), SERVICE_TARGETS[unit][1]
         if unit == "postgresql":
             if patroni:
-                hosts, unit = "db:db_standby", "patroni"
+                unit = "patroni"
             elif action == "start":
                 hosts = db
         if self.exec_playbook(run, stack, root, "/trusted/lifecycle.yml", variables={
@@ -729,25 +753,26 @@ class Worker:
         }) != 0:
             raise Blocked(f"{action}_verification_failed")
 
-    def inspect_services(self, run, stack, root, targets, db):
+    def inspect_services(self, run, stack, root, targets, db, stopped):
         required = []
         observed = []
         patroni = any(role == "db_standby" for _, role in targets.values())
-        for unit, roles in (("postgresql", {"db", "db_restore"}), ("fastapi", {"api"}), ("nginx", {"web"})):
-            observed_unit = unit
-            if patroni and unit == "postgresql":
-                observed_unit, roles = "patroni", {"db", "db_standby"}
+        for unit in SERVICE_STEPS:
+            roles = set(service_hosts(unit, patroni).split(":"))
+            nodes = [node for node, (_, role) in targets.items() if role in roles and node not in stopped]
+            if not nodes:
+                continue
+            observed_unit = "patroni" if patroni and unit == "postgresql" else unit
             self.service(run, stack, root, unit, "observe", db, patroni=patroni)
-            for node, (_, role) in targets.items():
-                if role in roles:
-                    snapshot = json.loads((root / "progress" / f"{observed_unit}-{node}.json").read_bytes())
-                    observed.append(snapshot)
-                    if patroni or unit != "postgresql" or node == db:
-                        required.append(snapshot)
+            for node in nodes:
+                snapshot = json.loads((root / "progress" / f"{observed_unit}-{node}.json").read_bytes())
+                observed.append(snapshot)
+                if patroni or unit != "postgresql" or node == db:
+                    required.append(snapshot)
         installed = all(service["installed"] for service in required)
         if all(service["unit"] in {"inactive", "failed"} and not service["listening"] for service in observed):
-            return ("stopped" if any(service["installed"] for service in observed) else "not_deployed"), installed
-        if installed and all(service["unit"] == "active" and service["listening"] for service in required):
+            return ("stopped" if stopped or any(service["installed"] for service in observed) else "not_deployed"), installed
+        if not stopped and installed and all(service["unit"] == "active" and service["listening"] for service in required):
             return "running", installed
         return "partial", installed
 
@@ -812,9 +837,12 @@ class Worker:
                 raise Blocked("service_verification_failed")
             record(step, "succeeded", unit + "_verified")
 
-    def stop(self, run, stack, root, db, record, *, patroni=False):
+    def stop(self, run, stack, root, db, record, *, patroni, running_roles):
         for unit in reversed(SERVICE_STEPS):
             step = unit + "_stop"
+            if running_roles.isdisjoint(service_hosts(unit, patroni).split(":")):
+                record(step, "skipped", "ec2_stopped")
+                continue
             record(step, "running", "stop_check")
             self.service(run, stack, root, unit, "stop", db, patroni=patroni)
             record(step, "succeeded", "stop_verified")
@@ -855,16 +883,17 @@ class Worker:
                 raise Blocked("source_changed")
             with stack.reserve(wait=12), TemporaryDirectory(prefix="albatross-deploy-") as temporary:
                 root = Path(temporary)
-                with self.prepare(run, stack, root, checkpoint) as (state, targets, db):
+                with self.prepare(run, stack, root, checkpoint) as (state, targets, db, stopped):
                     patroni = any(role == "db_standby" for _, role in targets.values())
                     checkpoint("deployment", "running", "service_check")
-                    observed, installed = self.inspect_services(run, stack, root, targets, db)
+                    observed, installed = self.inspect_services(run, stack, root, targets, db, stopped)
                     if run["action"] == "stop":
                         if observed in {"stopped", "not_deployed"}:
                             outcome = "already_stopped"
                             service_state = observed
                         else:
-                            self.stop(run, stack, root, db, checkpoint, patroni=patroni)
+                            running_roles = {role for node, (_, role) in targets.items() if node not in stopped}
+                            self.stop(run, stack, root, db, checkpoint, patroni=patroni, running_roles=running_roles)
                             service_state = "stopped"
                     else:
                         if observed == "running":
@@ -879,7 +908,7 @@ class Worker:
                     if stack.state() != state:
                         raise Blocked("terraform_state_changed")
                 self.workspace.observe(stack.id, hashlib.sha256(state).hexdigest(), run["vpc_id"],
-                                       service_state, "services_observed")
+                                       service_state, "ec2_stopped" if stopped else "services_observed")
                 record("deployment", "succeeded", outcome, finished="succeeded")
                 if outcome != "deployment_succeeded":
                     display = "이미 가동 중 · 서비스 변경 없음" if outcome == "already_running" else "이미 중지됨 · 변경 없음"
@@ -911,8 +940,10 @@ class Worker:
             else:
                 with TemporaryDirectory(prefix="albatross-observe-") as temporary:
                     root = Path(temporary)
-                    with self.prepare(run, stack, root, lambda *args, **kwargs: None) as (_, targets, db):
-                        service_state, _ = self.inspect_services(run, stack, root, targets, db)
+                    with self.prepare(run, stack, root, lambda *args, **kwargs: None) as (_, targets, db, stopped):
+                        service_state, _ = self.inspect_services(run, stack, root, targets, db, stopped)
+                        if stopped:
+                            code = "ec2_stopped"
         except Blocked as exc:
             service_state, code = "unknown", str(exc)
         except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):

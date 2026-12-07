@@ -91,7 +91,7 @@
 - V2 Amazon·Ubuntu의 구성 Plan은 state에 관리 중인 DB 백업 버킷이 없을 때 현재 백업 연결이나 같은 스택의 최근 `retain_backup` 성공 이벤트를 확인한다. AWS 계정과 리전이 일치하는 버킷이 있으면 같은 Plan에서 백업 대상으로 연결한다. 연결과 이력이 모두 없거나 버킷이 없어진 경우 새 버킷을 계획한다. 권한 오류나 범위 불일치가 있으면 Plan을 중단하고 콘솔에 사유를 남긴다. 적용 후 `database-backup`의 기존 버킷 표시는 `retained_database_backup_bucket` 출력과 현재 VPC·DB가 일치해야 한다.
 - 웹에서 선택 가능한 구성은 호스트의 Terraform 격리 실행기를 사용한다. 관리 API의 비밀 마운트와 다른 스택의 state는 실행기에 전달하지 않는다. 지원하지 않는 공급자, 외부 모듈, provisioner와 Terraform action은 초기화 전에 `configuration_unsafe`로 차단한다. 호스트 실행기에 연결할 수 없으면 `sandbox_unavailable`, AWS 프로필을 열 수 없으면 `sandbox_aws_unavailable`을 반환한다.
 - Apply가 상태를 쓰기 전에 실패하면 기존 적용 구성을 유지한다. 부분 적용으로 state가 바뀌면 해당 실행의 구성으로 삭제할 수 있도록 남긴다. API가 중단되면 다음에 같은 스택 잠금을 획득한 시점에 확인한다.
-- `no_changes`와 삭제 대상 없음은 콘솔에 표시한다. 예시 서비스 가동 여부에 관계없이 새 구성 Plan을 만들 수 있으며, 삭제가 허용된 스택은 확인 후 바로 삭제할 수 있다. 같은 Terraform state 또는 Ansible 가동·중지 대기열에 작업이 있으면 `state_busy` 또는 `service_busy`를 반환한다. 실행과 콘솔을 기존 이력에서 조회한다.
+- `no_changes`와 삭제 대상 없음은 콘솔에 표시한다. 예시 서비스 가동 여부에 관계없이 새 구성 Plan을 만들 수 있으며, 삭제가 허용된 스택은 확인 후 바로 삭제할 수 있다. 같은 Terraform state 또는 Ansible 가동·중지 대기열에 작업이 있으면 `state_busy` 또는 `service_busy`를 반환한다. `GET /terraform/execution`은 공통 실행이 막혔을 때 `code`, 삭제만 막혔을 때 `destroy_code`를 안내 문구와 함께 제공한다. 실행과 콘솔을 기존 이력에서 조회한다.
 - 팀 Compose의 `worktree`는 두 창이 공유하는 읽기·쓰기 마운트의 스택 폴더다. 웹에서 저장한 파일은 다음 Plan 생성 시 포함된다. 등록 변수와 state는 기존 운영 경로에서 읽는다.
 - 개인 VM에서 Ansible 작업 트리를 명시적으로 켜면 같은 배포 엔드포인트가 요청할 때의 소스를 실행 기록에 고정한다. 호스트 워커는 일치하는 스냅샷으로 가동하고, 주기 점검은 설치된 커밋의 프로브를 사용한다. 고정 지문을 사용하는 기존 배포는 기존 흐름을 유지한다.
 
@@ -114,9 +114,10 @@
 
 ### 인프라와 서비스 수명 주기
 
-- `GET /ansible/deployments`는 기존 실행 이력과 함께 `lifecycle`의 상태, 확인 시각, VPC, 가동·중지 가능 여부와 근거 코드를 반환한다. `POST /ansible/deployments`는 `action=start|stop`을 받으며 이전 클라이언트의 기본값은 `start`다. 멱등성은 스택, 요청 ID, 작업과 재시도 대상에 적용한다.
+- `GET /ansible/deployments`는 기존 실행 이력과 함께 `lifecycle`의 상태, 확인 시각, VPC, 가동·중지 가능 여부와 근거를 반환한다. `start_block_code`와 `stop_block_code`는 작업별 차단 사유이며 실행할 수 있으면 null이다. `POST /ansible/deployments`는 `action=start|stop`을 받으며 이전 클라이언트의 기본값은 `start`다. 최신 관측 때문에 요청을 거절하면 기존 오류 외에 `detail.reason_code`를 제공한다. 멱등성은 스택, 요청 ID, 작업과 재시도 대상에 적용한다.
 - 인증된 서비스 요청은 Terraform과 같은 스택 잠금에서 현재 state와 배포 대상의 관측을 확인한 뒤 예약한다. 실행 중이거나 대기 중인 작업이 있으면 같은 스택의 다른 변경을 거부한다.
-- 중지는 선택 VPC의 등록된 EC2만 대상으로 하며 SSM 포워딩 뒤 SSH 연결 준비와 OS 확인을 기다린다. 등록된 서비스 유닛을 순서대로 중지하고 포트가 닫혔는지 확인한다. 배포 파일, 앱 Vault, Writer DNS 및 Loki 구성은 이 작업의 입력과 분리한다. 가동 실행에서 기존 서비스를 유지하며 수집기를 준비한 경우 `logs` 단계에 수집기의 로컬 준비 결과를 기록한다.
+- EC2 ID·프로젝트 태그·역할·사설 IP와 전원 상태를 따로 확인한다. 대조된 EC2 하나라도 중지돼 있으면 `ec2_stopped`로 가동을 막고 실행 중인 대상의 서비스 상태를 관측한다. 실제 대상이 다르면 `inventory_mismatch`로 가동·중지를 모두 막는다. EC2 상태가 전환 중이면 `ec2_state_changing`을 제공한다.
+- 중지는 선택 VPC의 검증된 실행 중 EC2에 SSM으로 연결해 서비스 유닛을 순서대로 중지하고 포트가 닫혔는지 확인한다. 전원이 꺼져 연결을 건너뛴 EC2는 완료 전 다시 확인한다. 배포 파일, 앱 Vault, Writer DNS 및 Loki 구성은 이 작업의 입력과 분리한다. 가동 실행에서 기존 서비스를 유지하며 수집기를 준비한 경우 `logs` 단계에 수집기의 로컬 준비 결과를 기록한다.
 - Terraform 변경 요청과 삭제 실행 직전에는 같은 스택의 Ansible 가동·중지 대기열을 확인한다. 실행 대기 중이거나 실행 중인 작업이 있거나 대기열 조회가 실패하면 요청을 차단한다. 서비스 관측은 예시 서비스 상태 표시에 사용한다. 관리 리소스가 없는 state에서는 삭제 대상 없음 결과를 볼 수 있다. 실제 백업 버킷 `BucketNotEmpty` 오류는 버킷 이름과 함께 기록한다.
 
 - `MGMT_ANSIBLE_PROGRESS_DIR`에서 Ansible이 원자적으로 갱신한 `<run_id>.json`을 읽는다. Compose의 경로는 `/etc/albatross/ansible-progress`이며 호스트의 `ops/inventory/ansible-progress`에 대응한다. 경로 설정, 디렉터리 또는 일치하는 실행이 없으면 `runs`는 빈 배열이다.

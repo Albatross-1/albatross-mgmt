@@ -12,6 +12,50 @@ from uuid import uuid4
 
 @skipUnless(sys.platform == "linux", "The Ansible host worker uses Linux file locking")
 class AnsibleNoChangeTest(TestCase):
+    def test_inventory_excludes_verified_stopped_nodes_from_service_connections(self):
+        path = Path(__file__).resolve().parents[2] / "deploy" / "scripts" / "ansible-web-worker.py"
+        spec = importlib.util.spec_from_file_location("ansible_web_worker", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        vpc = "vpc-fixture"
+        entries = {
+            "i-d0": ("10.0.0.5", "db"), "i-a0": ("10.0.0.6", "api"),
+            "i-a1": ("10.0.0.7", "api"), "i-b0": ("10.0.0.8", "web"),
+        }
+        groups = {}
+        live = {}
+        for node, (address, role) in entries.items():
+            groups.setdefault(role, {"hosts": {}})["hosts"][node] = {"ansible_host": address, "ansible_port": 22}
+            live[node] = {
+                "VpcId": vpc, "PrivateIpAddress": address, "State": {"Name": "running"},
+                "Tags": [{"Key": "Project", "Value": "lab"}, {"Key": "Role", "Value": role}],
+            }
+        live["i-a0"]["State"]["Name"] = "stopped"
+        stack = module.Stack.__new__(module.Stack)
+        stack.project = "lab"
+        stack.network = module.ipaddress.IPv4Network("10.0.0.0/24")
+        stack.worker = Mock()
+        stack.worker.sync.deployment_files.return_value = {
+            "deployment.json": json.dumps({"all": {"vars": {}, "children": groups}})
+        }
+        stack.live_nodes = Mock(return_value=live)
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            inventory, stopped = stack.inventory({}, vpc, root)
+            self.assertEqual(inventory, entries)
+            self.assertEqual(stopped, {"i-a0"})
+            playbook_groups = json.loads((root / "deployment.json").read_text())["all"]["children"]
+            self.assertEqual(set(playbook_groups["api"]["hosts"]), {"i-a1"})
+            with self.assertRaisesRegex(module.Blocked, "^ec2_stopped$"):
+                stack.inventory({}, vpc, root, action="start")
+            live["i-a0"]["State"]["Name"] = "pending"
+            with self.assertRaisesRegex(module.Blocked, "^ec2_state_changing$"):
+                stack.inventory({}, vpc, root, action="stop")
+            live["i-a0"]["State"]["Name"] = "stopped"
+            live["i-a0"]["PrivateIpAddress"] = "10.0.0.99"
+            with self.assertRaisesRegex(module.Blocked, "^inventory_mismatch$"):
+                stack.inventory({}, vpc, root, action="stop")
+
     def test_stop_preflight_uses_ssh_without_deployment_assets_or_vault(self):
         path = Path(__file__).resolve().parents[2] / "deploy" / "scripts" / "ansible-web-worker.py"
         spec = importlib.util.spec_from_file_location("ansible_web_worker", path)
@@ -35,19 +79,59 @@ class AnsibleNoChangeTest(TestCase):
             stack.active_database.return_value = "db"
             stack.connections.return_value = nullcontext({"db": 50422})
 
-            def inventory(_outputs, _vpc, workspace, *, include_loki):
-                self.assertFalse(include_loki)
+            def inventory(_outputs, _vpc, workspace, *, action):
+                self.assertEqual(action, "stop")
                 (workspace / "deployment.json").write_text(json.dumps(
                     {"all": {"children": {"db": {"hosts": {"db": {"ansible_ssh_common_args": ""}}}}}},
                 ))
-                return {"db": ("10.0.0.5", "db")}
+                return {"db": ("10.0.0.5", "db"), "api": ("10.0.0.6", "api")}, {"api"}
 
             stack.inventory.side_effect = inventory
+            stack.stopped_targets.return_value = {"api"}
             run = {"action": "stop", "source_files": {}}
-            with worker.prepare(run, stack, root, Mock()) as (state, targets, db):
-                self.assertEqual((state, targets, db), (b"state", {"db": ("10.0.0.5", "db")}, "db"))
+            with worker.prepare(run, stack, root, Mock()) as (state, targets, db, stopped):
+                self.assertEqual((state, db, stopped), (b"state", "db", {"api"}))
+                self.assertEqual(set(targets), {"db", "api"})
+            stack.connections.assert_called_once_with("vpc-fixture", {"db": ("10.0.0.5", "db")}, root)
             worker.exec_playbook.assert_called_once_with(run, stack, root, "/trusted/verify.yml", tag="identity")
             stack.active_database.assert_not_called()
+
+            stack.stopped_targets.return_value = set()
+            with TemporaryDirectory() as changed:
+                with self.assertRaisesRegex(module.Blocked, "^ec2_state_changing$"):
+                    with worker.prepare(run, stack, Path(changed), Mock()):
+                        pass
+
+    def test_degraded_observation_and_stop_use_only_service_roles_on_running_ec2(self):
+        path = Path(__file__).resolve().parents[2] / "deploy" / "scripts" / "ansible-web-worker.py"
+        spec = importlib.util.spec_from_file_location("ansible_web_worker", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        worker = module.Worker.__new__(module.Worker)
+        worker.service = Mock()
+        targets = {
+            "db-a": ("10.0.0.5", "db"), "db-c": ("10.0.0.6", "db_standby"),
+            "api-a": ("10.0.0.7", "api"), "web-a": ("10.0.0.8", "web"),
+        }
+        stopped = {"db-a", "api-a"}
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            progress = root / "progress"
+            progress.mkdir()
+            sample = json.dumps({"installed": True, "unit": "active", "listening": True})
+            (progress / "patroni-db-c.json").write_text(sample)
+            (progress / "nginx-web-a.json").write_text(sample)
+            result = worker.inspect_services({}, "stack", root, targets, "db-a", stopped)
+            self.assertEqual(result, ("partial", True))
+            self.assertEqual([call.args[3] for call in worker.service.call_args_list], ["postgresql", "nginx"])
+            worker.service.reset_mock()
+            self.assertEqual(worker.inspect_services({}, "stack", root, targets, "db-a", set(targets))[0], "stopped")
+            worker.service.assert_not_called()
+
+            record = Mock()
+            worker.stop({}, "stack", root, "db-a", record, patroni=True, running_roles={"db_standby", "web"})
+            self.assertEqual([call.args[3] for call in worker.service.call_args_list], ["nginx", "postgresql"])
+            record.assert_any_call("fastapi_stop", "skipped", "ec2_stopped")
 
     def test_patroni_service_start_uses_both_enrolled_db_nodes(self):
         path = Path(__file__).resolve().parents[2] / "deploy" / "scripts" / "ansible-web-worker.py"
@@ -124,7 +208,7 @@ class AnsibleNoChangeTest(TestCase):
                 worker.workspace = Mock()
                 worker.uid = f"{os.getuid()}:{os.getgid()}"
                 worker.revision = "a" * 64
-                worker.prepare = Mock(return_value=nullcontext((b"state", {}, "database")))
+                worker.prepare = Mock(return_value=nullcontext((b"state", {}, "database", set())))
                 worker.inspect_services = Mock(return_value=(observed, True))
                 worker.prepare_release = Mock()
                 worker.verify_services = Mock()
@@ -154,7 +238,7 @@ class AnsibleNoChangeTest(TestCase):
             worker.workspace = Mock()
             worker.uid = f"{os.getuid()}:{os.getgid()}"
             worker.worktree = True
-            worker.prepare = Mock(return_value=nullcontext((b"state", {}, "database")))
+            worker.prepare = Mock(return_value=nullcontext((b"state", {}, "database", set())))
             worker.inspect_services = Mock(return_value=("stopped", True))
             worker.prepare_release = Mock(return_value=nullcontext())
             worker.start = Mock()

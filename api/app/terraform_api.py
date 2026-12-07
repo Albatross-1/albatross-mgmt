@@ -178,7 +178,7 @@ def schedule_run(runner: TerraformExecutor, store: TerraformRunStore, run_id: UU
 @router.get("/execution", dependencies=[Depends(no_cache)])
 def execution_status(stack_id: str):
     variable_editing_enabled = False
-    destroy_message = None
+    destroy_code = None
     try:
         runner, store = runner_and_store(stack_id)
         try:
@@ -195,7 +195,7 @@ def execution_status(stack_id: str):
                 except ExecutionError as exc:
                     if exc.code != "connected_vpc_destroy_protected":
                         raise
-                    destroy_message = ERROR_MESSAGES[exc.code]
+                    destroy_code = exc.code
         except ExecutionError as exc:
             raise error(exc.code) from None
         except (OSError, ValueError, TypeError):
@@ -206,10 +206,11 @@ def execution_status(stack_id: str):
         code = exc.detail["code"]
         busy = code in {"state_busy", "service_busy"}
         return {"stack_id": stack_id, "enabled": busy, "busy": busy, "destroy_allowed": False,
-                "variable_editing_enabled": variable_editing_enabled, "message": exc.detail["message"]}
+                "variable_editing_enabled": variable_editing_enabled, "code": code, "message": exc.detail["message"]}
     return {"stack_id": stack_id, "enabled": True, "busy": False,
             "variable_editing_enabled": variable_editing_enabled,
-            "destroy_allowed": destroy_message is None, "destroy_message": destroy_message,
+            "destroy_allowed": destroy_code is None, "destroy_code": destroy_code,
+            "destroy_message": ERROR_MESSAGES[destroy_code] if destroy_code else None,
             "preserves_database_backup": True}
 
 
