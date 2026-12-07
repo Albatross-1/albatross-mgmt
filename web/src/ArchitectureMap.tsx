@@ -49,7 +49,8 @@ function architectureLinks(inventory: AwsInventory | undefined, attachments: Rea
   const gates = (inventory.nat_gateways ?? []).filter(({ state }) => state === 'available')
   const nodes = new Map(inventory.instances.map((node) => [node.id, node]))
   const source = backup?.latest_backup && nodes.get(backup.latest_backup.source_instance_id)
-  if (backup?.status === 'verified' && backup.destination && source?.state === 'running' && source.role === 'db') {
+  const isDatabase = source?.role === 'db' || source?.role === 'db_standby'
+  if (backup?.status === 'verified' && backup.destination && source?.state === 'running' && isDatabase) {
     links.push({ from: 'topology-node:' + source.id, to: 'topology-s3:' + backup.destination.bucket_name, kind: 'backup' })
   }
 
