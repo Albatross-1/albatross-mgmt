@@ -26,7 +26,7 @@ const stages = {
 export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onReport }: {
   stackSelector?: ReactNode; nodeId?: string; initialScope?: AuditScope; onReport: (nodeId: string) => void
 }) {
-  const { catalog, error: catalogError, reload: reloadCatalog } = useAuditCatalog(true)
+  const { catalog, error: catalogError, syncing, syncError, reload: reloadCatalog } = useAuditCatalog(true, true)
   const [operation, setOperation] = useState<'sync' | 'scan'>()
   const [error, setError] = useState<string>()
   const [repositoryChoice, setRepositoryChoice] = useState<CceRepository['id']>('unix')
@@ -56,6 +56,7 @@ export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onRepo
   const revision = source?.revision ?? catalog?.revision
   const branchChoice = branchDraft ?? source?.branch ?? ''
   const branch = branches.includes(branchChoice) ? branchChoice : ''
+  const busy = syncing || Boolean(operation)
 
   function targetScopes(id: string) {
     const names = (servicesByNode.get(id) ?? []).filter(({ kind }) => kind === 'service').map(({ name }) => name)
@@ -96,7 +97,7 @@ export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onRepo
     <div className="page console-audit-page">
       <header className="page-heading"><h1 tabIndex={-1}>CCE 점검</h1></header>
       {stackSelector}
-      {(error || catalogError) && <p className="card panel panel-body" role="alert">{error ?? catalogError}</p>}
+      {(error || catalogError || syncError) && <p className="card panel panel-body" role="alert">{error ?? catalogError ?? syncError}</p>}
       <div className="console-audit-grid">
         <div className="panel-stack">
           <section className="card panel" aria-labelledby="live-catalog-title">
@@ -105,7 +106,7 @@ export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onRepo
               <div className="audit-catalog-version">
                 {revision && <p>현재 적용 <strong>{source && repository ? `${repository.name} / ${source.branch}` : '관리 앱 기본 점검'}</strong> <code title={revision}>{revision.slice(0, 12)}</code></p>}
                 <p className="subtle" role="status">
-                  {operation === 'sync' ? '동기화 중' : catalog ? catalog.ready ? source ? '동기화 완료' : '기본 점검 준비됨' : '동기화 필요' : catalogError ? '점검 설정 필요' : '점검 설정 조회 중'}
+                  {syncing ? 'main 브랜치 확인 중' : operation === 'sync' ? '동기화 중' : catalog ? catalog.ready ? source ? '동기화 완료' : '기본 점검 준비됨' : '동기화 필요' : catalogError ? '점검 설정 필요' : '점검 설정 조회 중'}
                 </p>
                 {repository?.branch_status === 'unavailable' && <p className="subtle">스크립트 동기화를 누르면 브랜치를 다시 조회합니다.</p>}
               </div>
@@ -113,7 +114,7 @@ export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onRepo
                 {repository && <div className="audit-branch-control">
                   <label htmlFor="audit-repository">CCE 저장소</label>
                   <span className="select-wrap"><select id="audit-repository" className="form-control" value={repository.id}
-                    disabled={Boolean(operation)} onChange={(event) => {
+                    disabled={busy} onChange={(event) => {
                       const choice = repositories.find(({ id }) => id === event.target.value)
                       if (choice) {
                         setRepositoryChoice(choice.id)
@@ -127,12 +128,12 @@ export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onRepo
                 {branches.length > 0 && <div className="audit-branch-control">
                   <label htmlFor="audit-branch">Git 브랜치</label>
                   <span className="select-wrap"><select id="audit-branch" className="form-control" value={branch}
-                    disabled={Boolean(operation)} onChange={(event) => setBranchDraft(event.target.value)}>
+                    disabled={busy} onChange={(event) => setBranchDraft(event.target.value)}>
                     <option value="">현재 버전</option>
                     {branches.map((name) => <option key={name} value={name}>{name}</option>)}
                   </select><ChevronDown size={16} aria-hidden="true" /></span>
                 </div>}
-                <button className="btn btn-outline ops-button" type="button" disabled={!catalog || Boolean(operation)} onClick={() => void sync()}><RefreshCw size={16} aria-hidden="true" />스크립트 동기화</button>
+                <button className="btn btn-outline ops-button" type="button" disabled={!catalog || busy} onClick={() => void sync()}><RefreshCw size={16} aria-hidden="true" />스크립트 동기화</button>
               </div>
             </div>
           </section>
@@ -141,7 +142,7 @@ export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onRepo
             {missingNode && <p className="panel-body subtle" role="status">선택한 노드의 점검 등록을 확인하세요.</p>}
             {catalog?.scopes?.length ? <div className="audit-scope">
               <label htmlFor="audit-scope">점검 범위</label>
-              <span className="select-wrap"><select id="audit-scope" className="form-control" value={scope} disabled={Boolean(operation)} onChange={(event) => {
+              <span className="select-wrap"><select id="audit-scope" className="form-control" value={scope} disabled={busy} onChange={(event) => {
                 const next = catalog.scopes?.find(({ id }) => id === event.target.value)
                 if (next) setScope(next.id)
               }}>
@@ -158,7 +159,7 @@ export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onRepo
                     <li key={target.id}>
                       <label className={`target-row ${checked ? 'checked' : ''}`}>
                         <input type="checkbox" checked={checked} aria-label={target.name}
-                          disabled={Boolean(operation) || (!checked && (busyNodes.has(target.id) || selected.length >= 10))}
+                          disabled={busy || (!checked && (busyNodes.has(target.id) || selected.length >= 10))}
                           onChange={() => setSelected((previous) => checked ? previous.filter((id) => id !== target.id) : [...previous, target.id])} />
                         <span className="target-id"><strong>{target.name}</strong><small className="mono">{target.id}</small></span>
                         {checked && <AuditScopeTags scopes={targetScopes(target.id)} />}
@@ -171,7 +172,7 @@ export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onRepo
             ) : <p className="panel-body subtle">등록된 점검 대상 없음</p>}
             <AuditCheckList checks={plannedChecks} label={selected.length ? '선택한 서버의 기본 점검 항목' : '동기화된 점검 항목'} />
             <footer className="run-controls">
-              <button className="btn btn-solid ops-button" type="button" disabled={!catalog?.ready || !validScope || !selected.length || selected.some((id) => busyNodes.has(id)) || Boolean(operation)}
+              <button className="btn btn-solid ops-button" type="button" disabled={!catalog?.ready || !validScope || !selected.length || selected.some((id) => busyNodes.has(id)) || busy}
                 onClick={() => void scan()}><Play size={16} aria-hidden="true" />점검 실행</button>
             </footer>
           </section>

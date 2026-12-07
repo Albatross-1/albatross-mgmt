@@ -1,5 +1,5 @@
 import { scopedApi } from './stackScope'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 export type AuditTarget = { id: string; name: string; allow_auditd_repair: boolean }
 export type CceScope = 'linux' | 'nginx' | 'postgresql'
@@ -107,13 +107,13 @@ async function auditRequest<T>(path: string, options?: RequestInit): Promise<T> 
   return body
 }
 
-function post<T>(path: string, body: object = {}) {
-  return auditRequest<T>(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+function post<T>(path: string, body: object = {}, signal?: AbortSignal) {
+  return auditRequest<T>(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal })
 }
 
 export const getCatalog = (signal: AbortSignal) => auditRequest<Catalog>('/catalog', { signal })
-export const syncCatalog = (source?: { repository: CceRepository['id']; branch: string }) =>
-  post<Catalog>('/catalog/sync', source ?? {})
+export const syncCatalog = (source?: { repository: CceRepository['id']; branch: string }, signal?: AbortSignal) =>
+  post<Catalog>('/catalog/sync', source ?? {}, signal)
 export const startScans = (nodeIds: string[], scope: ScanScope = 'auto') => post<AuditRun[]>('/runs', {
   node_ids: nodeIds, ...(scope === 'auto' ? {} : { audit_scope: scope }),
 })
@@ -125,13 +125,19 @@ export const getWeb16Plan = (id: string, signal: AbortSignal) => auditRequest<We
 export const requestWeb16Plan = (id: string) => post<Web16Plan>(web16Path(id))
 export const applyWeb16Plan = (id: string, planId: string) => post<AuditRun>(`${web16Path(id)}/${encodeURIComponent(planId)}/apply`)
 
-export function useAuditCatalog(active: boolean) {
+export function useAuditCatalog(active: boolean, syncOnEntry = false) {
   const [state, setState] = useState<{ catalog?: Catalog; error?: string }>({})
   const [request, setRequest] = useState(0)
+  const [syncing, setSyncing] = useState(false)
+  const [syncError, setSyncError] = useState<string>()
+  const attemptedSync = useRef(false)
 
   useEffect(() => {
     if (!active) {
+      attemptedSync.current = false
       setState({})
+      setSyncing(false)
+      setSyncError(undefined)
       return
     }
 
@@ -139,7 +145,24 @@ export function useAuditCatalog(active: boolean) {
     let timer: number | undefined
     async function load() {
       try {
-        const catalog = await getCatalog(controller.signal)
+        let catalog = await getCatalog(controller.signal)
+        if (controller.signal.aborted) return
+        if (syncOnEntry && !attemptedSync.current && catalog.repositories?.length) {
+          setState({ catalog })
+          setSyncing(true)
+          try {
+            catalog = await syncCatalog(undefined, controller.signal)
+          } catch (error) {
+            if (!controller.signal.aborted) {
+              setSyncError(error instanceof Error ? error.message : 'CCE main 브랜치를 동기화하지 못했습니다.')
+            }
+          } finally {
+            if (!controller.signal.aborted) {
+              attemptedSync.current = true
+              setSyncing(false)
+            }
+          }
+        }
         if (!controller.signal.aborted) setState({ catalog })
       } catch (error) {
         if (!controller.signal.aborted) {
@@ -150,12 +173,17 @@ export function useAuditCatalog(active: boolean) {
     }
     void load()
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [active, request])
+  }, [active, request, syncOnEntry])
 
   return {
     ...state,
+    syncing,
+    syncError,
     reload: (catalog?: Catalog) => {
-      if (catalog) setState({ catalog })
+      if (catalog) {
+        setState({ catalog })
+        setSyncError(undefined)
+      }
       setRequest((previous) => previous + 1)
     },
   }

@@ -21,7 +21,9 @@ MGMT_DOCKER_SUDO=1 sh scripts/team-compose.sh deploy
 
 ## 팀 CCE 저장소 동기화
 
-관리 API를 시작하면 팀 CCE 저장소 세 곳의 브랜치를 가져옵니다. 화면에서 저장소와 브랜치를 고른 뒤 **스크립트 동기화**를 누르면 그 범위의 `check/` 파일을 갱신합니다. **현재 적용**에는 선택한 저장소의 브랜치와 커밋이 표시됩니다. 선택은 관리 VM의 모든 스택에 적용되며, **동기화된 점검 항목**에서 실행 전 목록을 볼 수 있습니다. [CCE-UNIX](https://github.com/Albatross-1/CCE-UNIX) · [CCE-WEB](https://github.com/Albatross-1/CCE-WEB) · [CCE-DBMS](https://github.com/Albatross-1/CCE-DBMS)
+**CCE 점검** 화면을 열면 세 공개 저장소의 `main`을 확인합니다. 실행 목록에 맞는 새 `check/` 스크립트가 있으면 다음 점검부터 적용합니다. GitHub 연결이 끊기면 해당 저장소의 현재 버전을 쓰고, `main`에 실행할 스크립트가 없으면 관리 앱의 기본 점검을 사용합니다. [CCE-UNIX](https://github.com/Albatross-1/CCE-UNIX) · [CCE-WEB](https://github.com/Albatross-1/CCE-WEB) · [CCE-DBMS](https://github.com/Albatross-1/CCE-DBMS)
+
+다른 브랜치를 시험하려면 저장소와 브랜치를 고른 뒤 **스크립트 동기화**를 누릅니다. **현재 적용**에서 브랜치와 커밋을, **동기화된 점검 항목**에서 목록을 확인합니다. 적용 버전은 관리 VM의 모든 스택에 공통입니다. 대기 중이거나 실행 중인 점검이 있으면 완료한 뒤 화면을 다시 열거나 동기화하세요.
 
 기본 설정은 `deploy/.env`의 `MGMT_OPS_DIR`에 있는 `terraform/*/terraform.tfstate`와 `ssh/team-terraform`을 사용합니다. 외부 상태는 `cce_terraform_state_files` 변수에 절대 경로 목록으로 넘깁니다. 적용된 EC2에 연결된 공개 키의 기록을 검증한 뒤에만 `ssh/node_key`를 준비합니다. 키가 이미 있으면 유지하고 일치 여부를 확인합니다. 스택별 `audit_nodes_file`에 이미 값이 있으면 그대로 사용합니다. 호스트 SSM의 게시 ID가 다르면 `cce_inventory_stack_ids`에 해당 매핑을 넣습니다. 예를 들어 등록 ID가 `amazon`이고 게시 ID가 `albatross-amazon`이면 `-e '{"cce_inventory_stack_ids":{"amazon":"albatross-amazon"}}'`을 사용합니다.
 

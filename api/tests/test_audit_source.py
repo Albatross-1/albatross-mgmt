@@ -8,8 +8,10 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from app.audit_runner import CCE_FILES, DEFAULT_AUDIT_KEY, KISA_FILES, PLAYBOOK_FILES, load_settings
-from app.audit_source import ACTIVE_SOURCE, RELEASE_BUNDLE_REF, REPOSITORIES, seed_bundled_source, source_lock
+from app.audit_runner import AuditSettings, CCE_FILES, DEFAULT_AUDIT_KEY, KISA_FILES, PLAYBOOK_FILES, load_settings
+from app.audit_source import (
+    ACTIVE_SOURCE, RELEASE_BUNDLE_REF, REPOSITORIES, BranchIndex, repository_branches, seed_bundled_source, source_lock,
+)
 from app.main import app
 from tests import isolate_management_endpoint
 
@@ -39,9 +41,9 @@ class AuditSourceTests(TestCase):
     def setUp(self):
         isolate_management_endpoint(self)
         root = Path(self.enterContext(TemporaryDirectory(prefix="cce-git-")))
-        management = root / "management"
+        management = self.management = root / "management"
         self.repo = root / "checkout"
-        remotes = {repo_id: root / spec.name for repo_id, spec in REPOSITORIES.items()}
+        remotes = self.remotes = {repo_id: root / spec.name for repo_id, spec in REPOSITORIES.items()}
         for directory in (management, self.repo, *remotes.values()):
             directory.mkdir()
             git(directory, "init", "-q", "-b", "main")
@@ -51,7 +53,8 @@ class AuditSourceTests(TestCase):
         write(audit, "files/checks/unix/U-01.sh", "# bundled check\n")
         write(audit, "files/kisa_controls.json", json.dumps([
             {"id": code, "scope": scope, "title": code, "method": "automatic", "built_in": code == "WEB-16"}
-            for code, scope in (("U-01", "linux"), ("U-02", "linux"), ("U-03", "linux"), ("WEB-16", "nginx"))
+            for code, scope in (("U-01", "linux"), ("U-02", "linux"), ("U-03", "linux"),
+                                ("WEB-16", "nginx"), ("D-01", "postgresql"))
         ]))
         self.initial = commit(management, "Initial CCE list")
         git(self.repo, "fetch", "-q", str(management), "main:refs/heads/pinned")
@@ -126,19 +129,23 @@ class AuditSourceTests(TestCase):
             self.assertEqual(settings.ssm_private_key, team_key)
         self.store.enqueue.assert_not_called()
 
-    def test_startup_lists_the_separate_repositories_and_sync_preserves_the_executor(self):
+    def test_first_sync_lists_repositories_and_applies_main_without_replacing_the_executor(self):
         initial = self.client.get(CATALOG).json()
         repos = self.by_repository(initial)
+        self.assertEqual(set(repos), {"unix", "web", "dbms"})
+        self.assertTrue(all(not row["branches"] and row["source"] is None for row in repos.values()))
+        self.assertEqual(initial["revision"], self.initial)
+
+        applied = self.client.post(SYNC, json={})
+        self.assertEqual(applied.status_code, 200, applied.text)
+        repos = self.by_repository(applied.json())
         self.assertEqual({key: item["branches"] for key, item in repos.items()}, {
             "unix": ["feature/unix", "main"], "web": ["feature/web", "main"], "dbms": ["main"],
         })
-        self.assertTrue(all(row["branch_status"] == "ready" and row["source"] is None for row in repos.values()))
-        self.assertEqual(initial["revision"], self.initial)
-
-        applied = self.client.post(SYNC, json={"repository": "unix", "branch": "main"})
-        self.assertEqual(applied.status_code, 200, applied.text)
-        self.assertEqual(self.by_repository(applied.json())["unix"]["source"],
-                         {"branch": "main", "revision": self.unix_main})
+        self.assertTrue(all(row["branch_status"] == "ready" for row in repos.values()))
+        self.assertEqual(repos["unix"]["source"], {"branch": "main", "revision": self.unix_main})
+        self.assertIsNone(repos["web"]["source"])
+        self.assertIsNone(repos["dbms"]["source"])
         self.assertEqual([check["code"] for check in applied.json()["checks"]], ["U-01", "U-02", "WEB-16"])
         settings = load_settings()
         self.assertEqual(settings.revision, applied.json()["revision"])
@@ -166,6 +173,67 @@ class AuditSourceTests(TestCase):
         self.assertEqual([check["code"] for check in refreshed.json()["checks"]], ["U-02", "WEB-16"])
         self.assertEqual(self.by_repository(refreshed.json())["unix"]["source"]["revision"], updated_tip)
 
+    def test_refresh_applies_all_three_main_branches_and_skips_unchanged_revisions(self):
+        git(self.remotes["web"], "checkout", "-q", "main")
+        tips = {"unix": self.unix_main}
+        for key, code in (("web", "WEB-16"), ("dbms", "D-01")):
+            write(self.remotes[key], f"check/{code}.sh", "# approved main check\n")
+            tips[key] = commit(self.remotes[key], f"Add {code} to main")
+
+        applied = self.client.post(SYNC, json={})
+        self.assertEqual(applied.status_code, 200, applied.text)
+        self.assertEqual({key: row["source"] for key, row in self.by_repository(applied.json()).items()},
+                         {key: {"branch": "main", "revision": tip} for key, tip in tips.items()})
+        self.assertIn("D-01", [check["code"] for check in applied.json()["checks"]])
+        with patch.object(AuditSettings, "assemble_checks", side_effect=AssertionError("unchanged sources")):
+            repeated = self.client.post(SYNC, json={})
+        self.assertEqual(repeated.json()["revision"], applied.json()["revision"])
+        self.store.enqueue.assert_not_called()
+
+    def test_main_refresh_defers_during_scans_and_keeps_an_unavailable_repository(self):
+        applied = self.client.post(SYNC, json={})
+        self.assertEqual(applied.status_code, 200, applied.text)
+        git(self.remotes["web"], "checkout", "-q", "main")
+        write(self.remotes["web"], "check/WEB-16.sh", "# main Web backup\n")
+        web_tip = commit(self.remotes["web"], "Add Web main check")
+
+        self.store.has_pending_jobs.return_value = True
+        self.assertEqual(self.client.post(SYNC, json={}).status_code, 409)
+        self.assertEqual(self.client.get(CATALOG).json()["revision"], applied.json()["revision"])
+
+        self.store.has_pending_jobs.return_value = False
+        with patch("app.audit_source.repository_branches", side_effect=lambda repo:
+                   BranchIndex("unavailable") if repo.name == "CCE-UNIX" else repository_branches(repo)):
+            refreshed = self.client.post(SYNC, json={})
+        self.assertEqual(refreshed.status_code, 200, refreshed.text)
+        repos = self.by_repository(refreshed.json())
+        self.assertEqual(repos["unix"]["branch_status"], "unavailable")
+        self.assertEqual(repos["unix"]["source"]["revision"], self.unix_main)
+        self.assertEqual(repos["web"]["source"], {"branch": "main", "revision": web_tip})
+        self.store.enqueue.assert_not_called()
+
+    def test_reopening_returns_to_main_and_uses_built_in_checks_when_main_has_no_scripts(self):
+        selected = self.client.post(SYNC, json={"repository": "web", "branch": "feature/web"})
+        self.assertEqual(selected.status_code, 200, selected.text)
+        applied = self.client.post(SYNC, json={})
+        self.assertEqual(applied.status_code, 200, applied.text)
+        repos = self.by_repository(applied.json())
+        self.assertIsNone(repos["web"]["source"])
+        self.assertEqual(repos["unix"]["source"], {"branch": "main", "revision": self.unix_main})
+        (web16,) = [check for check in applied.json()["checks"] if check["code"] == "WEB-16"]
+        self.assertIsNone(web16["script"])
+        self.store.enqueue.assert_not_called()
+
+    def test_automatic_sync_prepares_a_missing_explicit_base_revision(self):
+        cold = self.repo.parent / "cold-explicit-base"
+        cold.mkdir()
+        git(cold, "init", "-q")
+        git(cold, "remote", "add", "origin", str(self.management))
+        with patch.dict(os.environ, MGMT_AUDIT_REPO=str(cold)):
+            applied = self.client.post(SYNC, json={})
+        self.assertEqual(applied.status_code, 200, applied.text)
+        self.assertEqual(self.by_repository(applied.json())["unix"]["source"]["revision"], self.unix_main)
+
     def test_invalid_branch_and_active_jobs_preserve_the_current_revision(self):
         for repository, branch in (("dbms", "main"), ("unix", "feature/web"), ("unix", "--upload-pack=bad")):
             self.assertEqual(self.client.post(SYNC, json={"repository": repository, "branch": branch}).status_code, 422)
@@ -174,8 +242,9 @@ class AuditSourceTests(TestCase):
         self.assertEqual(self.client.post(SYNC, json=selection).status_code, 409)
 
         self.store.has_pending_jobs.return_value = False
-        with source_lock(self.repo, exclusive=False):
+        with source_lock(self.repo, exclusive=False), patch("app.audit_api.discover_branches") as discover:
             self.assertEqual(self.client.post(SYNC, json=selection).status_code, 409)
+        discover.assert_not_called()
         self.assertFalse((self.repo / ACTIVE_SOURCE).exists())
         self.assertEqual(load_settings().revision, self.initial)
         self.store.enqueue.assert_not_called()

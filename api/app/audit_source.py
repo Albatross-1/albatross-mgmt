@@ -6,10 +6,10 @@ import re
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, gettempdir
 from typing import Literal
 
 from pydantic import BaseModel
@@ -34,6 +34,7 @@ BRANCH_PREFIX = "refs/heads/"
 ACTIVE_SOURCE = ".albatross-audit-repositories.json"
 RELEASE_BUNDLE = Path("/opt/albatross/image-deploy/cce-audit.bundle")
 RELEASE_BUNDLE_REF = "refs/heads/albatross-cce-release"
+PUBLIC_GIT_OPTIONS = ("-c", "credential.helper=", "-c", "http.extraHeader=")
 
 
 @dataclass(frozen=True)
@@ -58,7 +59,7 @@ REPOSITORIES: dict[RepositoryId, CceRepository] = {
 @dataclass(frozen=True)
 class BranchIndex:
     status: Literal["disabled", "ready", "unavailable"] = "disabled"
-    branches: tuple[str, ...] = ()
+    revisions: dict[str, str] = field(default_factory=dict)
 
 
 class RepositorySelection(BaseModel):
@@ -121,16 +122,16 @@ def external_repositories_enabled() -> bool:
 def repository_branches(repository: CceRepository) -> BranchIndex:
     try:
         listing = subprocess.run(
-            ["git", "ls-remote", "--heads", "--refs", "--", repository.remote],
+            ["git", *PUBLIC_GIT_OPTIONS, "ls-remote", "--heads", "--refs", "--", repository.remote],
             capture_output=True, stdin=subprocess.DEVNULL, timeout=8, check=True,
-            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+            cwd=gettempdir(), env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
         ).stdout.decode("utf-8")
-        branches = set()
+        revisions = {}
         for line in listing.splitlines():
             revision, _, ref = line.partition("\t")
             if re.fullmatch(r"[0-9a-f]{40}", revision) and ref.startswith(BRANCH_PREFIX):
-                branches.add(ref[len(BRANCH_PREFIX):])
-        return BranchIndex("ready", tuple(sorted(branches)))
+                revisions[ref[len(BRANCH_PREFIX):]] = revision
+        return BranchIndex("ready", revisions)
     except (OSError, ValueError, subprocess.SubprocessError):
         return BranchIndex("unavailable")
 

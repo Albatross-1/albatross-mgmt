@@ -8,8 +8,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from .audit_models import AuditDetail, AuditRun, AuditTarget, CceCheck, ScopeOption, StartScans, Web16Plan
 from .audit_runner import AuditSettings, AuditUnavailable, load_settings
 from .audit_source import (
-    BRANCH_PREFIX, REPOSITORIES, AuditScriptsUnavailable, AuditSourceBusy, BranchIndex, BranchSource, RepositoryId,
-    RepositorySelection, active_source, discover_branches, external_repositories_enabled, publish_source, source_lock,
+    BRANCH_PREFIX, PUBLIC_GIT_OPTIONS, REPOSITORIES, AuditScriptsUnavailable, AuditSourceBusy, BranchIndex, BranchSource,
+    RepositoryId, RepositorySelection, active_source, discover_branches, external_repositories_enabled, publish_source,
+    source_lock,
 )
 from .audit_store import AuditStore, PendingRun, StaleRecheck, StaleRepair, StaleWeb16Plan
 from .database_settings import database_dsn
@@ -73,10 +74,12 @@ def describe_catalog(settings: AuditSettings, indexes: dict[RepositoryId, Branch
     except AuditUnavailable:
         checks = []
     selected = settings.source.selections if settings.source else {}
+    if external_repositories_enabled():
+        indexes = {repo_id: indexes.get(repo_id, BranchIndex()) for repo_id in REPOSITORIES}
     return Catalog(
         revision=settings.revision,
         repositories=[
-            RepositoryCatalog(id=repo_id, name=REPOSITORIES[repo_id].name, branches=list(index.branches),
+            RepositoryCatalog(id=repo_id, name=REPOSITORIES[repo_id].name, branches=sorted(index.revisions),
                               branch_status=index.status, source=selected.get(repo_id))
             for repo_id, index in indexes.items()
         ],
@@ -118,53 +121,112 @@ def catalog(request: Request, settings: Settings) -> Catalog:
     return describe_catalog(settings, getattr(request.app.state, "audit_branch_index", {}))
 
 
+def fetch_selection(settings: AuditSettings, repo_id: RepositoryId, branch: str, tip: str,
+                    *, timeout: int) -> RepositorySelection:
+    # The advertised object may already be present from an earlier sync, including a main with no checks.
+    try:
+        settings.git("cat-file", "-e", f"{tip}^{{commit}}")
+    except AuditUnavailable:
+        ref = f"{BRANCH_PREFIX}{branch}"
+        incoming = f"refs/albatross/audit-repository-incoming/{repo_id}"
+        settings.git("check-ref-format", ref)
+        settings.git(
+            *PUBLIC_GIT_OPTIONS, "fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head",
+            "--", REPOSITORIES[repo_id].remote, f"+{ref}:{incoming}", timeout=timeout,
+        )
+        tip = settings.git("rev-parse", "--verify", f"{incoming}^{{commit}}").decode("ascii").strip()
+    return RepositorySelection(branch=branch, revision=tip)
+
+
+def with_selections(settings: AuditSettings, selections: dict[RepositoryId, RepositorySelection]) -> AuditSettings:
+    revision = settings.assemble_checks(selections) if selections else settings.base_revision
+    source = BranchSource(revision=revision, base_revision=settings.base_revision, selections=selections)
+    return replace(settings, revision=revision, source=source)
+
+
+def apply_repository_sync(settings: AuditSettings, indexes: dict[RepositoryId, BranchIndex],
+                          branches: dict[RepositoryId, str], *, automatic: bool) -> AuditSettings:
+    current = active_source(settings.repo, settings.base_revision)
+    current_revision = current.revision if current else settings.base_revision
+    original = current.selections if current else {}
+    selections = original
+    candidate = replace(settings, revision=current_revision, source=current)
+    for repo_id, branch in branches.items():
+        repository, index = REPOSITORIES[repo_id], indexes[repo_id]
+        if index.status == "unavailable":
+            if automatic:
+                continue
+            raise HTTPException(status_code=503, detail=f"{repository.name}의 브랜치를 불러오지 못했습니다.")
+        if not (tip := index.revisions.get(branch)):
+            if automatic:
+                continue
+            raise HTTPException(status_code=422, detail="Git 저장소에서 조회한 브랜치를 선택하세요.")
+        if selections.get(repo_id) == RepositorySelection(branch=branch, revision=tip):
+            continue
+        try:
+            selection = fetch_selection(settings, repo_id, branch, tip, timeout=20 if automatic else 45)
+            updated = selections | {repo_id: selection}
+            prepared = with_selections(settings, updated)
+            if not any(check.scope == repository.scope and check.script for check in prepared.scan_checks() or ()):
+                raise AuditScriptsUnavailable(f"{repository.name}에서 실행 목록에 맞는 점검 항목을 찾지 못했습니다.")
+        except AuditScriptsUnavailable:
+            if not automatic:
+                raise
+            if repo_id in selections:
+                selections = {key: value for key, value in selections.items() if key != repo_id}
+                candidate = with_selections(settings, selections)
+            continue
+        except AuditUnavailable:
+            if not automatic:
+                raise
+            indexes[repo_id] = replace(index, status="unavailable")
+            continue
+        selections, candidate = updated, prepared
+
+    if selections == original:
+        return candidate
+    if candidate.revision != current_revision and store().has_pending_jobs():
+        raise HTTPException(status_code=409, detail="대기 중이거나 실행 중인 CCE 작업이 끝난 뒤 동기화하세요.")
+    for repo_id, selection in selections.items():
+        if selection != original.get(repo_id):
+            settings.git("update-ref", f"refs/albatross/audit-repository/{repo_id}/{selection.revision}",
+                         selection.revision)
+    settings.git("update-ref", f"refs/albatross/audit-revisions/{candidate.revision}", candidate.revision)
+    assert candidate.source is not None
+    publish_source(settings.repo, candidate.source)
+    return candidate
+
+
 @router.post("/catalog/sync", dependencies=[Depends(json_request)])
 def sync_catalog(request: Request, settings: Settings, body: SyncCatalog | None = None) -> Catalog:
-    previous = getattr(request.app.state, "audit_branch_index", {})
-    indexes = {
-        repo_id: BranchIndex("unavailable", previous[repo_id].branches)
-        if index.status == "unavailable" and repo_id in previous else index
-        for repo_id, index in discover_branches().items()
-    }
-    request.app.state.audit_branch_index = indexes
-    if not body or body.branch is None:
+    automatic = not body or body.branch is None
+    if not external_repositories_enabled():
+        if not automatic:
+            raise HTTPException(status_code=422, detail="CCE 점검 저장소를 선택하세요.")
         settings.sync()
-        return describe_catalog(settings, indexes)
-    repo_id = body.repository
-    if repo_id is None or repo_id not in indexes:
-        raise HTTPException(status_code=422, detail="CCE 점검 저장소를 선택하세요.")
-    repository, branch_index = REPOSITORIES[repo_id], indexes[repo_id]
-    if branch_index.status == "unavailable":
-        raise HTTPException(status_code=503, detail=f"{repository.name}의 브랜치를 불러오지 못했습니다.")
-    if body.branch not in branch_index.branches:
-        raise HTTPException(status_code=422, detail="Git 저장소에서 조회한 브랜치를 선택하세요.")
+        return describe_catalog(settings, {})
     try:
         with source_lock(settings.repo, exclusive=True):
-            ref = f"{BRANCH_PREFIX}{body.branch}"
-            incoming = f"refs/albatross/audit-repository-incoming/{repo_id}"
-            settings.git("check-ref-format", ref)
-            settings.git(
-                "fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head",
-                "--", repository.remote, f"+{ref}:{incoming}", timeout=45,
-            )
-            tip = settings.git("rev-parse", "--verify", f"{incoming}^{{commit}}").decode("ascii").strip()
-            current = active_source(settings.repo, settings.base_revision)
-            selections = (current.selections if current else {}) | {
-                repo_id: RepositorySelection(branch=body.branch, revision=tip),
+            if automatic:
+                try:
+                    settings.git("cat-file", "-e", f"{settings.base_revision}^{{commit}}")
+                except AuditUnavailable:
+                    replace(settings, revision=settings.base_revision, source=None).sync()
+            previous = getattr(request.app.state, "audit_branch_index", {})
+            indexes = {
+                repo_id: replace(index, revisions=previous[repo_id].revisions)
+                if index.status == "unavailable" and repo_id in previous else index
+                for repo_id, index in discover_branches().items()
             }
-            revision = settings.assemble_checks(selections)
-            source = BranchSource(revision=revision, base_revision=settings.base_revision, selections=selections)
-            candidate = replace(settings, revision=revision, source=source)
-            result = describe_catalog(candidate, indexes)
-            if not any(check.scope == repository.scope and check.script for check in result.checks):
-                raise HTTPException(status_code=422, detail=f"{repository.name}에서 실행 목록에 맞는 점검 항목을 찾지 못했습니다.")
-            current_revision = current.revision if current else settings.base_revision
-            if current_revision != revision and store().has_pending_jobs():
-                raise HTTPException(status_code=409, detail="대기 중이거나 실행 중인 CCE 작업이 끝난 뒤 동기화하세요.")
-            settings.git("update-ref", f"refs/albatross/audit-repository/{repo_id}/{tip}", tip)
-            settings.git("update-ref", f"refs/albatross/audit-revisions/{revision}", revision)
-            publish_source(settings.repo, source)
-            return result
+            request.app.state.audit_branch_index = indexes
+            if automatic:
+                branches = dict.fromkeys(indexes, "main")
+            elif body.repository is not None and body.repository in indexes:
+                branches = {body.repository: body.branch}
+            else:
+                raise HTTPException(status_code=422, detail="CCE 점검 저장소를 선택하세요.")
+            candidate = apply_repository_sync(settings, indexes, branches, automatic=automatic)
+        return describe_catalog(candidate, indexes)
     except AuditSourceBusy as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
     except AuditScriptsUnavailable as exc:
