@@ -165,7 +165,7 @@ export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onRepo
                 {catalog.scopes.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
               </select><ChevronDown size={16} aria-hidden="true" /></span>
             </div> : null}
-            {scope === 'auto' && <p className="audit-scope-hint subtle">Unix를 기본으로 선택합니다. Web·DB는 접속 후 설치 서비스를 확인해 실행합니다.</p>}
+            {scope === 'auto' && <p className="audit-scope-hint subtle">Unix는 기본 점검입니다. Nginx·PostgreSQL의 점검 여부는 서버에 접속한 뒤 확인합니다.</p>}
             {catalog?.targets.length ? (
               <ul className="targets-list" aria-label="등록된 점검 대상">
                 {catalog.targets.map((target) => {
@@ -210,7 +210,9 @@ export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onRepo
                     <li key={run.id}>
                       <div><strong>{run.node_name}</strong><small>{task} · {formatDateTime(Date.parse(run.requested_at))}</small>
                         {run.progress?.platform && <small>{run.progress.platform}{run.progress.codes.length > 0 && ` · ${run.progress.codes.length}개 항목`}</small>}
-                        {run.progress && run.progress.scopes.length > 0 && <AuditScopeTags scopes={run.progress.scopes} />}
+                        {run.progress && run.progress.scopes.length > 0 && <>
+                          <small>실행 범위</small><AuditScopeTags scopes={run.progress.scopes} />
+                        </>}
                         {run.progress && run.progress.codes.length > 0 && <details className="audit-executed-checks">
                           <summary>적용 항목</summary><p className="mono subtle">{run.progress.codes.join(' · ')}</p>
                         </details>}
