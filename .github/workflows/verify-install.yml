@@ -75,7 +75,9 @@ jobs:
           if [[ "${VERIFY_LEGACY_UPGRADE:-}" == 1 ]]; then
             install_console --tags bootstrap,settings
             cat "$RUNNER_TEMP/prior-release.env" >> deploy/.env
-            install_console --tags deploy
+            install_console
+            prior_api=$(sed -n 's/^MGMT_API_IMAGE=//p' "$RUNNER_TEMP/prior-release.env")
+            test "$(sudo docker inspect --format '{{.Config.Image}}' albatross-mgmt-api-1)" = "$prior_api"
             curl -fsS http://127.0.0.1:8080/api/health | jq -e '.status == "ok"'
             previous_volume=$(database_volume)
             test -n "$previous_volume"
