@@ -21,7 +21,7 @@ MGMT_DOCKER_SUDO=1 sh scripts/team-compose.sh deploy
 
 ## 팀 CCE 저장소 동기화
 
-**CCE 점검** 화면을 열면 세 공개 저장소의 `main`을 확인합니다. 실행 목록에 맞는 새 `check/` 스크립트가 있으면 다음 점검부터 적용합니다. GitHub 연결이 끊기면 해당 저장소의 현재 버전을 쓰고, `main`에 실행할 스크립트가 없으면 관리 앱의 기본 점검을 사용합니다. [CCE-UNIX](https://github.com/Albatross-1/CCE-UNIX) · [CCE-WEB](https://github.com/Albatross-1/CCE-WEB) · [CCE-DBMS](https://github.com/Albatross-1/CCE-DBMS)
+**CCE 점검** 화면을 열면 세 공개 저장소의 `main`을 확인합니다. 실행 목록에 맞는 새 `check/` 스크립트가 있으면 다음 점검부터 적용합니다. 브랜치를 읽었지만 실행할 스크립트가 없으면 적용 버전과 빈 목록을 표시합니다. 이때 해당 범위의 점검 실행 버튼은 꺼집니다. 저장소를 읽지 못한 경우에는 실패 안내와 마지막 적용 버전을 표시합니다. [CCE-UNIX](https://github.com/Albatross-1/CCE-UNIX) · [CCE-WEB](https://github.com/Albatross-1/CCE-WEB) · [CCE-DBMS](https://github.com/Albatross-1/CCE-DBMS)
 
 다른 브랜치를 시험하려면 저장소와 브랜치를 고른 뒤 **스크립트 동기화**를 누릅니다. **현재 적용**에서 브랜치와 커밋을, **동기화된 점검 항목**에서 목록을 확인합니다. 적용 버전은 관리 VM의 모든 스택에 공통입니다. 대기 중이거나 실행 중인 점검이 있으면 완료한 뒤 화면을 다시 열거나 동기화하세요.
 

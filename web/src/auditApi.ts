@@ -84,6 +84,12 @@ export const pendingRun = (run: AuditRun) => run.state === 'queued' || run.state
 
 export const auditScopeLabels = { auto: '서버별 자동 선택', linux: 'Unix', nginx: 'Web · Nginx', postgresql: 'DB · PostgreSQL' } satisfies Record<ScanScope, string>
 
+export function catalogHasChecks(catalog: Catalog | undefined, scope: AuditScope = 'auto') {
+  if (!catalog?.ready || scope === 'fastapi') return false
+  return catalog.checks?.some((check) => scope === 'auto' || check.scope === scope)
+    ?? (scope === 'auto' || Boolean(catalog.scopes?.some(({ id }) => id === scope)))
+}
+
 export function selectedCceScopes(scope: ScanScope, services: string[]): CceScope[] {
   if (scope !== 'auto') return [scope]
   const scopes: CceScope[] = ['linux']

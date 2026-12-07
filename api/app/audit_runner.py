@@ -18,14 +18,15 @@ from pydantic import TypeAdapter
 
 from .audit_models import AuditProgress, AuditRun, CceCheck, NodeId, NodeSettings, Observation, Revision, Web16Change
 from .audit_source import (
-    AuditScriptsUnavailable, AuditUnavailable, BranchSource, CceRepository, REPOSITORIES, RepositoryId,
+    AuditUnavailable, BranchSource, CceRepository, REPOSITORIES, RepositoryId,
     RepositorySelection, active_source, audit_base_revision, audit_git,
 )
 from .stack_state import VPC
 from .stacks import StackConfig, load_stack_registry
 
 PLAYBOOK_FILES = ("audit.yml", "recheck.yml", "files/audit_node.py")
-KISA_FILES = ("tasks/kisa-stage.yml", "files/kisa_controls.py", "files/kisa_controls.json")
+CONTROL_CATALOG = "files/kisa_controls.json"
+KISA_FILES = ("tasks/kisa-stage.yml", "files/kisa_controls.py", CONTROL_CATALOG)
 CCE_FILES = ("files/cce_checks.py", "tasks/cce-progress.yml")
 SCRIPT_GROUPS = {repository.scope: (repository.directory, repository.prefix) for repository in REPOSITORIES.values()}
 WEB16_PLAYBOOK = "remediate-kisa.yml"
@@ -50,38 +51,68 @@ class AuditSettings:
     def git(self, *args, timeout: int = 10, data: bytes | None = None, env: dict | None = None) -> bytes:
         return audit_git(self.repo, *args, timeout=timeout, data=data, env=env)
 
-    def repository_index_entries(self, repository: CceRepository, revision: str) -> list[bytes]:
+    def controls(self) -> list[dict]:
+        try:
+            controls = json.loads(self.git("show", f"{self.audit_tree}:{CONTROL_CATALOG}"))
+            if not isinstance(controls, list) or any(
+                not isinstance(control, dict) or not all(isinstance(control.get(key), str) for key in ("id", "scope", "method"))
+                for control in controls
+            ):
+                raise ValueError
+        except ValueError:
+            raise AuditUnavailable("고정 커밋의 자동 점검 목록 형식을 확인하세요.") from None
+        return controls
+
+    def repository_index_entries(self, repository: CceRepository, revision: str, approved: set[bytes]) -> list[bytes]:
         listing = self.git("ls-tree", "-rz", revision, "--", "check/")
         scope_dir = f"files/checks/{repository.directory}/".encode("ascii")
         check_name = re.compile(rb"%s-[0-9]{2}\.sh" % repository.prefix.encode("ascii"))
         helper_name = re.compile(rb"(?:cce_result\.sh|lib/[a-z]+\.sh)")
         entries = []
-        found_check = False
+        helpers = []
         for entry in filter(None, listing.split(b"\0")):
             metadata, _, path = entry.partition(b"\t")
             mode, kind, blob = metadata.split()
             if kind != b"blob" or mode not in (b"100644", b"100755") or not path.startswith(b"check/"):
                 continue
             relative = path.removeprefix(b"check/")
-            check = bool(check_name.fullmatch(relative))
-            if check or (repository.scope == "linux" and helper_name.fullmatch(relative)):
-                entries.append(mode + b" " + blob + b"\t" + scope_dir + relative + b"\0")
-                found_check |= check
-        if not found_check:
-            raise AuditScriptsUnavailable(f"{repository.name}의 선택한 브랜치에 점검 쉘 스크립트가 없습니다.")
-        return entries
+            record = mode + b" " + blob + b"\t" + scope_dir + relative + b"\0"
+            if relative in approved and check_name.fullmatch(relative):
+                entries.append(record)
+            elif repository.scope == "linux" and helper_name.fullmatch(relative):
+                helpers.append(record)
+        return entries + helpers if entries else []
 
     def assemble_checks(self, selections: dict[RepositoryId, RepositorySelection]) -> str:
         base = replace(self, revision=self.base_revision, source=None)
         base_tree = self.git("rev-parse", "--verify", f"{base.audit_tree}^{{tree}}").decode("ascii").strip()
+        controls = base.controls()
         changes = []
+        empty_scopes = set()
         for repo_id, selection in selections.items():
             repository = REPOSITORIES[repo_id]
             listing = self.git("ls-tree", "-rz", base_tree, "--", f"files/checks/{repository.directory}/")
             for entry in filter(None, listing.split(b"\0")):
                 path = entry.partition(b"\t")[2]
                 changes.append(b"0 " + b"0" * 40 + b"\t" + path + b"\0")
-            changes.extend(self.repository_index_entries(repository, selection.revision))
+            approved = {
+                f"{control['id']}.sh".encode()
+                for control in controls if control["scope"] == repository.scope and control["method"] == "automatic"
+            }
+            entries = self.repository_index_entries(repository, selection.revision, approved)
+            if not entries:
+                empty_scopes.add(repository.scope)
+            changes.extend(entries)
+        # Freeze the available checks in the assembled revision used by the API and worker.
+        disabled_defaults = [
+            control for control in controls if control["scope"] in empty_scopes and control.get("built_in") is True
+        ]
+        if disabled_defaults:
+            for control in disabled_defaults:
+                control["built_in"] = False
+            content = json.dumps(controls, ensure_ascii=False).encode()
+            blob = self.git("hash-object", "-w", "--stdin", data=content).strip()
+            changes.append(b"100644 " + blob + b"\t" + CONTROL_CATALOG.encode() + b"\0")
         with TemporaryDirectory(prefix="albatross-audit-index-") as directory:
             env = {"GIT_INDEX_FILE": str(Path(directory) / "index")}
             self.git("read-tree", base_tree, env=env)
@@ -149,15 +180,14 @@ class AuditSettings:
         checks = []
         seen = set()
         try:
-            catalog = json.loads(self.git("show", f"{self.audit_tree}:files/kisa_controls.json"))
-            for entry in catalog:
+            for entry in self.controls():
                 scope = entry["scope"]
                 if scope not in SCRIPT_GROUPS or entry["method"] != "automatic":
                     continue
                 code = entry["id"]
                 directory, prefix = SCRIPT_GROUPS[scope]
                 script = None
-                if isinstance(code, str) and re.fullmatch(fr"{prefix}-[0-9]{{2}}", code):
+                if re.fullmatch(fr"{prefix}-[0-9]{{2}}", code):
                     expected = f"files/checks/{directory}/{code}.sh"
                     script = expected if expected.encode() in paths else None
                 elif scope != "linux" or code != "linux.auditd.service":
@@ -170,13 +200,11 @@ class AuditSettings:
                 checks.append(CceCheck(code=code, scope=scope, title=entry["title"], script=script))
         except (ValueError, TypeError, KeyError):
             raise AuditUnavailable("고정 커밋의 자동 점검 목록 형식을 확인하세요.") from None
-        if not checks:
-            raise AuditUnavailable("고정 커밋에 Unix·Web·DB 자동 점검 항목이 없습니다.")
         return checks
 
     def catalog_ready(self) -> bool:
         try:
-            return self.scan_checks() is not None
+            return bool(self.scan_checks())
         except AuditUnavailable:
             return False
 

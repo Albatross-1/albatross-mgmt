@@ -25,10 +25,6 @@ class AuditSourceBusy(AuditUnavailable):
     pass
 
 
-class AuditScriptsUnavailable(AuditUnavailable):
-    pass
-
-
 RepositoryId = Literal["unix", "web", "dbms"]
 BRANCH_PREFIX = "refs/heads/"
 ACTIVE_SOURCE = ".albatross-audit-repositories.json"

@@ -5,10 +5,10 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from .audit_models import AuditDetail, AuditRun, AuditTarget, CceCheck, ScopeOption, StartScans, Web16Plan
+from .audit_models import AuditDetail, AuditRun, AuditTarget, CceCheck, ScanScope, ScopeOption, StartScans, Web16Plan
 from .audit_runner import AuditSettings, AuditUnavailable, load_settings
 from .audit_source import (
-    BRANCH_PREFIX, PUBLIC_GIT_OPTIONS, REPOSITORIES, AuditScriptsUnavailable, AuditSourceBusy, BranchIndex, BranchSource,
+    BRANCH_PREFIX, PUBLIC_GIT_OPTIONS, REPOSITORIES, AuditSourceBusy, BranchIndex, BranchSource,
     RepositoryId, RepositorySelection, active_source, discover_branches, external_repositories_enabled, publish_source,
     source_lock,
 )
@@ -68,11 +68,21 @@ def store() -> AuditStore:
         raise AuditUnavailable(str(exc)) from None
 
 
-def describe_catalog(settings: AuditSettings, indexes: dict[RepositoryId, BranchIndex]) -> Catalog:
+def catalog_checks(settings: AuditSettings) -> list[CceCheck] | None:
     try:
-        checks = settings.scan_checks() or []
+        checks = settings.scan_checks()
     except AuditUnavailable:
-        checks = []
+        # A cold base can be prepared by the first sync. An unreadable applied source is an API error.
+        if settings.source is not None:
+            raise
+        return None
+    if checks is None and settings.source is not None:
+        raise AuditUnavailable("적용한 CCE 카탈로그를 읽을 수 없습니다.")
+    return checks
+
+
+def describe_catalog(settings: AuditSettings, indexes: dict[RepositoryId, BranchIndex]) -> Catalog:
+    checks = catalog_checks(settings) or []
     selected = settings.source.selections if settings.source else {}
     if external_repositories_enabled():
         indexes = {repo_id: indexes.get(repo_id, BranchIndex()) for repo_id in REPOSITORIES}
@@ -83,13 +93,17 @@ def describe_catalog(settings: AuditSettings, indexes: dict[RepositoryId, Branch
                               branch_status=index.status, source=selected.get(repo_id))
             for repo_id, index in indexes.items()
         ],
-        ready=bool(checks), web16_ready=bool(checks) and settings.web16_ready(),
+        ready=bool(checks), web16_ready=web16_available(settings, checks),
         scopes=SCOPES, checks=checks,
         targets=[
             AuditTarget(id=node_id, name=node.name, allow_auditd_repair=node.allow_auditd_repair)
             for node_id, node in sorted(settings.nodes.items(), key=lambda pair: (pair[1].name, pair[0]))
         ],
     )
+
+
+def web16_available(settings: AuditSettings, checks: list[CceCheck]) -> bool:
+    return any(check.code == "WEB-16" for check in checks) and settings.web16_ready()
 
 
 def scoped_settings(stack: StackSelection) -> AuditSettings:
@@ -139,7 +153,7 @@ def fetch_selection(settings: AuditSettings, repo_id: RepositoryId, branch: str,
 
 
 def with_selections(settings: AuditSettings, selections: dict[RepositoryId, RepositorySelection]) -> AuditSettings:
-    revision = settings.assemble_checks(selections) if selections else settings.base_revision
+    revision = settings.assemble_checks(selections)
     source = BranchSource(revision=revision, base_revision=settings.base_revision, selections=selections)
     return replace(settings, revision=revision, source=source)
 
@@ -167,15 +181,8 @@ def apply_repository_sync(settings: AuditSettings, indexes: dict[RepositoryId, B
             selection = fetch_selection(settings, repo_id, branch, tip, timeout=20 if automatic else 45)
             updated = selections | {repo_id: selection}
             prepared = with_selections(settings, updated)
-            if not any(check.scope == repository.scope and check.script for check in prepared.scan_checks() or ()):
-                raise AuditScriptsUnavailable(f"{repository.name}에서 실행 목록에 맞는 점검 항목을 찾지 못했습니다.")
-        except AuditScriptsUnavailable:
-            if not automatic:
-                raise
-            if repo_id in selections:
-                selections = {key: value for key, value in selections.items() if key != repo_id}
-                candidate = with_selections(settings, selections)
-            continue
+            if prepared.scan_checks() is None:
+                raise AuditUnavailable("CCE 점검을 실행할 관리 앱 파일을 확인하세요.")
         except AuditUnavailable:
             if not automatic:
                 raise
@@ -229,8 +236,6 @@ def sync_catalog(request: Request, settings: Settings, body: SyncCatalog | None 
         return describe_catalog(candidate, indexes)
     except AuditSourceBusy as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from None
-    except AuditScriptsUnavailable as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
 @router.get("/runs")
@@ -246,10 +251,17 @@ def audit_detail(run_id: UUID, settings: Settings) -> AuditDetail:
     return record
 
 
+def require_scan_scope(settings: AuditSettings, scope: ScanScope) -> None:
+    checks = catalog_checks(settings)
+    if checks is None:
+        raise HTTPException(status_code=409, detail="설정한 Git 커밋을 먼저 동기화하세요.")
+    if not any(scope == "auto" or check.scope == scope for check in checks):
+        raise HTTPException(status_code=409, detail="이 범위에 실행할 점검 항목이 없습니다.")
+
+
 @router.post("/runs", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(json_request)])
 def start_scans(body: StartScans, settings: QueueSettings) -> list[AuditRun]:
-    if not settings.catalog_ready():
-        raise HTTPException(status_code=409, detail="설정한 Git 커밋을 먼저 동기화하세요.")
+    require_scan_scope(settings, body.audit_scope)
     node_ids = set(body.node_ids)
     if node_ids - settings.nodes.keys():
         raise HTTPException(status_code=422, detail="점검 대상으로 등록된 노드만 선택할 수 있습니다.")
@@ -291,8 +303,7 @@ def recheck_report(run_id: UUID, settings: QueueSettings) -> AuditRun:
         raise HTTPException(status_code=409, detail="Unix·Web·DB 범위로 새 점검을 실행하세요.")
 
     node = settings.nodes[current.node_id]
-    if not settings.catalog_ready():
-        raise HTTPException(status_code=409, detail="설정한 Git 커밋을 먼저 동기화하세요.")
+    require_scan_scope(settings, current.audit_scope)
     try:
         return audit_store.enqueue(
             {current.node_id: node}, settings.revision, audit_scope=current.audit_scope, recheck_of=run_id,
@@ -320,7 +331,7 @@ def read_web16_plan(run_id: UUID, settings: Settings) -> Web16Plan | None:
 @router.post("/runs/{run_id}/web16-plan", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(json_request)])
 def start_web16_plan(run_id: UUID, settings: QueueSettings) -> Web16Plan:
     audit_store, source = web16_source(run_id, settings)
-    if not settings.catalog_ready() or not settings.web16_ready():
+    if not web16_available(settings, catalog_checks(settings) or []):
         raise HTTPException(status_code=409, detail="WEB-16 계획과 조치 스크립트가 포함된 커밋을 동기화하세요.")
     try:
         return audit_store.queue_web16_plan(source, settings.nodes[source.node_id], settings.revision)
@@ -333,7 +344,7 @@ def start_web16_plan(run_id: UUID, settings: QueueSettings) -> Web16Plan:
 @router.post("/runs/{run_id}/web16-plan/{plan_id}/apply", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(json_request)])
 def apply_web16_plan(run_id: UUID, plan_id: UUID, settings: QueueSettings) -> AuditRun:
     audit_store, source = web16_source(run_id, settings)
-    if not settings.catalog_ready() or not settings.web16_ready():
+    if not web16_available(settings, catalog_checks(settings) or []):
         raise HTTPException(status_code=409, detail="WEB-16 계획과 조치 스크립트가 포함된 커밋을 동기화하세요.")
     try:
         return audit_store.enqueue({source.node_id: settings.nodes[source.node_id]}, settings.revision, web16_plan_id=plan_id)[0]

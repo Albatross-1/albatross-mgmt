@@ -10,7 +10,8 @@ from fastapi.testclient import TestClient
 
 from app.audit_runner import AuditSettings, CCE_FILES, DEFAULT_AUDIT_KEY, KISA_FILES, PLAYBOOK_FILES, load_settings
 from app.audit_source import (
-    ACTIVE_SOURCE, RELEASE_BUNDLE_REF, REPOSITORIES, BranchIndex, repository_branches, seed_bundled_source, source_lock,
+    ACTIVE_SOURCE, RELEASE_BUNDLE_REF, REPOSITORIES, AuditUnavailable, BranchIndex,
+    repository_branches, seed_bundled_source, source_lock,
 )
 from app.main import app
 from tests import isolate_management_endpoint
@@ -52,7 +53,7 @@ class AuditSourceTests(TestCase):
             write(audit, path, "# management executor\n")
         write(audit, "files/checks/unix/U-01.sh", "# bundled check\n")
         write(audit, "files/kisa_controls.json", json.dumps([
-            {"id": code, "scope": scope, "title": code, "method": "automatic", "built_in": code == "WEB-16"}
+            {"id": code, "scope": scope, "title": code, "method": "automatic", "built_in": code in {"WEB-16", "D-01"}}
             for code, scope in (("U-01", "linux"), ("U-02", "linux"), ("U-03", "linux"),
                                 ("WEB-16", "nginx"), ("D-01", "postgresql"))
         ]))
@@ -74,9 +75,10 @@ class AuditSourceTests(TestCase):
         self.unix_main = commit(self.unix, "External Unix checks")
         git(self.unix, "branch", "feature/unix")
 
+        self.default_tips = {"unix": self.unix_main}
         for repo_id in ("web", "dbms"):
             write(remotes[repo_id], "README.md", "# No check scripts on main\n")
-            commit(remotes[repo_id], "Initialize repository")
+            self.default_tips[repo_id] = commit(remotes[repo_id], "Initialize repository")
         git(remotes["web"], "checkout", "-qb", "feature/web")
         write(remotes["web"], "check/WEB-16.sh", "# external Web check\n")
         self.web_tip = commit(remotes["web"], "Add a Web check")
@@ -122,7 +124,7 @@ class AuditSourceTests(TestCase):
             response = client.get(CATALOG)
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(response.json()["revision"], self.initial)
-            self.assertEqual([check["code"] for check in response.json()["checks"]], ["U-01", "WEB-16"])
+            self.assertEqual([check["code"] for check in response.json()["checks"]], ["U-01", "WEB-16", "D-01"])
             seed_bundled_source()
             settings = load_settings()
             self.assertIsNone(settings.private_key)
@@ -143,10 +145,9 @@ class AuditSourceTests(TestCase):
             "unix": ["feature/unix", "main"], "web": ["feature/web", "main"], "dbms": ["main"],
         })
         self.assertTrue(all(row["branch_status"] == "ready" for row in repos.values()))
-        self.assertEqual(repos["unix"]["source"], {"branch": "main", "revision": self.unix_main})
-        self.assertIsNone(repos["web"]["source"])
-        self.assertIsNone(repos["dbms"]["source"])
-        self.assertEqual([check["code"] for check in applied.json()["checks"]], ["U-01", "U-02", "WEB-16"])
+        self.assertEqual({key: row["source"] for key, row in repos.items()},
+                         {key: {"branch": "main", "revision": tip} for key, tip in self.default_tips.items()})
+        self.assertEqual([check["code"] for check in applied.json()["checks"]], ["U-01", "U-02"])
         settings = load_settings()
         self.assertEqual(settings.revision, applied.json()["revision"])
         self.assertEqual(git(self.repo, "show", f"{settings.audit_tree}:audit.yml"), "# management executor")
@@ -159,7 +160,9 @@ class AuditSourceTests(TestCase):
 
         again = self.client.post(SYNC, json={"repository": "unix", "branch": "main"})
         self.assertEqual(again.json()["revision"], settings.revision)
-        self.assertEqual(self.client.post(SYNC, json={"repository": "web", "branch": "main"}).status_code, 422)
+        empty = self.client.post(SYNC, json={"repository": "web", "branch": "main"})
+        self.assertEqual(empty.status_code, 200, empty.text)
+        self.assertEqual(empty.json()["checks"], again.json()["checks"])
         web = self.client.post(SYNC, json={"repository": "web", "branch": "feature/web"})
         self.assertEqual(web.status_code, 200, web.text)
         repos = self.by_repository(web.json())
@@ -212,17 +215,57 @@ class AuditSourceTests(TestCase):
         self.assertEqual(repos["web"]["source"], {"branch": "main", "revision": web_tip})
         self.store.enqueue.assert_not_called()
 
-    def test_reopening_returns_to_main_and_uses_built_in_checks_when_main_has_no_scripts(self):
+    def test_reopening_applies_empty_main_in_place_of_a_manual_branch(self):
         selected = self.client.post(SYNC, json={"repository": "web", "branch": "feature/web"})
         self.assertEqual(selected.status_code, 200, selected.text)
+        self.assertTrue(any(check["code"] == "WEB-16" for check in selected.json()["checks"]))
+        git(self.remotes["web"], "checkout", "-q", "main")
+        write(self.remotes["web"], "check/WEB-99.sh", "# no matching control\n")
+        web_tip = commit(self.remotes["web"], "Add an unregistered Web check")
+
         applied = self.client.post(SYNC, json={})
         self.assertEqual(applied.status_code, 200, applied.text)
         repos = self.by_repository(applied.json())
-        self.assertIsNone(repos["web"]["source"])
+        self.assertEqual(repos["web"]["source"], {"branch": "main", "revision": web_tip})
         self.assertEqual(repos["unix"]["source"], {"branch": "main", "revision": self.unix_main})
-        (web16,) = [check for check in applied.json()["checks"] if check["code"] == "WEB-16"]
-        self.assertIsNone(web16["script"])
+        self.assertFalse(any(check["scope"] == "nginx" for check in applied.json()["checks"]))
+        self.assertFalse(applied.json()["web16_ready"])
+        self.assertNotEqual(applied.json()["revision"], selected.json()["revision"])
         self.store.enqueue.assert_not_called()
+
+    def test_empty_scopes_reject_queueing_but_leave_auto_available_until_all_scopes_are_empty(self):
+        write(self.repo.parent, "nodes.json", json.dumps({
+            "fixture": {"name": "Isolated fixture", "address": "192.0.2.77", "ssh_user": "fixture", "ssh_port": 22},
+        }))
+        self.store.enqueue.return_value = []
+        self.assertEqual(self.client.post(SYNC, json={}).status_code, 200)
+
+        for scope in ("nginx", "postgresql"):
+            response = self.client.post("/api/audit/runs", json={"node_ids": ["fixture"], "audit_scope": scope})
+            self.assertEqual(response.status_code, 409, response.text)
+            self.assertEqual(response.json()["detail"], "이 범위에 실행할 점검 항목이 없습니다.")
+        self.store.enqueue.assert_not_called()
+        self.assertEqual(self.client.post("/api/audit/runs", json={"node_ids": ["fixture"]}).status_code, 202)
+        self.store.enqueue.assert_called_once()
+        self.store.enqueue.reset_mock()
+
+        (self.unix / "check/U-01.sh").unlink()
+        (self.unix / "check/U-02.sh").unlink()
+        unix_tip = commit(self.unix, "Remove all supported Unix check scripts")
+        empty = self.client.post(SYNC, json={})
+        self.assertEqual(empty.status_code, 200, empty.text)
+        self.assertEqual(empty.json()["checks"], [])
+        self.assertEqual(self.by_repository(empty.json())["unix"]["source"], {"branch": "main", "revision": unix_tip})
+        self.assertEqual(self.client.get(CATALOG).json()["checks"], [])
+        self.assertEqual(self.client.post("/api/audit/runs", json={"node_ids": ["fixture"]}).status_code, 409)
+        self.store.enqueue.assert_not_called()
+
+    def test_reading_an_applied_catalog_failure_is_distinct_from_an_empty_list(self):
+        self.assertEqual(self.client.post(SYNC, json={}).status_code, 200)
+        with patch.object(AuditSettings, "scan_checks", side_effect=AuditUnavailable("카탈로그 읽기 실패")):
+            response = self.client.get(CATALOG)
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertEqual(response.json()["detail"], "카탈로그 읽기 실패")
 
     def test_automatic_sync_prepares_a_missing_explicit_base_revision(self):
         cold = self.repo.parent / "cold-explicit-base"
@@ -235,7 +278,7 @@ class AuditSourceTests(TestCase):
         self.assertEqual(self.by_repository(applied.json())["unix"]["source"]["revision"], self.unix_main)
 
     def test_invalid_branch_and_active_jobs_preserve_the_current_revision(self):
-        for repository, branch in (("dbms", "main"), ("unix", "feature/web"), ("unix", "--upload-pack=bad")):
+        for repository, branch in (("dbms", "missing"), ("unix", "feature/web"), ("unix", "--upload-pack=bad")):
             self.assertEqual(self.client.post(SYNC, json={"repository": repository, "branch": branch}).status_code, 422)
         selection = {"repository": "unix", "branch": "main"}
         self.store.has_pending_jobs.return_value = True

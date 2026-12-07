@@ -2,7 +2,7 @@ import { ChevronDown, RefreshCw, Wrench } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { AuditReportSheet } from './AuditReportSheet'
 import { ReportSections } from './AppShell'
-import { auditScopeLabel, getAuditReport, pendingRun, requestRecheck, requestRepair, useAuditCatalog, useAuditRuns } from './auditApi'
+import { auditScopeLabel, catalogHasChecks, getAuditReport, pendingRun, requestRecheck, requestRepair, useAuditCatalog, useAuditRuns } from './auditApi'
 import type { AuditDetail, AuditScope } from './auditApi'
 import { ReportDownloadButtons } from './ReportDownloadButtons'
 import { savedReport } from './reportDocument'
@@ -42,7 +42,7 @@ export function LiveReports({ preferredNodeId, onSelect, onAuditRequested }: {
   const hasPendingRun = latestAttempt && pendingRun(latestAttempt)
   const target = catalog?.targets.find(({ id }) => id === selected?.node_id)
   const currentCatalog = selected && target && catalog?.ready && catalog.revision === selected.revision && !hasPendingRun
-  const canRecheck = currentCatalog && selected.audit_scope !== 'fastapi'
+  const canRecheck = currentCatalog && catalogHasChecks(catalog, selected.audit_scope)
   const canRepair = currentCatalog && target.allow_auditd_repair &&
     selected.report?.findings.some(({ status, remedy }) => status === 'fail' && remedy === 'enable_auditd')
   const canPlanWeb16 = target && catalog?.web16_ready && catalog.revision === selected?.revision

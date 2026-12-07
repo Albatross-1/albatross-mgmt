@@ -2,8 +2,8 @@ import { ChevronDown, Clock, FileText, Play, RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { AuditCheckList, AuditScopeTags } from './AuditCheckPlan'
-import { auditScopeLabel, pendingRun, selectedCceScopes, startScans, syncCatalog, useAuditCatalog, useAuditRuns } from './auditApi'
-import type { AuditRun, AuditScope, CceRepository, ScanScope } from './auditApi'
+import { auditScopeLabel, catalogHasChecks, pendingRun, selectedCceScopes, startScans, syncCatalog, useAuditCatalog, useAuditRuns } from './auditApi'
+import type { AuditRun, AuditScope, CceRepository, CceScope, ScanScope } from './auditApi'
 import { useServiceHealth } from './serviceHealth'
 import { formatDateTime } from './time'
 import { StatusMark } from './visuals'
@@ -22,6 +22,8 @@ const stages = {
   checking: 'Ansible 점검',
   collecting: '결과 수집',
 } satisfies Record<NonNullable<AuditRun['progress']>['stage'], string>
+
+const repositoryScopes = { unix: 'linux', web: 'nginx', dbms: 'postgresql' } satisfies Record<CceRepository['id'], CceScope>
 
 export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onReport }: {
   stackSelector?: ReactNode; nodeId?: string; initialScope?: AuditScope; onReport: (nodeId: string) => void
@@ -49,14 +51,27 @@ export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onRepo
   const busyNodes = new Set(runs.filter(pendingRun).map((run) => run.node_id))
   const missingNode = nodeId && catalog && !catalog.targets.some(({ id }) => id === nodeId)
   const validScope = scope === 'auto' || Boolean(catalog?.scopes?.some(({ id }) => id === scope))
+  const scopeAvailable = validScope && catalogHasChecks(catalog, scope)
+  const emptyScope = validScope && catalog?.checks?.some((check) => scope === 'auto' || check.scope === scope) === false
   const repositories = catalog?.repositories ?? []
   const repository = repositories.find(({ id }) => id === repositoryChoice) ?? repositories[0]
   const branches = repository?.branches ?? []
   const source = repository?.source
-  const revision = source?.revision ?? catalog?.revision
+  const revision = source?.revision ?? (repository ? undefined : catalog?.revision)
   const branchChoice = branchDraft ?? source?.branch ?? ''
   const branch = branches.includes(branchChoice) ? branchChoice : ''
   const busy = syncing || Boolean(operation)
+  const repositoryUnavailable = repository?.branch_status === 'unavailable'
+  const emptyBranch = source && repository.branch_status === 'ready' &&
+    catalog?.checks?.some((check) => check.scope === repositoryScopes[repository.id] && Boolean(check.script)) === false
+
+  let sourceStatus = catalogError ? '점검 설정 조회 실패' : '점검 설정 조회 중'
+  if (catalog) {
+    if (repositoryUnavailable) sourceStatus = source ? '저장소 조회 실패 · 마지막 적용 버전 표시' : '저장소 조회 실패'
+    else if (source) sourceStatus = '동기화 완료'
+    else if (repository) sourceStatus = '적용한 브랜치 없음'
+    else sourceStatus = catalog.ready ? '기본 점검 준비됨' : '동기화 필요'
+  }
 
   function targetScopes(id: string) {
     const names = (servicesByNode.get(id) ?? []).filter(({ kind }) => kind === 'service').map(({ name }) => name)
@@ -104,11 +119,11 @@ export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onRepo
             <header className="panel-heading"><h2 id="live-catalog-title">Git 점검 스크립트</h2></header>
             <div className="panel-body audit-catalog">
               <div className="audit-catalog-version">
-                {revision && <p>현재 적용 <strong>{source && repository ? `${repository.name} / ${source.branch}` : '관리 앱 기본 점검'}</strong> <code title={revision}>{revision.slice(0, 12)}</code></p>}
+                {revision && <p>현재 적용 <strong>{source ? `${repository.name} / ${source.branch}` : '관리 앱 기본 점검'}</strong> <code title={revision}>{revision.slice(0, 12)}</code></p>}
                 <p className="subtle" role="status">
-                  {syncing ? 'main 브랜치 확인 중' : operation === 'sync' ? '동기화 중' : catalog ? catalog.ready ? source ? '동기화 완료' : '기본 점검 준비됨' : '동기화 필요' : catalogError ? '점검 설정 필요' : '점검 설정 조회 중'}
+                  {syncing ? 'main 브랜치 확인 중' : operation === 'sync' ? '동기화 중' : sourceStatus}
                 </p>
-                {repository?.branch_status === 'unavailable' && <p className="subtle">스크립트 동기화를 누르면 브랜치를 다시 조회합니다.</p>}
+                {emptyBranch && !busy && !syncError && <p className="subtle">이 브랜치에 실행할 점검 스크립트가 없습니다.</p>}
               </div>
               <div className="audit-catalog-controls">
                 {repository && <div className="audit-branch-control">
@@ -172,7 +187,8 @@ export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onRepo
             ) : <p className="panel-body subtle">등록된 점검 대상 없음</p>}
             <AuditCheckList checks={plannedChecks} label={selected.length ? '선택한 서버의 기본 점검 항목' : '동기화된 점검 항목'} />
             <footer className="run-controls">
-              <button className="btn btn-solid ops-button" type="button" disabled={!catalog?.ready || !validScope || !selected.length || selected.some((id) => busyNodes.has(id)) || busy}
+              {emptyScope && !busy && !syncError && <p className="subtle" role="status">이 범위에 실행할 점검 항목이 없습니다.</p>}
+              <button className="btn btn-solid ops-button" type="button" disabled={!scopeAvailable || !selected.length || selected.some((id) => busyNodes.has(id)) || busy}
                 onClick={() => void scan()}><Play size={16} aria-hidden="true" />점검 실행</button>
             </footer>
           </section>

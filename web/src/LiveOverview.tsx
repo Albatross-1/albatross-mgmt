@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 import { albStatus } from './AlbTopology'
 import { AlbTrafficPanel } from './AlbTrafficPanel'
 import { emptyAlbTimeline, observeAlb } from './availabilityTimeline'
-import { useAuditCatalog } from './auditApi'
+import { catalogHasChecks, useAuditCatalog } from './auditApi'
 import type { AuditScope } from './auditApi'
 import { AvailabilityPanel } from './AvailabilityPanel'
 import { fetchAwsInventory } from './awsInventory'
@@ -132,7 +132,8 @@ function InstanceDetails({ instance, subnet, local, statuses, workloads, service
   if (audit.error) auditHint = '점검 설정 확인 필요'
   else if (!audit.catalog) auditHint = '점검 대상 조회 중'
   else if (!enrolled) auditHint = '점검 대상 등록 대기'
-  else if (!audit.catalog.ready) auditHint = 'Git 스크립트 동기화 필요'
+  else if (!audit.catalog.ready) auditHint = audit.catalog.repositories?.some(({ source }) => source)
+    ? '실행할 점검 항목이 없습니다.' : 'Git 스크립트 동기화 필요'
   const nginxScope = enrolled && workloads.includes('NGINX') ? audit.catalog?.scopes?.find(({ id }) => id === 'nginx') : undefined
   const facts = instance ? local ? [
     { label: '노드 ID', value: instance.id },
@@ -181,7 +182,8 @@ function InstanceDetails({ instance, subnet, local, statuses, workloads, service
           <div className="instance-audit-actions">
             <button className="btn btn-outline ops-button" type="button" disabled={!enrolled}
               aria-describedby={auditHint ? 'instance-audit-hint' : undefined} onClick={() => onAudit(instance.id)}><ShieldCheck size={16} aria-hidden="true" />이 서버 점검</button>
-            {nginxScope && <button className="btn btn-outline ops-button" type="button" onClick={() => onAudit(instance.id, nginxScope.id)}>Nginx 점검</button>}
+            {nginxScope && <button className="btn btn-outline ops-button" type="button" disabled={!catalogHasChecks(audit.catalog, nginxScope.id)}
+              onClick={() => onAudit(instance.id, nginxScope.id)}>Nginx 점검</button>}
             {auditHint && <small id="instance-audit-hint" className="subtle" role="status" title={audit.error}>{auditHint}</small>}
           </div></>}
           <details className="detail-disclosure">
@@ -203,6 +205,7 @@ function InstanceDetails({ instance, subnet, local, statuses, workloads, service
                     <span className="live-service-actions">
                       <ResourceMark status={check} />
                       {scope && scope.id !== nginxScope?.id && <button className="btn btn-text ops-button live-service-audit" type="button"
+                        disabled={!catalogHasChecks(audit.catalog, scope.id)}
                         title={`${service.name} 점검`} aria-label={`${service.name} 점검`} onClick={() => onAudit(instance.id, scope.id)}>
                         <ShieldCheck size={16} aria-hidden="true" />
                       </button>}
