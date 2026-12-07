@@ -9,8 +9,9 @@ from fastapi.testclient import TestClient
 
 from app.inventory import AwsInventory
 from app.main import app, traffic_catalog, traffic_state
+from app.stacks import StackConfig, selected_stack
 from tests import isolate_management_endpoint
-from app.traffic import Edge, Group, GroupHealth, Target, node_token, observe_traffic
+from app.traffic import Edge, Group, GroupHealth, Probe, Target, node_token, observe_traffic
 
 REGION = "ap-northeast-2"
 VPC = "vpc-00000000000000071"
@@ -84,6 +85,46 @@ class TrafficTests(TestCase):
         self.assertEqual(data["health"][0]["targets"][0]["state"], "unused")
         self.assertEqual(data["health"][0]["targets"][0]["reason"], "Target.InvalidState")
         self.assertEqual(data["probes"], [])
+
+    def test_infrastructure_lookup_preserves_registration_without_waiting_for_service_probes(self):
+        stack = StackConfig(stack_id="checkout", project="test-project", display_name="Checkout",
+                            region=REGION, vpc_id=VPC)
+        inventory = AwsInventory.model_validate({
+            "region": REGION, "project": stack.project, "collected_at": datetime.now(UTC),
+            "vpc": {"id": VPC, "name": None, "cidrs": [], "state": "available"}, "subnets": [], "instances": [],
+        })
+        group = Group(arn=GROUP_ARN, name="api", port=8000, target_type="instance")
+        edge = Edge(arn=EDGE_ARN, name="checkout", listeners=[], groups=[group], state="active")
+        target = Target(id=NODE, node_id=NODE, zone=REGION + "c", port=8000, state="unhealthy")
+        registration = GroupHealth(group_arn=GROUP_ARN, targets=[target])
+        probe = Probe(path="/healthz", outcome="unreachable", edge_arn=EDGE_ARN)
+        with (
+            patch.dict(app.dependency_overrides, {selected_stack: lambda: stack}),
+            patch.dict(os.environ, {"MGMT_ENV": "prod"}),
+            patch("app.main.traffic_probe_settings", return_value=("https://example.test", "/healthz", "checkout")),
+            patch("app.main.traffic_catalog", return_value=(inventory, [edge])) as catalog,
+            patch("app.main.elb_client"),
+            patch("app.traffic.target_health", return_value=[registration]),
+            patch("app.traffic.observe_traffic", return_value=[probe]) as observe,
+        ):
+            client = TestClient(app)
+            url = "/api/traffic/alb?stack_id=checkout"
+            topology = client.get(url + "&include_probes=false")
+            self.assertEqual(topology.status_code, 200, topology.text)
+            observe.assert_not_called()
+            self.assertEqual(catalog.call_args.args[3], VPC)
+            full = client.get(url)
+            self.assertEqual(full.status_code, 200, full.text)
+            observe.assert_called_once()
+
+        body = topology.json()
+        self.assertEqual((body["stack_id"], body["vpc_id"]), (stack.stack_id, VPC))
+        self.assertEqual(body["edges"][0]["arn"], EDGE_ARN)
+        self.assertEqual(body["health"], full.json()["health"])
+        self.assertEqual(body["health"][0]["targets"], [target.model_dump()])
+        self.assertEqual(body["probes"], [])
+        self.assertIsNone(body["example_origin"])
+        self.assertEqual(full.json()["probes"][0]["outcome"], "unreachable")
 
     def test_probe_uses_response_identity_and_does_not_follow_redirects(self):
         edge = Edge(arn=EDGE_ARN, name="checkout", listeners=[], groups=[

@@ -36,8 +36,7 @@ ERROR_MESSAGES = {
     "state_changed": "등록된 Terraform 상태가 없거나 변경되었습니다.",
     "state_busy": "이 Terraform 상태에서 다른 작업이 진행 중입니다.",
     "service_busy": "이 스택의 서비스 가동 또는 중지가 진행 중입니다.",
-    "service_stop_required": "이 스택의 서비스를 중지하고 확인한 뒤 인프라를 삭제하세요.",
-    "service_state_unavailable": "등록된 서버의 서비스 중지 상태를 확인한 뒤 인프라를 삭제할 수 있습니다.",
+    "service_state_unavailable": "이 스택의 Ansible 실행 대기열을 확인할 수 없습니다. 배포 실행기 설정을 확인하세요.",
     "plan_not_found": "이 스택의 계획을 찾을 수 없습니다. 다시 조회하세요.",
     "plan_expired": "계획이 만료되었습니다. 다시 생성하세요.",
     "plan_not_ready": "승인할 수 있는 계획이 준비되지 않았습니다.",
@@ -50,7 +49,7 @@ ERROR_MESSAGES = {
 }
 HTTP_STATUS = {
     "state_busy": 409, "plan_not_found": 404, "plan_expired": 410, "configuration_not_found": 404,
-    "service_busy": 409, "service_stop_required": 409, "service_state_unavailable": 409,
+    "service_busy": 409, "service_state_unavailable": 409,
     "connected_vpc_destroy_protected": 409,
     "plan_not_ready": 409, "request_conflict": 409,
     "plan_approval_required": 409, "variable_editing_disabled": 404, "revision_conflict": 409, "stale_plan": 409,
@@ -191,12 +190,12 @@ def execution_status(stack_id: str):
             with runner.reserve():
                 if pending_work:
                     runner.reconcile(store)
-            try:
-                guard_terraform(runner, destroy=True)
-            except ExecutionError as exc:
-                if exc.code not in {"service_stop_required", "service_state_unavailable", "connected_vpc_destroy_protected"}:
-                    raise
-                destroy_message = ERROR_MESSAGES[exc.code]
+                try:
+                    guard_terraform(runner, destroy=True)
+                except ExecutionError as exc:
+                    if exc.code != "connected_vpc_destroy_protected":
+                        raise
+                    destroy_message = ERROR_MESSAGES[exc.code]
         except ExecutionError as exc:
             raise error(exc.code) from None
         except (OSError, ValueError, TypeError):

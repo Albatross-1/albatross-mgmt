@@ -253,6 +253,8 @@ class TerraformExecutor:
         lock = (self.runtime / "execution.lock").open("a+b")
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if (self.root / ".terraform.tfstate.lock.info").exists():
+                raise ExecutionError("state_busy")
             if self.target.web_managed and selected_stack(self.target.stack_id).terraform_lineage != self.target.lineage:
                 raise ExecutionError("state_changed")
         except BlockingIOError:
@@ -786,7 +788,8 @@ class TerraformExecutor:
     def update(store: TerraformRunStore, run: TerraformRunDetail, step: str, status: RunStatus,
                evidence: str | None = None, aws_id: str | None = None, *,
                result_revision: str | None = None, event_status: RunStatus | None = None) -> TerraformRunDetail:
-        now = datetime.now(UTC)
+        # Keep the event order if the VM clock is corrected during an execution.
+        now = max(datetime.now(UTC), run.updated_at)
         event = TerraformEvent(
             seq=len(run.events) + 1, source=SOURCE, step=step, status=event_status or status,
             observed_at=now, evidence=evidence, aws_id=aws_id,
@@ -869,11 +872,11 @@ class TerraformExecutor:
 
     def destroy(self, lock: IO[bytes], store: TerraformRunStore,
                 run: TerraformRunDetail, console: DashboardConsole | None) -> TerraformRunDetail:
-        from .service_lifecycle import guard_terraform
+        from .service_lifecycle import guard_terraform, terraform_state
         from .terraform_ecs_cleanup import queue_task_definitions
 
         guard_terraform(self, destroy=True)
-        expected = self.verified_state()
+        expected = terraform_state(self)
         path = self.root / "terraform.tfstate"
         state = json.loads(path.read_bytes())
         resources = state["resources"]

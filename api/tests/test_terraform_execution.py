@@ -2,7 +2,7 @@ import json
 import os
 import shutil
 import sys
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, skipUnless
@@ -17,7 +17,7 @@ from tests import isolate_management_endpoint, start_terraform_sandbox
 from app.stacks import selected_stack
 from app.terraform_configurations import AppliedConfiguration, ConfigurationApplyAttempt
 from app.terraform_execution import ExecutionError, TerraformExecutor, load_runner, write_runtime_json
-from app.terraform_runs import TerraformRunStore
+from app.terraform_runs import TerraformEvent, TerraformRunDetail, TerraformRunStore
 from app.terraform_variables import VariablePlanRequest
 
 TEST_DSN = os.getenv("ALBATROSS_TERRAFORM_TEST_DSN")
@@ -200,7 +200,7 @@ class TerraformExecutionTests(TestCase):
             self.store.record(stored.model_copy(update={"result_revision": before}))
         self.assertIsNone(self.destroy()["result_revision"])
 
-    def test_workload_observation_and_service_queue_gate_the_registered_operations(self):
+    def test_only_active_service_work_blocks_terraform_for_the_same_stack(self):
         self.apply()
         workspace = self.root / "workspace"
         workspace.mkdir()
@@ -217,10 +217,14 @@ class TerraformExecutionTests(TestCase):
             url = f"/api/stacks/{stack}/ansible/deployments"
             request = {**HEADERS, "X-Albatross-Ansible": "1", "Idempotency-Key": str(uuid4())}
             self.assertEqual(self.client.post(url, json={}, headers=request).json()["detail"]["code"], "service_not_ready")
-            self.assertEqual(self.post("destroy").json()["detail"]["code"], "service_state_unavailable")
-            store.observe(stack, digest, "vpc-test", "stopped", "services_observed")
+            self.assertTrue(self.client.get(self.route("execution")).json()["destroy_allowed"])
             store.observe(stack, digest, "vpc-test", "running", "services_observed")
-            self.assertEqual(self.post("destroy").json()["detail"]["code"], "service_stop_required")
+            status = self.client.get(self.route("execution")).json()
+            self.assertTrue(status["enabled"])
+            self.assertTrue(status["destroy_allowed"])
+            before_repeat = self.state()
+            self.assertEqual(self.apply()["status"], "succeeded")
+            self.assertEqual(self.state(), before_repeat)
             with runner.reserve():
                 self.assertEqual(self.client.post(url, json={"action": "stop"}, headers=request)
                                  .json()["detail"]["code"], "state_busy")
@@ -231,14 +235,31 @@ class TerraformExecutionTests(TestCase):
             self.assertEqual(self.client.post(url, json={"action": "start"}, headers=request)
                              .json()["detail"]["code"], "idempotency_conflict")
             self.assertEqual(self.post("apply", {"request_id": str(uuid4())}).json()["detail"]["code"], "service_busy")
+            self.assertEqual(self.post("destroy").json()["detail"]["code"], "service_busy")
             self.assertTrue(self.client.get(self.route("execution")).json()["busy"])
             self.assertEqual(self.apply(index=1)["status"], "succeeded")
             claimed = store.claim_deployment(stack)
-            store.observe(stack, digest, "vpc-test", "stopped", "services_observed")
+            self.assertEqual(self.post("destroy").json()["detail"]["code"], "service_busy")
             store.record(claimed["run_id"], "deployment", "succeeded", "deployment_succeeded", finished="succeeded")
             self.assertEqual(self.destroy()["status"], "succeeded")
             self.assertTrue(self.client.get(self.route("execution")).json()["destroy_allowed"])
             self.assertEqual(self.destroy()["status"], "succeeded")
+
+    def test_run_can_finish_when_the_vm_clock_moves_back(self):
+        started = datetime.now(UTC)
+        run_id = uuid4()
+        run = TerraformRunDetail(
+            run_id=run_id, stack_id=self.stacks[0], source="dashboard", external_run_id=str(run_id),
+            revision="original-state", status="running", started_at=started, updated_at=started,
+            events=[TerraformEvent(seq=1, source="dashboard", step="destroy", status="running", observed_at=started)],
+        )
+        self.store.record(run)
+        with patch("app.terraform_execution.datetime") as clock:
+            clock.now.return_value = started - timedelta(seconds=1)
+            finished = TerraformExecutor.update(self.store, run, "destroy", "succeeded")
+
+        self.assertEqual(finished.finished_at, started)
+        self.assertEqual(self.store.detail(run.stack_id, run_id), finished)
 
     def enable_variables(self):
         for target in self.targets:
@@ -401,6 +422,12 @@ class TerraformExecutionTests(TestCase):
             self.assertEqual(response.status_code, 409, response.text)
             self.assertEqual(response.json()["detail"]["code"], "state_busy")
             self.assertEqual(self.apply(index=1)["status"], "succeeded")
+        cli_lock = runner.root / ".terraform.tfstate.lock.info"
+        cli_lock.touch()
+        self.addCleanup(cli_lock.unlink, missing_ok=True)
+        self.assertTrue(self.client.get(self.route("execution")).json()["busy"])
+        self.assertEqual(self.post("destroy").json()["detail"]["code"], "state_busy")
+        cli_lock.unlink()
         self.assertEqual(self.post("destroy-plans").status_code, 404)
         self.assertEqual(self.destroy()["status"], "succeeded")
         self.assertEqual(self.destroy()["status"], "succeeded")

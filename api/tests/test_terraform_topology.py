@@ -41,11 +41,22 @@ class TerraformTopologyTests(TestCase):
             resource("aws_lb", {"id": public_alb}, {"id": db_writer}),
             resource("aws_lb_target_group", {"id": web_group, "protocol": "HTTP"},
                      {"id": db_group, "protocol": "TCP"}),
+            resource("aws_instance", {"id": "i-001"}, {"id": "i-002"}),
+            resource("aws_lb_target_group_attachment",
+                     {"target_group_arn": web_group, "target_id": "i-001"},
+                     {"target_group_arn": web_group, "target_id": "i-003"},
+                     {"target_group_arn": db_group, "target_id": "i-002"}),
+            {"mode": "managed", "type": "aws_lb_target_group_attachment", "instances": [
+                {"deposed": "previous", "attributes": {"target_group_arn": web_group, "target_id": "i-002"}},
+            ]},
         ]}
 
         topology = topology_from_state("amazon", "revision", state)
 
-        self.assertEqual({item.aws_id for item in topology.resources}, {"vpc-001", public_alb, web_group})
+        self.assertEqual({item.aws_id for item in topology.resources},
+                         {"vpc-001", public_alb, web_group, "i-001", "i-002"})
+        self.assertEqual([(link.kind, link.from_key, link.to_key) for link in topology.links],
+                         [("alb_target_registration", web_group, "i-001")])
 
     def test_malformed_resource_ids_fail_closed(self):
         with self.assertRaises(ValueError):

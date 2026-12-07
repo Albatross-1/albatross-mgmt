@@ -759,13 +759,14 @@ def aws_inventory(response: Response, stack: StackSelection) -> AwsInventory:
 
 
 @app.get("/api/traffic/alb", response_model=TrafficSnapshot)
-def traffic(response: Response, stack: StackSelection) -> TrafficSnapshot:
+def traffic(response: Response, stack: StackSelection, include_probes: bool = True) -> TrafficSnapshot:
     if mode() != "prod":
         raise error(409, "AWS_TRAFFIC_DISABLED", "운영 ALB 조회는 prod 환경에서 연결됩니다.")
     region, project = aws_scope(stack)
+    origin, paths, name = traffic_probe_settings(stack) if include_probes else ("", "", "")
     with aws_read_errors("관리 백엔드의 IAM 역할에 ALB 리스너와 대상 상태 조회 권한이 필요합니다.", "ALB 대상"):
-        traffic = traffic_state(region, project, int(monotonic() // 5), *traffic_probe_settings(stack),
-                                refresh_topology=stack is not None, ca_file=traffic_probe_ca(stack),
+        traffic = traffic_state(region, project, int(monotonic() // 5), origin, paths, name,
+                                refresh_topology=stack is not None, ca_file=traffic_probe_ca(stack) if include_probes else None,
                                 vpc_id=stack.vpc_id if stack else None)
     response.headers["Cache-Control"] = "no-store"
     return traffic.model_copy(update={"stack_id": stack.stack_id}) if stack else traffic

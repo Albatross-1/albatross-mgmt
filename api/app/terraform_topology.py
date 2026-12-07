@@ -19,6 +19,7 @@ OBSERVABLE_IDS = {
 def topology_from_state(stack_id: str, revision: str, state: dict) -> ExpectedTopology:
     resources: dict[str, ExpectedResource] = {}
     associations = set()
+    registrations = set()
     for resource in state["resources"]:
         if resource["mode"] != "managed":
             continue
@@ -30,6 +31,10 @@ def topology_from_state(stack_id: str, revision: str, state: dict) -> ExpectedTo
             if kind == "aws_route_table_association":
                 if attributes.get("subnet_id") and attributes.get("route_table_id"):
                     associations.add((attributes["subnet_id"], attributes["route_table_id"]))
+            elif kind == "aws_lb_target_group_attachment":
+                group, target = attributes.get("target_group_arn"), attributes.get("target_id")
+                if isinstance(group, str) and isinstance(target, str):
+                    registrations.add((group, target))
             elif kind in OBSERVABLE_IDS:
                 aws_id = attributes.get("id")
                 match = re.fullmatch(OBSERVABLE_IDS[kind], aws_id) if isinstance(aws_id, str) else None
@@ -46,6 +51,12 @@ def topology_from_state(stack_id: str, revision: str, state: dict) -> ExpectedTo
         for subnet, table in sorted(associations)
         if subnet in resources and table in resources
     ]
+    links.extend(
+        ExpectedLink(from_key=group, to_key=target, kind="alb_target_registration")
+        for group, target in sorted(registrations)
+        if group in resources and resources[group].kind == "aws_lb_target_group"
+        and target in resources and resources[target].kind == "aws_instance"
+    )
     return ExpectedTopology(source="terraform-state", stack_id=stack_id, revision=revision,
                             resources=list(resources.values()), links=links)
 

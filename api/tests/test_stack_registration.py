@@ -12,6 +12,7 @@ import boto3
 from botocore.stub import Stubber
 from fastapi.testclient import TestClient
 
+from app.db_cutover import BackupManifest
 from app.main import app, available_vpc_regions, stack_vpc
 from app.ansible_workflow import DeploymentStore
 from app.stack_state import WORKER_INDEX
@@ -291,6 +292,50 @@ class StackRegistrationTests(TestCase):
                                     json={"display_name": "Wrong target"})
         self.assertEqual(unknown.status_code, 404, unknown.text)
         self.assertEqual(self.seed.read_bytes(), original_seed)
+        self.stub.assert_no_pending_responses()
+
+    def test_display_name_only_update_keeps_the_linked_state_and_s3_backup(self):
+        state, _ = self.owned_workspace("existing")
+        contents = json.loads(state.read_bytes())
+        instance = "i-00000000000000001"
+        bucket = "lab-db-backup"
+        contents["outputs"]["database_recovery"] = {"value": {
+            "backup_bucket": bucket, "backup_region": REGION, "backup_project": "lab", "hosted_zone_id": "zone",
+            "primary_id": instance, "primary_private_ip": "10.0.0.8", "restore_ids": [], "vpc_id": VPC,
+        }}
+        contents["resources"].extend(
+            {"mode": "managed", "type": kind, "instances": [{"attributes": {"id": identifier}}]}
+            for kind, identifier in (("aws_instance", instance), ("aws_s3_bucket", bucket))
+        )
+        state.write_text(json.dumps(contents))
+        before = state.read_bytes()
+        stack_id = self.linked_request()["stack_id"]
+        original = selected_stack(stack_id)
+        runs = self.root / "runs"
+        runs.mkdir()
+        manifest = BackupManifest.model_validate({
+            "schema": 1, "project": "lab", "source_instance_id": instance, "database": "app",
+            "backup_id": "0" * 32, "archive_sha256": "f" * 64,
+        })
+        with (
+            patch.dict(os.environ, MGMT_TERRAFORM_RUN_DIR=str(runs), MGMT_TERRAFORM_ORIGIN=ORIGIN),
+            patch("app.terraform_execution.shutil.which", return_value="/bin/terraform"),
+            patch("app.database_backup.boto3.client"),
+            patch("app.database_backup.latest_backup", return_value=manifest) as latest_backup,
+        ):
+            url = f"/api/stacks/{stack_id}"
+            initial = self.client.get(url + "/database-backup").json()
+            rename = self.client.patch(url, headers=HEADERS, json={"display_name": "새 이름"})
+            self.assertEqual(rename.status_code, 200, rename.text)
+            renamed = self.client.get(url + "/database-backup").json()
+
+        self.assertEqual(selected_stack(stack_id), original.model_copy(update={"display_name": "새 이름"}))
+        self.assertEqual(state.read_bytes(), before)
+        self.assertEqual((renamed["status"], renamed["vpc_id"]), ("verified", VPC))
+        self.assertEqual(renamed["destination"], initial["destination"])
+        self.assertEqual(renamed["destination"]["bucket_name"], bucket)
+        self.assertEqual(renamed["latest_backup"]["backup_id"], initial["latest_backup"]["backup_id"])
+        self.assertEqual(latest_backup.call_args_list[0].args[1], latest_backup.call_args_list[1].args[1])
         self.stub.assert_no_pending_responses()
 
     def test_existing_registry_is_read_only_and_permission_error_is_not_empty_list(self):

@@ -31,7 +31,7 @@
 | `GET /api/metrics/management-host` | 로그인한 관리 콘솔에서 현재 VMware 게스트의 CPU 사용률, RAM 사용량·전체 용량과 관측 시각을 조회한다. |
 | `GET /api/metrics/nodes/{node_id}` | 선택한 AWS 노드의 최근 시계열과 수집 시각을 제공한다. AZ 모드에서는 같은 AZ에 등록한 Prometheus만 조회한다. |
 | `GET /api/metrics/service-health`, `GET /api/metrics/vmware-targets` | 관측된 서비스 상태와 수집기 상태를 구분한다. 등록된 VMware 노드의 수집 주소를 Prometheus에 제공한다. |
-| `GET /api/traffic/alb?stack_id=…` | 선택 스택의 VPC에서 ALB 서브넷·리스너 규칙·대상 그룹·등록 대상 상태·프로브 결과를 제공한다. 등록된 활성 퍼블릭 ALB의 `/healthz`가 같은 VPC에서 실행 중인 Web EC2로 확인되면 `example_origin`도 제공한다. |
+| `GET /api/traffic/alb?stack_id=…` | 선택 스택의 VPC에서 ALB 서브넷·리스너 규칙·대상 그룹·등록 대상 상태·프로브 결과를 제공한다. 인프라 관측은 `include_probes=false`로 AWS 구조와 등록 대상을 조회한다. 이때 `probes`는 빈 배열이고 `example_origin`은 null이다. 기본 호출은 활성 퍼블릭 ALB의 `/healthz`가 같은 VPC에서 실행 중인 Web EC2로 확인되면 `example_origin`을 제공한다. |
 | `GET /api/stacks/{stack_id}/example/nginx/{resource}` | 격리된 스택별 로컬 게이트웨이 호스트에 예시 웹의 허용된 문서와 정적 파일을 제공한다. 활성 ALB와 Web EC2 응답을 재확인하고 설정된 서비스 이름으로 TLS를 검증한다. |
 | `GET /api/operations/runs?vpc_id=<VPC ID>` | 지정 VPC에서 관측한 Ansible 배포·복원 실행을 `{ "runs": [...] }`로 제공한다. 프런트는 5초마다 조회한다. |
 | `GET /api/database/recovery`, `GET /api/database/recovery-watch` | 백업 복원·DNS 전환 결과와 복구 감시 상태를 제공한다. |
@@ -51,7 +51,7 @@
 - 새 VPC는 리전과 `Project` 태그로 확인한다. 기존 VPC는 등록된 리전과 VPC ID를 사용해 인벤토리와 ALB를 조회한다. 관측 성공은 `observed`, 아직 생성되지 않으면 `not_created`, 권한·연결 오류 또는 연결한 VPC를 찾을 수 없으면 `unavailable`이다.
 - AWS에 연결한 운영 세션은 `GET /api/stacks/vpc-regions`, `GET /api/stacks/vpcs?region=…`, `GET /api/stacks/templates`를 호출한다. VPC 후보는 ID, 이름, CIDR, 등록 여부를 포함한다. 조회 오류와 정상 빈 목록을 구분한다.
 - 동일 출처 `POST /api/stacks`는 `display_name`, `region`, `vpc_mode` 및 모드에 따른 `configuration_id`·`vpc_id`를 받아 등록하고 201로 요약을 반환한다. `PATCH /api/stacks/{stack_id}`는 `display_name` 또는 관측 전용 VPC의 호환 `configuration_id`를 받는다. 요약에 `vpc_mode`, `configuration_id`, `terraform_available`을 제공한다. 이미 연결된 VPC나 호환되지 않는 구성은 409다.
-- VPC 카드에서 설정을 저장할 때는 해당 카드의 `stack_id`로 요청한다. 표시 이름과 허용된 구성 연결을 한 요청으로 저장할 수 있다. 저장 응답은 해당 스택을 가리키며 프런트는 목록을 다시 읽고 열어 둔 VPC 선택을 유지한다.
+- VPC 카드에서 설정을 저장할 때는 해당 카드의 `stack_id`로 요청한다. 표시 이름과 허용된 구성 연결을 한 요청으로 저장할 수 있다. 이름만 바꾸면 카드의 `display_name`만 갱신한다. Terraform state, AWS Project·VPC ID, Ansible 대상 및 S3 백업 연결은 같은 식별자를 사용한다. 저장 응답은 해당 스택을 가리키며 프런트는 목록을 다시 읽고 열어 둔 VPC 선택을 유지한다.
 - 기존 VPC의 관측용 연결은 AWS 조회만 한다. 호환 구성에는 운영자가 `albatross-stack.json`의 `vpc_modes`에 `existing`을 표시한다. 웹 등록 스택은 별도 state를 사용한다. 구성은 `project`와 `aws_region`을 받고 기존 VPC 구성은 `existing_vpc_id`를 추가로 받는다. 기존 VPC와 주요 기본 리소스의 관리·삭제는 차단한다.
 - 기존 VPC 등록과 웹 스택 목록 조회에서 AWS의 VPC ID·소유 계정·리전·Project와 작업 폴더의 state를 대조한다. 일치하는 승인 경로가 하나이고 이전 웹 state가 비어 있을 때 원본 lineage를 같은 스택 ID에 연결한다. `configuration_id=worktree`의 계획·파일 조회는 연결한 원본 폴더를 사용하고, 계획과 승인 실행 시 스코프를 다시 검사한다. 후보가 중복되면 자동 연결하지 않으며 이 경로에서 웹 전체 삭제 권한을 부여하지 않는다.
 - 홈 리소스 요약은 등록 리전에서 계정 단위로 EC2·ELBv2 Describe만 사용한다. 리전별 응답은 60초 동안 재사용하고, 조회 실패를 0건으로 표시하지 않는다.
@@ -60,7 +60,7 @@
 - AWS 인벤토리는 서브넷의 AZ와 유효 `route_table_id`, IPv4·IPv6 기본 경로의 대상 ID·타입·상태, IGW의 VPC 연결, NAT의 상태·소속 서브넷, EC2의 서브넷과 역할을 제공한다. 라우트 연결 전환 중 유효 경로가 불명확하면 해당 서브넷은 `unknown`으로 표시한다. 게이트웨이 수집 성공 후 빈 목록과 조회 불가를 `gateway_status`로 구분한다.
 - NAT의 `availability_mode`는 AWS가 제공한 `zonal` 또는 `regional`이다. AWS 응답에 필드가 없으면 null을 제공한다.
 - 스택의 선택 설정 `database_backup_schedule_file`은 DB EC2의 `albatross-db-backup.timer`에서 읽은 `vpc_id`, `source_instance_id`, `status`, `on_calendar`, `enabled`, `next_run_at`, `observed_at` JSON을 가리킨다. 타이머 설정과 최근 S3 백업 결과는 서로 다른 관측으로 취급한다.
-- ALB의 스킴·상태·서브넷·리스너 ARN과 대상 그룹·등록 대상은 선택 VPC의 AWS 응답으로 제공한다. 구성도는 배포 중 확인된 리소스와 연결선부터 채운다. Terraform 기대 구성은 논리 키와 AWS ID의 매핑에 사용한다. Terraform 실행 상태, AWS 리소스 관측, 서비스 준비는 각 출처의 근거를 따른다.
+- ALB의 스킴·상태·서브넷·리스너 ARN과 대상 그룹·등록 대상은 선택 VPC의 AWS 응답으로 제공한다. 구성도는 배포 중 확인된 리소스와 연결선부터 채운다. 검증된 Terraform state의 ALB 대상 그룹과 EC2 등록 연결은 `alb_target_registration` 링크의 `from_key`(그룹)와 `to_key`(인스턴스)로 제공한다. 같은 VPC의 실제 등록 목록과 비교해 구성 진척을 확인한다. 서비스 준비는 대상 헬스와 HTTP 응답으로 확인한다.
 - 노드 개요는 선택한 EC2 한 대의 동일 시각축에서 CPU·메모리 `%`와 RX/TX `B/s`를 제공한다. 측정값이 없으면 `null`이며 관측·누락·조회 불가 상태를 구분한다. 전체 탭은 이 노드의 CPU·메모리·같은 시각의 RX+TX를 겹쳐 표시한다. 네트워크 비율 기준은 실측 링크 용량이며, 용량 정보가 없으면 표시 구간 최고값을 썼음을 화면에 명시한다.
 - Terraform 실행과 이벤트는 신뢰한 실행기의 공개용 자료를 관리 DB에 적재한다. 스택·외부 실행 식별자, 실행 UUID와 이벤트 시퀀스로 이력을 분리하고 재전송을 처리한다. FE는 진행을 5초마다 조회하고 새로고침 시 서버 이력에서 복원한다. 연결 오류 시 같은 스택·VPC의 마지막 정상 응답과 관측 시각을 표시한다.
 - 기대 구성 파일이 없는 등록 AWS 실행기는 검증된 로컬 상태에서 화면이 대조할 리소스 ID와 서브넷의 라우팅 테이블 연결을 반환한다. ALB 단계는 ALB와 해당 유형의 대상 그룹을 대조한다. DB Writer NLB와 TCP 대상 그룹이 있어도 다른 구성도 항목을 정상 반환한다. 각 항목은 해당 스택과 검증한 state에 속한다. Terraform 상태 파일 원문, 출력값, 다른 속성은 응답에 포함하지 않는다.
@@ -91,7 +91,7 @@
 - V2 Amazon·Ubuntu의 구성 Plan은 state에 관리 중인 DB 백업 버킷이 없을 때 현재 백업 연결이나 같은 스택의 최근 `retain_backup` 성공 이벤트를 확인한다. AWS 계정과 리전이 일치하는 버킷이 있으면 같은 Plan에서 백업 대상으로 연결한다. 연결과 이력이 모두 없거나 버킷이 없어진 경우 새 버킷을 계획한다. 권한 오류나 범위 불일치가 있으면 Plan을 중단하고 콘솔에 사유를 남긴다. 적용 후 `database-backup`의 기존 버킷 표시는 `retained_database_backup_bucket` 출력과 현재 VPC·DB가 일치해야 한다.
 - 웹에서 선택 가능한 구성은 호스트의 Terraform 격리 실행기를 사용한다. 관리 API의 비밀 마운트와 다른 스택의 state는 실행기에 전달하지 않는다. 지원하지 않는 공급자, 외부 모듈, provisioner와 Terraform action은 초기화 전에 `configuration_unsafe`로 차단한다. 호스트 실행기에 연결할 수 없으면 `sandbox_unavailable`, AWS 프로필을 열 수 없으면 `sandbox_aws_unavailable`을 반환한다.
 - Apply가 상태를 쓰기 전에 실패하면 기존 적용 구성을 유지한다. 부분 적용으로 state가 바뀌면 해당 실행의 구성으로 삭제할 수 있도록 남긴다. API가 중단되면 다음에 같은 스택 잠금을 획득한 시점에 확인한다.
-- `no_changes`와 삭제 대상 없음은 콘솔에 표시한다. 구성·삭제·서비스 작업이 공유 잠금에서 겹치면 스택별로 `state_busy` 또는 `service_busy`를 반환한다. 실행과 콘솔을 기존 이력에서 조회한다.
+- `no_changes`와 삭제 대상 없음은 콘솔에 표시한다. 예시 서비스 가동 여부에 관계없이 새 구성 Plan을 만들 수 있으며, 삭제가 허용된 스택은 확인 후 바로 삭제할 수 있다. 같은 Terraform state 또는 Ansible 가동·중지 대기열에 작업이 있으면 `state_busy` 또는 `service_busy`를 반환한다. 실행과 콘솔을 기존 이력에서 조회한다.
 - 팀 Compose의 `worktree`는 두 창이 공유하는 읽기·쓰기 마운트의 스택 폴더다. 웹에서 저장한 파일은 다음 Plan 생성 시 포함된다. 등록 변수와 state는 기존 운영 경로에서 읽는다.
 - 개인 VM에서 Ansible 작업 트리를 명시적으로 켜면 같은 배포 엔드포인트가 요청할 때의 소스를 실행 기록에 고정한다. 호스트 워커는 일치하는 스냅샷으로 가동하고, 주기 점검은 설치된 커밋의 프로브를 사용한다. 고정 지문을 사용하는 기존 배포는 기존 흐름을 유지한다.
 
@@ -117,7 +117,7 @@
 - `GET /ansible/deployments`는 기존 실행 이력과 함께 `lifecycle`의 상태, 확인 시각, VPC, 가동·중지 가능 여부와 근거 코드를 반환한다. `POST /ansible/deployments`는 `action=start|stop`을 받으며 이전 클라이언트의 기본값은 `start`다. 멱등성은 스택, 요청 ID, 작업과 재시도 대상에 적용한다.
 - 인증된 서비스 요청은 Terraform과 같은 스택 잠금에서 현재 state와 배포 대상의 관측을 확인한 뒤 예약한다. 실행 중이거나 대기 중인 작업이 있으면 같은 스택의 다른 변경을 거부한다.
 - 중지는 선택 VPC의 등록된 EC2만 대상으로 하며 SSM 포워딩 뒤 SSH 연결 준비와 OS 확인을 기다린다. 등록된 서비스 유닛을 순서대로 중지하고 포트가 닫혔는지 확인한다. 배포 파일, 앱 Vault, Writer DNS 및 Loki 구성은 이 작업의 입력과 분리한다. 가동 실행에서 기존 서비스를 유지하며 수집기를 준비한 경우 `logs` 단계에 수집기의 로컬 준비 결과를 기록한다.
-- Ansible 작업공간을 연결한 스택은 삭제 접수와 실행 직전에 최신 서비스 관측을 확인한다. 서비스 가동·중지 작업이 진행 중이거나 서비스 중지를 확인할 수 없으면 삭제를 차단한다. 관리 리소스가 없는 state에서는 삭제 대상 없음 결과를 볼 수 있다. 백업 버킷 `BucketNotEmpty` 오류는 버킷 이름과 함께 기록한다.
+- Terraform 변경 요청과 삭제 실행 직전에는 같은 스택의 Ansible 가동·중지 대기열을 확인한다. 실행 대기 중이거나 실행 중인 작업이 있거나 대기열 조회가 실패하면 요청을 차단한다. 서비스 관측은 예시 서비스 상태 표시에 사용한다. 관리 리소스가 없는 state에서는 삭제 대상 없음 결과를 볼 수 있다. 실제 백업 버킷 `BucketNotEmpty` 오류는 버킷 이름과 함께 기록한다.
 
 - `MGMT_ANSIBLE_PROGRESS_DIR`에서 Ansible이 원자적으로 갱신한 `<run_id>.json`을 읽는다. Compose의 경로는 `/etc/albatross/ansible-progress`이며 호스트의 `ops/inventory/ansible-progress`에 대응한다. 경로 설정, 디렉터리 또는 일치하는 실행이 없으면 `runs`는 빈 배열이다.
 - 실행에는 `run_id`(UUID), `kind`(`deploy`, `recovery`), `vpc_id`, `inventory_set`(실제 프로젝트 식별자), `status`(`running`, `succeeded`, `failed`), `updated_at`, `incident_id`(ID 또는 `null`), `events`를 제공한다. VPC ID는 정확히 일치해야 하며 실행별 기록을 최신 갱신순으로 반환한다.
