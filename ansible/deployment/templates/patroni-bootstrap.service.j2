@@ -1,0 +1,20 @@
+[Unit]
+Description=Albatross Patroni
+After=network-online.target etcd.service
+Wants=network-online.target
+
+[Service]
+User=postgres
+Group=postgres
+SupplementaryGroups=albatross-db-ha
+StateDirectory=albatross-patroni
+StateDirectoryMode=0700
+RuntimeDirectory=postgresql
+RuntimeDirectoryMode=2775
+ExecStart=/opt/albatross-patroni/bin/patroni /etc/albatross/db-ha/patroni.yml
+TimeoutStopSec=90
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

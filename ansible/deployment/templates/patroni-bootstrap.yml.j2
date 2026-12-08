@@ -1,0 +1,62 @@
+# 처음 만든 클러스터의 설정은 etcd에 저장하고, 재기동 때 기존 리더와 데이터를 사용합니다.
+scope: {{ ('albatross-' ~ albatross_db_cluster) | to_json }}
+namespace: /albatross/
+name: {{ inventory_hostname | to_json }}
+restapi:
+  listen: {{ (ansible_host ~ ':8008') | to_json }}
+  connect_address: {{ (ansible_host ~ ':8008') | to_json }}
+  authentication:
+    username: albatross
+    password: {{ albatross_patroni_rest_password | to_json }}
+etcd3:
+  hosts:
+{% for _, address in albatross_etcd_members | dictsort %}
+    - {{ (address ~ ':2379') | to_json }}
+{% endfor %}
+  protocol: https
+  cacert: /etc/albatross/db-ha/ca.pem
+  cert: /etc/albatross/db-ha/member.pem
+  key: /etc/albatross/db-ha/member.key
+bootstrap:
+  dcs:
+    ttl: 30
+    loop_wait: 10
+    retry_timeout: 10
+    postgresql:
+      use_pg_rewind: true
+      use_slots: true
+      parameters:
+        wal_level: replica
+        password_encryption: scram-sha-256
+  initdb:
+    - encoding: UTF8
+    - data-checksums
+    - auth-local: peer
+    - auth-host: scram-sha-256
+  pg_hba:
+    - local all postgres peer
+    - host {{ db_app_name }} {{ db_app_role }} 127.0.0.1/32 scram-sha-256
+{% for group in ['db', 'db_standby'] %}
+{% for node in groups[group] %}
+    - host replication albatross_replicator {{ hostvars[node].ansible_host }}/32 scram-sha-256
+    - host postgres postgres {{ hostvars[node].ansible_host }}/32 scram-sha-256
+{% endfor %}
+{% endfor %}
+{% for cidr in db_app_networks %}
+    - host {{ db_app_name }} {{ db_app_role }} {{ cidr }} scram-sha-256
+{% endfor %}
+postgresql:
+  listen: {{ (ansible_host ~ ',127.0.0.1:5432') | to_json }}
+  connect_address: {{ (ansible_host ~ ':5432') | to_json }}
+  data_dir: /var/lib/albatross-patroni/data
+  pgpass: /var/lib/albatross-patroni/pgpass
+  bin_dir: {{ db_bin_dirs[ansible_facts.distribution] | to_json }}
+  authentication:
+    superuser:
+      username: postgres
+      password: {{ albatross_pg_admin_password | to_json }}
+    replication:
+      username: albatross_replicator
+      password: {{ albatross_pg_replication_password | to_json }}
+  parameters:
+    unix_socket_directories: /var/run/postgresql

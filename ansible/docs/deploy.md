@@ -29,7 +29,7 @@ Vault에는 `db_app_name`, `db_app_role`, `db_app_password`, `api_secret_key`, `
 
 ### 서비스별 배포
 
-`target-v2-amazon`과 `target-v2-ubuntu`에서 배포 인벤토리에 `db_standby`가 있으면, 전체 배포는 기존 Patroni DB를 사용합니다. DB 두 대에 Patroni 클러스터와 etcd 투표 구성을 먼저 준비하고, 두 DB 노드에서 `postgres` 시스템 계정으로 로컬 PostgreSQL 소켓에 접속할 수 있게 합니다. Terraform이 출력한 `db-writer.*` 주소가 해당 클러스터의 Writer NLB를 가리켜야 합니다.
+`target-v2-amazon`과 `target-v2-ubuntu`에서 배포 인벤토리에 `db_standby`가 있으면, 전체 배포는 기존 Patroni DB를 사용합니다. 웹에서 새 스택의 **서비스 가동**을 누르면 워커가 DB 두 대와 etcd 투표 서버를 등록된 Terraform 상태에서 찾습니다. 기존 Patroni가 준비된 스택은 그 클러스터를 사용하고, 빈 스택에서는 [초기화 플레이북](../deployment/deploy-patroni-bootstrap.yml)으로 etcd를 구성한 다음 PostgreSQL을 초기화합니다. 두 DB의 로컬 소켓과 복제 상태를 확인해야 앱 DB 준비로 넘어갑니다. Terraform이 출력한 `db-writer.*` 주소가 해당 클러스터의 Writer NLB를 가리켜야 합니다.
 
 `deploy.yml`은 쓰기 가능한 DB 한 대와 스트리밍 중인 대기 DB 한 대를 확인합니다. 확인된 쓰기 노드에만 앱 계정과 DB를 준비하고 A/C의 API 두 대와 Nginx 두 대를 배포합니다. API의 DB 연결은 쓰기 가능한 PostgreSQL 세션을 요구합니다. 관리 콘솔의 **서비스 가동**은 갱신된 호스트 워커에서 이 경로를 사용하고, 두 API의 DB 응답 식별값을 점검 시점의 Writer와 대조합니다. S3 버킷이 등록된 Patroni 구성은 현재 Primary에서 초기 백업을 만들고 두 DB에 매일 오전 3시(KST) 일정을 등록합니다.
 

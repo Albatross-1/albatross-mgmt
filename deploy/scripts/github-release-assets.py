@@ -37,6 +37,10 @@ class NoRedirect(HTTPRedirectHandler):
 class PrivateReleaseAssets:
     def __init__(self, configuration):
         self.revisions = configuration.get("revisions", {})
+        self.opener = build_opener(NoRedirect())
+        self.token = None
+        if configuration.get("public") is True:
+            return
         token_path = configuration.get("token_file")
         try:
             if token_path:
@@ -53,16 +57,16 @@ class PrivateReleaseAssets:
             raise ReleaseError("github_release_credentials") from None
         if not re.fullmatch(r"[A-Za-z0-9_]+", self.token):
             raise ReleaseError("github_release_credentials")
-        self.opener = build_opener(NoRedirect())
 
     def request(self, endpoint, *, redirect=False):
         headers = {
-            "Authorization": "Bearer " + self.token,
             "Accept": "application/octet-stream" if redirect else "application/vnd.github+json",
             "User-Agent": "Albatross-management",
             "X-GitHub-Api-Version": "2022-11-28",
             "Cache-Control": "no-cache",
         }
+        if self.token:
+            headers["Authorization"] = "Bearer " + self.token
         request = Request("https://api.github.com/" + endpoint, headers=headers)
         try:
             with self.opener.open(request, timeout=12) as answer:

@@ -276,6 +276,60 @@ class AnsibleNoChangeTest(TestCase):
             self.assertFalse(worker.start.call_args.kwargs["installed"])
 
 
+
+    def test_first_patroni_start_bootstraps_before_starting_services_and_deploying(self):
+        module = load_worker()
+        worker = module.Worker.__new__(module.Worker)
+        actions = []
+        worker.bootstrap_patroni = Mock(side_effect=lambda *args: actions.append("bootstrap"))
+        worker.service = Mock(side_effect=lambda *args, **kwargs: actions.append("service"))
+        worker.exec_playbook = Mock(side_effect=lambda *args, **kwargs: actions.append(args[3]) or 0)
+        worker.verify_services = Mock()
+        targets = {"db-a": ("10.0.1.2", "db"), "db-c": ("10.0.2.2", "db_standby")}
+        run = {"vpc_id": "vpc-fixture", "run_id": str(uuid4())}
+        worker.start(run, Mock(), Path("runtime"), targets, "db-a", Mock(), installed=False)
+        self.assertEqual(actions, ["bootstrap", "service", "deploy.yml"])
+
+    def test_existing_patroni_nodes_do_not_enroll_witness_or_bootstrap(self):
+        module = load_worker()
+        worker = module.Worker.__new__(module.Worker)
+        worker.exec_playbook = Mock()
+        stack = Mock()
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "progress").mkdir()
+            for node in ("db-a", "db-c"):
+                (root / "progress" / f"patroni-{node}.json").write_text('{"installed": true}')
+            worker.bootstrap_patroni({}, stack, root, {
+                "db-a": ("10.0.1.2", "db"), "db-c": ("10.0.2.2", "db_standby")
+            }, Mock())
+        stack.patroni_members.assert_not_called()
+        worker.exec_playbook.assert_not_called()
+
+    def test_database_bootstrap_rejects_a_witness_from_another_vpc(self):
+        module = load_worker()
+        from ipaddress import IPv4Network
+        stack = module.Stack.__new__(module.Stack)
+        stack.network = IPv4Network("10.0.0.0/16")
+        stack.project = "albatross"
+        vpc = "vpc-11111111"
+        witness = "i-11111111"
+        stack.outputs = Mock(return_value=(b"state", {"target_architecture": {"value": {
+            "etcd_witness_id": witness, "etcd_members": {
+                "primary": "10.0.1.2", "standby": "10.0.2.2", "witness": "10.0.3.2",
+            },
+        }}}, vpc, None))
+        ec2 = {"InstanceId": witness, "VpcId": "vpc-22222222", "PrivateIpAddress": "10.0.3.2",
+               "State": {"Name": "running"}, "Tags": [{"Key": "Project", "Value": "albatross"},
+                                                     {"Key": "Role", "Value": "etcd"}]}
+        stack.aws = Mock(return_value={"Reservations": [{"Instances": [ec2]}]})
+        database = {"i-22222222": "10.0.1.2", "i-33333333": "10.0.2.2"}
+        with self.assertRaisesRegex(module.Blocked, "database_bootstrap_topology"):
+            stack.patroni_members(vpc, database)
+        ec2["VpcId"] = vpc
+        self.assertEqual(stack.patroni_members(vpc, database), (witness, {**database, witness: "10.0.3.2"}))
+
+
 def load_worker():
     path = Path(__file__).resolve().parents[2] / "deploy" / "scripts" / "ansible-web-worker.py"
     spec = importlib.util.spec_from_file_location("ansible_web_worker", path)

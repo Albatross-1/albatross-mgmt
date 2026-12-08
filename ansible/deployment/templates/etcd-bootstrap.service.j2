@@ -1,0 +1,16 @@
+[Unit]
+Description=Albatross etcd
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=albatross-etcd
+Group=albatross-db-ha
+StateDirectory=albatross-etcd
+StateDirectoryMode=0700
+ExecStart={{ etcd_bin_dir }}/etcd --config-file=/etc/albatross/db-ha/etcd.yml
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

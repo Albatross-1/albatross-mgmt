@@ -1,0 +1,250 @@
+---
+- name: 초기화할 PostgreSQL·etcd 노드 확인
+  hosts: db:db_standby:etcd_bootstrap
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: 등록된 SSH 경로가 열릴 때까지 대기
+      ansible.builtin.wait_for_connection:
+        timeout: 90
+    - name: 노드의 배포판과 아키텍처 확인
+      ansible.builtin.setup:
+        gather_subset: ['!all', '!min', distribution, architecture]
+    - name: 등록된 배포판과 사설 주소 확인
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution == albatross_expected_distribution
+          - ansible_facts.distribution_version == albatross_expected_release
+          - ansible_facts.architecture in ['x86_64', 'aarch64']
+          - albatross_etcd_members | length == 3
+          - albatross_etcd_members[inventory_hostname] == ansible_host
+    - name: 기존 클러스터 기록 확인
+      ansible.builtin.stat:
+        path: /etc/albatross/db-ha/member
+      register: cluster_owner
+    - name: 기존 클러스터 기록 읽기
+      ansible.builtin.slurp:
+        src: /etc/albatross/db-ha/member
+      register: cluster_identity
+      when: cluster_owner.stat.exists
+    - name: 기존 작업의 VPC와 현재 VPC 일치 확인
+      ansible.builtin.assert:
+        that: cluster_identity.content | b64decode | trim == albatross_db_cluster
+      when: cluster_owner.stat.exists
+    # 기존 DB와 etcd를 새 클러스터로 초기화하면 안 되므로 파일과 유닛을 먼저 확인합니다.
+    - name: 처음 초기화하는 서버에 기존 DB와 etcd가 없는지 확인
+      when: not cluster_owner.stat.exists
+      block:
+        - name: 기존 systemd 유닛 조회
+          ansible.builtin.service_facts:
+        - name: 기존 데이터 파일 확인
+          ansible.builtin.stat:
+            path: "{{ item }}"
+          loop:
+            - /var/lib/pgsql/data/PG_VERSION
+            - /var/lib/pgsql/16/data/PG_VERSION
+            - /var/lib/postgresql/16/main/PG_VERSION
+            - /var/lib/albatross-patroni/data/PG_VERSION
+            - /var/lib/etcd/member
+            - /var/lib/albatross-etcd/member
+          register: prior_data
+        - name: 빈 노드에서만 초기화 진행
+          ansible.builtin.assert:
+            that:
+              - prior_data.results | selectattr('stat.exists') | list | length == 0
+              - ansible_facts.services.get('patroni.service', {}).get('status', 'not-found') == 'not-found'
+              - ansible_facts.services.get('etcd.service', {}).get('status', 'not-found') == 'not-found'
+              - ansible_facts.services.get('postgresql.service', {}).get('status', 'not-found') == 'not-found'
+              - ansible_facts.services.get('postgresql-16.service', {}).get('status', 'not-found') == 'not-found'
+            fail_msg: 기존 DB 또는 etcd가 있습니다. 기존 클러스터의 상태를 확인하세요.
+
+- name: 서버의 최초 부팅과 패키지 저장소 준비
+  ansible.builtin.import_playbook: prepare-hosts.yml
+  vars:
+    albatross_prepare_hosts: db:db_standby:etcd_bootstrap
+
+- name: DB 두 대와 투표 서버에서 etcd 구성
+  hosts: db:db_standby:etcd_bootstrap
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  vars:
+    etcd_version: v3.6.15
+    etcd_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_facts.architecture] }}"
+    etcd_checksums:
+      amd64: b51d86e6bff2168de5ba8cd631c0fe6c785c7a1b32b083079f5677d6b7e2772c
+      arm64: 567d9b8fa9e75b349600d2b64ef9bf6bc6d512cea75a2ce1c39b1b3046131244
+    etcd_archive: "etcd-{{ etcd_version }}-linux-{{ etcd_arch }}"
+    etcd_bin_dir: "/opt/albatross-etcd/{{ etcd_archive }}"
+  tasks:
+    - name: etcd와 Patroni가 인증서를 읽을 그룹 생성
+      ansible.builtin.group:
+        name: albatross-db-ha
+        system: true
+    - name: etcd 서비스 계정 생성
+      ansible.builtin.user:
+        name: albatross-etcd
+        group: albatross-db-ha
+        system: true
+        create_home: false
+        shell: /usr/sbin/nologin
+    - name: 클러스터 설정 폴더 준비
+      ansible.builtin.file:
+        path: /etc/albatross/db-ha
+        state: directory
+        owner: root
+        group: albatross-db-ha
+        mode: '0750'
+    - name: 설치를 다시 시작할 때 사용할 VPC 기록 저장
+      ansible.builtin.copy:
+        content: "{{ albatross_db_cluster }}\n"
+        dest: /etc/albatross/db-ha/member
+        mode: '0600'
+    - name: etcd 설치 폴더 준비
+      ansible.builtin.file:
+        path: /opt/albatross-etcd
+        state: directory
+        mode: '0755'
+    - name: 공식 etcd 파일 다운로드 및 무결성 확인
+      ansible.builtin.get_url:
+        url: "https://github.com/etcd-io/etcd/releases/download/{{ etcd_version }}/{{ etcd_archive }}.tar.gz"
+        dest: "/opt/albatross-etcd/{{ etcd_archive }}.tar.gz"
+        checksum: "sha256:{{ etcd_checksums[etcd_arch] }}"
+        mode: '0644'
+        timeout: 60
+      register: etcd_download
+      until: etcd_download is succeeded
+      retries: 3
+      delay: 3
+    - name: 검증한 etcd 실행 파일 설치
+      ansible.builtin.unarchive:
+        src: "/opt/albatross-etcd/{{ etcd_archive }}.tar.gz"
+        dest: /opt/albatross-etcd
+        remote_src: true
+        creates: "{{ etcd_bin_dir }}/etcd"
+    - name: 현재 노드의 인증서와 키 배치
+      ansible.builtin.copy:
+        content: "{{ item.content }}"
+        dest: "/etc/albatross/db-ha/{{ item.name }}"
+        owner: root
+        group: albatross-db-ha
+        mode: '0640'
+      loop:
+        - {name: ca.pem, content: "{{ albatross_etcd_ca }}"}
+        - {name: member.pem, content: "{{ albatross_etcd_certificates[inventory_hostname].cert }}"}
+        - {name: member.key, content: "{{ albatross_etcd_certificates[inventory_hostname].key }}"}
+      no_log: true
+    - name: etcd 멤버 설정과 systemd 유닛 설치
+      ansible.builtin.template:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+        owner: root
+        group: "{{ item.group }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - {src: templates/etcd-bootstrap.yml.j2, dest: /etc/albatross/db-ha/etcd.yml, group: albatross-db-ha, mode: '0640'}
+        - {src: templates/etcd-bootstrap.service.j2, dest: /etc/systemd/system/etcd.service, group: root, mode: '0644'}
+    - name: 각 etcd 서비스 시작
+      ansible.builtin.systemd_service:
+        name: etcd.service
+        enabled: true
+        state: started
+        daemon_reload: true
+    - name: 세 etcd 멤버의 TLS 연결과 합의 상태 확인
+      ansible.builtin.command:
+        argv:
+          - "{{ etcd_bin_dir }}/etcdctl"
+          - "--endpoints=https://{{ ansible_host }}:2379"
+          - --cacert=/etc/albatross/db-ha/ca.pem
+          - --cert=/etc/albatross/db-ha/member.pem
+          - --key=/etc/albatross/db-ha/member.key
+          - endpoint
+          - health
+          - --cluster
+      register: etcd_health
+      changed_when: false
+      until: etcd_health.rc == 0
+      retries: 30
+      delay: 3
+      run_once: true
+      when: not ansible_check_mode
+
+- name: DB 두 대에 Patroni와 PostgreSQL 설치
+  hosts: db:db_standby
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  vars:
+    db_packages:
+      Amazon: [postgresql16-server, python3-pip]
+      Ubuntu: [postgresql-16, python3-venv]
+    db_bin_dirs:
+      Amazon: /usr/bin
+      Ubuntu: /usr/lib/postgresql/16/bin
+  tasks:
+    # PostgreSQL 패키지가 자동으로 단일 DB를 만들기 전에 Patroni 초기화 경로를 준비합니다.
+    - name: Ubuntu 패키지의 자동 클러스터 생성 해제
+      when: ansible_facts.distribution == 'Ubuntu'
+      block:
+        - name: Ubuntu의 PostgreSQL 공통 도구 설치
+          ansible.builtin.apt:
+            name: postgresql-common
+            state: present
+            policy_rc_d: 101
+        - name: Ubuntu 기본 클러스터 자동 생성 해제
+          ansible.builtin.lineinfile:
+            path: /etc/postgresql-common/createcluster.conf
+            regexp: '^\s*#?\s*create_main_cluster\s*='
+            line: 'create_main_cluster = false'
+    - name: PostgreSQL 16과 Patroni용 Python 패키지 설치
+      ansible.builtin.package:
+        name: "{{ db_packages[ansible_facts.distribution] }}"
+        state: present
+    - name: 분리된 Python 환경에 Patroni 설치
+      ansible.builtin.pip:
+        name: 'patroni[etcd3,psycopg3]==4.1.5'
+        virtualenv: /opt/albatross-patroni
+        virtualenv_command: /usr/bin/python3 -m venv
+        state: present
+    - name: 복제용 Patroni 설정 저장
+      ansible.builtin.template:
+        src: templates/patroni-bootstrap.yml.j2
+        dest: /etc/albatross/db-ha/patroni.yml
+        owner: root
+        group: albatross-db-ha
+        mode: '0640'
+      no_log: true
+    - name: Patroni systemd 유닛 설치
+      ansible.builtin.template:
+        src: templates/patroni-bootstrap.service.j2
+        dest: /etc/systemd/system/patroni.service
+        owner: root
+        group: root
+        mode: '0644'
+    - name: 두 DB에서 Patroni 시작
+      ansible.builtin.systemd_service:
+        name: patroni.service
+        enabled: true
+        state: started
+        daemon_reload: true
+    - name: 두 DB의 초기화와 복제가 준비될 때까지 대기
+      ansible.builtin.uri:
+        url: "http://{{ ansible_host }}:8008/readiness"
+        status_code: 200
+        use_proxy: false
+      register: patroni_ready
+      until: patroni_ready.status | default(0) == 200
+      retries: 60
+      delay: 3
+      when: not ansible_check_mode
+    - name: 로컬 PostgreSQL에서 Primary와 Standby 역할 조회
+      ansible.builtin.import_tasks: tasks/read-patroni-db-role.yml
+      when: not ansible_check_mode
+    - name: 한 대가 쓰기 가능하고 다른 한 대가 복제 중인지 확인
+      ansible.builtin.assert:
+        that:
+          - groups.get('albatross_patroni_writer', []) | length == 1
+          - groups.get('albatross_patroni_streaming', []) | length == 1
+      run_once: true
+      when: not ansible_check_mode

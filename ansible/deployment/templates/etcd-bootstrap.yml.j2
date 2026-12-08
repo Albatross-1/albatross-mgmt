@@ -1,0 +1,21 @@
+# 클러스터 제어 연결은 사설 주소의 TLS, 지표는 로컬 HTTP를 사용합니다.
+name: {{ inventory_hostname | to_json }}
+data-dir: /var/lib/albatross-etcd
+listen-peer-urls: {{ ('https://' ~ ansible_host ~ ':2380') | to_json }}
+initial-advertise-peer-urls: {{ ('https://' ~ ansible_host ~ ':2380') | to_json }}
+listen-client-urls: {{ ('https://' ~ ansible_host ~ ':2379') | to_json }}
+advertise-client-urls: {{ ('https://' ~ ansible_host ~ ':2379') | to_json }}
+listen-metrics-urls: http://127.0.0.1:2379
+initial-cluster-token: {{ ('albatross-' ~ albatross_db_cluster) | to_json }}
+initial-cluster-state: new
+initial-cluster: "{% for member, address in albatross_etcd_members | dictsort %}{{ member }}=https://{{ address }}:2380{{ '' if loop.last else ',' }}{% endfor %}"
+client-transport-security:
+  cert-file: /etc/albatross/db-ha/member.pem
+  key-file: /etc/albatross/db-ha/member.key
+  trusted-ca-file: /etc/albatross/db-ha/ca.pem
+  client-cert-auth: true
+peer-transport-security:
+  cert-file: /etc/albatross/db-ha/member.pem
+  key-file: /etc/albatross/db-ha/member.key
+  trusted-ca-file: /etc/albatross/db-ha/ca.pem
+  client-cert-auth: true

@@ -20,6 +20,9 @@ SUPPORT_FILES = (
 )
 PATRONI_DEPLOYMENT_FILES = ("deploy-patroni-app-db.yml", "tasks/read-patroni-db-role.yml")
 OPTIONAL_DEPLOYMENT_FILES = (
+    "deploy-patroni-bootstrap.yml", "templates/etcd-bootstrap.yml.j2",
+    "templates/patroni-bootstrap.yml.j2", "templates/etcd-bootstrap.service.j2",
+    "templates/patroni-bootstrap.service.j2",
     "deploy-monitoring-access.yml", "tasks/prepare-postgresql-uuid.yml",
     "deploy-observability.yml", "files/service_health.py", "tasks/telegraf-nginx-log-access.yml",
     "templates/telegraf.conf.j2", "templates/telegraf.service.j2",

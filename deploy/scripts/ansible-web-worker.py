@@ -223,6 +223,28 @@ class Stack:
         )
         return {node["InstanceId"]: node for group in response["Reservations"] for node in group["Instances"]}
 
+    def patroni_members(self, vpc, database):
+        _, outputs, bound_vpc, _ = self.outputs()
+        try:
+            architecture = outputs["target_architecture"]["value"]
+            witness = architecture["etcd_witness_id"]
+            addresses = architecture["etcd_members"]
+            address = str(ipaddress.IPv4Address(addresses["witness"]))
+            if (bound_vpc != vpc or len(database) != 2 or witness in database
+                    or not re.fullmatch(r"i-[a-f0-9]{8,17}", witness)
+                    or len(addresses) != 3 or ipaddress.IPv4Address(address) not in self.network
+                    or set(addresses.values()) != {address, *database.values()}):
+                raise ValueError("Unexpected database membership")
+            lookup = self.aws("ec2", "describe-instances", "--instance-ids", witness)
+            node, = [item for group in lookup["Reservations"] for item in group["Instances"]]
+            if (node.get("InstanceId") != witness or node.get("VpcId") != vpc or not self.tagged(node)
+                    or node.get("PrivateIpAddress") != address or node.get("State", {}).get("Name") != "running"
+                    or not any(tag["Key"] == "Role" and tag["Value"] == "etcd" for tag in node.get("Tags", []))):
+                raise ValueError("Unexpected witness instance")
+        except (KeyError, TypeError, ValueError):
+            raise Blocked("database_bootstrap_topology", "postgresql") from None
+        return witness, {**database, witness: address}
+
     def active_database(self, outputs, targets):
         if any(role == "db_standby" for _, role in targets.values()):
             # The original inventory host stays in db. The Ansible probes find the current writer.
@@ -625,16 +647,130 @@ class Worker:
             raise Blocked("vault_generation_failed") from None
         return True
 
-    def exec_playbook(self, run, stack, root, dispatch, tag=None, on_tick=None, variables=None):
+    def patroni_bundle(self, run, stack, topology):
+        parent = Path(stack.config["vault"]).parent
+        directory = parent / f"db-ha-{run['vpc_id']}"
+        manifest = json.dumps(topology, sort_keys=True)
+        bundle = directory / "cluster.yml"
+        try:
+            if parent.resolve(strict=True) != parent:
+                raise ValueError("Unexpected credential directory")
+            if os.path.lexists(directory):
+                if (directory.resolve(strict=True) != directory or bundle.resolve(strict=True) != bundle
+                        or (directory / "members.json").read_text() != manifest):
+                    raise Blocked("database_bootstrap_topology", "postgresql")
+                return bundle
+            owner = tuple(int(part) for part in self.uid.split(":"))
+            with TemporaryDirectory(prefix=".db-ha-", dir=parent) as temporary:
+                work = Path(temporary)
+                os.chown(work, *owner)
+                # Keep the CA key off the servers. The published Vault contains only the issued certificates and node keys.
+                command(["/usr/bin/openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                         "-keyout", str(work / "ca.key"), "-out", str(work / "ca.pem"), "-days", "825",
+                         "-subj", "/CN=Albatross " + run["vpc_id"],
+                         "-addext", "basicConstraints=critical,CA:TRUE",
+                         "-addext", "keyUsage=critical,keyCertSign,cRLSign"])
+                certificates = {}
+                for member, address in sorted(topology.items()):
+                    ext = work / "extensions"
+                    ext.write_text(f"subjectAltName=IP:{address}\nextendedKeyUsage=serverAuth,clientAuth\n",
+                                   encoding="utf-8")
+                    command(["/usr/bin/openssl", "req", "-newkey", "rsa:2048", "-nodes",
+                             "-keyout", str(work / "node.key"), "-out", str(work / "node.csr"),
+                             "-subj", "/CN=" + member])
+                    command(["/usr/bin/openssl", "x509", "-req", "-in", str(work / "node.csr"),
+                             "-CA", str(work / "ca.pem"), "-CAkey", str(work / "ca.key"),
+                             "-set_serial", "0x" + secrets.token_hex(16), "-days", "825",
+                             "-extfile", str(ext), "-out", str(work / "node.pem")])
+                    certificates[member] = {"cert": (work / "node.pem").read_text(), "key": (work / "node.key").read_text()}
+                values = {
+                    "albatross_etcd_ca": (work / "ca.pem").read_text(),
+                    "albatross_etcd_certificates": certificates,
+                    "albatross_pg_admin_password": secrets.token_hex(24),
+                    "albatross_pg_replication_password": secrets.token_hex(24),
+                    "albatross_patroni_rest_password": secrets.token_hex(24),
+                }
+                # The staging directory is removed if anything fails. Only the manifest and encrypted vars are published.
+                publish = work / "ready"
+                publish.mkdir(mode=0o700)
+                os.chown(publish, *owner)
+                for name, content in (("cluster.yml", json.dumps(values)), ("members.json", manifest)):
+                    target = publish / name
+                    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                    with os.fdopen(fd, "w", encoding="utf-8") as output:
+                        output.write(content)
+                    os.chown(target, *owner)
+                container = f"albatross-db-ha-vault-{run['run_id']}"
+                launch = self.container(
+                    container, "none", publish, {},
+                    [(publish, "/vault", True), (stack.config["vault_password"], "/credentials/password")],
+                    "ansible-vault", ["encrypt", "/vault/cluster.yml", "--vault-password-file", "/credentials/password"],
+                )
+                try:
+                    command(launch)
+                finally:
+                    self.remove_container(container)
+                if not (publish / "cluster.yml").read_bytes().startswith(b"$ANSIBLE_VAULT;"):
+                    raise Blocked("database_bootstrap_credentials", "postgresql")
+                publish.rename(directory)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            raise Blocked("database_bootstrap_credentials", "postgresql") from None
+        return bundle
+
+    def bootstrap_patroni(self, run, stack, root, targets, record):
+        database = {node: address for node, (address, role) in targets.items() if role in {"db", "db_standby"}}
+        observations = [json.loads((root / "progress" / f"patroni-{node}.json").read_bytes()) for node in database]
+        if all(item["installed"] for item in observations):
+            return
+        if not (root / "source" / "deploy-patroni-bootstrap.yml").is_file():
+            raise Blocked("database_bootstrap_source", "postgresql")
+        directory = root / "db-ha"
+        directory.mkdir(mode=0o700)
+        vpc = run["vpc_id"]
+        record("postgresql", "running", "database_bootstrap_started")
+        witness, members = stack.patroni_members(vpc, database)
+        bundle = self.patroni_bundle(run, stack, members)
+
+        inventory = json.loads((root / "deployment.json").read_bytes())
+        groups = inventory["all"]["children"]
+        database_groups = {role: groups[role] for role in ("db", "db_standby")}
+        primary = next(iter(database_groups["db"]["hosts"].values()))
+        ssh_args = re.sub(r"HostKeyAlias=i-[a-f0-9]+", f"HostKeyAlias={witness}", primary["ansible_ssh_common_args"])
+        inventory["all"]["children"] = {
+            **database_groups,
+            "etcd_bootstrap": {"hosts": {witness: {
+                **primary, "ansible_host": members[witness], "ansible_port": 22,
+                "ansible_ssh_common_args": ssh_args, "albatross_node_id": witness,
+            }}},
+        }
+        original_keys = stack.known_hosts
+        try:
+            with stack.connections(vpc, {witness: (members[witness], "etcd")}, directory) as ports:
+                if ports:
+                    inventory["all"]["children"]["etcd_bootstrap"]["hosts"][witness]["ansible_port"] = ports[witness]
+                path = directory / "known-hosts"
+                path.write_bytes((root / "known-hosts").read_bytes() + path.read_bytes())
+                (directory / "inventory.json").write_text(json.dumps(inventory), encoding="utf-8")
+                if self.exec_playbook(run, stack, root, "deploy-patroni-bootstrap.yml", variables={
+                    "albatross_db_cluster": vpc, "albatross_etcd_members": members,
+                }, cluster_bundle=bundle) != 0:
+                    raise Blocked("database_bootstrap_failed", "postgresql")
+        finally:
+            stack.known_hosts = original_keys
+        record("postgresql", "succeeded", "database_bootstrap_ready")
+
+    def exec_playbook(self, run, stack, root, dispatch, tag=None, on_tick=None, variables=None, cluster_bundle=None):
         snapshot = root / "source"
         probes = root / "probes" if (root / "probes").is_dir() else snapshot
         deployment = dispatch == "deploy.yml"
-        needs_vault = deployment or (dispatch == "/trusted/verify.yml" and tag != "identity")
-        inventory = root / "deployment.json"
+        bootstrap = dispatch == "deploy-patroni-bootstrap.yml"
+        needs_vault = deployment or bootstrap or (dispatch == "/trusted/verify.yml" and tag != "identity")
+        inventory = root / "db-ha" / "inventory.json" if bootstrap else root / "deployment.json"
+        known_hosts = root / "db-ha" / "known-hosts" if bootstrap else root / "known-hosts"
         if dispatch == "/trusted/verify.yml" and tag != "identity" and (root / "active-db.json").exists():
             inventory = root / "active-db.json"
         mounts = [
-            (inventory, "/runtime/deployment.json"), (root / "known-hosts", "/runtime/known-hosts"),
+            (inventory, "/runtime/deployment.json"), (known_hosts, "/runtime/known-hosts"),
             (stack.config["ssh_key"], "/credentials/ssh"), (root / "progress", "/runtime/progress", True),
             (probes / "callback_plugins", "/trusted/callback_plugins"),
             (probes / "verify-example-deployment.yml", "/trusted/verify.yml"),
@@ -651,6 +787,9 @@ class Worker:
                 raise Blocked("credentials_missing")
             mounts.extend(((recovery, "/credentials/vars"), (password, "/credentials/password")))
             vault_args = ["--vault-password-file", "/credentials/password", "-e", "@/credentials/vars"]
+        if bootstrap:
+            mounts.append((cluster_bundle, "/credentials/cluster.yml"))
+            vault_args.extend(("-e", "@/credentials/cluster.yml"))
         uv_binary = "/usr/local/bin/uv"
         telegraf_binary = None
         if deployment:
@@ -662,7 +801,7 @@ class Worker:
             if (snapshot / "deploy-observability.yml").is_file() and override_telegraf.is_file():
                 telegraf_binary = "/assets/telegraf"
                 mounts.append((override_telegraf, telegraf_binary))
-            if not self.config.get("github_releases"):
+            if not self.config.get("github_releases") and not (root / "github.sock").is_socket():
                 web, api = Path(self.config["web_build"]), Path(self.config["api_source"])
                 if not (web / "index.html").is_file() or not (api / "uv.lock").is_file():
                     raise Blocked("artifacts_missing")
@@ -707,7 +846,7 @@ class Worker:
         try:
             with subprocess.Popen(launch, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                   stderr=subprocess.DEVNULL) as process:
-                timeout = self.releases.DOWNLOAD_WINDOW if deployment else 150
+                timeout = self.releases.DOWNLOAD_WINDOW if deployment or bootstrap else 150
                 deadline = time.monotonic() + timeout
                 while process.poll() is None:
                     if on_tick:
@@ -805,9 +944,14 @@ class Worker:
 
     @contextmanager
     def prepare_release(self, root):
-        if not (settings := self.config.get("github_releases")):
-            yield
-            return
+        settings = self.config.get("github_releases")
+        if not settings:
+            local_web = (Path(self.config["web_build"]) / "index.html").is_file()
+            local_api = (Path(self.config["api_source"]) / "uv.lock").is_file()
+            if local_web or local_api:
+                yield
+                return
+            settings = {"public": True}
         try:
             assets = self.releases.PrivateReleaseAssets(settings)
             uid, gid = (int(part) for part in self.uid.split(":"))
@@ -888,6 +1032,7 @@ class Worker:
                 consumed = len(callback.get("events", []))
 
             if patroni:
+                self.bootstrap_patroni(run, stack, root, targets, record)
                 self.service(run, stack, root, "postgresql", "start", db, patroni=True)
             if self.exec_playbook(run, stack, root, "deploy.yml", on_tick=follow_checkpoints) != 0:
                 raise Blocked("playbook_failed", failed_step or "deployment")
