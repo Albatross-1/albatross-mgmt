@@ -96,7 +96,7 @@ docker compose exec -T api python -m app.terraform_runs record /etc/albatross/te
 
 ### PostgreSQL 복구 감시
 
-Terraform의 `database-recovery.json`을 동기화하고 복구 AZ의 EC2를 등록합니다. 애플리케이션 배포와 S3 백업이 끝나면 사용한 Ansible Vault를 `ops/recovery/workloads.vault.yml`, 대응하는 암호 파일을 `ops/recovery/vault-password`에 둡니다. 두 파일은 MGMT 실행 계정이 읽을 수 있게 준비합니다. 웹에서 처음 가동하며 자동으로 만든 Vault는 `ops/recovery/<스택 ID>/`에 있으므로 복구 감시에도 이 파일과 암호 파일을 그대로 쓰면 됩니다. 복구 대상은 등록한 SSH 호스트 키를 확인한 뒤 SSM을 통해 연결합니다.
+Terraform의 `database-recovery.json`을 동기화하고 복구 AZ의 EC2를 등록합니다. 애플리케이션 배포와 S3 백업이 끝나면, 배포에 사용한 `workloads.vault.yml`과 `vault-password`가 함께 들어 있는 폴더의 절대 경로를 `MGMT_RECOVERY_HOST`에 지정합니다. 웹에서 처음 가동할 때 자동으로 만든 Vault는 기본적으로 `deploy/ops/recovery/<스택 ID>/`에 있습니다. 두 파일은 복구 작업의 실행 계정에서 읽을 수 있어야 합니다. 복구 대상은 등록한 SSH 호스트 키를 확인한 뒤 SSM을 통해 연결합니다.
 
 ```sh
 docker compose --profile db-recovery up -d db-recovery

@@ -122,7 +122,7 @@ class AnsibleNoChangeTest(TestCase):
             (progress / "patroni-db-c.json").write_text(sample)
             (progress / "nginx-web-a.json").write_text(sample)
             result = worker.inspect_services({}, "stack", root, targets, "db-a", stopped)
-            self.assertEqual(result, ("partial", True))
+            self.assertEqual(result, ("partial", True, False))
             self.assertEqual([call.args[3] for call in worker.service.call_args_list], ["postgresql", "nginx"])
             worker.service.reset_mock()
             self.assertEqual(worker.inspect_services({}, "stack", root, targets, "db-a", set(targets))[0], "stopped")
@@ -209,7 +209,7 @@ class AnsibleNoChangeTest(TestCase):
                 worker.uid = f"{os.getuid()}:{os.getgid()}"
                 worker.revision = "a" * 64
                 worker.prepare = Mock(return_value=nullcontext((b"state", {}, "database", set())))
-                worker.inspect_services = Mock(return_value=(observed, True))
+                worker.inspect_services = Mock(return_value=(observed, True, False))
                 worker.prepare_release = Mock()
                 worker.verify_services = Mock()
                 worker.service = Mock()
@@ -239,7 +239,7 @@ class AnsibleNoChangeTest(TestCase):
             worker.uid = f"{os.getuid()}:{os.getgid()}"
             worker.worktree = True
             worker.prepare = Mock(return_value=nullcontext((b"state", {}, "database", set())))
-            worker.inspect_services = Mock(return_value=("stopped", True))
+            worker.inspect_services = Mock(return_value=("stopped", True, False))
             worker.prepare_release = Mock(return_value=nullcontext())
             worker.start = Mock()
             worker.ensure_vault = Mock(return_value=False)
@@ -272,7 +272,7 @@ class VaultGenerationTest(TestCase):
         self.worker = self.module.Worker.__new__(self.module.Worker)
         self.worker.uid = f"{os.getuid()}:{os.getgid()}"
         self.worker.workspace = Mock()
-        self.worker.workspace.has_succeeded.return_value = False
+        self.worker.workspace.has_successful_start.return_value = False
         self.worker.container = Mock(side_effect=lambda *arguments: ["docker", *arguments[-1]])
         self.worker.remove_container = Mock()
         self.stack = Mock()
@@ -283,29 +283,32 @@ class VaultGenerationTest(TestCase):
     def encrypt(self, arguments, **_options):
         # ansible-vault 컨테이너 대신 같은 위치의 평문을 암호화된 것처럼 바꾼다.
         work = Path(self.worker.container.call_args.args[4][0][0])
-        (work / "vars.yml").write_text("$ANSIBLE_VAULT;1.1;AES256\n" + (work / "vars.yml").read_text())
+        vault = work / self.vault.name
+        vault.write_text("$ANSIBLE_VAULT;1.1;AES256\n" + vault.read_text())
 
     def test_creates_encrypted_vault_and_password_for_first_start(self):
+        self.directory.mkdir(parents=True)
         with patch.object(self.module, "command", side_effect=self.encrypt) as run:
-            self.assertTrue(self.worker.ensure_vault(self.run, self.stack, "not_deployed"))
+            self.assertTrue(self.worker.ensure_vault(self.run, self.stack, first_start=True))
         self.assertEqual(run.call_args.args[0][:2], ["docker", "encrypt"])
         self.assertEqual(self.worker.container.call_args.args[1], "none")
         for path in (self.vault, self.password):
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         self.assertTrue(self.vault.read_bytes().startswith(b"$ANSIBLE_VAULT;"))
-        self.assertEqual(list(self.directory.glob(".vault-*")), [])
+        self.assertEqual(self.directory.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(list(self.directory.parent.glob(".vault-*")), [])
 
     def test_vault_values_follow_the_agreed_defaults(self):
         captured = {}
 
         def encrypt(arguments, **options):
             work = Path(self.worker.container.call_args.args[4][0][0])
-            captured.update(json.loads((work / "vars.yml").read_text()))
+            captured.update(json.loads((work / self.vault.name).read_text()))
             self.encrypt(arguments)
 
         with patch.object(self.module, "command", side_effect=encrypt):
-            self.worker.ensure_vault(self.run, self.stack, "not_deployed")
-        self.assertEqual(captured["api_first_superuser"], "admin@amazon.local")
+            self.worker.ensure_vault(self.run, self.stack, first_start=True)
+        self.assertEqual(captured["api_first_superuser"], "admin@example.com")
         self.assertEqual((captured["api_uv_binary"], captured["telegraf_binary"]), ("/assets/uv", "/assets/telegraf"))
         self.assertRegex(captured["db_app_name"], r"^[a-z_][a-z0-9_]{0,62}$")
         self.assertNotEqual(captured["db_app_role"], "postgres")
@@ -317,7 +320,7 @@ class VaultGenerationTest(TestCase):
         self.vault.write_text("operator vault")
         self.password.write_text("operator password")
         with patch.object(self.module, "command") as run:
-            self.assertFalse(self.worker.ensure_vault(self.run, self.stack, "stopped"))
+            self.assertFalse(self.worker.ensure_vault(self.run, self.stack, first_start=False))
         run.assert_not_called()
         self.assertEqual((self.vault.read_text(), self.password.read_text()), ("operator vault", "operator password"))
 
@@ -327,7 +330,7 @@ class VaultGenerationTest(TestCase):
             kept.write_text("operator value")
             with self.subTest(kept=kept.name), patch.object(self.module, "command") as run:
                 with self.assertRaisesRegex(self.module.Blocked, "^credentials_missing$"):
-                    self.worker.ensure_vault(self.run, self.stack, "not_deployed")
+                    self.worker.ensure_vault(self.run, self.stack, first_start=True)
                 run.assert_not_called()
                 self.assertEqual(kept.read_text(), "operator value")
                 self.assertEqual(sorted(path.name for path in self.directory.iterdir()), [kept.name])
@@ -335,38 +338,52 @@ class VaultGenerationTest(TestCase):
 
     def test_blocks_when_services_exist_or_a_prior_run_succeeded(self):
         with patch.object(self.module, "command") as run:
-            for observed in ("stopped", "partial", "running"):
-                with self.subTest(observed=observed), self.assertRaisesRegex(self.module.Blocked, "^credentials_missing$"):
-                    self.worker.ensure_vault(self.run, self.stack, observed)
-            self.worker.workspace.has_succeeded.return_value = True
             with self.assertRaisesRegex(self.module.Blocked, "^credentials_missing$"):
-                self.worker.ensure_vault(self.run, self.stack, "not_deployed")
+                self.worker.ensure_vault(self.run, self.stack, first_start=False)
+            self.worker.workspace.has_successful_start.return_value = True
+            with self.assertRaisesRegex(self.module.Blocked, "^credentials_missing$"):
+                self.worker.ensure_vault(self.run, self.stack, first_start=True)
         run.assert_not_called()
         self.assertFalse(self.directory.exists())
 
     def test_never_generates_for_manual_or_cli_project_credentials(self):
         self.stack.config["vault_generate"] = False
         with self.assertRaisesRegex(self.module.Blocked, "^credentials_missing$"):
-            self.worker.ensure_vault(self.run, self.stack, "not_deployed")
+            self.worker.ensure_vault(self.run, self.stack, first_start=True)
         del self.stack.config["vault_generate"]
         with self.assertRaisesRegex(self.module.Blocked, "^credentials_missing$"):
-            self.worker.ensure_vault(self.run, self.stack, "not_deployed")
+            self.worker.ensure_vault(self.run, self.stack, first_start=True)
         self.assertFalse(self.directory.exists())
 
     def test_failed_encryption_leaves_no_files(self):
         with patch.object(self.module, "command", side_effect=self.module.subprocess.CalledProcessError(1, "docker")):
             with self.assertRaisesRegex(self.module.Blocked, "^vault_generation_failed$"):
-                self.worker.ensure_vault(self.run, self.stack, "not_deployed")
-        self.assertEqual(list(self.directory.iterdir()), [])
+                self.worker.ensure_vault(self.run, self.stack, first_start=True)
+        self.assertFalse(self.directory.exists())
+        self.assertEqual(list(self.directory.parent.glob(".vault-*")), [])
+
+    def test_interrupted_publication_leaves_a_retryable_destination(self):
+        def interrupt(_source, destination):
+            self.assertEqual(destination, self.directory)
+            self.assertFalse(self.directory.exists())
+            raise SystemExit
+
+        with patch.object(self.module, "command", side_effect=self.encrypt):
+            with patch.object(Path, "rename", autospec=True, side_effect=interrupt), self.assertRaises(SystemExit):
+                self.worker.ensure_vault(self.run, self.stack, first_start=True)
+            self.assertFalse(self.vault.exists())
+            self.assertFalse(self.password.exists())
+            self.assertTrue(self.worker.ensure_vault(self.run, self.stack, first_start=True))
 
     def test_file_that_appears_during_generation_is_not_replaced(self):
         def encrypt(arguments, **options):
             self.encrypt(arguments)
+            self.directory.mkdir()
             self.password.write_text("created meanwhile")
 
         with patch.object(self.module, "command", side_effect=encrypt):
             with self.assertRaisesRegex(self.module.Blocked, "^credentials_missing$"):
-                self.worker.ensure_vault(self.run, self.stack, "not_deployed")
+                self.worker.ensure_vault(self.run, self.stack, first_start=True)
         self.assertEqual(self.password.read_text(), "created meanwhile")
         self.assertFalse(self.vault.exists())
 
@@ -380,6 +397,53 @@ class VaultGenerationTest(TestCase):
         self.password.write_text("operator password")
         self.assertTrue(self.module.vault_ready({**config, "vault_generate": False}))
 
+    def test_patroni_ready_before_application_still_allows_first_vault(self):
+        progress = self.root / "progress"
+        progress.mkdir()
+        self.worker.service = Mock()
+        targets = {
+            "db-a": ("10.0.0.5", "db"), "db-c": ("10.0.0.6", "db_standby"),
+            "api-a": ("10.0.0.7", "api"), "web-a": ("10.0.0.8", "web"),
+        }
+        active = json.dumps({"installed": True, "unit": "active", "listening": True})
+        absent = json.dumps({"installed": False, "unit": "inactive", "listening": False})
+        for name, sample in (("patroni-db-a", active), ("patroni-db-c", active),
+                             ("fastapi-api-a", absent), ("nginx-web-a", absent)):
+            (progress / f"{name}.json").write_text(sample)
+
+        self.assertEqual(self.worker.inspect_services(self.run, self.stack, self.root, targets, "db-a", set()),
+                         ("partial", False, True))
+        (progress / "nginx-web-a.json").write_text(active)
+        self.assertEqual(self.worker.inspect_services(self.run, self.stack, self.root, targets, "db-a", set()),
+                         ("partial", False, False))
+
+    def test_an_empty_stack_directory_does_not_hide_project_credentials(self):
+        self.worker.ops = self.root
+        self.worker.roots = {"workspace": self.root}
+        self.worker.automatic = {"aws_home": str(self.root), "aws_profile": "default", "run_dir": str(self.root)}
+        self.directory.mkdir(parents=True)
+        project = self.directory.parent / "previous-project"
+        project.mkdir()
+        project_vault = project / self.vault.name
+        project_vault.write_text("operator vault")
+        project.joinpath(self.password.name).write_text("operator password")
+        scope = Mock(project=project.name, lineage="lineage", region="ap-northeast-2", vpc_id="vpc-fixture",
+                     account="000000000000", cidr="10.0.0.0/16")
+        inventory = {"all": {"children": {"web": {"hosts": {"instance": {"ansible_user": "ec2-user"}}}}}}
+        state = {"outputs": {"deployment_inventory": {"value": inventory}}}
+        with (patch.object(self.module, "web_state_scope", return_value=scope),
+              patch.object(self.module, "web_state_root", return_value=self.root),
+              patch.object(self.module, "read_state", return_value=state)):
+            config = self.worker.web_configuration({"stack_id": self.stack.id})
+            self.assertEqual(config["vault"], str(project_vault))
+            self.assertFalse(config["vault_generate"])
+            self.assertTrue(self.module.vault_ready(config))
+
+            self.password.write_text("stack password")
+            config = self.worker.web_configuration({"stack_id": self.stack.id})
+            self.assertEqual(config["vault_password"], str(self.password))
+            self.assertFalse(self.module.vault_ready(config))
+
     def test_start_generates_before_the_playbook_and_records_it(self):
         worker = self.worker
         worker.console = self.root
@@ -388,30 +452,33 @@ class VaultGenerationTest(TestCase):
         self.stack.reserve.return_value = nullcontext()
         self.stack.state.return_value = b"state"
         worker.prepare = Mock(return_value=nullcontext((b"state", {}, "database", set())))
-        worker.inspect_services = Mock(return_value=("not_deployed", False))
+        worker.inspect_services = Mock(return_value=("partial", False, True))
         worker.prepare_release = Mock(return_value=nullcontext())
         order = []
-        worker.ensure_vault = Mock(side_effect=lambda *a: order.append("vault") or True)
+        worker.ensure_vault = Mock(side_effect=lambda *a, **kw: order.append("vault") or True)
         worker.start = Mock(side_effect=lambda *a, **k: order.append("start"))
         run_id = str(uuid4())
         worker.deploy({"run_id": run_id, "stack_id": "amazon", "source_kind": "release", "source_revision": worker.revision,
                        "action": "start", "vpc_id": "vpc-fixture"})
         self.assertEqual(order, ["vault", "start"])
-        worker.ensure_vault.assert_called_once_with(worker.ensure_vault.call_args.args[0], self.stack, "not_deployed")
+        worker.ensure_vault.assert_called_once_with(worker.ensure_vault.call_args.args[0], self.stack, first_start=True)
         worker.workspace.record.assert_any_call(run_id, "deployment", "running", "vault_generated")
 
 
 class DeploymentStoreHistoryTest(TestCase):
-    def test_has_succeeded_ignores_the_current_and_other_stacks(self):
+    def test_has_successful_start_ignores_stop_the_current_run_and_other_stacks(self):
         from app.ansible_workflow import DeploymentStore
 
         with TemporaryDirectory() as folder:
             store = DeploymentStore(folder)
+            stop = store.submit("amazon", "stop-before-start", "a" * 64, None, action="stop")["run_id"]
+            store.claim_deployment("amazon")
+            store.record(stop, "deployment", "succeeded", "already_stopped", finished="succeeded")
             first = store.submit("amazon", "r1", "a" * 64, None)["run_id"]
-            self.assertFalse(store.has_succeeded("amazon", first))
+            self.assertFalse(store.has_successful_start("amazon", first))
             store.claim_deployment("amazon")
             store.record(first, "deployment", "succeeded", "deployment_succeeded", finished="succeeded")
             second = store.submit("amazon", "r2", "a" * 64, None)["run_id"]
-            self.assertFalse(store.has_succeeded("amazon", first))
-            self.assertTrue(store.has_succeeded("amazon", second))
-            self.assertFalse(store.has_succeeded("ubuntu", second))
+            self.assertFalse(store.has_successful_start("amazon", first))
+            self.assertTrue(store.has_successful_start("amazon", second))
+            self.assertFalse(store.has_successful_start("ubuntu", second))

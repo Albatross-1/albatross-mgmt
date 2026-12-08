@@ -1,6 +1,7 @@
 """VMware controller for the management Ansible workspace."""
 
 import argparse
+import errno
 import fcntl
 import hashlib
 import importlib.util
@@ -42,6 +43,7 @@ class Blocked(RuntimeError):
 
 
 VAULT_APP_NAME = "albatross_app"
+VAULT_FILES = ("workloads.vault.yml", "vault-password")
 
 
 def vault_ready(config):
@@ -468,13 +470,16 @@ class Worker:
         else:
             raise ValueError("Unsupported inventory OS")
         automatic = self.automatic
-        credentials = self.ops / "recovery" / row["stack_id"]
-        # A CLI-managed project may already have its own VM-local Ansible inputs.
-        # Generated credentials are only created under the stack's own directory.
+        recovery = self.ops.resolve() / "recovery"
+        credentials = recovery / row["stack_id"]
+        project_credentials = recovery / scope.project
+        # Prefer stack-specific inputs, even if only one of the files was supplied.
+        has_stack_input = any(os.path.lexists(credentials / name) for name in VAULT_FILES)
+        has_project_input = any(os.path.lexists(project_credentials / name) for name in VAULT_FILES)
         generate = True
-        project_credentials = self.ops / "recovery" / scope.project
-        if not credentials.exists() and project_credentials.exists():
+        if not has_stack_input and has_project_input:
             credentials, generate = project_credentials, False
+        vault_name, password_name = VAULT_FILES
         aws = Path(automatic["aws_home"])
         run_dir = Path(automatic["run_dir"]) / scope.lineage
         if run_dir.exists() and run_dir.resolve() != run_dir:
@@ -489,7 +494,7 @@ class Worker:
             "vpc_owner": scope.account, "vpc_cidr": scope.cidr, "lineage": scope.lineage, "terraform_root": str(root),
             "execution_lock": str(run_dir / "execution.lock"), "vpn_device": "", "management_transport": "ssm",
             "distribution": distribution, "release": release, "ssh_key": str(self.ops / "ssh/team-terraform"),
-            "vault": str(credentials / "workloads.vault.yml"), "vault_password": str(credentials / "vault-password"),
+            "vault": str(credentials / vault_name), "vault_password": str(credentials / password_name),
             "vault_generate": generate,
             "aws_home": str(aws), "aws_config": str(aws / "config"),
             "aws_credentials": str(aws / "credentials"), "aws_profile": automatic["aws_profile"],
@@ -568,58 +573,56 @@ class Worker:
             if re.fullmatch(r"[0-9a-f]{12,64}", ident):
                 self.remove_container(ident)
 
-    def ensure_vault(self, run, stack, observed):
-        """처음 가동하는 스택에 Vault가 없으면 만든다. 기존 파일은 절대 덮어쓰지 않는다."""
+    def ensure_vault(self, run, stack, *, first_start):
+        """Prepare one Vault pair for the first deployment and reuse existing credentials."""
         vault, password = Path(stack.config["vault"]), Path(stack.config["vault_password"])
         if vault.is_file() and password.is_file():
             return False
-        if (stack.config.get("vault_generate") is not True or vault.parent != password.parent
-                or os.path.lexists(vault) or os.path.lexists(password) or observed != "not_deployed"
-                or self.workspace.has_succeeded(stack.id, run["run_id"])):
-            raise Blocked("credentials_missing")
-        owner = tuple(int(part) for part in self.uid.split(":"))
         directory = vault.parent
-        if not directory.exists():
-            directory.mkdir(mode=0o700, parents=True)
-            os.chown(directory, *owner)
+        if (stack.config.get("vault_generate") is not True or not first_start
+                or password.parent != directory or os.path.lexists(vault) or os.path.lexists(password)
+                or self.workspace.has_successful_start(stack.id, run["run_id"])):
+            raise Blocked("credentials_missing")
+
+        owner = tuple(int(part) for part in self.uid.split(":"))
         values = {
             "db_app_name": VAULT_APP_NAME, "db_app_role": VAULT_APP_NAME,
             "db_app_password": secrets.token_hex(24), "api_secret_key": secrets.token_hex(32),
-            "api_first_superuser": f"admin@{stack.id}.local", "api_first_superuser_password": secrets.token_hex(24),
+            "api_first_superuser": "admin@example.com", "api_first_superuser_password": secrets.token_hex(24),
             "api_uv_binary": "/assets/uv", "telegraf_binary": "/assets/telegraf",
         }
-        with TemporaryDirectory(prefix=".vault-", dir=directory) as temporary:
-            work = Path(temporary)
-            os.chown(work, *owner)
-            for name, content in (("password", secrets.token_hex(32) + "\n"), ("vars.yml", json.dumps(values, indent=2) + "\n")):
-                target = work / name
-                fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                with os.fdopen(fd, "w", encoding="utf-8") as output:
-                    output.write(content)
-                os.chown(target, *owner)
-            launch = self.container(f"albatross-vault-{run['run_id']}", "none", work, {}, [(work, "/vault", True)],
-                                    "ansible-vault", ["encrypt", "/vault/vars.yml", "--vault-password-file", "/vault/password"])
-            try:
-                command(launch)
-            except (OSError, subprocess.SubprocessError):
-                raise Blocked("vault_generation_failed") from None
-            finally:
-                self.remove_container(f"albatross-vault-{run['run_id']}")
-            if not (work / "vars.yml").read_bytes().startswith(b"$ANSIBLE_VAULT;"):
-                raise Blocked("vault_generation_failed")
-            created = []
-            try:
-                for source, target in ((work / "password", password), (work / "vars.yml", vault)):
-                    os.link(source, target)  # 대상이 이미 있으면 실패하므로 덮어쓰지 않는다.
-                    created.append(target)
-            except FileExistsError:
-                for target in created:
-                    target.unlink(missing_ok=True)
-                raise Blocked("credentials_missing") from None
-            except OSError:
-                for target in created:
-                    target.unlink(missing_ok=True)
-                raise Blocked("vault_generation_failed") from None
+        try:
+            if directory.resolve() != directory:
+                raise Blocked("credentials_missing")
+            directory.parent.mkdir(parents=True, exist_ok=True)
+            with TemporaryDirectory(prefix=".vault-", dir=directory.parent) as temporary:
+                work = Path(temporary)
+                os.chown(work, *owner)
+                for name, content in ((password.name, secrets.token_hex(32) + "\n"),
+                                      (vault.name, json.dumps(values, indent=2) + "\n")):
+                    target = work / name
+                    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                    with os.fdopen(fd, "w", encoding="utf-8") as output:
+                        output.write(content)
+                    os.chown(target, *owner)
+                container = f"albatross-vault-{run['run_id']}"
+                launch = self.container(container, "none", work, {}, [(work, "/vault", True)], "ansible-vault",
+                                        ["encrypt", f"/vault/{vault.name}", "--vault-password-file", f"/vault/{password.name}"])
+                try:
+                    command(launch)
+                finally:
+                    self.remove_container(container)
+                if not (work / vault.name).read_bytes().startswith(b"$ANSIBLE_VAULT;"):
+                    raise Blocked("vault_generation_failed")
+                # One rename publishes both files and preserves any nonempty destination.
+                try:
+                    work.rename(directory)
+                except OSError as exc:
+                    if exc.errno in {errno.EEXIST, errno.ENOTEMPTY, errno.ENOTDIR}:
+                        raise Blocked("credentials_missing") from None
+                    raise
+        except (OSError, subprocess.SubprocessError):
+            raise Blocked("vault_generation_failed") from None
         return True
 
     def exec_playbook(self, run, stack, root, dispatch, tag=None, on_tick=None, variables=None):
@@ -826,6 +829,7 @@ class Worker:
     def inspect_services(self, run, stack, root, targets, db, stopped):
         required = []
         observed = []
+        workload_units = []
         patroni = any(role == "db_standby" for _, role in targets.values())
         for unit in SERVICE_STEPS:
             roles = set(service_hosts(unit, patroni).split(":"))
@@ -837,14 +841,23 @@ class Worker:
             for node in nodes:
                 snapshot = json.loads((root / "progress" / f"{observed_unit}-{node}.json").read_bytes())
                 observed.append(snapshot)
+                if observed_unit != "patroni":
+                    workload_units.append(snapshot)
                 if patroni or unit != "postgresql" or node == db:
                     required.append(snapshot)
+        # The v2 database cluster can already be running before the application is first deployed.
+        first_start = not stopped and bool(workload_units) and all(
+            not service["installed"] and service["unit"] in {"inactive", "failed"} and not service["listening"]
+            for service in workload_units
+        )
         installed = all(service["installed"] for service in required)
         if all(service["unit"] in {"inactive", "failed"} and not service["listening"] for service in observed):
-            return ("stopped" if stopped or any(service["installed"] for service in observed) else "not_deployed"), installed
-        if not stopped and installed and all(service["unit"] == "active" and service["listening"] for service in required):
-            return "running", installed
-        return "partial", installed
+            state = "stopped" if stopped or any(service["installed"] for service in observed) else "not_deployed"
+        elif not stopped and installed and all(service["unit"] == "active" and service["listening"] for service in required):
+            state = "running"
+        else:
+            state = "partial"
+        return state, installed, first_start
 
     def start(self, run, stack, root, targets, db, record, *, installed):
         vpc = run["vpc_id"]
@@ -956,7 +969,7 @@ class Worker:
                 with self.prepare(run, stack, root, checkpoint) as (state, targets, db, stopped):
                     patroni = any(role == "db_standby" for _, role in targets.values())
                     checkpoint("deployment", "running", "service_check")
-                    observed, installed = self.inspect_services(run, stack, root, targets, db, stopped)
+                    observed, installed, first_start = self.inspect_services(run, stack, root, targets, db, stopped)
                     if run["action"] == "stop":
                         if observed in {"stopped", "not_deployed"}:
                             outcome = "already_stopped"
@@ -971,7 +984,7 @@ class Worker:
                             self.configure_logs(run, stack, root, checkpoint)
                             outcome = "already_running"
                         else:
-                            if self.ensure_vault(run, stack, observed):
+                            if self.ensure_vault(run, stack, first_start=first_start):
                                 checkpoint("deployment", "running", "vault_generated")
                             checkpoint("deployment", "running", "playbook_started")
                             with self.prepare_release(root):
@@ -1013,7 +1026,7 @@ class Worker:
                 with TemporaryDirectory(prefix="albatross-observe-") as temporary:
                     root = Path(temporary)
                     with self.prepare(run, stack, root, lambda *args, **kwargs: None) as (_, targets, db, stopped):
-                        service_state, _ = self.inspect_services(run, stack, root, targets, db, stopped)
+                        service_state, _, _ = self.inspect_services(run, stack, root, targets, db, stopped)
                         if stopped:
                             code = "ec2_stopped"
         except Blocked as exc:
