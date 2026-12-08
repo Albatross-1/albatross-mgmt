@@ -14,9 +14,9 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
 
-from app.audit_models import AuditProgress, NodeSettings, Observation, Web16Change
+from app.audit_models import AuditProgress, FindingGuide, NodeSettings, Observation, Web16Change
 from app.audit_runner import CCE_FILES, KISA_FILES, WEB16_PLAYBOOK, WEB16_SCRIPT, AuditUnavailable
-from app.audit_store import AuditStore
+from app.audit_store import AuditStore, web16_fails
 from app.audit_worker import process_one
 from app.main import app
 from tests import isolate_management_endpoint
@@ -43,7 +43,7 @@ def observation(scope="auto", *, repaired=False, nginx_passes=False) -> Observat
         "status": "pass" if nginx_passes else "fail",
         "evidence": "버전 비표시 확인" if nginx_passes else "초기 버전 표시 확인",
         "guide": {"category": "서비스 관리", "check": "응답 헤더 확인", "remediation": "server_tokens off",
-                  "method": "automatic", "script": True},
+                  "method": "automatic", "script": True, "remediable": True},
     }
     directory_listing = {**nginx, "code": "WEB-04", "title": "디렉터리 리스팅 제한"}
     return Observation.model_validate({
@@ -52,6 +52,21 @@ def observation(scope="auto", *, repaired=False, nginx_passes=False) -> Observat
         "services": [{"name": "Nginx", "unit": "nginx.service"}],
         "findings": {"auto": [linux, nginx, directory_listing], "linux": [linux], "nginx": [nginx]}[scope],
     })
+
+
+class FindingGuideTests(TestCase):
+    def test_web16_uses_remediation_flag_and_accepts_older_guides(self):
+        report = observation().model_dump()
+        guide = report["findings"][1]["guide"]
+        self.assertTrue(web16_fails(report))
+
+        del guide["remediable"]
+        self.assertTrue(FindingGuide.model_validate(guide).script)
+        self.assertFalse(FindingGuide.model_validate(guide).remediable)
+        self.assertFalse(web16_fails(report))
+
+        guide.update(script=False, remediable=True)
+        self.assertTrue(web16_fails(report))
 
 
 @skipUnless(TEST_DSN, "Set ALBATROSS_AUDIT_TEST_DSN to an isolated PostgreSQL database")

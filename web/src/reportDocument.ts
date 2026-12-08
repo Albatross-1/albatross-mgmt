@@ -72,7 +72,7 @@ export function itemMethod(row: ReportRow) {
   const method = itemAssessment(row)
   return method ? assessmentLabels[method] : '—'
 }
-export const itemAction = (row: ReportRow) => row.guide?.script ? '항목별 스크립트' : row.remedy ? '화면에서 조치' : row.guide ? '직접 조치' : '—'
+export const itemAction = (row: ReportRow) => row.guide?.remediable ? '항목별 스크립트' : row.remedy ? '화면에서 조치' : row.guide ? '직접 조치' : '—'
 export function itemRecheck(row: ReportRow) {
   if (!row.guide) return '—'
   return row.guide.method === 'manual' ? '조치 후 같은 점검 방법으로 확인하고 변경 근거를 기록합니다.' : '같은 범위를 재점검해 현재 설정과 판정을 확인합니다.'
@@ -99,7 +99,7 @@ export function reportGroups(rows: ReportRow[]) {
 }
 
 export function remedyCommand(row: ReportRow, apply = false) {
-  if (!row.guide?.script || !/^(U|WEB|D)-\d{2}$/.test(row.code) || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(row.assetId)) return
+  if (!row.guide?.remediable || !/^(U|WEB|D)-\d{2}$/.test(row.code) || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(row.assetId)) return
   const command = `ansible-playbook -i deployment.json remediate-kisa.yml --limit '${row.assetId}' -e kisa_control=${row.code}`
   return apply ? `${command} -e kisa_apply=true` : command
 }

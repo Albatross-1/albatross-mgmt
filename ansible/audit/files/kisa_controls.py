@@ -28,6 +28,10 @@ NGINX_CONTROLS = {
     "WEB-18": "dav_methods",
     "WEB-19": "ssi",
 }
+# Leave shadow permissions to the distribution's PAM and shadow-group policy.
+FILE_REMEDIATIONS = ("U-16", "U-19", "U-20", "U-21", "U-22", "U-29")
+REMEDIABLE = (*FILE_REMEDIATIONS, *NGINX_CONTROLS, "D-08")
+
 NGINX_MAIN = Path("/etc/nginx/nginx.conf")
 POSTGRESQL_UNIT = re.compile(r"(?:postgresql(?:-[0-9]+|@[\w.-]*)?|patroni(?:@[\w.-]*)?)\.service")
 PG_COMMAND = (
@@ -69,6 +73,7 @@ def guide_for(code):
     entry = CATALOG[code]
     return {
         "edition": 2026 if entry.get("page") else None,
+        "remediable": code in REMEDIABLE,
         **{key: entry[key] for key in ("category", "check", "remediation", "method")},
         **{key: entry[key] for key in ("page", "severity", "script") if key in entry},
     }

@@ -75,7 +75,7 @@ class StaleWeb16Plan(Exception):
 def web16_fails(report: dict) -> bool:
     return any(
         item["code"] == "WEB-16" and item["scope"] == "Nginx" and item["status"] == "fail"
-        and (item.get("guide") or {}).get("script") is True
+        and (item.get("guide") or {}).get("remediable") is True
         for item in report["findings"]
     )
 
