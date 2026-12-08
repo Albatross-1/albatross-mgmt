@@ -37,11 +37,27 @@
       ansible.builtin.service_facts:
       when: not infrastructure_telegraf.stat.exists
 
-    - name: 인프라가 수집기를 관리하는 호스트 건너뛰기
+    - name: 기존 Telegraf가 지표를 제공하는지 확인
+      vars:
+        albatross_progress_checkpoint: true
+      ansible.builtin.uri:
+        url: "http://{{ telegraf_bind_ip | default(ansible_host) }}:9273/metrics"
+        use_proxy: false
+        status_code: 200
+        return_content: true
+      register: existing_telegraf_metrics
+      until: existing_telegraf_metrics.status | default(-1) == 200 and 'cpu_usage' in existing_telegraf_metrics.content | default('')
+      retries: 10
+      delay: 2
+      when: >-
+        infrastructure_telegraf.stat.exists or
+        ansible_facts.get('services', {}).get('telegraf.service', {}).get('state') == 'running'
+
+    - name: 지표를 제공하는 기존 Telegraf 유지
       ansible.builtin.meta: end_host
       when: >-
         infrastructure_telegraf.stat.exists or
-        ansible_facts.get('services', {}).get('telegraf.service', {}).get('status', 'not-found') != 'not-found'
+        ansible_facts.get('services', {}).get('telegraf.service', {}).get('state') == 'running'
 
   tasks:
     - name: 지표 수집 서비스 계정 생성

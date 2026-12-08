@@ -132,7 +132,11 @@ class CallbackModule(CallbackBase):
         elif self.checkpoint_hosts:
             host = next(iter(self.checkpoint_hosts)) if len(self.checkpoint_hosts) == 1 else None
             self.append_event("succeeded", CHECKPOINTS[self.step], host)
-        else:
+        elif not (
+            self.step == "telegraf"
+            and any(event["step"] == "telegraf" and event["status"] == "succeeded"
+                    for event in self.snapshot["events"])
+        ):
             self.append_event("skipped")
 
     def append_event(self, status, evidence=None, host=None):
