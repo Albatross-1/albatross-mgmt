@@ -5,5 +5,21 @@
 - name: Nginx 설정과 서비스 시작
   ansible.builtin.import_tasks: configure.yml
 
+- name: Terraform Telegraf의 Loki 설정 확인
+  ansible.builtin.stat:
+    path: /etc/telegraf/telegraf.d/albatross-loki.conf
+    follow: false
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  register: infrastructure_nginx_loki
+
+- name: Terraform Telegraf에 Nginx 로그 읽기 권한 설정
+  ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/telegraf-nginx-log-access.yml"
+  vars:
+    telegraf_nginx_log_dir: /var/log/nginx
+    telegraf_log_user: telegraf
+  when: infrastructure_nginx_loki.stat.isreg | default(false)
+
 - name: 웹 상태 응답과 API 경로 확인
   ansible.builtin.import_tasks: verify.yml

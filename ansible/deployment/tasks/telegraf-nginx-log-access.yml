@@ -34,9 +34,10 @@
 
     - name: Telegraf 계정에 Nginx 로그 읽기 권한이 필요한 경로만 설정
       vars:
+        log_reader: "{{ telegraf_log_user | default('albatross-telegraf') }}"
         required_acl: >-
-          {{ ['user:albatross-telegraf:r-x', 'default:user:albatross-telegraf:r--']
-             if item.item == telegraf_nginx_log_dir else ['user:albatross-telegraf:r--'] }}
+          {{ ['user:' ~ log_reader ~ ':r-x', 'default:user:' ~ log_reader ~ ':r--']
+             if item.item == telegraf_nginx_log_dir else ['user:' ~ log_reader ~ ':r--'] }}
       ansible.builtin.command:
         argv: [setfacl, --modify, "{{ required_acl | join(',') }}", --, "{{ item.item }}"]
       loop: "{{ telegraf_nginx_acl.results | default([]) }}"

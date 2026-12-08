@@ -33,7 +33,7 @@ locals {
     mon-prometheus        = { from = "monitoring", to = "monitoring", port = 9090, end = 9090 }
     mon-grafana           = { from = "monitoring", to = "monitoring", port = 3000, end = 3000 }
     mon-cluster           = { from = "monitoring", to = "monitoring", port = 9094, end = 9094 }
-    # Loki(3100): 모니터링 서버끼리 Loki 지표를 수집하고, 각 서버가 로그를 모니터링 서버로 보냅니다(로그 수집기는 Ansible로 설치).
+    # Loki(3100): 모니터링 서버끼리 Loki 지표를 수집하고, 서비스 EC2의 Telegraf가 같은 AZ의 Loki로 로그를 보냅니다.
     mon-loki              = { from = "monitoring", to = "monitoring", port = 3100, end = 3100 }
     logs-web              = { from = "web", to = "monitoring", port = 3100, end = 3100 }
     logs-api              = { from = "api", to = "monitoring", port = 3100, end = 3100 }

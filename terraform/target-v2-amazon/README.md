@@ -54,7 +54,7 @@
 ### 0-5. 아직 자동이 아닌 것 (솔직한 현재 상태)
 - **SSH 공개 키는 자동입니다.** 팀 설치 프로그램이 관리 서버마다 키 한 쌍을 만들고, 그 공개 키를 웹 콘솔 컨테이너에 연결해 두어서 Terraform이 알아서 찾습니다. (3장)
 - **접속 허용 IP는 `terraform.tfvars`에 한 줄을 적어야 합니다.** 인터넷에서 IP를 자동 조회하는 방식은 "인프라 삭제"를 막아 제거했습니다. 적지 않으면 인프라는 만들어지지만 ALB 접속이 모두 닫혀 있고, 나중에 추가할 수 있습니다. (3장)
-- **Nginx, API, PostgreSQL, etcd, Telegraf 설치**는 이 폴더가 아니라 Ansible의 일입니다.
+- Ansible은 Nginx, API, PostgreSQL, etcd를 설치합니다. Telegraf는 EC2가 처음 부팅될 때 Terraform이 넣은 설정으로 설치됩니다.
 - **Grafana 화면 열기**는 보안상 인터넷에 열지 않고 SSM 통로로만 접속합니다.
 
 ## 1. 이 폴더가 하는 일
@@ -206,7 +206,7 @@ read -rp "채팅 ID 입력(여러 개면 쉼표로, 그룹은 -100으로 시작)
 | Grafana 알림 클러스터 | 켜진 직후 몇 분은 한 서버에서 `서버 1대 연결, 연결 실패 1대`로 보일 수 있습니다. 두 서버가 몇 분 간격으로 켜지기 때문이고, 5분쯤 뒤 `서버 2대 연결`로 바뀝니다. |
 | `EC2 지표: 서버 N대` | 정상은 9대입니다. 방금 지운 서버가 `종료됨` 상태로 약 1시간 AWS에 남아 있으면 18대, 27대처럼 늘어 보이고, 시간이 지나면 9대로 돌아옵니다. |
 | 수집 대상 | grafana·loki·prometheus·recovery는 `up` |
-| Telegraf 4개 down, 알림 4개(`api-a`, `api-c`, `db-a`, `db-c`) | **서비스 설치 전이면 정상** (Telegraf는 Ansible이 설치) |
+| Telegraf 수집 대상이 `down` | EC2 부팅 직후라면 cloud-init의 Telegraf 설치가 끝날 때까지 기다립니다. |
 | 마지막 줄 HTTPS 502 | Nginx 설치 전이면 정상 |
 
 ### 4-3. (선택) 화면 보기와 자동 복구 시험
@@ -267,7 +267,7 @@ read -rp "채팅 ID 입력(여러 개면 쉼표로, 그룹은 -100으로 시작)
 - 같은 서버는 240초 안에 다시 조치하지 않고, 1시간에 3회로 제한합니다. 횟수는 모니터링 서버마다 따로 셉니다.
 - 모니터링 서버가 2대 모두 꺼지면 자동 복구가 없습니다. 한 대만 살아 있으면 나머지를 다시 켜 줍니다.
 - Nginx·DB 같은 **프로세스 장애는 조치하지 않습니다.** EC2 상태만 봅니다.
-- Telegraf가 설치되기 전에는 API·DB 수집이 "응답 없음"으로 보이고 경고 알림이 뜹니다. 자동 조치와는 무관합니다.
+- EC2 부팅 직후에는 Telegraf가 켜지기 전까지 지표가 비어 있을 수 있습니다. 서비스 가동 전에도 Telegraf가 시작되면 CPU와 메모리 지표를 볼 수 있습니다.
 
 ## 6. 문제 해결
 
@@ -283,7 +283,7 @@ read -rp "채팅 ID 입력(여러 개면 쉼표로, 그룹은 -100으로 시작)
 | 계획 화면이 "만료"됨 | 정상입니다. "계획 확인"으로 다시 만든 뒤 적용합니다. |
 | 웹 주소에서 502/503 | 서비스(Nginx, API) 설치 전이라서입니다. 정상입니다. |
 | `mon.sh check`에서 Loki 503 | 켜진 직후 준비 중입니다. 1분 뒤 다시 확인합니다. 계속되면 서버 안에서 Loki 로그를 확인합니다. |
-| `mon.sh check`에서 Telegraf down, 알림 4개 | Telegraf를 Ansible이 설치하기 전이면 정상입니다. 이 경고는 Telegram으로 가지 않습니다. |
+| `mon.sh check`에서 Telegraf가 `down` | 설치와 첫 수집이 끝났는지 `/var/log/albatross-telegraf.log`에서 확인합니다. |
 | `mon.sh check`에 `Telegram 알림: 꺼짐` | 서버가 처음 켜질 때 `/albatross-amazon/telegram/bot-token`, `chat-id`를 못 읽은 것입니다. 3장의 두 줄을 넣고(이름 확인: `aws ssm get-parameters --region ap-northeast-2 --names /albatross-amazon/telegram/bot-token /albatross-amazon/telegram/chat-id --query "Parameters[].Name" --output text`에 이름 두 개가 나와야 합니다), 전체를 지우고 다시 만듭니다. 모니터링 서버의 첫 부팅 기록(`/var/log/albatross-monitoring-setup.log`)에 `[안내] Telegram 설정이 없어`가 있으면 이 경우입니다. |
 | 알림이 일부 사람에게만 옴 | 안 오는 사람이 봇 대화창에서 `/start`를 보냈는지 먼저 확인합니다. (텔레그램 규칙: 먼저 말을 건 사람에게만 봇이 보낼 수 있습니다.) 그 사람만 안 오면 입력한 채팅 ID가 맞는지 봅니다. 나머지 사람은 영향이 없습니다. |
 | 채팅 ID를 추가했는데 새 사람에게 안 옴 | 서버가 처음 켜질 때만 읽습니다. SSM 값을 바꾼 뒤 "인프라 삭제 → 구성"을 해야 적용됩니다. |
@@ -514,8 +514,8 @@ git diff --cached --name-only -- . ':(exclude)team.auto.tfvars' | grep -E 'tfvar
 
 ### 서비스 설치 때 알아야 할 것
 - 공개 ALB가 `/api`, `/api/*`는 API 서버로, 나머지는 웹 서버로 직접 보냅니다. **Nginx는 `/api`를 프록시하지 않습니다.** (`api_upstream` 변수는 없어졌습니다.)
-- 로그 수집기(Alloy 등)는 인벤토리 변수 `loki_push_urls`의 **모든 주소**로 보내고, 로그에 `host` 라벨(서버 이름)을 붙입니다.
-- API·DB 서버에 **Telegraf**를 설치해 주세요. 설치 전에는 수집 대상 4개가 `down`이라 알림(`api-a`, `api-c`, `db-a`, `db-c`)이 울립니다.
+- Telegraf는 같은 AZ의 Loki로 Nginx 접근·오류 로그와 FastAPI·PostgreSQL 서비스 로그를 보냅니다. 관리 웹은 EC2 ID로 해당 서버 로그를 찾습니다.
+- Web·API·DB를 가동하면 관리 웹에 각 서비스의 상태가 표시됩니다. 기존 EC2의 최초 부팅 설정을 바꿔 재시작하지 않으므로 현재 서버는 Telegraf 설정을 따로 갱신합니다.
 - 시험 중 찾은 DB 설정 한 줄을 실제 설정에도 반영해 주세요. (9-5 참고) `- host replication replicator 127.0.0.1/32 scram-sha-256`
 - 기존 `terraform.tfvars`에 `lab_certificate_directory`, `enable_az_priority`, `enable_dedicated_ingress` 같은 줄이 있다면 지우세요. (없어진 설정이라 경고가 납니다.)
 
@@ -543,7 +543,7 @@ git diff --cached --name-only -- . ':(exclude)team.auto.tfvars' | grep -E 'tfvar
 | 계획(plan) | 적용하기 전에 "무엇을 만들고 바꾸고 지울지" 미리 보여 주는 화면 |
 | etcd / Patroni | DB 둘 중 누가 책임자(Primary)인지 투표로 정하고 전환하는 도구. 투표는 3표가 필요해서 투표 전용 서버를 한 대 둡니다. |
 | Prometheus / Grafana / Loki | 수집·저장 / 판단·화면·알림 / 로그 보관 |
-| Telegraf | API·DB 서버의 CPU·메모리 같은 수치를 내보내는 프로그램 (Ansible이 설치) |
+| Telegraf | EC2의 CPU·메모리와 서비스 상태를 내보내고 로그를 전송하는 수집기 |
 | Docker / 컨테이너 | 프로그램을 설정째 담아 어디서나 똑같이 실행하는 방식 |
 | `.tfvars` | 개인 설정 값 파일 |
 | `.tftpl` | 값이 빈칸으로 들어 있는 틀 파일 |

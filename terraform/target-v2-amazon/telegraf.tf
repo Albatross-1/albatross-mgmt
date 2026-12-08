@@ -1,20 +1,55 @@
-# [Telegraf] Web·API·DB·etcd witness 서버가 부팅할 때 Telegraf를 설치하고 :9273에 지표를 엽니다.
-# 설치는 서비스 배포(Ansible) 전에 끝나므로 Nginx·API·DB를 올리기 전부터 서버 상태를 볼 수 있습니다.
-# 서비스별 수집 템플릿(telegraf/templates/*.conf)도 서버에 미리 넣어 두고, 서비스가 올라와 조건이 맞으면
-# 1분 안에 자동으로 켭니다(검사 후 적용). Ansible 은 지표를 정하지 않고 서비스만 설치합니다.
-# 모니터링 서버의 Prometheus는 복구 프로그램(/targets)이 알려 주는 목록(Role 태그 기준)으로 가져갑니다.
+# 서비스 EC2와 etcd 감시 노드에 Telegraf를 설치합니다.
+# Prometheus는 :9273에서 지표를 수집합니다. 서비스 로그는 같은 AZ의 Loki로 보냅니다.
 locals {
   telegraf_templates = { for f in fileset("${path.module}/telegraf/templates", "*.conf") : f => file("${path.module}/telegraf/templates/${f}") }
+  telegraf_boot_files = concat(
+    [
+      { path = "/opt/albatross/telegraf.conf", content = file("${path.module}/telegraf/telegraf.conf"), permissions = "0644" },
+      { path = "/opt/albatross/telegraf-setup.sh", content = file("${path.module}/telegraf/setup.sh"), permissions = "0755" },
+      { path = "/opt/albatross/telegraf-sync.sh", content = file("${path.module}/telegraf/sync.sh"), permissions = "0755" },
+    ],
+    [for name, body in local.telegraf_templates : { path = "/opt/albatross/telegraf-templates/${name}", content = body, permissions = "0644" }]
+  )
+  telegraf_start = [["bash", "/opt/albatross/telegraf-setup.sh"]]
+  telegraf_journal_units = {
+    web        = []
+    api        = ["fastapi.service"]
+    db         = ["patroni.service", "postgresql.service"]
+    db_standby = ["patroni.service"]
+    db_restore = ["postgresql.service"]
+  }
 
-  node_user_data = join("\n", ["#cloud-config", yamlencode({
-    write_files = concat(
-      [
-        { path = "/opt/albatross/telegraf.conf", content = file("${path.module}/telegraf/telegraf.conf"), permissions = "0644" },
-        { path = "/opt/albatross/telegraf-setup.sh", content = file("${path.module}/telegraf/setup.sh"), permissions = "0755" },
-        { path = "/opt/albatross/telegraf-sync.sh", content = file("${path.module}/telegraf/sync.sh"), permissions = "0755" },
-      ],
-      [for name, body in local.telegraf_templates : { path = "/opt/albatross/telegraf-templates/${name}", content = body, permissions = "0644" }]
-    )
-    runcmd = [["bash", "/opt/albatross/telegraf-setup.sh"]]
-  })])
+  node_user_data = "#cloud-config\n${yamlencode({
+    write_files = local.telegraf_boot_files
+    runcmd      = local.telegraf_start
+  })}"
+
+  workload_user_data = {
+    for name, node in var.instances : name => "#cloud-config\n${yamlencode({
+      write_files = concat(local.telegraf_boot_files, [
+        {
+          path        = "/opt/albatross/telegraf-service-health.sh"
+          content     = file("${path.module}/telegraf/service-health.sh")
+          permissions = "0755"
+        },
+        {
+          path        = "/opt/albatross/telegraf-service-health.conf"
+          content     = templatefile("${path.module}/telegraf/service-health.conf.tftpl", { role = node.role })
+          permissions = "0644"
+        },
+        ], contains(keys(local.monitoring_ips), node.zone) ? [{
+          path = "/opt/albatross/telegraf-loki.conf"
+          content = templatefile("${path.module}/telegraf/loki.conf.tftpl", {
+            role          = node.role
+            az            = var.zones[node.zone].availability_zone
+            project       = var.project
+            host          = name
+            journal_units = local.telegraf_journal_units[node.role]
+            loki_domain   = "http://${local.monitoring_ips[node.zone]}:3100"
+          })
+          permissions = "0644"
+      }] : [])
+      runcmd = local.telegraf_start
+    })}"
+  }
 }

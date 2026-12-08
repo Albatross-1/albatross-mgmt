@@ -77,7 +77,7 @@ resource "aws_route53_record" "db_writer" {
 resource "aws_instance" "etcd_witness" {
   count                       = local.target_count
   ami                         = coalesce(var.target_architecture.ami_id, local.default_ami_id)
-  user_data                   = local.node_user_data
+  user_data_base64            = base64gzip(local.node_user_data)
   instance_type               = var.target_architecture.witness_instance_type
   subnet_id                   = aws_subnet.witness[0].id
   vpc_security_group_ids      = [aws_security_group.target["etcd"].id]
@@ -96,9 +96,9 @@ resource "aws_instance" "etcd_witness" {
 
   depends_on = [aws_route.witness_egress, aws_route_table_association.witness]
 
-  # 최신 AMI가 새로 나와도 이미 만든 서버를 교체하지 않습니다.
+  # AMI와 최초 부팅 설정을 바꿔도 기존 etcd 감시 노드를 재시작하지 않습니다.
   lifecycle {
-    ignore_changes = [ami]
+    ignore_changes = [ami, user_data, user_data_base64]
   }
 
   tags = { Name = "${var.project}-etcd-witness", Role = "etcd" }

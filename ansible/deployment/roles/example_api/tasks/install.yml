@@ -133,6 +133,9 @@
     api_github_download: "{{ api_github_response.json | default(api_github_release) }}"
   when: api_github_release is defined or github_release_socket is defined
 
+- name: 예시 앱의 UUID 마이그레이션에 PostgreSQL 기본 함수 사용
+  ansible.builtin.import_tasks: uuid-migration.yml
+
 # 배포한 uv.lock에 맞춰 API용 Python 환경을 준비한다.
 - name: 잠금 파일에 맞춰 Python 의존성 설치
   ansible.builtin.command:

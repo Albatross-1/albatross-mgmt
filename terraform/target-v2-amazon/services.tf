@@ -134,7 +134,7 @@ resource "aws_instance" "node" {
   for_each = var.instances
 
   ami                         = coalesce(each.value.ami_id, local.default_ami_id)
-  user_data                   = local.node_user_data
+  user_data_base64            = base64gzip(local.workload_user_data[each.key])
   instance_type               = each.value.instance_type
   key_name                    = aws_key_pair.management.key_name
   associate_public_ip_address = false
@@ -150,9 +150,9 @@ resource "aws_instance" "node" {
 
   depends_on = [aws_iam_role_policy_attachment.ssm_database]
 
-  # 최신 AMI가 새로 나와도 이미 만든 서버를 교체하지 않습니다.
+  # AMI와 최초 부팅 설정을 바꿔도 기존 서비스 EC2를 재시작하지 않습니다.
   lifecycle {
-    ignore_changes = [ami]
+    ignore_changes = [ami, user_data, user_data_base64]
   }
 
   root_block_device {

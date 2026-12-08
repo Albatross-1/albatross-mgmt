@@ -7,13 +7,13 @@ fail=0
 
 # 1) 서버 EC2(Web·API·DB)와 etcd witness가 부팅할 때 Telegraf 설치 설정을 쓰도록 user_data 줄을 넣습니다.
 add_user_data() {
-  file="$D/$1"; pattern="$2"
-  if grep -q 'local.node_user_data' "$file"; then echo "[건너뜀] $1 이미 적용됨"; return; fi
+  file="$D/$1"; pattern="$2"; assignment="$3"
+  if grep -Eq '^  user_data(_base64)?[[:space:]]*=.*local\.(node_user_data|workload_user_data)' "$file"; then echo "[건너뜀] $1 이미 적용됨"; return; fi
   if [ "$(grep -c "$pattern" "$file")" -ne 1 ]; then echo "[실패] $1 에서 넣을 위치를 하나로 찾지 못했어요"; fail=1; return; fi
-  sed -i "/$pattern/a\\  user_data                   = local.node_user_data" "$file" && echo "[완료] $1"
+  sed -i "/$pattern/a\\  $assignment" "$file" && echo "[완료] $1"
 }
-add_user_data services.tf '^  ami  *= coalesce(each\.value\.ami_id'
-add_user_data target-database.tf '^  ami  *= coalesce(var\.target_architecture\.ami_id'
+add_user_data services.tf '^  ami  *= coalesce(each\.value\.ami_id' 'user_data_base64 = base64gzip(local.workload_user_data[each.key])'
+add_user_data target-database.tf '^  ami  *= coalesce(var\.target_architecture\.ami_id' 'user_data_base64 = base64gzip(local.node_user_data)'
 
 # 2) Prometheus가 가져갈 서버 역할에 web과 etcd를 더합니다 (기본값은 api, db, db_standby).
 R="$D/monitoring/recovery.py"

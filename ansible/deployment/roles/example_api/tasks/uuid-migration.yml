@@ -1,0 +1,21 @@
+---
+# 릴리스의 리비전 ID는 그대로 두어 이미 적용한 DB에서 마이그레이션을 반복하지 않습니다.
+- name: 예시 FastAPI의 UUID 전환 리비전 확인
+  ansible.builtin.stat:
+    path: "{{ example_api_uuid_migration }}"
+    follow: false
+  register: example_api_uuid_revision
+  vars:
+    example_api_uuid_migration: /opt/albatross-api/app/alembic/versions/d98dd8ec85a3_edit_replace_id_integers_in_all_models_.py
+
+- name: 예시 FastAPI의 UUID 전환에서 uuid-ossp를 사용하지 않도록 변경
+  ansible.builtin.replace:
+    path: "{{ example_api_uuid_revision.stat.path }}"
+    regexp: "{{ item.regexp }}"
+    replace: "{{ item.replacement }}"
+  loop:
+    - regexp: 'uuid_generate_v4\(\)'
+      replacement: 'gen_random_uuid()'
+    - regexp: '(?im)^[ \t]*op\.execute\([ \t]*[''"]CREATE EXTENSION IF NOT EXISTS ["'']?uuid-ossp["'']?[''"][ \t]*\)[ \t]*\n'
+      replacement: ''
+  when: example_api_uuid_revision.stat.isreg | default(false)
