@@ -151,6 +151,7 @@
         - {name: member.pem, content: "{{ albatross_etcd_certificates[inventory_hostname].cert }}"}
         - {name: member.key, content: "{{ albatross_etcd_certificates[inventory_hostname].key }}"}
       no_log: true
+      register: etcd_credentials
     - name: etcd 멤버 설정과 systemd 유닛 설치
       ansible.builtin.template:
         src: "{{ item.src }}"
@@ -161,11 +162,12 @@
       loop:
         - {src: templates/etcd-bootstrap.yml.j2, dest: /etc/albatross/db-ha/etcd.yml, group: albatross-db-ha, mode: '0640'}
         - {src: templates/etcd-bootstrap.service.j2, dest: /etc/systemd/system/etcd.service, group: root, mode: '0644'}
+      register: etcd_configuration
     - name: 각 etcd 서비스 시작
       ansible.builtin.systemd_service:
         name: etcd.service
         enabled: true
-        state: started
+        state: "{{ 'restarted' if etcd_credentials.changed or etcd_configuration.changed else 'started' }}"
         daemon_reload: true
     - name: 세 etcd 멤버의 TLS 연결과 합의 상태 확인
       ansible.builtin.command:

@@ -647,6 +647,35 @@ class Worker:
             raise Blocked("vault_generation_failed") from None
         return True
 
+    @staticmethod
+    def patroni_certificates(work, vpc, topology):
+        # Use an explicit profile: some host OpenSSL defaults already add CA extensions.
+        config = work / "openssl.cnf"
+        config.write_text(
+            "[req]\ndistinguished_name = identity\n[identity]\n[ca]\n"
+            "basicConstraints = critical,CA:TRUE\nkeyUsage = critical,keyCertSign,cRLSign\n",
+            encoding="utf-8",
+        )
+        openssl = "/usr/bin/openssl"
+        command([openssl, "req", "-config", str(config), "-x509", "-extensions", "ca",
+                 "-newkey", "rsa:2048", "-nodes", "-keyout", str(work / "ca.key"),
+                 "-out", str(work / "ca.pem"), "-days", "825", "-subj", "/CN=Albatross " + vpc])
+        certificates = {}
+        for member, address in sorted(topology.items()):
+            ext = work / "extensions"
+            ext.write_text(f"subjectAltName=IP:{address}\nextendedKeyUsage=serverAuth,clientAuth\n",
+                           encoding="utf-8")
+            command([openssl, "req", "-config", str(config), "-newkey", "rsa:2048", "-nodes",
+                     "-keyout", str(work / "node.key"), "-out", str(work / "node.csr"), "-subj", "/CN=" + member])
+            command([openssl, "x509", "-req", "-in", str(work / "node.csr"),
+                     "-CA", str(work / "ca.pem"), "-CAkey", str(work / "ca.key"),
+                     "-set_serial", "0x" + secrets.token_hex(16), "-days", "825",
+                     "-extfile", str(ext), "-out", str(work / "node.pem")])
+            certificates[member] = {"cert": (work / "node.pem").read_text(), "key": (work / "node.key").read_text()}
+        # The CA signing key stays in the controller's temporary directory.
+        return {"albatross_etcd_ca": (work / "ca.pem").read_text(),
+                "albatross_etcd_certificates": certificates}
+
     def patroni_bundle(self, run, stack, topology):
         parent = Path(stack.config["vault"]).parent
         directory = parent / f"db-ha-{run['vpc_id']}"
@@ -664,28 +693,8 @@ class Worker:
             with TemporaryDirectory(prefix=".db-ha-", dir=parent) as temporary:
                 work = Path(temporary)
                 os.chown(work, *owner)
-                # Keep the CA key off the servers. The published Vault contains only the issued certificates and node keys.
-                command(["/usr/bin/openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-                         "-keyout", str(work / "ca.key"), "-out", str(work / "ca.pem"), "-days", "825",
-                         "-subj", "/CN=Albatross " + run["vpc_id"],
-                         "-addext", "basicConstraints=critical,CA:TRUE",
-                         "-addext", "keyUsage=critical,keyCertSign,cRLSign"])
-                certificates = {}
-                for member, address in sorted(topology.items()):
-                    ext = work / "extensions"
-                    ext.write_text(f"subjectAltName=IP:{address}\nextendedKeyUsage=serverAuth,clientAuth\n",
-                                   encoding="utf-8")
-                    command(["/usr/bin/openssl", "req", "-newkey", "rsa:2048", "-nodes",
-                             "-keyout", str(work / "node.key"), "-out", str(work / "node.csr"),
-                             "-subj", "/CN=" + member])
-                    command(["/usr/bin/openssl", "x509", "-req", "-in", str(work / "node.csr"),
-                             "-CA", str(work / "ca.pem"), "-CAkey", str(work / "ca.key"),
-                             "-set_serial", "0x" + secrets.token_hex(16), "-days", "825",
-                             "-extfile", str(ext), "-out", str(work / "node.pem")])
-                    certificates[member] = {"cert": (work / "node.pem").read_text(), "key": (work / "node.key").read_text()}
                 values = {
-                    "albatross_etcd_ca": (work / "ca.pem").read_text(),
-                    "albatross_etcd_certificates": certificates,
+                    **self.patroni_certificates(work, run["vpc_id"], topology),
                     "albatross_pg_admin_password": secrets.token_hex(24),
                     "albatross_pg_replication_password": secrets.token_hex(24),
                     "albatross_patroni_rest_password": secrets.token_hex(24),
