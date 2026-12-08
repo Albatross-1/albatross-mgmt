@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { albAppResponse, albRouteObservation, emptyAlbTimeline, emptyServiceTimeline, observeAlb, observeServices } from '../src/availabilityTimeline.ts'
+import { albAppResponse, albRouteObservation, emptyAlbTimeline, emptyServiceTimeline, latestAvailabilityEvents, observeAlb, observeServices } from '../src/availabilityTimeline.ts'
 
 const east = { id: 'node-east', node_id: 'node-east', port: 8000, zone: 'ap-northeast-2a', state: 'healthy' }
 const west = { id: 'node-west', node_id: 'node-west', port: 8000, zone: 'ap-northeast-2c', state: 'healthy' }
@@ -195,4 +195,13 @@ test('keeps an observed service failure through a collection gap and waits for i
   assert.deepEqual(state.events.map(({ kind, signal, at }) => [kind, signal, at]), [
     ['outage', 'prometheus', 1], ['outage', 'collector', 2], ['recovery', 'collector', 4], ['recovery', 'prometheus', 6],
   ])
+})
+
+test('shows the twelve most recent ALB and service events together with newest first', () => {
+  const at = Array.from({ length: 15 }, (_, index) => index + 1)
+  const service = { ...emptyServiceTimeline, events: at.filter((value) => value % 2).map((value) => ({ at: value })) }
+  const alb = { ...emptyAlbTimeline, events: at.filter((value) => value % 2 === 0).map((value) => ({ at: value })) }
+  assert.deepEqual(latestAvailabilityEvents(service, alb).map((event) => event.at), at.slice(-12).reverse())
+  assert.equal(service.events[0].at, 1)
+  assert.equal(alb.events[0].at, 2)
 })

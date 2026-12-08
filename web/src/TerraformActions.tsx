@@ -146,7 +146,7 @@ export function TerraformActions({ stack, active, prerequisite, run, serviceBusy
   }
 
   return <div className="console-terraform-actions">
-    <div className="inventory-actions">
+    <div className="console-terraform-action-buttons">
       {stack && root ? <TerraformPlanControl key={stack.stack_id} root={root} stack={stack} active={enabledScope}
         block={commonBlock} variableEditing={execution?.variable_editing_enabled === true}
         onRun={onRun} onApplyPending={onApplyPending} onPlanningChange={onPlanningChange} onBusyChange={setPlanBusy} onViewConsole={onViewConsole}

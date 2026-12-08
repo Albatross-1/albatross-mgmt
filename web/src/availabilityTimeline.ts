@@ -56,6 +56,10 @@ export type AlbTimeline = Timeline & { vpcId: string | null }
 export const emptyAlbTimeline: AlbTimeline = { ...emptyTimeline, vpcId: null }
 export const emptyServiceTimeline = emptyTimeline
 
+export function latestAvailabilityEvents(services: Timeline, alb: AlbTimeline) {
+  return [...services.events, ...alb.events].sort((a, b) => b.at - a.at).slice(0, eventLimit)
+}
+
 export function albHealthState({ state, reason }: Pick<AlbTarget, 'state' | 'reason'>): CheckState | null {
   if (state === 'healthy') return 'healthy'
   if (state === 'unhealthy' || state === 'unhealthy.draining' || (state === 'unused' && reason === 'Target.InvalidState')) {

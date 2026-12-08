@@ -2,7 +2,7 @@ import { ArrowRight, Cloud, Globe, HardDrive, Layers, Lock, Network, Route, Serv
 import { useLayoutEffect, useMemo, useRef } from 'react'
 import type { ReactNode } from 'react'
 import { albMapTopology } from './albMapTopology'
-import { albStatus } from './AlbTopology'
+import { albStatus } from './albTargetStatus'
 import type { AwsInstance, AwsInventory, AwsRoute, AwsSubnet } from './awsInventory'
 import type { DatabaseBackup } from './databaseBackup'
 import { backupScheduleLabel } from './databaseBackup'

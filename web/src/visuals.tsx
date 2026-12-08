@@ -1,13 +1,13 @@
-import { ChartNoAxesCombined, Check, Clock, FileText, LoaderCircle, Minus, PanelsTopLeft, Server, X } from 'lucide-react'
+import { Check, Clock, LoaderCircle, Minus, Server, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 
 export type Tone = 'good' | 'bad' | 'muted' | 'blue'
 export type ResourceStatus = { label: string; tone: Tone; icon?: LucideIcon }
 
 const marks = { good: Check, bad: X, muted: Minus, blue: Clock }
-const serviceMarks = new Map([['NGINX', 'nginx'], ['FastAPI', 'fastapi'], ['PostgreSQL', 'postgresql']])
-const monitoringMarks = new Map<string, LucideIcon>([
-  ['Grafana', PanelsTopLeft], ['Loki', FileText], ['Prometheus', ChartNoAxesCombined],
+const serviceMarks = new Map([
+  ['NGINX', 'nginx'], ['FastAPI', 'fastapi'], ['PostgreSQL', 'postgresql'],
+  ['Grafana', 'grafana'], ['Loki', 'loki'], ['Prometheus', 'prometheus'],
 ])
 
 export function StatusMark({ tone, icon }: { tone: Tone; icon?: LucideIcon }) {
@@ -25,11 +25,11 @@ export function ResourceMark({ status }: { status: ResourceStatus }) {
 }
 
 export function WorkloadMark({ names }: { names: readonly string[] }) {
-  const mark = serviceMarks.get(names.find((name) => serviceMarks.has(name)) ?? '')
-  if (mark) return <img className="flow-service-mark" src={'/service-marks/' + mark + '.svg'} alt="" width={22} height={22} />
-  const Icon = monitoringMarks.get(names.find((name) => monitoringMarks.has(name)) ?? '')
-  return Icon ? <Icon className="flow-service-mark" size={21} aria-hidden="true" />
-    : <Server size={21} aria-hidden="true" />
+  const marks = [...new Set(names.map((name) => serviceMarks.get(name)).filter((mark) => mark !== undefined))]
+  if (!marks.length) return <Server size={21} aria-hidden="true" />
+  return <span className="flow-service-marks" aria-hidden="true">
+    {marks.map((mark) => <img className="flow-service-mark" key={mark} src={'/service-marks/' + mark + '.svg'} alt="" width={20} height={20} />)}
+  </span>
 }
 
 export function FleetStatusBar({ segments }: { segments: { tone: Tone; count: number }[] }) {

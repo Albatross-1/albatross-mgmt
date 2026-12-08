@@ -1,13 +1,9 @@
 import { Check, Clock3, SkipForward, Unplug, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { ResourceMark } from './visuals'
-import { currentOperationRuns, emptyOperationRunState, latestOperationSteps, operationRunPollInterval, pollOperationRuns } from './operationRuns'
+import { currentOperationRuns, emptyOperationRunState, latestOperationSteps, pollOperationRuns } from './operationRuns'
 import type { OperationEvent, OperationRun, OperationRunState } from './operationRuns'
-import { formatTime } from './time'
-
-const formatOperationDateTime = new Intl.DateTimeFormat('ko-KR', {
-  dateStyle: 'medium', timeStyle: 'medium', hourCycle: 'h23', timeZone: 'Asia/Seoul',
-}).format
+import { formatDateTimeWithSeconds, formatTime } from './time'
 
 const stepNames: Record<string, string> = {
   preflight: '사전 확인',
@@ -46,8 +42,8 @@ function RunMark({ status, run = false }: { status: OperationEvent['status']; ru
 
 function OperationTime({ at, full = false }: { at: string; full?: boolean }) {
   const timestamp = Date.parse(at)
-  return <time className="mono" dateTime={at} title={formatOperationDateTime(timestamp) + ' KST'}>
-    {full ? formatOperationDateTime(timestamp) : formatTime(timestamp)} KST
+  return <time className="mono" dateTime={at} title={formatDateTimeWithSeconds(timestamp) + ' KST'}>
+    {full ? formatDateTimeWithSeconds(timestamp) : formatTime(timestamp)} KST
   </time>
 }
 
@@ -85,18 +81,4 @@ export function OperationRunList({ runs, emptyLabel }: { runs: readonly Operatio
     ))}
 
   </div>
-}
-
-export function ServiceDeployPanel({ state }: { state: OperationRunState }) {
-  return <section className="card panel service-deploy-panel" aria-labelledby="service-deploy-title">
-    <header className="panel-heading">
-      <h2 id="service-deploy-title">서비스 배포</h2>
-      <span className="subtle mono">Ansible · {operationRunPollInterval / 1000}초</span>
-    </header>
-    <div className="operation-run-list">
-      <OperationRunFeed state={state} />
-      <OperationRunList runs={state.runs.filter(({ kind }) => kind === 'deploy')}
-        emptyLabel={state.checkedAt !== undefined ? '기록된 배포 실행이 없습니다.' : undefined} />
-    </div>
-  </section>
 }

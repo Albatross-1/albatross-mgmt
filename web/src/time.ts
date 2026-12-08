@@ -5,3 +5,7 @@ export const formatTime = new Intl.DateTimeFormat('ko-KR', {
 export const formatDateTime = new Intl.DateTimeFormat('ko-KR', {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Seoul',
 }).format
+
+export const formatDateTimeWithSeconds = new Intl.DateTimeFormat('ko-KR', {
+  dateStyle: 'medium', timeStyle: 'medium', hourCycle: 'h23', timeZone: 'Asia/Seoul',
+}).format

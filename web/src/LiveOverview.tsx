@@ -1,8 +1,7 @@
 import { Activity, ChevronDown, Cloud, ExternalLink, RefreshCw, Server, ShieldCheck, TriangleAlert } from 'lucide-react'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import { albStatus } from './AlbTopology'
-import { AlbTrafficPanel } from './AlbTrafficPanel'
+import { albStatus } from './albTargetStatus'
 import { emptyAlbTimeline, observeAlb } from './availabilityTimeline'
 import { catalogHasChecks, useAuditCatalog } from './auditApi'
 import type { AuditScope } from './auditApi'
@@ -25,7 +24,7 @@ import { fetchNodeMetrics } from './metricsData'
 import { compareAvailabilityZones, computeStatus, isMonitoringWitness, monitoringConnectionStatus, monitoringForNode, monitoringStatus, monitoringUnavailable, serviceStatus } from './monitoringStatus'
 import type { DeploymentObservation, MonitoringObservation, NodeStatuses } from './monitoringStatus'
 import { NodeStatusList } from './TopologyNodeCard'
-import { ServiceDeployPanel, useOperationRuns } from './OperationRunsPanel'
+import { useOperationRuns } from './OperationRunsPanel'
 import { InfrastructureConsole } from './InfrastructureConsole'
 import { AnsibleDeployment } from './AnsibleDeployment'
 import { operationGuidance } from './operationGuidance'
@@ -424,8 +423,6 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
     : inventory?.vpc ? { label: '인프라 관측 확인', tone: 'good' } : { label: '인프라 미구성', tone: 'muted' })
   const zones = [...serviceHealth.byZone].filter(([, { status }]) => status !== 'not_monitored')
     .sort(([left], [right]) => compareAvailabilityZones(left, right))
-  const monitors = inventory?.instances.filter((node) => node.role === 'monitoring' && !isMonitoringWitness(node))
-    .sort((left, right) => compareAvailabilityZones(left.availability_zone ?? '', right.availability_zone ?? '')) ?? []
 
   function selectNode(id: string) { setSelection({ kind: 'node', id }) }
 
@@ -494,38 +491,17 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
           </>}
         </OverviewWorkbench>
       )}
-      {awsAvailable && monitors.length > 0 && <section className="card panel console-monitoring-panel" aria-labelledby="overview-monitoring-services">
-        <header className="panel-heading">
-          <h2 id="overview-monitoring-services"><Activity size={16} aria-hidden="true" />모니터링 서비스</h2>
-        </header>
-        <div className="panel-body console-monitoring-nodes">
-          {monitors.map((node) => {
-            const services = observedServices.get(node.id)?.filter(({ kind }) => kind === 'service') ?? []
-            const observation = nodeMonitoring.get(node.id)
-            const status = observation ? monitoringStatus[observation.status] : monitoringStatus.awaiting_samples
-            return <div className="console-monitoring-node" key={node.id}>
-              <h3 title={node.availability_zone ?? undefined}>
-                {node.availability_zone ? 'AZ ' + node.availability_zone.slice(-1).toUpperCase() : node.name ?? node.id}
-              </h3>
-              {services.length > 0 ? <MonitoringServiceMarks services={services} />
-                : <ResourceMark status={healthFailure ? monitoringStatus.unavailable : status} />}
-            </div>
-          })}
-        </div>
-      </section>}
       <div className="console-observation-grid">
         {stackId && <InfrastructureConsole key={'infrastructure-console:' + stackId} stackId={stackId}
           active={active} openRequest={consoleRequest} />}
         <AnsibleDeployment stackId={stackId} active={active} prerequisite={operationPrerequisite} observationOnly={!terraformAvailable}
           terraformBusy={terraformBusy || terraformActive || applyPending} onBusyChange={setServiceBusy} onObservation={setDeployment} />
         {awsAvailable && !stackId && provisioning && <ProvisioningPanel key={inventory?.vpc?.id} inventory={inventory} services={observedServices} healthAt={serviceHealth.collectedAt} />}
-        {inventory?.vpc && <ServiceDeployPanel state={operationRuns} />}
         <RecoveryPanel status={recovery} watch={recoveryQuery.watch} error={recoveryQuery.error ?? recoveryQuery.watchError}
           operations={operationRuns} instances={inventory?.instances ?? []} evidence={evidence} onSelect={selectNode} />
         {inventory?.vpc && <AvailabilityPanel servicesByNode={observedServices} serviceCollectedAt={serviceHealth.collectedAt}
           alb={alb} nodes={[...inventory.instances, ...vmware.nodes]} />}
       </div>
-      {inventory?.vpc && <AlbTrafficPanel traffic={traffic} timeline={alb} instances={inventory.instances} vpcId={inventory.vpc.id} onSelect={selectNode} />}
     </>
   )
 }

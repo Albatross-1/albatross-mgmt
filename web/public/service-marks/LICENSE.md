@@ -1,3 +1,5 @@
+Nginx, FastAPI, PostgreSQL, Grafana and Prometheus marks are from [Simple Icons](https://github.com/simple-icons/simple-icons) under CC0. The Loki mark is from [Grafana Labs](https://grafana.com/static/img/logos/logo-loki.svg). The marks identify their respective services.
+
 # CC0 1.0 Universal
 
 ## Statement of Purpose

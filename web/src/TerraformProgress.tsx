@@ -181,7 +181,7 @@ export function TerraformProgress({ inventory, run, progress = applyProgress({ i
       <div><h2 id="terraform-title">{actions ? 'Terraform 인프라' : 'AWS 인프라 배포'}</h2>
         {inventory && <p>{inventory.project} · {inventory.region}</p>}</div>
       {demo && <span className="app-environment is-demo">모의 배포</span>}
-      {summary && <div className="console-terraform-summary" data-tone={summary.tone}><ResourceMark status={summary} /></div>}
+      {(actions || summary) && <div className="console-terraform-summary">{summary && <ResourceMark status={summary} />}</div>}
       {controls}
     </header>
     <div className="console-terraform-body">
