@@ -1,4 +1,20 @@
 ---
+- name: 컨테이너가 DB와 etcd 대상 세 대를 모두 읽었는지 확인
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: 누락되거나 비어 있는 인벤토리로 초기화를 진행하지 않음
+      ansible.builtin.assert:
+        that:
+          - groups.get('db', []) | length == 1
+          - groups.get('db_standby', []) | length == 1
+          - groups.get('etcd_bootstrap', []) | length == 1
+          - >-
+            ((groups.get('db', []) + groups.get('db_standby', []) + groups.get('etcd_bootstrap', [])) | sort)
+            == (albatross_etcd_members.keys() | list | sort)
+        fail_msg: DB 두 대와 etcd 투표 노드를 인벤토리에서 읽지 못했습니다.
+
 - name: 초기화할 PostgreSQL·etcd 노드 확인
   hosts: db:db_standby:etcd_bootstrap
   gather_facts: false

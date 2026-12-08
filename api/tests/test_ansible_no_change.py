@@ -2,7 +2,7 @@ import importlib.util
 import json
 import os
 import sys
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, skipUnless
@@ -305,6 +305,50 @@ class AnsibleNoChangeTest(TestCase):
             }, Mock())
         stack.patroni_members.assert_not_called()
         worker.exec_playbook.assert_not_called()
+
+    def test_database_bootstrap_inventory_is_readable_by_the_runner_uid(self):
+        module = load_worker()
+        worker = module.Worker.__new__(module.Worker)
+        vpc = "vpc-11111111"
+        primary, replica, witness = "i-11111111", "i-22222222", "i-33333333"
+        members = {primary: "10.0.1.2", replica: "10.0.2.2", witness: "10.0.3.2"}
+        stack = Mock(known_hosts="existing")
+        stack.patroni_members.return_value = (witness, members)
+        worker.patroni_bundle = Mock(return_value=Path("encrypted.yml"))
+
+        @contextmanager
+        def connect(_vpc, _nodes, directory):
+            (directory / "known-hosts").write_text("witness host key")
+            yield {witness: 2244}
+
+        def execute(_run, _stack, root, _playbook, **_credentials):
+            inventory = root / "db-ha" / "inventory.json"
+            self.assertEqual(inventory.stat().st_mode & 0o777, 0o644)
+            groups = json.loads(inventory.read_text())["all"]["children"]
+            enrolled = groups["etcd_bootstrap"]["hosts"][witness]
+            self.assertEqual(enrolled["ansible_port"], 2244)
+            self.assertIn(f"HostKeyAlias={witness}", enrolled["ansible_ssh_common_args"])
+            return 0
+
+        stack.connections.side_effect = connect
+        worker.exec_playbook = Mock(side_effect=execute)
+        targets = {primary: (members[primary], "db"), replica: (members[replica], "db_standby")}
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "source").mkdir()
+            (root / "source" / "deploy-patroni-bootstrap.yml").touch()
+            (root / "progress").mkdir()
+            (root / "known-hosts").write_text("existing keys")
+            groups = {}
+            for node, (address, role) in targets.items():
+                (root / "progress" / f"patroni-{node}.json").write_text('{"installed": false}')
+                groups[role] = {"hosts": {node: {
+                    "ansible_host": address, "ansible_ssh_common_args": f"-o HostKeyAlias={node}",
+                }}}
+            (root / "deployment.json").write_text(json.dumps({"all": {"children": groups}}))
+            worker.bootstrap_patroni({"vpc_id": vpc}, stack, root, targets, Mock())
+        worker.exec_playbook.assert_called_once()
+        self.assertEqual(stack.known_hosts, "existing")
 
     def test_database_bootstrap_rejects_a_witness_from_another_vpc(self):
         module = load_worker()

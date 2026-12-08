@@ -750,7 +750,10 @@ class Worker:
                     inventory["all"]["children"]["etcd_bootstrap"]["hosts"][witness]["ansible_port"] = ports[witness]
                 path = directory / "known-hosts"
                 path.write_bytes((root / "known-hosts").read_bytes() + path.read_bytes())
-                (directory / "inventory.json").write_text(json.dumps(inventory), encoding="utf-8")
+                path = directory / "inventory.json"
+                path.write_text(json.dumps(inventory), encoding="utf-8")
+                # The runner uses the Compose UID, which differs from this root service.
+                path.chmod(0o644)
                 if self.exec_playbook(run, stack, root, "deploy-patroni-bootstrap.yml", variables={
                     "albatross_db_cluster": vpc, "albatross_etcd_members": members,
                 }, cluster_bundle=bundle) != 0:
