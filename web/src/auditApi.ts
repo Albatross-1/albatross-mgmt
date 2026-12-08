@@ -33,6 +33,7 @@ export type FindingGuide = {
   remediation: string
   method: 'automatic' | 'manual'
   script?: boolean
+  remediable?: boolean
 }
 export type Finding = {
   code: string

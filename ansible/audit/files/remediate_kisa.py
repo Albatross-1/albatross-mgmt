@@ -14,10 +14,11 @@ from tempfile import NamedTemporaryFile
 
 from audit_node import nginx_finding, os_release, properties, read_command
 from kisa_controls import (
-    CATALOG,
     FILE_CONTROLS,
+    FILE_REMEDIATIONS,
     NGINX_CONTROLS,
     NGINX_MAIN,
+    REMEDIABLE,
     file_metadata,
     nginx_config_dump,
     nginx_configuration,
@@ -31,7 +32,7 @@ from kisa_controls import (
     web_observations,
 )
 
-ACTIONABLE = tuple(code for code, entry in CATALOG.items() if entry.get("script"))
+ACTIONABLE = REMEDIABLE
 
 
 def outcome(control, changed, before, after, message):
@@ -231,11 +232,13 @@ def postgres_change(apply):
 
 
 def remediate(control, apply, expected_plan=None):
-    if control in FILE_CONTROLS:
+    if control in FILE_REMEDIATIONS:
         return change_metadata(control, apply)
     if control in NGINX_CONTROLS:
         return nginx_change(control, apply, expected_plan)
-    return postgres_change(apply)
+    if control == "D-08":
+        return postgres_change(apply)
+    raise ValueError(f"조치가 구현되지 않은 항목입니다: {control}")
 
 
 def main():

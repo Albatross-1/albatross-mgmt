@@ -75,6 +75,7 @@ class FindingGuide(BaseModel):
     remediation: str = Field(min_length=1, max_length=800)
     method: Literal["automatic", "manual"]
     script: bool = False
+    remediable: bool = False
 
 
 class Finding(BaseModel):

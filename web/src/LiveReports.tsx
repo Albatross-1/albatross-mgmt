@@ -85,7 +85,7 @@ export function LiveReports({ preferredNodeId, onSelect, onAuditRequested }: {
       </p>}
       {report && selected?.web16_plan_id && <p className="subtle" role="status">WEB-16 재점검 완료 · 현재 보고서 갱신</p>}
       {report && selected ? <AuditReportSheet key={report.id} report={report} highlightWeb16={selected.audit_scope === 'nginx'}
-        renderWeb16={(row) => row.guide?.script && canPlanWeb16 ? <LiveWeb16Action reportId={report.id}
+        renderWeb16={(row) => row.guide?.remediable && canPlanWeb16 ? <LiveWeb16Action reportId={report.id}
           nodeName={selected.node_name} evidence={row.evidence} busy={Boolean(hasPendingRun || action)} latestAttempt={latestAttempt} reloadRuns={jobs.reload} /> : undefined} /> : !loadError && (
         <section className="card panel"><p className="panel-body subtle" role="status">
           {selectedId ? '점검 결과 조회 중' : jobs.runs ? '완료된 점검 없음' : '보고서 조회 중'}
