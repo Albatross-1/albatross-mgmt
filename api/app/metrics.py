@@ -130,7 +130,11 @@ def matches_labels(labels: dict, project_label: str, project: str, az: str | Non
 def node_overview(url: PrometheusTarget, node_label: str, node_id: str, project_label: str, project: str,
                   selector: str, interface_pattern: str, end: int,
                   availability_zone: str | None = None) -> dict[OverviewKey, OverviewSeries]:
-    cpu = f'cpu_usage_active{selector[:-1]},cpu="cpu-total"}}'
+    cpu_labels = f'{selector[:-1]},cpu="cpu-total"}}'
+    active = f"cpu_usage_active{cpu_labels}"
+    idle = f"cpu_usage_idle{cpu_labels}"
+    # Arithmetic drops the metric name so history stays on one series if the input changes.
+    cpu = f"(0 + {fresh_metric(active)}) or (100 - {fresh_metric(idle)})"
     memory = f"mem_used_percent{selector}"
     network = f'{selector[:-1]},interface=~{json.dumps(interface_pattern)},interface!="lo",interface!=""}}'
 
@@ -145,7 +149,7 @@ def node_overview(url: PrometheusTarget, node_label: str, node_id: str, project_
         by_interface = f"max by ({labels},interface) (rate({counter}[1m]) and {fresh(counter)})"
         return f"sum by ({labels}) ({by_interface})"
 
-    expressions = {"cpu": f"{cpu} and {fresh(cpu)}", "memory": f"{memory} and {fresh(memory)}",
+    expressions = {"cpu": cpu, "memory": f"{memory} and {fresh(memory)}",
                    "rx": network_rate("net_bytes_recv"), "tx": network_rate("net_bytes_sent")}
     query = " or ".join(f'label_replace(({expr}), "albatross_overview", "{key}", "__name__", ".*")'
                         for key, expr in expressions.items())

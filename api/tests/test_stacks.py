@@ -281,6 +281,9 @@ class StackTests(TestCase):
             self.assertIn(f'instance_id="{UBUNTU_NODE}"', query)
             if "albatross_overview" not in query:
                 return []
+            cpu_labels = f'{{instance_id="{UBUNTU_NODE}",project="test-ubuntu",cpu="cpu-total"}}'
+            self.assertIn(f"0 + (cpu_usage_active{cpu_labels}", query)
+            self.assertIn(f"100 - (cpu_usage_idle{cpu_labels}", query)
             self.assertIn('rate(net_bytes_recv', query)
             self.assertIn('rate(net_bytes_sent', query)
             self.assertIn('interface=~"eth.*|en.*"', query)
