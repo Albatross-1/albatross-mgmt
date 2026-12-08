@@ -225,8 +225,8 @@ resource "aws_lb_listener" "edge" {
 }
 
 resource "aws_lb_listener_rule" "api" {
-  # 새 구성에서는 공개 ALB가 Web만 담당하고 /api는 Nginx가 Internal ALB로 전달합니다.
-  count = local.target_enabled ? 0 : 1
+  # 기존 스택의 aws_lb_listener_rule.api[0] 주소를 유지한다.
+  count = 1
 
   listener_arn = aws_lb_listener.edge.arn
   priority     = 10

@@ -32,7 +32,7 @@ locals {
   use_direct_targets = !var.enable_dedicated_ingress || var.dedicated_ingress_stage
   direct_services = {
     for role, config in local.app_services : role => config
-    if local.use_direct_targets && !(local.target_enabled && role == "api")
+    if local.use_direct_targets
   }
   edge_target_arns = {
     for role, group in(local.use_direct_targets ? aws_lb_target_group.app : aws_lb_target_group.ingress) : role => group.arn

@@ -1,6 +1,6 @@
 # 새 팀 스택은 V2 구성을 사용합니다. 명시적인 null은 기존 구성을 유지합니다.
 variable "target_architecture" {
-  description = "Web→Internal ALB→HAProxy→API, PostgreSQL 이중화(Patroni+etcd), 모니터링 서버 구성을 켜는 입력입니다."
+  description = "PostgreSQL 이중화(Patroni+etcd), 모니터링 서버 구성을 켜는 입력입니다."
   type = object({
     witness_availability_zone = string      # etcd 3번이 들어갈 제3 가용 영역
     witness_db_cidr           = string      # 제3 AZ 프라이빗 DB 서브넷
@@ -10,7 +10,6 @@ variable "target_architecture" {
     witness_instance_type     = optional(string, "t3.micro")
     monitoring_instance_type  = optional(string, "t3.small")
     monitoring_volume_gib     = optional(number, 20)
-    proxy_count               = optional(number, 2)
   })
   # 입력 생략과 기존 구성의 명시적인 null을 구분합니다.
   default = {
