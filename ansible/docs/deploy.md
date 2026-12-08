@@ -2,7 +2,7 @@
 
 ### 첫 배포
 
-[deploy/sync-terraform.py](../../deploy/sync-terraform.py)가 생성한 배포 인벤토리를 사용합니다. 관리 VM에서 대상 서버에 연결할 경로와 검증한 SSH 호스트 키, 배포 키, 대상 아키텍처용 Linux `uv`·Telegraf 바이너리를 준비합니다. 아래 예시에서는 `example-fe`, `example-be`를 `albatross-mgmt` 옆에 내려받았다고 가정합니다. 명령은 `ansible/deployment/`에서 실행합니다. 전체 배포 진입점은 [deploy.yml](../deployment/deploy.yml)입니다.
+[deploy/sync-terraform.py](../../deploy/sync-terraform.py)가 생성한 배포 인벤토리를 사용합니다. 관리 VM에서 대상 서버에 연결할 경로와 검증한 SSH 호스트 키, 배포 키, 대상 아키텍처용 Linux `uv`를 준비합니다. x86_64 EC2에서 이전 수집기가 필요하면 자동으로 다운로드합니다. 그 외 대상에 이전 수집기를 설치할 때는 `telegraf_binary`로 실행 파일 경로를 지정합니다. 아래 예시에서는 `example-fe`, `example-be`를 `albatross-mgmt` 옆에 내려받았다고 가정합니다. 명령은 `ansible/deployment/`에서 실행합니다. 전체 배포 진입점은 [deploy.yml](../deployment/deploy.yml)입니다.
 
 ```sh
 (cd ../../../example-fe && npm ci && VITE_API_URL= npm run build)
@@ -21,7 +21,7 @@ ansible-playbook -i "$inventory_dir/deployment.json" deploy.yml \
 
 관리 화면은 공유 인벤토리 아래의 `ansible-progress/<run_id>.json`에서 실제 단계와 확인 시각을 읽습니다. Rocky와 Ubuntu를 각각 배포할 때 각 Terraform 상태의 VPC 및 프로젝트와 해당 인벤토리를 같이 지정합니다. `--check`는 진행 기록을 만들지 않습니다.
 
-Vault에는 `db_app_name`, `db_app_role`, `db_app_password`, `api_secret_key`, `api_first_superuser`, `api_first_superuser_password`, `api_uv_binary`, `telegraf_binary`를 넣습니다. `api_uv_binary`와 `telegraf_binary`에는 MGMT에서 읽을 수 있는 절대 경로를 지정합니다. `api_first_superuser`에는 예시 앱 로그인에 쓸 이메일을 지정합니다. 인벤토리의 DB DNS와 Vault의 앱 계정을 합쳐 API 환경을 생성합니다.
+Vault에는 `db_app_name`, `db_app_role`, `db_app_password`, `api_secret_key`, `api_first_superuser`, `api_first_superuser_password`를 넣습니다. CLI로 직접 배포할 때 `api_uv_binary`에는 관리 노드에서 읽을 수 있는 Linux 실행 파일 경로를 지정합니다. 관리 화면의 서비스 가동은 실행 이미지에 들어 있는 `uv`를 사용하며, 기존 `artifacts/uv`가 있으면 그 파일을 우선합니다. `api_first_superuser`에는 예시 앱 로그인에 쓸 이메일을 지정합니다. 인벤토리의 DB DNS와 Vault의 앱 계정을 합쳐 API 환경을 생성합니다.
 
 실행 순서는 [Ansible 작업 지침](../AGENTS.md)을 따릅니다. 첫 API 노드에서 Alembic과 초기 관리자 생성을 실행한 뒤 앱 DB 조회까지 확인합니다. 인벤토리에 `albatross_priority_proxy` 설정이 있는 Web·API 호스트에는 각 서비스가 준비된 뒤 HAProxy를 설치합니다.
 
@@ -37,7 +37,7 @@ Vault에는 `db_app_name`, `db_app_role`, `db_app_password`, `api_secret_key`, `
 
 Terraform의 `deployment_inventory` 출력을 Ansible 인벤토리로 사용합니다. 대상 ID를 별칭으로 확인된 SSH 호스트 키를 등록합니다. [deploy-web.yml](../deployment/deploy-web.yml)은 빌드된 React 파일과 Nginx 구성을 Web 그룹에 하나씩 배포합니다. [deploy-api.yml](../deployment/deploy-api.yml)은 잠금 파일이 포함된 예시 API를 API 그룹에 하나씩 배포합니다. 각 서비스는 자기 인스턴스의 응답 식별값을 헬스체크 헤더로 제공합니다.
 
-전체 배포와 개별 배포는 [roles/](../deployment/roles) 아래 역할을 공유합니다.
+전체 배포와 개별 배포는 [roles/](../deployment/roles) 아래 역할을 공유합니다. 웹과 API 역할은 설치, 서비스 설정, 응답 확인 순으로 읽으면 됩니다. 단일 PostgreSQL 역할은 배포판별 설정을 읽어 설치, 인증 설정, 앱 계정·DB 준비 순으로 실행합니다.
 
 ```bash
 ansible-playbook -i deployment.json deploy-web.yml -e "web_build_dir=/path/to/example-fe/dist"

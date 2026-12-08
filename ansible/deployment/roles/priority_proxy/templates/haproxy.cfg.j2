@@ -14,8 +14,8 @@ defaults
 
 frontend private_alb
     bind {{ ansible_host }}:{{ albatross_priority_proxy.bind_port }}
-    # AWS pings must still measure the local origin and the proxy itself.
-    # Ordinary requests can use the backup while ALB updates its weights.
+    # ALB 상태 검사는 같은 서버의 프록시와 원본 서비스가 응답하는지 확인한다.
+    # 일반 요청은 ALB 가중치가 갱신되는 동안 대기 서버로 보낼 수 있다.
     acl alb_check hdr(User-Agent) -m str ELB-HealthChecker/2.0
     acl local_check path -m str {{ albatross_priority_proxy.path }}
     use_backend local_health if alb_check local_check
@@ -26,7 +26,7 @@ backend local_health
     server local 127.0.0.1:{{ albatross_priority_proxy.port }}
 
 backend service_origins
-    # Only reconnect when no request was sent. Do not replay app errors or timeouts.
+    # 요청을 보내기 전에 연결에 실패한 경우에만 다시 연결한다.
     retry-on conn-failure
     retries 2
     option redispatch 1

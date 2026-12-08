@@ -24,6 +24,25 @@
       db_standby: [{service: PostgreSQL, kind: postgres, port: 5432}]
       db_restore: [{service: PostgreSQL, kind: postgres, port: 5432, installed_unit: postgresql.service}]
     configured_checks: "{{ telegraf_checks | default(group_names | intersect(role_checks.keys() | list) | map('extract', role_checks) | flatten) }}"
+  pre_tasks:
+    - name: Terraform이 설치하는 Telegraf 부팅 스크립트 확인
+      ansible.builtin.stat:
+        path: /opt/albatross/telegraf-setup.sh
+        get_checksum: false
+        get_mime: false
+        get_attributes: false
+      register: infrastructure_telegraf
+
+    - name: 시스템에 등록된 Telegraf 서비스 확인
+      ansible.builtin.service_facts:
+      when: not infrastructure_telegraf.stat.exists
+
+    - name: 인프라가 수집기를 관리하는 호스트 건너뛰기
+      ansible.builtin.meta: end_host
+      when: >-
+        infrastructure_telegraf.stat.exists or
+        ansible_facts.get('services', {}).get('telegraf.service', {}).get('status', 'not-found') != 'not-found'
+
   tasks:
     - name: 지표 수집 서비스 계정 생성
       ansible.builtin.user:
@@ -122,6 +141,14 @@
             owner: root
             group: root
             mode: "0755"
+
+    - name: 외부 바이너리가 필요한 기존 호스트의 입력 확인
+      ansible.builtin.assert:
+        that: telegraf_binary | default('') | length > 0
+        fail_msg: 이 호스트에 기존 수집기를 설치하려면 관리 노드에 대상 아키텍처의 Telegraf 실행 파일을 준비하세요.
+      when:
+        - not telegraf_config_only | default(false) | bool
+        - not telegraf_ec2_amd64
 
     - name: 그 외 대상에 관리 노드의 Telegraf 실행 파일 설치
       ansible.builtin.copy:

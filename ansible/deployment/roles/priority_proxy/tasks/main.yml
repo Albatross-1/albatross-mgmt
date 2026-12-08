@@ -49,7 +49,7 @@
   ansible.builtin.meta: flush_handlers
 
 - name: 기본 프록시 포트를 통한 응답 확인
-  # checkov:skip=CKV2_ANSIBLE_1: Same-host private probe. Public HTTPS terminates at ALB.
+  # checkov:skip=CKV2_ANSIBLE_1: 같은 호스트의 사설 주소만 확인한다. 공개 HTTPS는 ALB가 처리한다.
   ansible.builtin.uri:
     url: "http://{{ ansible_host }}:{{ albatross_priority_proxy.bind_port }}{{ albatross_priority_proxy.path }}"
     status_code: 200

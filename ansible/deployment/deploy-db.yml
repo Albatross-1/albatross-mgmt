@@ -1,4 +1,5 @@
 ---
+# 단일 DB와 복구 DB를 준비한다. Patroni 스택의 앱 DB는 별도 플레이북에서 현재 쓰기 노드에 만든다.
 - name: 등록된 DB 호스트의 PostgreSQL 준비
   hosts: "{{ db_deploy_hosts | default('db:db_restore') }}"
   serial: 1

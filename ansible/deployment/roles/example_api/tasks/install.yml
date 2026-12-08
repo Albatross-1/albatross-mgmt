@@ -1,5 +1,5 @@
 ---
-- name: 배포에 필요한 입력값 확인
+- name: API 인스턴스와 배포 파일 경로 확인
   ansible.builtin.assert:
     that:
       - albatross_node_id is match('^i-[a-f0-9]+$')
@@ -7,6 +7,7 @@
       - api_uv_binary is match('^/')
       - api_env_file is not defined or api_env_file is match('^/')
 
+# API 실행에 쓸 전용 계정을 먼저 만들어 앱 파일의 소유자로 지정한다.
 - name: API 서비스 계정 생성
   ansible.builtin.user:
     name: albatross-api
@@ -30,6 +31,7 @@
     group: root
     mode: "0755"
 
+# x86_64 EC2는 공식 배포본을 확인해 설치한다. 다른 아키텍처에는 실행기가 전달한 uv를 복사한다.
 - name: EC2에서 uv 직접 다운로드 및 설치
   when: ansible_facts.get('architecture') == 'x86_64'
   vars:
@@ -131,7 +133,8 @@
     api_github_download: "{{ api_github_response.json | default(api_github_release) }}"
   when: api_github_release is defined or github_release_socket is defined
 
-- name: 버전이 고정된 Python 패키지 동기화
+# 배포한 uv.lock에 맞춰 API용 Python 환경을 준비한다.
+- name: 잠금 파일에 맞춰 Python 의존성 설치
   ansible.builtin.command:
     argv: ["/usr/sbin/runuser", "-u", "albatross-api", "--", "/usr/local/bin/albatross-uv", "sync", "--locked", "--no-dev"]
     chdir: /opt/albatross-api

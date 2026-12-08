@@ -155,7 +155,7 @@ class AnsibleNoChangeTest(TestCase):
             root = Path(folder)
             for name in ("source", "artifacts"):
                 (root / name).mkdir()
-            for name in ("artifacts/uv", "vault", "vault-password"):
+            for name in ("vault", "vault-password"):
                 (root / name).touch()
             worker = module.Worker.__new__(module.Worker)
             worker.config = {"artifacts": root / "artifacts", "github_releases": True}
@@ -172,15 +172,31 @@ class AnsibleNoChangeTest(TestCase):
                 process = launch.return_value.__enter__.return_value
                 process.poll.return_value = process.returncode = 0
                 self.assertEqual(worker.exec_playbook(run, stack, root, "deploy.yml"), 0)
+                args = worker.container.call_args.args
+                self.assertEqual(json.loads(args[-1][-1])["api_uv_binary"], "/usr/local/bin/uv")
+                override_uv = (root / "artifacts/uv", "/assets/uv")
+                self.assertNotIn(override_uv, args[4])
+
+                override_uv[0].touch()
+                self.assertEqual(worker.exec_playbook(run, stack, root, "deploy.yml"), 0)
+                args = worker.container.call_args.args
+                self.assertEqual(json.loads(args[-1][-1])["api_uv_binary"], "/assets/uv")
+                self.assertIn(override_uv, args[4])
+
                 artifact = (root / "artifacts/telegraf", "/assets/telegraf")
                 self.assertNotIn(artifact, worker.container.call_args.args[4])
 
                 (root / "source/deploy-observability.yml").touch()
-                with self.assertRaisesRegex(module.Blocked, "artifacts_missing"):
-                    worker.exec_playbook(run, stack, root, "deploy.yml")
+                self.assertEqual(worker.exec_playbook(run, stack, root, "deploy.yml"), 0)
+                args = worker.container.call_args.args
+                self.assertNotIn(artifact, args[4])
+                self.assertNotIn("telegraf_binary", json.loads(args[-1][-1]))
+
                 artifact[0].touch()
                 self.assertEqual(worker.exec_playbook(run, stack, root, "deploy.yml"), 0)
-                self.assertIn(artifact, worker.container.call_args.args[4])
+                args = worker.container.call_args.args
+                self.assertIn(artifact, args[4])
+                self.assertEqual(json.loads(args[-1][-1])["telegraf_binary"], "/assets/telegraf")
 
     def test_host_worker_loads_deployment_helpers_without_extra_pythonpath(self):
         deploy = Path(__file__).resolve().parents[2] / "deploy"
@@ -208,7 +224,15 @@ class AnsibleNoChangeTest(TestCase):
                 worker.workspace = Mock()
                 worker.uid = f"{os.getuid()}:{os.getgid()}"
                 worker.revision = "a" * 64
-                worker.prepare = Mock(return_value=nullcontext((b"state", {}, "database", set())))
+                def prepare(run, stack, root, record):
+                    (root / "source/tasks").mkdir(parents=True)
+                    (root / "source/deploy-observability.yml").touch()
+                    (root / "source/tasks/telegraf-nginx-log-access.yml").touch()
+                    (root / "deployment.json").write_text('{"all":{"children":{}}}')
+                    return nullcontext((b"state", {}, "database", set()))
+
+                worker.prepare = prepare
+                worker.exec_playbook = Mock(return_value=0)
                 worker.inspect_services = Mock(return_value=(observed, True, False))
                 worker.prepare_release = Mock()
                 worker.verify_services = Mock()
@@ -218,6 +242,7 @@ class AnsibleNoChangeTest(TestCase):
                                "source_revision": worker.revision, "action": action, "vpc_id": "vpc-fixture"})
                 worker.inspect_services.assert_called_once()
                 worker.prepare_release.assert_not_called()
+                worker.exec_playbook.assert_not_called()
                 worker.service.assert_not_called()
                 self.assertEqual(worker.verify_services.call_count, int(action == "start"))
                 worker.workspace.record.assert_any_call(run_id, "deployment", "succeeded", outcome, finished="succeeded")

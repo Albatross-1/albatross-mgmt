@@ -629,7 +629,6 @@ class Worker:
         snapshot = root / "source"
         probes = root / "probes" if (root / "probes").is_dir() else snapshot
         deployment = dispatch == "deploy.yml"
-        legacy_monitoring = (snapshot / "deploy-observability.yml").is_file()
         needs_vault = deployment or (dispatch == "/trusted/verify.yml" and tag != "identity")
         inventory = root / "deployment.json"
         if dispatch == "/trusted/verify.yml" and tag != "identity" and (root / "active-db.json").exists():
@@ -652,19 +651,22 @@ class Worker:
                 raise Blocked("credentials_missing")
             mounts.extend(((recovery, "/credentials/vars"), (password, "/credentials/password")))
             vault_args = ["--vault-password-file", "/credentials/password", "-e", "@/credentials/vars"]
+        uv_binary = "/usr/local/bin/uv"
+        telegraf_binary = None
         if deployment:
             artifacts = Path(self.config["artifacts"])
-            required = [artifacts / "uv"]
-            mounts.append((artifacts / "uv", "/assets/uv"))
-            if legacy_monitoring:
-                required.append(artifacts / "telegraf")
-                mounts.append((artifacts / "telegraf", "/assets/telegraf"))
+            if (override_uv := artifacts / "uv").is_file():
+                uv_binary = "/assets/uv"
+                mounts.append((override_uv, uv_binary))
+            override_telegraf = artifacts / "telegraf"
+            if (snapshot / "deploy-observability.yml").is_file() and override_telegraf.is_file():
+                telegraf_binary = "/assets/telegraf"
+                mounts.append((override_telegraf, telegraf_binary))
             if not self.config.get("github_releases"):
                 web, api = Path(self.config["web_build"]), Path(self.config["api_source"])
-                required.extend((web / "index.html", api / "uv.lock"))
+                if not (web / "index.html").is_file() or not (api / "uv.lock").is_file():
+                    raise Blocked("artifacts_missing")
                 mounts.extend(((web, "/assets/web"), (api, "/assets/api")))
-            if any(not path.is_file() for path in required):
-                raise Blocked("artifacts_missing")
         release_socket = root / "github.sock"
         if deployment and release_socket.is_socket():
             mounts.append((release_socket, "/runtime/github.sock"))
@@ -677,13 +679,13 @@ class Worker:
             }
         extra = {
             "api_source_dir": "/assets/api", "web_build_dir": "/assets/web",
-            "api_uv_binary": "/assets/uv",
+            "api_uv_binary": uv_binary,
             "albatross_expected_distribution": stack.config["distribution"],
             "albatross_expected_release": stack.config["release"],
             **(variables or {}),
         }
-        if legacy_monitoring:
-            extra["telegraf_binary"] = "/assets/telegraf"
+        if telegraf_binary:
+            extra["telegraf_binary"] = telegraf_binary
         if deployment and release_socket.is_socket():
             extra["github_release_socket"] = "/runtime/github.sock"
         arguments = [
@@ -705,7 +707,7 @@ class Worker:
         try:
             with subprocess.Popen(launch, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                   stderr=subprocess.DEVNULL) as process:
-                timeout = self.releases.DOWNLOAD_WINDOW if deployment or dispatch == "deploy-observability.yml" else 150
+                timeout = self.releases.DOWNLOAD_WINDOW if deployment else 150
                 deadline = time.monotonic() + timeout
                 while process.poll() is None:
                     if on_tick:
@@ -889,26 +891,8 @@ class Worker:
                 self.service(run, stack, root, "postgresql", "start", db, patroni=True)
             if self.exec_playbook(run, stack, root, "deploy.yml", on_tick=follow_checkpoints) != 0:
                 raise Blocked("playbook_failed", failed_step or "deployment")
-        else:
-            self.configure_logs(run, stack, root, record)
 
         self.verify_services(run, stack, root, db, record, start=installed, patroni=patroni)
-
-    def configure_logs(self, run, stack, root, record):
-        source = root / "source"
-        if (not (source / "deploy-observability.yml").is_file()
-                or not (source / "tasks/telegraf-nginx-log-access.yml").is_file()):
-            return
-        groups = json.loads((root / "deployment.json").read_bytes())["all"]["children"]
-        routes = any("albatross_loki" in host for group in groups.values() for host in group["hosts"].values())
-        if routes:
-            record("logs", "running", "log_collection_check")
-        if self.exec_playbook(run, stack, root, "deploy-observability.yml", variables={"telegraf_config_only": True}) != 0:
-            raise Blocked("log_collection_failed", "logs")
-        if routes:
-            record("logs", "succeeded", "log_collection_ready")
-        else:
-            record("logs", "skipped", "log_collection_unconfigured")
 
     def verify_services(self, run, stack, root, db, record, *, start=False, patroni=False):
         for unit in SERVICE_STEPS:
@@ -981,7 +965,6 @@ class Worker:
                     else:
                         if observed == "running":
                             self.verify_services(run, stack, root, db, checkpoint, patroni=patroni)
-                            self.configure_logs(run, stack, root, checkpoint)
                             outcome = "already_running"
                         else:
                             if self.ensure_vault(run, stack, first_start=first_start):

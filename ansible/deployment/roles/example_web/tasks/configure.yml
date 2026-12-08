@@ -1,0 +1,21 @@
+---
+# Nginx가 새 설정을 검사한 뒤에만 다시 로드를 예약한다.
+- name: 사이트와 Nginx 상태 응답 설정
+  ansible.builtin.template:
+    src: nginx-web.conf.j2
+    dest: "{{ nginx_config_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+    validate: "/usr/sbin/nginx -t -c %s"
+  notify: Nginx 설정 다시 로드
+
+- name: Nginx를 시작하고 부팅 시 자동 실행 등록
+  ansible.builtin.systemd_service:
+    name: "{{ nginx_service }}"
+    enabled: true
+    state: started
+
+- name: 상태 확인 응답 설정 적용
+  ansible.builtin.meta: flush_handlers

@@ -8,4 +8,8 @@
 
 이미 팀 릴리스로 갱신한 VM에서 SSM 경로 설치를 다시 실행해도 호스트 Ansible 워커의 릴리스 경로를 유지합니다.
 
-서비스 가동 중 Telegraf를 설정합니다. 기존 지표와 함께 서비스 로그를 각 EC2와 같은 AZ의 등록 Loki로 보냅니다. 관리 화면의 조회 경로와 확인 방법은 [Prometheus·Loki 연결](docs/metrics.md#prometheus와-loki-연결)을 참고하세요.
+## Telegraf와 Loki
+
+`target-v2-amazon`에서 EC2를 처음 부팅하면 Terraform이 Telegraf를 설치합니다. 인프라가 수집기를 설치한 호스트에서는 서비스 가동 단계가 수집기 설치를 건너뜁니다. 수집기가 없는 기존 구성은 이전 설치 경로를 사용합니다.
+
+Terraform 수집기는 호스트 지표를 내보냅니다. 같은 AZ의 Loki로 서비스 로그를 전송하는 설정은 이전 수집기에 있습니다. 관리 화면에서 지표와 로그를 확인하는 방법은 [Prometheus·Loki 연결](docs/metrics.md#prometheus와-loki-연결)에 있습니다.

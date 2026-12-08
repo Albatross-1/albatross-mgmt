@@ -44,7 +44,7 @@ Terraform 출력의 VPC ID·리전·프로젝트와 state에 기록된 VPC 소�
 ## 호스트 워커와 SSM 연결
 
 1. VM에 AWS Session Manager 플러그인과 Python 3.12용 [관리 API 소스 및 의존성](../../api/)을 준비합니다. `/etc/albatross/ansible-web.env`에 그 소스·패키지를 찾을 `PYTHONPATH`, 현재 저장소 워커의 절대 경로인 `ALBATROSS_ANSIBLE_WORKER`, 워커 JSON의 절대 경로인 `ALBATROSS_ANSIBLE_CONFIG`를 설정합니다.
-2. [워커 JSON 예시](../../deploy/scripts/ansible-web-config.example.json)를 참고해 스택별 Terraform 경로·실행 잠금, 공유 디렉터리, SSH 키와 Vault 경로를 입력합니다. `ansible_source`는 이 저장소의 `ansible/deployment/`에 대한 절대 경로이고, 지문은 관리 API의 `digest(deployment_source(Path(...)))`으로 계산합니다. 워커의 `artifacts/uv`는 플레이북에 적힌 공식 배포본과 SHA-256을 확인해 준비합니다. `artifacts/telegraf`는 기존 `deploy-observability.yml`을 포함한 배포본에서만 필요합니다.
+2. [워커 JSON 예시](../../deploy/scripts/ansible-web-config.example.json)를 참고해 스택별 Terraform 경로·실행 잠금, 공유 디렉터리, SSH 키와 Vault 경로를 입력합니다. `ansible_source`는 이 저장소의 `ansible/deployment/`에 대한 절대 경로이고, 지문은 관리 API의 `digest(deployment_source(Path(...)))`으로 계산합니다. 워커는 이미지에 포함된 `uv`를 사용합니다. 대상 아키텍처에 맞춘 `artifacts/uv`가 있으면 그 파일을 우선합니다. `artifacts/telegraf`는 인프라 수집기가 없는 서버에 이전 방식을 적용할 때 x86_64 EC2 공식 설치 경로를 쓸 수 없는 대상에만 필요합니다.
    VM에서 사용 중인 [팀 릴리스 파일](../../deploy/releases/README.md)의 `MGMT_ANSIBLE_IMAGE` 값을 워커 JSON의 `ansible_image`에 사용합니다.
 3. 예시 앱의 비공개 FE·BE 릴리스를 읽을 GitHub 인증을 워커에 설정합니다. `github_releases.token_file`을 쓰려면 VM의 전용 파일에 저장하고 권한을 `0600`으로 제한합니다.
 4. VM의 `deploy/.env`에 같은 지문과 공유 경로를 적습니다. Terraform 실행 디렉터리와 이 공유 디렉터리가 관리 API의 `MGMT_UID`·`MGMT_GID`로 쓰기 가능한지 확인합니다.
@@ -82,7 +82,7 @@ ansible-playbook -i localhost, ../ansible/management/configure-prometheus-ssm.ym
 MGMT_DOCKER_SUDO=1 sh scripts/team-compose.sh deploy
 ```
 
-고정 배포 지문을 쓰는 VM은 API와 호스트 워커가 새 플레이북 지문을 함께 사용하도록 위의 등록 값을 갱신합니다. 조회와 서비스 실행기를 확인한 뒤 **서비스 가동**을 누르면 기존 Telegraf가 같은 AZ의 Loki로 서비스 로그를 보내도록 설정됩니다. 서비스가 이미 실행 중이면 Telegraf 설정과 서비스 상태를 확인합니다. [수집 항목과 로그 확인](../../ansible/docs/metrics.md#prometheus와-loki-연결)
+고정 배포 지문을 쓰는 VM은 API와 호스트 워커가 새 플레이북 지문을 함께 사용하도록 위의 등록 값을 갱신합니다. 인프라가 Telegraf를 설치한 호스트는 서비스 배포에서 이전 수집기 설정을 건너뜁니다. 이전 수집기를 쓰는 호스트는 해당 AZ의 Loki 주소로 로그를 보냅니다. 서비스가 이미 가동 중이면 배포를 반복하지 않고 서비스 상태를 확인합니다. [수집 항목과 로그 확인](../../ansible/docs/metrics.md#prometheus와-loki-연결)
 
 ### 개인 팀 VM의 Git 작업 트리 사용
 

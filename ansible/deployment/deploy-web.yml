@@ -3,6 +3,7 @@
   hosts: web
   vars:
     albatross_progress_step: nginx
+  # 같은 태스크를 두 웹 서버에서 끝낸 뒤 다음 태스크로 넘어가 정적 파일을 먼저 배치한다.
   strategy: linear
   become: true
   any_errors_fatal: true
