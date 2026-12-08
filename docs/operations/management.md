@@ -49,18 +49,6 @@ docker compose up -d --wait
 
 `MGMT_OPS_DIR`을 별도 위치로 지정할 때는 `MGMT_OPS_DIR=/path/to/ops sh init.sh`로 준비하고 `.env`에도 같은 경로를 설정합니다. DB 암호, AWS 인증, SSH 키, Vault와 인벤토리는 실행 환경에서 관리합니다.
 
-### 팀 CCE 카탈로그 갱신
-
-mgmt API와 CCE 워커는 `MGMT_AUDIT_REVISION`이 설정되어 있으면 지정된 Git 커밋의 카탈로그와 플레이북을 읽습니다. 배포 담당자는 대상 관리 VM마다 같은 [팀 CCE 변수 파일](../../ansible/management/team-cce.yml)을 사용합니다. 승인 커밋과 변수 파일이 포함된 체크아웃에서 실행하며, 기존 점검 작업이 끝난 뒤 서비스에 반영합니다.
-
-```sh
-ansible-playbook -i localhost, ansible/management/prepare-cce-audit.yml \
-  -e @ansible/management/team-cce.yml &&
-MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh up -d --no-deps --no-build --pull never api worker
-```
-
-준비 플레이북은 기존 CCE 인벤토리, 워크로드 SSH 키와 적용된 Terraform 상태를 검증한 뒤 점검 저장소와 VM 설정에 승인 커밋을 반영합니다. 위 Compose 명령은 현재 설치된 이미지로 API와 워커를 기동합니다. `/api/health`를 확인한 뒤 관리자 화면에서 **스크립트 동기화 → 새 점검 실행**을 진행합니다. 이번 커밋의 예상 자동 실행 목록은 Web 17개와 DB 11개입니다.
-
 ### 여러 AWS 스택 등록
 
 1. [스택 예시](../../deploy/stacks.example.json)를 `ops/inventory/stacks.json`으로 복사하고 `stack_id`, `project`와 `region`을 실제 환경에 맞춥니다. `project`는 Terraform의 `Project` 태그와 일치해야 합니다. 스택 ID와 프로젝트는 각각 고유해야 하며, `default_stack_id`가 가리키는 스택에 공용 VMware 인벤토리가 표시됩니다.
