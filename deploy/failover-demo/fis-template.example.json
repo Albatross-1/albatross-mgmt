@@ -1,0 +1,23 @@
+{
+  "description": "Stop one Albatross demo Web EC2 and start it again after one minute",
+  "targets": {
+    "WebInstance": {
+      "resourceType": "aws:ec2:instance",
+      "resourceArns": ["arn:aws:ec2:REGION:ACCOUNT_ID:instance/i-REPLACE_ME"],
+      "selectionMode": "ALL"
+    }
+  },
+  "actions": {
+    "StopWeb": {
+      "actionId": "aws:ec2:stop-instances",
+      "targets": { "Instances": "WebInstance" },
+      "parameters": {
+        "startInstancesAfterDuration": "PT1M",
+        "skipOsShutdown": "false"
+      }
+    }
+  },
+  "stopConditions": [{ "source": "none" }],
+  "roleArn": "arn:aws:iam::ACCOUNT_ID:role/REPLACE_ME",
+  "experimentOptions": { "accountTargeting": "single-account", "emptyTargetResolutionMode": "fail" }
+}

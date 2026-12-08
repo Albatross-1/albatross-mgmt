@@ -1,0 +1,39 @@
+{
+  "schemaVersion": "2.2",
+  "description": "Observe the fixed example FastAPI readiness endpoint through its internal AWS ALB.",
+  "parameters": {
+    "Action": { "type": "String", "allowedValues": ["inspect"], "interpolationType": "ENV_VAR" },
+    "Host": { "type": "String", "allowedPattern": "^internal-[a-z0-9-]+\\.[a-z0-9-]+\\.elb\\.amazonaws\\.com(\\.cn)?$", "interpolationType": "ENV_VAR" }
+  },
+  "mainSteps": [
+    {
+      "action": "aws:runShellScript",
+      "name": "apiProxyObservation",
+      "precondition": { "StringEquals": ["platformType", "Linux"] },
+      "inputs": {
+        "timeoutSeconds": "10",
+        "runCommand": [
+          "set -eu",
+          "[ \"${SSM_Action:-}\" = inspect ]",
+          "/usr/bin/python3 - <<'PY'",
+          "import http.client",
+          "import json",
+          "import os",
+          "import re",
+          "",
+          "host = os.environ.get('SSM_Host', '')",
+          "if not re.fullmatch(r'internal-[a-z0-9-]+\\.[a-z0-9-]+\\.elb\\.amazonaws\\.com(?:\\.cn)?', host):",
+          "    raise SystemExit(2)",
+          "connection = http.client.HTTPConnection(host, 80, timeout=4)",
+          "try:",
+          "    connection.request('GET', '/api/v1/utils/db-readiness/', headers={'Cache-Control': 'no-cache'})",
+          "    response = connection.getresponse()",
+          "    print(json.dumps({'http_status': response.status, 'node_token': response.getheader('X-Albatross-Node')}))",
+          "finally:",
+          "    connection.close()",
+          "PY"
+        ]
+      }
+    }
+  ]
+}

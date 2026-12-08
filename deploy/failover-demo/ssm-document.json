@@ -1,0 +1,37 @@
+{
+  "schemaVersion": "2.2",
+  "description": "Temporarily stop only the example Web nginx service. Schedule its restart before stopping it.",
+  "parameters": {
+    "Action": {
+      "type": "String",
+      "allowedValues": ["pause", "restore"],
+      "interpolationType": "ENV_VAR"
+    }
+  },
+  "mainSteps": [
+    {
+      "action": "aws:runShellScript",
+      "name": "webFailover",
+      "precondition": { "StringEquals": ["platformType", "Linux"] },
+      "inputs": {
+        "timeoutSeconds": "25",
+        "runCommand": [
+          "set -eu",
+          "case \"${SSM_Action:-}\" in",
+          "  pause)",
+          "    systemctl is-enabled --quiet nginx.service",
+          "    systemctl is-active --quiet nginx.service",
+          "    systemd-run --collect --unit=albatross-demo-nginx-restore --on-active=60s --timer-property=AccuracySec=1s /usr/bin/systemctl start nginx.service",
+          "    systemctl stop nginx.service",
+          "    ;;",
+          "  restore)",
+          "    systemctl start nginx.service",
+          "    systemctl stop albatross-demo-nginx-restore.timer 2>/dev/null || true",
+          "    ;;",
+          "  *) exit 2 ;;",
+          "esac"
+        ]
+      }
+    }
+  ]
+}

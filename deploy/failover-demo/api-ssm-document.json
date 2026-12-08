@@ -1,0 +1,68 @@
+{
+  "schemaVersion": "2.2",
+  "description": "Pause, restore or verify only the Albatross example FastAPI service.",
+  "parameters": {
+    "Action": { "type": "String", "allowedValues": ["pause", "restore", "inspect", "writer"], "interpolationType": "ENV_VAR" }
+  },
+  "mainSteps": [
+    {
+      "action": "aws:runShellScript",
+      "name": "apiFailover",
+      "precondition": { "StringEquals": ["platformType", "Linux"] },
+      "inputs": {
+        "timeoutSeconds": "25",
+        "runCommand": [
+          "set -eu",
+          "case \"${SSM_Action:-}\" in",
+          "  pause)",
+          "    systemctl is-enabled --quiet fastapi.service",
+          "    systemctl is-active --quiet fastapi.service",
+          "    systemd-run --collect --unit=albatross-demo-fastapi-restore --on-active=60s --timer-property=AccuracySec=1s /usr/bin/systemctl start fastapi.service",
+          "    systemctl stop fastapi.service",
+          "    if systemctl is-active --quiet fastapi.service; then exit 1; fi",
+          "    ;;",
+          "  restore)",
+          "    systemctl start fastapi.service",
+          "    systemctl stop albatross-demo-fastapi-restore.timer 2>/dev/null || true",
+          "    ;;",
+          "  inspect)",
+          "    /usr/bin/python3 - <<'PY'",
+          "import json",
+          "from urllib.request import build_opener, ProxyHandler",
+          "with build_opener(ProxyHandler({})).open('http://127.0.0.1:8000/api/v1/utils/db-readiness/', timeout=3) as response:",
+          "    print(json.dumps({'http_status': response.status, 'node_token': response.headers.get('X-Albatross-Node')}))",
+          "PY",
+          "    ;;",
+          "  writer)",
+          "    systemctl is-active --quiet fastapi.service",
+          "    systemd-run --quiet --wait --pipe --collect --uid=albatross-api --property=EnvironmentFile=/etc/albatross/example-api.env --property=RuntimeMaxSec=12s /opt/albatross-api/.venv/bin/python -c '",
+          "import json",
+          "import os",
+          "import psycopg",
+          "from sqlalchemy.engine import make_url",
+          "",
+          "try:",
+          "    url = make_url(os.environ[\"DATABASE_URL\"]).set(drivername=\"postgresql\")",
+          "    if not url.host or not url.host.startswith(\"db-writer.\") or url.port != 5432:",
+          "        raise ValueError(\"Writer address required\")",
+          "    with psycopg.connect(url.render_as_string(hide_password=False), connect_timeout=3,",
+          "                         target_session_attrs=\"read-write\") as connection:",
+          "        connection.execute(\"SET LOCAL statement_timeout = 1500\")",
+          "        address, writer = connection.execute(\"SELECT host(inet_server_addr()), NOT pg_is_in_recovery()\").fetchone()",
+          "        if not writer or not address:",
+          "            raise ValueError(\"Primary required\")",
+          "        connection.execute(\"CREATE TEMP TABLE albatross_failover_check (value integer) ON COMMIT DROP\")",
+          "        connection.execute(\"INSERT INTO albatross_failover_check VALUES (1)\")",
+          "        connection.rollback()",
+          "    print(json.dumps({\"server_address\": address, \"written_and_rolled_back\": True}))",
+          "except Exception:",
+          "    raise SystemExit(1) from None",
+          "'",
+          "    ;;",
+          "  *) exit 2 ;;",
+          "esac"
+        ]
+      }
+    }
+  ]
+}

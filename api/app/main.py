@@ -47,6 +47,7 @@ from .database_settings import database_dsn
 from .demo_data import DemoDataUnavailable, read_demo_data
 from .deployment_console import MAX_CURSOR, ConsoleSpool, console_directory, spool_path
 from .example_web import example_path, read_example_page
+from .failover_demo import make_router as make_failover_demo_router, observe_failover_demos
 from .incidents import Incident, IncidentCce, IncidentDetail, IncidentStore, Scope
 from .inventory import (
     AwsInventory, Instance, MultipleProjectVpcs, describe_vpc, find_vpc, instances_in_vpc, query_inventory, tag,
@@ -92,12 +93,14 @@ async def lifespan(app: FastAPI):
             await asyncio.to_thread(seed_bundled_source)
         except AuditUnavailable:
             logger.warning("CCE release scripts could not be prepared")
-    if os.getenv("MGMT_ENV") != "prod" or not (os.getenv("MGMT_STACKS_FILE") or all(traffic_probe_settings())):
+    if os.getenv("MGMT_ENV") != "prod":
         yield
         return
-    observers = [asyncio.create_task(observe_recovery())]
-    if os.getenv("MGMT_TERRAFORM_TARGETS_FILE"):
-        observers.append(asyncio.create_task(observe_ecs_cleanup()))
+    observers = [asyncio.create_task(observe_failover_demos(demo_catalog, elb_client))]
+    if os.getenv("MGMT_STACKS_FILE") or all(traffic_probe_settings()):
+        observers.append(asyncio.create_task(observe_recovery()))
+        if os.getenv("MGMT_TERRAFORM_TARGETS_FILE"):
+            observers.append(asyncio.create_task(observe_ecs_cleanup()))
     try:
         yield
     finally:
@@ -187,6 +190,17 @@ def elb_client(region: str):
 def traffic_catalog(region: str, project: str, refresh_slot: int, vpc_id: str | None = None) -> tuple[AwsInventory, list[Edge]]:
     inventory = query_inventory(ec2_client(region), project, vpc_id=vpc_id)
     return inventory, discover_edges(elb_client(region), inventory.vpc.id) if inventory.vpc else []
+
+
+def demo_catalog(stack: StackConfig) -> tuple[AwsInventory, list[Edge]]:
+    return traffic_catalog(stack.region, stack.project, int(monotonic() // 5), stack.vpc_id)
+
+
+def fresh_demo_catalog(stack: StackConfig) -> tuple[AwsInventory, list[Edge]]:
+    return traffic_catalog.__wrapped__(stack.region, stack.project, 0, stack.vpc_id)
+
+
+app.include_router(make_failover_demo_router(demo_catalog, fresh_demo_catalog, ec2_client, elb_client))
 
 
 @lru_cache(maxsize=8)

@@ -39,7 +39,7 @@ curl -fsS http://127.0.0.1:8001/api/health
 - 헬스체크가 `503`이면 `.env`의 `MGMT_ENV=dev` 설정을 확인하세요. 운영 API가 `401`이면 관리 화면에서 먼저 로그인하세요.
 - 헬스체크는 정상인데 데모 데이터가 없으면 `MGMT_DB_DSN`에 설정된 PostgreSQL에 데모 SQL을 적용했는지 확인하세요. [데모 DB 설정](../docs/operations/api.md#데모)
 
-운영 설정과 점검·복구 명령은 [운영 가이드](../docs/operations/api.md)에 있습니다. API 응답과 동작 조건은 [PRD](../docs/development/api-requirements.md)에서 확인하세요.
+운영 설정과 점검·복구 명령은 [운영 가이드](../docs/operations/api.md)에 있습니다. Web·FastAPI·PostgreSQL의 중지와 복구를 시연하려면 [실습 VPC 등록 절차](../docs/operations/failover-demo.md)를 참고하세요. API 응답과 동작 조건은 [PRD](../docs/development/api-requirements.md)에서 확인하세요.
 
 운영 현황에서 VPC를 추가하고 각 카드의 연필 버튼에서 표시 이름이나 호환 Terraform 연결을 설정할 수 있습니다. 웹 등록의 저장 위치와 기존 VPC 연결 방법은 [팀 설치 가이드](../docs/operations/team-install.md#4-같은-웹에서-aws-인프라-구성)를 참고하세요.
 

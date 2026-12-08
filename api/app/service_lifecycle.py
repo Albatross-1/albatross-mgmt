@@ -4,7 +4,10 @@ import os
 from datetime import UTC, datetime, timedelta
 from sqlite3 import Error as SQLiteError
 
+import psycopg
+
 from .ansible_workflow import DeploymentStore
+from .failover_demo_state import demo_active
 from .stack_state import deployment_binding
 from .terraform_execution import ExecutionError, TerraformExecutor
 
@@ -46,9 +49,11 @@ def guard_terraform(runner: TerraformExecutor, *, destroy: bool = False):
     stack_id = runner.target.stack_id
     store = service_store(stack_id, web_managed=runner.target.web_managed)
     try:
+        if demo_active(stack_id):
+            raise ExecutionError("failover_demo_busy")
         if store is not None and store.active(stack_id):
             raise ExecutionError("service_busy")
-    except (OSError, SQLiteError):
+    except (OSError, SQLiteError, ValueError, psycopg.Error):
         raise ExecutionError("service_state_unavailable") from None
     if destroy and runner.target.bound_vpc_id:
         raise ExecutionError("connected_vpc_destroy_protected")

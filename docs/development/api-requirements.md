@@ -165,3 +165,9 @@
 - AWS 비용 실데이터 연동의 완료 기준은 지정한 계정·기간의 서비스별 집계를 조회 권한으로 받아 출처, 집계일과 함께 반환하는 것이다. 개발 비용 표는 시드 데이터를 사용한다.
 
 실행과 요청 예시는 [README](../../api/README.md), CCE 작업 인터페이스는 [audit_api.py](../../api/app/audit_api.py), 사고 시각 계산과 저장은 [incidents.py](../../api/app/incidents.py)에 있다.
+
+## 실습 VPC 장애·복구 시연
+
+- `GET /api/stacks/{stack_id}/failover-demo`는 같은 VPC의 Web·FastAPI·PostgreSQL 시연 대상, 작업별 가능 여부와 진행 중인 실행을 반환한다. `GET .../timeline?vpc_id=…`는 스택과 VPC가 일치하는 저장 이벤트를 최신순으로 반환한다.
+- 시작 `POST`는 관리 세션·동일 출처, `Idempotency-Key`, 작업 종류와 승인한 인스턴스 ID를 확인한다. 같은 VPC에서 한 시연만 진행하고 Terraform 및 예시 서비스 작업과 함께 실행하지 않는다.
+- 서비스 시연은 재시작을 예약한 뒤 한 EC2의 고정 서비스만 중지한다. EC2 시연은 한 대의 자동 재기동을 검증한 FIS 실험을 사용한다. 복구 결과는 EC2 상태, 앱 응답, DB 승격·쓰기·복제 재합류를 관측한 뒤 저장한다.

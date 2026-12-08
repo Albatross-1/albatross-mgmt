@@ -30,6 +30,19 @@ jobs:
 
   api:
     runs-on: ubuntu-24.04
+    env:
+      ALBATROSS_FAILOVER_TEST_DSN: postgresql://albatross_test:integration_fixture@127.0.0.1:5432/failover_test
+    services:
+      failover-postgres:
+        image: postgres:18.6
+        env:
+          POSTGRES_DB: failover_test
+          POSTGRES_USER: albatross_test
+          POSTGRES_PASSWORD: integration_fixture
+        options: >-
+          --health-cmd "pg_isready -U albatross_test -d failover_test"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+        ports: ['5432:5432']
     defaults:
       run:
         working-directory: api

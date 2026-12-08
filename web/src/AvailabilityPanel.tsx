@@ -1,5 +1,7 @@
 import { Activity, ArrowRight, ArrowRightLeft, Check, TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { FailoverDemo } from './FailoverDemo'
+import { DemoObservation, useDemoHistory } from './FailoverHistory'
 import { emptyServiceTimeline, latestAvailabilityEvents, observeServices } from './availabilityTimeline'
 import type { AlbTimeline, AvailabilityEvent } from './availabilityTimeline'
 import type { AwsInstance } from './awsInventory'
@@ -42,7 +44,10 @@ function Observation({ event, names }: { event: AvailabilityEvent; names: Readon
   )
 }
 
-export function AvailabilityPanel({ servicesByNode, serviceCollectedAt, alb, nodes }: {
+export function AvailabilityPanel({ stackId, vpcId, busy, servicesByNode, serviceCollectedAt, alb, nodes }: {
+  stackId?: string
+  vpcId: string
+  busy: boolean
   servicesByNode: ReadonlyMap<string, ServiceObservation[]>
   serviceCollectedAt?: number
   alb: AlbTimeline
@@ -55,7 +60,11 @@ export function AvailabilityPanel({ servicesByNode, serviceCollectedAt, alb, nod
     setServiceTimeline((previous) => observeServices(previous, serviceCollectedAt, servicesByNode))
   }, [servicesByNode, serviceCollectedAt])
 
-  const events = latestAvailabilityEvents(serviceTimeline, alb)
+  const { events: saved, error } = useDemoHistory(stackId, vpcId)
+  const events = [
+    ...saved.map((event) => ({ type: 'demo' as const, at: Date.parse(event.observed_at), event })),
+    ...latestAvailabilityEvents(serviceTimeline, alb).map((event) => ({ type: 'live' as const, at: event.at, event })),
+  ].sort((a, b) => b.at - a.at)
   const names = new Map(nodes.map((node) => [node.id, node.name ?? node.id]))
 
   return (
@@ -65,9 +74,13 @@ export function AvailabilityPanel({ servicesByNode, serviceCollectedAt, alb, nod
         <span className="subtle mono">KST</span>
       </header>
       <div className="panel-body">
+        {stackId && <FailoverDemo stackId={stackId} vpcId={vpcId} busy={busy} />}
+        {error && <p className="subtle" role="status">저장된 시연 기록을 갱신하지 못했습니다.</p>}
         {events.length ? (
           <ol className="availability-list" aria-label="장애·복구 기록">
-            {events.map((event) => <Observation key={event.key} event={event} names={names} />)}
+            {events.map((item) => item.type === 'demo'
+              ? <DemoObservation key={item.event.run_id + ':' + item.event.kind} event={item.event} />
+              : <Observation key={item.event.key} event={item.event} names={names} />)}
           </ol>
         ) : <p className="subtle">{Number.isFinite(Math.max(serviceTimeline.at, alb.at)) ? '관측된 상태 변화 없음' : '헬스체크 수집 대기'}</p>}
       </div>

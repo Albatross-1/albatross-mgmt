@@ -5,12 +5,14 @@ from typing import Annotated, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
+import psycopg
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict
 
 from .ansible_workflow import REVISION, WorkflowError, checkout_source, digest
+from .failover_demo_state import demo_active
 from .service_lifecycle import READY, current_observation, service_store, terraform_state
 from .stack_state import deployment_binding
 from .stacks import selected_stack
@@ -24,6 +26,7 @@ ERRORS = {
     "idempotency_conflict": (409, "같은 배포 요청 ID에 다른 실행 정보가 이미 기록돼 있습니다."),
     "invalid_retry": (409, "이 스택에서 실패한 같은 작업만 재시도할 수 있습니다."),
     "state_busy": (409, "이 스택의 Terraform 또는 서비스 작업이 진행 중입니다."),
+    "failover_demo_busy": (409, "이 VPC의 장애 시연이 끝난 뒤 서비스를 가동하거나 중지하세요."),
     "service_not_ready": (409, "Terraform 구성과 등록된 배포 대상의 준비 상태를 확인한 뒤 시도하세요."),
     "credentials_missing": (409, "이 VPC를 가동하는 데 필요한 VM의 SSH 키와 애플리케이션 Vault를 확인하세요."),
     "origin_denied": (403, "등록된 관리 화면에서 요청하세요."),
@@ -158,6 +161,8 @@ def deploy(stack_id: str, body: Deployment, request_id: Annotated[UUID, Header(a
                 return prior
             if store.active(stack_id):
                 raise WorkflowError("deployment_busy")
+            if demo_active(stack_id):
+                raise WorkflowError("failover_demo_busy")
             state = terraform_state(runner)
             binding = active_binding(selected_stack(stack_id))
             if binding and body.action == "start" and not binding.get("can_start"):
@@ -179,7 +184,7 @@ def deploy(stack_id: str, body: Deployment, request_id: Annotated[UUID, Header(a
         if exc.code == "state_busy":
             raise failure("state_busy") from None
         raise failure("service_not_ready", reason_code=exc.code) from None
-    except (OSError, ValueError, sqlite3.Error):
+    except (OSError, ValueError, sqlite3.Error, psycopg.Error):
         raise failure("service_not_ready", reason_code="observation_failed") from None
 
 
@@ -199,13 +204,15 @@ def deployments(stack_id: str):
     try:
         runner = load_runner(stack)
         with runner.reserve():
+            if demo_active(stack_id):
+                raise ExecutionError("failover_demo_busy")
             state = terraform_state(runner)
             observation = current_observation(
                 store, stack_id, state.digest, binding.get("vpc_id") if binding else runner.target.bound_vpc_id,
             )
     except ExecutionError as exc:
         execution_block = exc.code
-    except (OSError, ValueError, sqlite3.Error):
+    except (OSError, ValueError, sqlite3.Error, psycopg.Error):
         execution_block = "observation_failed"
     state = observation["state"] if observation else "unknown"
     common_block = "deployment_busy" if work else execution_block

@@ -33,3 +33,7 @@
 5. 운영 스키마 갱신과 백업 복원 연습은 전용 검증 DB에서 실행하고, 조회된 레코드 수와 제약조건을 확인한다.
 
 테이블 관계와 ERD는 [DB 설계](db-schema.md), 시작 명령과 SQL 순서는 [README](../../db/README.md)에 있다.
+
+## 실습 VPC 장애·복구 기록
+
+관리 DB의 `albatross_failover_demo_run`은 스택 및 VPC별 실행 상태를 보존한다. `albatross_failover_demo_event`는 실행 ID와 관측 단계별 한 행을 저장한다. 같은 스택이나 VPC에서 활성 실행은 한 건만 허용한다.

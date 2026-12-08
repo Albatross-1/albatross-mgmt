@@ -18,6 +18,7 @@ const guidance: Record<string, OperationGuidance> = {
   origin_denied: { reason: '현재 주소에서 보낸 요청이 거부됐습니다.', next: '팀에 등록된 관리 화면 주소로 접속한 뒤 다시 시도하세요.' },
   state_busy: busy,
   service_busy: serviceBusy,
+  failover_demo_busy: { reason: '이 VPC에서 장애 시연이 진행 중입니다.', next: '장애·복구 관측에서 복구를 확인한 뒤 다시 누르세요.' },
   deployment_busy: serviceBusy,
   terraform_running: { ...busy, reason: '이 VPC에서 Terraform 작업이 진행 중입니다.' },
   plan_running: { ...busy, reason: '이 VPC에서 인프라 구성 계획을 처리하고 있습니다.' },

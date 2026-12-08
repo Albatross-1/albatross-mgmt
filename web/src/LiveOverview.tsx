@@ -499,8 +499,9 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
         {awsAvailable && !stackId && provisioning && <ProvisioningPanel key={inventory?.vpc?.id} inventory={inventory} services={observedServices} healthAt={serviceHealth.collectedAt} />}
         <RecoveryPanel status={recovery} watch={recoveryQuery.watch} error={recoveryQuery.error ?? recoveryQuery.watchError}
           operations={operationRuns} instances={inventory?.instances ?? []} evidence={evidence} onSelect={selectNode} />
-        {inventory?.vpc && <AvailabilityPanel servicesByNode={observedServices} serviceCollectedAt={serviceHealth.collectedAt}
-          alb={alb} nodes={[...inventory.instances, ...vmware.nodes]} />}
+        {inventory?.vpc && <AvailabilityPanel key={inventory.vpc.id} stackId={active ? stackId : undefined} vpcId={inventory.vpc.id}
+          busy={terraformBusy || terraformActive || applyPending || planPending || serviceBusy}
+          servicesByNode={observedServices} serviceCollectedAt={serviceHealth.collectedAt} alb={alb} nodes={[...inventory.instances, ...vmware.nodes]} />}
       </div>
     </>
   )

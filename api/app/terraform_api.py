@@ -36,6 +36,7 @@ ERROR_MESSAGES = {
     "state_changed": "등록된 Terraform 상태가 없거나 변경되었습니다.",
     "state_busy": "이 Terraform 상태에서 다른 작업이 진행 중입니다.",
     "service_busy": "이 스택의 서비스 가동 또는 중지가 진행 중입니다.",
+    "failover_demo_busy": "이 VPC의 장애 시연이 끝난 뒤 인프라를 변경하세요.",
     "service_state_unavailable": "이 스택의 Ansible 실행 대기열을 확인할 수 없습니다. 배포 실행기 설정을 확인하세요.",
     "plan_not_found": "이 스택의 계획을 찾을 수 없습니다. 다시 조회하세요.",
     "plan_expired": "계획이 만료되었습니다. 다시 생성하세요.",
@@ -49,7 +50,7 @@ ERROR_MESSAGES = {
 }
 HTTP_STATUS = {
     "state_busy": 409, "plan_not_found": 404, "plan_expired": 410, "configuration_not_found": 404,
-    "service_busy": 409, "service_state_unavailable": 409,
+    "service_busy": 409, "failover_demo_busy": 409, "service_state_unavailable": 409,
     "connected_vpc_destroy_protected": 409,
     "plan_not_ready": 409, "request_conflict": 409,
     "plan_approval_required": 409, "variable_editing_disabled": 404, "revision_conflict": 409, "stale_plan": 409,
@@ -204,7 +205,7 @@ def execution_status(stack_id: str):
         if exc.status_code == 404:
             raise
         code = exc.detail["code"]
-        busy = code in {"state_busy", "service_busy"}
+        busy = code in {"state_busy", "service_busy", "failover_demo_busy"}
         return {"stack_id": stack_id, "enabled": busy, "busy": busy, "destroy_allowed": False,
                 "variable_editing_enabled": variable_editing_enabled, "code": code, "message": exc.detail["message"]}
     return {"stack_id": stack_id, "enabled": True, "busy": False,
