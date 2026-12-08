@@ -8,6 +8,7 @@ release_image_file=
 release_overlay=
 active_version=
 release_operator=
+ansible_source_mode=
 
 docker_cli() {
     bin=${MGMT_DOCKER_CLI:-$(command -v docker)}
@@ -226,10 +227,25 @@ as_operator() {
 }
 
 host_runtime() {
-    set -- python3.12 "$deploy_dir/scripts/team-ansible-runtime.py" "$1" \
+    worker_action=$1
+    set -- python3.12 "$deploy_dir/scripts/team-ansible-runtime.py" "$worker_action" \
         --release-root "$release_root" --version "$candidate_version" --ops-dir "$ops_dir" \
         --image "$ansible_image" --transaction "$transaction" --deploy-dir "$deploy_dir" \
         --docker "${MGMT_DOCKER_CLI:-$(command -v docker)}"
+    if [ "$worker_action" = prepare ] && [ -n "$ansible_source_mode" ]; then
+        set -- "$@" --ansible-source-mode "$ansible_source_mode"
+        if [ "$ansible_source_mode" = worktree ]; then
+            if ! worktree_source=$(jq -er '.services.api |
+                ((.environment.MGMT_ANSIBLE_WORKTREE_DIR // "") |
+                  if . == "" then "/opt/albatross/team-ansible-source" else . end) as $target |
+                .volumes[] | select(.type == "bind" and .target == $target).source' \
+                "$transaction/candidate.json"); then
+                printf '%s\n' 'API의 Ansible 작업 트리 마운트를 확인하세요.' >&2
+                return 1
+            fi
+            set -- "$@" --worktree-source "$worktree_source"
+        fi
+    fi
     if [ "$(id -u)" -ne 0 ]; then
         set -- sudo -n "$@"
     fi
@@ -485,8 +501,18 @@ case "${1:-}" in
             sudo -v
         fi
         shift
+        case "${1:-}" in
+            --ansible-source=worktree|--ansible-source=release)
+                ansible_source_mode=${1#*=}
+                shift
+                ;;
+            --ansible-source=*)
+                printf '%s\n' 'Ansible 소스는 worktree 또는 release로 지정하세요.' >&2
+                exit 1
+                ;;
+        esac
         if [ "$#" -gt 1 ] || { [ "$#" -ne 0 ] && [ -n "${MGMT_IMAGE_ENV_FILE:-}" ]; }; then
-            printf '사용법: team-compose.sh %s [버전]\n' "$action" >&2
+            printf '사용법: team-compose.sh %s [--ansible-source=worktree|release] [버전]\n' "$action" >&2
             exit 1
         fi
         if [ "$#" -eq 1 ]; then

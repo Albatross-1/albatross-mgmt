@@ -257,6 +257,8 @@ class Rollout:
             raise RolloutError("릴리스 소스의 절대 경로가 필요합니다.")
         self.source = args.release_root.resolve()
         self.deploy = getattr(args, "deploy_dir", None)
+        self.ansible_source_mode = getattr(args, "ansible_source_mode", None)
+        self.worktree_source = getattr(args, "worktree_source", None)
         self.docker = getattr(args, "docker", None)
         self.ops = absolute(str(args.ops_dir))
         self.image = args.image
@@ -323,6 +325,18 @@ class Rollout:
         ], "팀 Ansible 배포 소스를 확인하지 못했습니다.").strip()
         return {"ansible_source": str(checkout), "source_revision": revision}
 
+    def source_settings(self, destination, config):
+        if self.ansible_source_mode == "worktree":
+            if self.worktree_source is None or not self.worktree_source.is_absolute():
+                raise RolloutError("API에 마운트한 Ansible 작업 트리의 절대 경로가 필요합니다.")
+            source = self.worktree_source.resolve()
+            if source.parts[-2:] != ("ansible", "deployment") or not (source / "deploy.yml").is_file():
+                raise RolloutError("API에서 사용할 Git 체크아웃의 ansible/deployment 폴더를 마운트하세요.")
+            return {"ansible_source": str(source), "worktree": True, "managed_release_source": False}
+        if self.ansible_source_mode == "release":
+            return {**self.release_source(destination), "worktree": False, "managed_release_source": True}
+        return self.release_source(destination) if config.get("managed_release_source") else {}
+
     def bootstrap_changes(self, automatic):
         config_file = self.ops / "ansible-web.json"
         files = (config_file, WORKER_ENV, WORKER_UNIT)
@@ -343,10 +357,11 @@ class Rollout:
             "container_uid": uid, "docker": docker, "ansible_image": self.image,
             "ops": str(self.ops), "workspace_state": str(workspace),
             "console_dir": str(Path(automatic["run_dir"]) / "deployment-console"),
-            **self.release_source(destination), "managed_release_source": True,
+            "managed_release_source": True,
             "artifacts": str(self.ops / "artifacts"), "web_build": str(self.ops / "artifacts/example-fe/dist"),
             "api_source": str(self.ops / "artifacts/example-be"), "stacks": {}, "automatic": automatic,
         }
+        config.update(self.source_settings(destination, config))
         environment = update_env("", {
             "ALBATROSS_ANSIBLE_CONFIG": config_file, "ALBATROSS_ANSIBLE_WORKER": destination / WORKER_PATH,
             "PYTHONPATH": destination / "api",
@@ -364,8 +379,12 @@ class Rollout:
                     changes = self.bootstrap_changes(automatic)
                     self.save(dict(phase="bootstrap" if changes else "optional", changes=changes))
                     if not changes:
+                        if self.ansible_source_mode:
+                            raise RolloutError("호스트 Ansible 워커를 등록한 뒤 배포 소스를 변경하세요.")
                         print("기존 Ansible 설정을 확인했습니다. 호스트 서비스를 등록하면 웹에서 사용할 수 있습니다.")
                 else:
+                    if self.ansible_source_mode:
+                        raise RolloutError("호스트 Ansible 워커를 설치한 뒤 배포 소스를 변경하세요.")
                     self.save(dict(phase="optional", changes=[]))
                     print("호스트 Ansible 워커가 설치되지 않은 VM입니다.")
                 return
@@ -398,8 +417,7 @@ class Rollout:
                 automatic.pop("workspace")
                 automatic.pop("uid")
                 config["automatic"] = automatic
-            if config.get("managed_release_source"):
-                config.update(self.release_source(destination))
+            config.update(self.source_settings(destination, config))
             if config.get("ansible_image") != self.image:
                 config["ansible_image"] = self.image
             if config != json.loads(config_change["before"]):
@@ -533,6 +551,8 @@ def main():
     parser.add_argument("--image", required=True)
     parser.add_argument("--transaction", type=Path, required=True)
     parser.add_argument("--deploy-dir", type=Path)
+    parser.add_argument("--ansible-source-mode", choices=("worktree", "release"))
+    parser.add_argument("--worktree-source", type=Path)
     parser.add_argument("--docker")
     args = parser.parse_args()
     if os.geteuid() != 0:

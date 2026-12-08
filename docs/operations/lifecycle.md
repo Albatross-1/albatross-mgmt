@@ -88,17 +88,15 @@ MGMT_DOCKER_SUDO=1 sh scripts/team-compose.sh deploy
 
 [팀 개발 변경 확인](team-install.md#개발-변경-확인)에서 변경 종류에 맞는 경로를 선택합니다. Terraform의 **Git 작업 트리** 선택은 VM의 `albatross-mgmt/terraform/`을 읽습니다. 앱 변수를 바꿀 때는 VM의 등록 입력을 사용하고, 계정 입력과 state는 VM의 운영 디렉터리에 둡니다. 편집 내용을 반영하려면 계획을 새로 만듭니다. Plan 생성 후 state가 바뀌면 다시 계획해야 합니다.
 
-Ansible은 위의 호스트 워커 준비를 한 뒤 워커 JSON에서 `ansible_source`를 해당 VM의 `albatross-mgmt/ansible/deployment/` 절대경로로 지정하고 `"worktree": true`를 추가합니다. 기존 스택의 SSM, SSH 키, Vault, 테스트 인벤토리와 공유 디렉터리는 같은 값을 유지합니다.
+개인 VM에서 웹으로 등록한 스택에 Git 체크아웃의 Ansible 파일을 시험하려면 저장소 루트에서 한 번 실행합니다.
 
-개인 테스트 VM의 `deploy/.env`에 다음 값을 설정합니다.
-
-```dotenv
-MGMT_ANSIBLE_WEB_STACKS=amazon,ubuntu
-MGMT_ANSIBLE_WORKTREE_DIR=/opt/albatross/team-ansible-source
-MGMT_ANSIBLE_WEB_STATE_HOST=/실제경로/ansible-workspace
+```sh
+MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update --ansible-source=worktree
 ```
 
-`MGMT_ANSIBLE_WEB_STATE_HOST`는 워커 JSON의 `workspace_state`와 같은 호스트 경로를 사용합니다. 가동 요청의 소스는 요청 시점에 고정되며, 워커가 주기적으로 실행하는 상태 확인은 설치된 Git 커밋의 점검 코드로 수행합니다. 개인 VM에서 파일을 고친 뒤에는 Compose나 워커를 재시작하지 않고 새 가동 요청을 할 수 있습니다. 배포를 고정 지문으로 운영하는 환경은 기존 `MGMT_ANSIBLE_DEPLOY_REVISION` 설정을 사용합니다.
+업데이트가 API에 마운트된 `ansible/deployment/`를 읽어 호스트 워커 설정에 등록합니다. 이후 `update`를 실행해도 작업 트리 선택이 유지됩니다. 파일을 고친 뒤 웹에서 **서비스 중지 → 서비스 가동**으로 확인하세요. 가동을 누르는 시점에 배포 파일을 고정합니다.
+
+팀 릴리스의 플레이북을 다시 사용하려면 같은 명령에 `--ansible-source=release`를 지정합니다. 특정 버전으로 바꿀 때는 옵션 뒤에 버전을 적습니다.
 
 ## 실습 서비스 상태 확인
 

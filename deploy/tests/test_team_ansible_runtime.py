@@ -98,6 +98,51 @@ class RolloutTests(TestCase):
         self.assert_original()
         self.assertFalse(self.rollout.directory.exists())
 
+    def test_update_switches_worktree_using_the_api_mount_and_preserves_vm_settings(self):
+        original = json.loads(self.config.read_bytes())
+        source = self.root / "team checkout" / "ansible" / "deployment"
+        source.mkdir(parents=True)
+        (source / "deploy.yml").write_text("---\n")
+        self.rollout.ansible_source_mode = "worktree"
+        self.rollout.worktree_source = source
+        self.rollout.prepare()
+        self.assert_original()
+        self.rollout.apply()
+        expected = {
+            **original, "ansible_source": str(source), "worktree": True,
+            "managed_release_source": False, "ansible_image": self.args.image,
+        }
+        self.assertEqual(json.loads(self.config.read_bytes()), expected)
+        self.rollout.finish()
+
+        self.rollout.ansible_source_mode = None
+        self.rollout.prepare()
+        self.rollout.apply()
+        self.assertEqual(json.loads(self.config.read_bytes()), expected)
+        self.rollout.finish()
+
+        self.rollout.ansible_source_mode = "release"
+        release = self.args.release_root / "ansible" / "deployment"
+        release.mkdir(parents=True)
+        (release / "deploy.yml").write_text("---\n")
+        self.command.return_value = "a" * 64
+        self.rollout.prepare()
+        self.rollout.apply()
+        self.assertEqual(json.loads(self.config.read_bytes()), {
+            **expected, "ansible_source": str(release), "worktree": False,
+            "managed_release_source": True, "source_revision": "a" * 64,
+        })
+        self.rollout.rollback()
+        self.assertEqual(json.loads(self.config.read_bytes()), expected)
+
+    def test_rejects_a_worktree_mount_without_the_team_playbook(self):
+        self.rollout.ansible_source_mode = "worktree"
+        self.rollout.worktree_source = self.root / "team" / "ansible" / "deployment"
+        with self.assertRaisesRegex(runtime.RolloutError, "ansible/deployment"):
+            self.rollout.prepare()
+        self.assert_original()
+        self.assertEqual(self.commands_for_service(), [])
+
     def test_worker_env_remains_compatible_with_legacy_reader_and_dependencies(self):
         packages = "/existing/api/.venv/lib/python3.12/site-packages"
         self.environment.write_text(self.environment.read_text().replace(

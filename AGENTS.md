@@ -1,5 +1,9 @@
 # Albatross 관리 저장소 작업 지침
 
+## 팀 공유 확인
+
+- 변경 전에 팀원이 Git의 소스와 공통 설치·업데이트 명령으로 같은 동작을 재현할 수 있는지 확인한다. 공통 설정과 생성 절차는 Git에 반영하고, VM별 설정은 해당 VM에서 생성한다.
+
 - VMware `261201-mgmt`의 관리 코드와 Compose 설정 작업은 `/home/user1/albatross-mgmt`에서 진행한다. 시작할 때 `git rev-parse --show-toplevel`로 경로를 확인한다.
 - 관련 계약을 확인하고 해당 서비스의 기존 테스트를 실행한다. [화면](docs/development/web-requirements.md) · [API](docs/development/api-requirements.md) · [관리 DB](docs/development/db-requirements.md)
 - 실행 경로와 팀 설치가 함께 바뀌면 통합 Compose 구성과 [팀 설치 가이드](docs/operations/team-install.md)를 대조한다.
