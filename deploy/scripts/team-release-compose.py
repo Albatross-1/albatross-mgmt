@@ -3,6 +3,7 @@
 import argparse
 import json
 from pathlib import Path
+import sys
 
 
 RELEASE_PATHS = ("deploy/ansible/files", "deploy/monitoring", "deploy/scripts", "db/sql")
@@ -17,6 +18,7 @@ STATE_SETTINGS = {
     "postgres": ("POSTGRES_DB", "POSTGRES_USER"),
     "worker": ("MGMT_DB_NAME", "MGMT_DB_USER"),
 }
+SANDBOX_DIRECTORY = "/run/albatross-terraform"
 IMAGES = {"gateway": "MGMT_FE_IMAGE", "api": "MGMT_API_IMAGE", "schema": "MGMT_API_IMAGE",
           "worker": "MGMT_WORKER_IMAGE", "personal-recovery": "MGMT_API_IMAGE",
           "personal-recovery-ingress": "MGMT_FE_IMAGE", "db-recovery": "MGMT_API_IMAGE"}
@@ -51,6 +53,20 @@ def release_overlay(config, checkout, root, ops, pins):
     return {"services": updated}
 
 
+def missing_mounts(config, *, before_sandbox=False):
+    missing = []
+    for name, service in config["services"].items():
+        for volume in service.get("volumes", ()):
+            if volume["type"] != "bind":
+                continue
+            source, target = volume["source"], volume["target"]
+            if before_sandbox and (name, source, target) == ("api", SANDBOX_DIRECTORY, SANDBOX_DIRECTORY):
+                continue
+            if not Path(source).exists():
+                missing.append((source, name, target))
+    return missing
+
+
 def verify_continuity(config, previous):
     for container in previous:
         name = container["service"]
@@ -82,8 +98,15 @@ def main():
     verify = commands.add_parser("verify")
     for key in ("config", "previous"):
         verify.add_argument(f"--{key}", type=Path, required=True)
+    mounts = commands.add_parser("check-mounts")
+    mounts.add_argument("--before-sandbox", action="store_true")
     args = parser.parse_args()
     try:
+        if args.action == "check-mounts":
+            absent = missing_mounts(json.load(sys.stdin), before_sandbox=args.before_sandbox)
+            for source, service, target in absent:
+                print(f"마운트 원본이 없습니다. {source} ({service} → {target})", file=sys.stderr)
+            return 1 if absent else 0
         config = load(args.config)
         if args.action == "overlay":
             pins = dict(line.split("=", 1) for line in args.pins.read_text().splitlines() if line)
@@ -96,4 +119,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

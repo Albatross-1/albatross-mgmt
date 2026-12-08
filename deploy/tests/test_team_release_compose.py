@@ -2,6 +2,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 SPEC = importlib.util.spec_from_file_location(
@@ -46,3 +47,25 @@ class TeamReleaseComposeTests(unittest.TestCase):
         config["services"]["api"]["volumes"][0]["source"] = "/other/terraform"
         with self.assertRaisesRegex(ValueError, "/srv/team-terraform"):
             release.verify_continuity(config, previous)
+
+    def test_preflight_waits_for_only_the_team_sandbox_bind(self):
+        path = release.SANDBOX_DIRECTORY
+        other = "/ops/terraform"
+        config = {"services": {
+            "api": {"volumes": [
+                {"type": "bind", "source": path, "target": path},
+                {"type": "bind", "source": other, "target": "/srv/team-terraform"},
+            ]},
+            "postgres": {"volumes": [
+                {"type": "volume", "source": "database", "target": "/var/lib/postgresql"},
+            ]},
+        }}
+        with patch.object(Path, "exists", return_value=False):
+            self.assertEqual(release.missing_mounts(config, before_sandbox=True), [
+                (other, "api", "/srv/team-terraform"),
+            ])
+            self.assertEqual(release.missing_mounts(config), [
+                (path, "api", path), (other, "api", "/srv/team-terraform"),
+            ])
+        with patch.object(Path, "exists", return_value=True):
+            self.assertEqual(release.missing_mounts(config), [])

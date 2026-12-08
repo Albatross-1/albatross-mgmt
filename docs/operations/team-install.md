@@ -79,7 +79,7 @@ MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update
 
 공통 릴리스의 Compose와 이미지를 별도 경로에 준비해 기존 프로젝트에 적용합니다. 설치된 호스트 Ansible 워커도 같은 릴리스의 실행기와 이미지로 갱신합니다. 현재 작업 브랜치와 Terraform·Ansible 소스 마운트, 기존 DB 볼륨과 AWS 연결 및 Terraform 상태를 계속 사용합니다. 단일 Compose로 처음 전환하는 VM은 [기존 설치 전환](team-deploy.md#기존-설치-전환)을 먼저 진행합니다.
 
-이전 업데이트 스크립트를 쓰는 브랜치는 이 설치 도구를 포함한 버전을 한 번 반영합니다. 그 뒤 공통 릴리스 전환에는 사전 `git pull`이 필요 없습니다. Terraform 격리 실행기만 따로 설치할 때는 아래 명령을 사용합니다.
+이전 업데이트 스크립트를 쓰는 브랜치는 이 설치 도구를 포함한 버전을 한 번 반영합니다. 그 뒤 공통 릴리스 전환에는 사전 `git pull`이 필요 없습니다. 이전 `update`가 `/run/albatross-terraform` 마운트에서 멈추면 아래 명령으로 격리 실행기를 설치한 뒤 `update`를 다시 실행하세요.
 
 ```sh
 ansible-playbook -i localhost, -K deploy/ansible/configure-terraform-sandbox.yml

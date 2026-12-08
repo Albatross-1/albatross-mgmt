@@ -59,6 +59,8 @@ prepare_mount_dirs() {
 }
 
 check_project() {
+    project_mode=${1:-}
+    if [ "$#" -gt 0 ]; then shift; fi
     config=$(compose config --format json)
     printf '%s\n' "$config" | jq -e '
         (.services.gateway.ports | length == 1 and all(.[]; .host_ip == "127.0.0.1"))
@@ -71,13 +73,7 @@ check_project() {
         exit 1
     }
 
-    mounts=$(printf '%s\n' "$config" | jq -r '[.services[].volumes[]? | select(.type == "bind") | .source] | unique[]')
-    printf '%s\n' "$mounts" | while IFS= read -r source; do
-        if [ -n "$source" ] && [ ! -e "$source" ]; then
-            printf '마운트 원본이 없습니다. %s\n' "$source" >&2
-            exit 1
-        fi
-    done
+    printf '%s\n' "$config" | python3.12 scripts/team-release-compose.py check-mounts "$@"
 
     project=$(printf '%s\n' "$config" | jq -er '.name')
     password_path=$(printf '%s\n' "$config" | jq -er '.services.postgres.volumes[] |
@@ -86,7 +82,7 @@ check_project() {
     databases=$(docker_cli ps --all --quiet \
         --filter "label=com.docker.compose.project=$project" \
         --filter "label=com.docker.compose.service=postgres")
-    if [ "${1:-}" = existing ] && [ -z "$databases" ]; then
+    if [ "$project_mode" = existing ] && [ -z "$databases" ]; then
         printf 'Compose 프로젝트 %s에 기존 PostgreSQL 컨테이너가 없습니다. COMPOSE_PROJECT_NAME을 확인하세요.\n' "$project" >&2
         return 1
     fi
@@ -96,7 +92,7 @@ check_project() {
             printf '기존 프로젝트 %s의 DB 비밀번호 파일 경로가 다릅니다. 기존 MGMT_OPS_DIR을 확인하세요.\n' "$project" >&2
             exit 1
         fi
-        if [ "${1:-}" = existing ]; then
+        if [ "$project_mode" = existing ]; then
             expected_volume=$(printf '%s\n' "$config" | jq -er '.volumes.database.name')
             current_volume=$(docker_cli inspect --format '{{range .Mounts}}{{if and (eq .Type "volume") (eq .Destination "/var/lib/postgresql")}}{{.Name}}{{end}}{{end}}' "$container")
             if [ "$current_volume" != "$expected_volume" ]; then
@@ -350,7 +346,7 @@ release_update() (
     fi
     containers=$(docker_cli ps -aq --filter "label=com.docker.compose.project=$project")
     if [ "$mode" = install ] && [ -z "$containers" ]; then
-        check_project
+        check_project install --before-sandbox
         if [ -n "$active_version" ] && ! jq -e '.database != null' "$active_path" >/dev/null; then
             printf '%s\n' '이전 릴리스의 DB 설정을 확인할 수 없습니다. 기존 Compose 프로젝트를 기동한 뒤 다시 실행하세요.' >&2
             return 1
@@ -364,7 +360,7 @@ release_update() (
             }
         fi
     else
-        check_project existing
+        check_project existing --before-sandbox
     fi
     check_idle "$mode"
     if [ -n "$containers" ]; then
@@ -413,6 +409,7 @@ release_update() (
         ! cmp -s scripts/terraform-sandbox.py /usr/local/libexec/albatross-terraform-sandbox.py; then
         ensure_terraform_sandbox "$mode"
     fi
+    compose config --format json | python3.12 scripts/team-release-compose.py check-mounts
     check_idle "$mode"
     jq -Rn --arg version "$candidate_version" --arg root "$release_root" --arg image_file "$release_image_file" \
         --arg overlay "$release_overlay" --argjson database "$database" \
