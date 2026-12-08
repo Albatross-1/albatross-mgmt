@@ -1,0 +1,29 @@
+---
+- name: Nginx systemd 드롭인 디렉터리 준비
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ nginx_service }}.service.d"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Nginx 장애 시 자동 재시작 정책 설정
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ nginx_service }}.service.d/albatross-restart.conf"
+    content: |
+      [Unit]
+      StartLimitIntervalSec=60
+      StartLimitBurst=5
+
+      [Service]
+      Restart=on-failure
+      RestartSec=2
+    owner: root
+    group: root
+    mode: "0644"
+  register: nginx_restart_policy
+
+- name: Nginx 드롭인 변경을 systemd에 반영
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: nginx_restart_policy.changed

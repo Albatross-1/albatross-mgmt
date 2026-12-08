@@ -10,7 +10,7 @@ SupplementaryGroups=systemd-journal
 StateDirectory=albatross-telegraf
 StateDirectoryMode=0750
 {% endif %}
-ExecStart=/usr/local/bin/albatross-telegraf --config /etc/albatross/telegraf.conf
+ExecStart=/usr/local/bin/albatross-telegraf --config /etc/albatross/telegraf.conf{{ ' --config-directory /etc/telegraf/telegraf.d' if 'web' in group_names else '' }}
 Restart=on-failure
 RestartSec=2
 NoNewPrivileges=yes

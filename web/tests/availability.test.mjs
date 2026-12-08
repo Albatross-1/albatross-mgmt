@@ -205,3 +205,11 @@ test('shows the twelve most recent ALB and service events together with newest f
   assert.equal(service.events[0].at, 1)
   assert.equal(alb.events[0].at, 2)
 })
+
+test('Web details retain a fallback when only HTTP health is available', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const source = await readFile(new URL('../src/LiveOverview.tsx', import.meta.url), 'utf8')
+  assert.match(source, /instance\.role === 'web' && !nginx && <p[^>]*>Nginx 재시작 정보 없음<\/p>/)
+  assert.match(source, /services=\{nodeServices\}/)
+  assert.match(source, /nginxRecovery\.nodes\[instance\.id\]/)
+})

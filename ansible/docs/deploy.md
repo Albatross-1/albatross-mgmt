@@ -37,6 +37,25 @@ Vault에는 `db_app_name`, `db_app_role`, `db_app_password`, `api_secret_key`, `
 
 Terraform의 `deployment_inventory` 출력을 Ansible 인벤토리로 사용합니다. 대상 ID를 별칭으로 확인된 SSH 호스트 키를 등록합니다. [deploy-web.yml](../deployment/deploy-web.yml)은 빌드된 React 파일과 Nginx 구성을 Web 그룹에 하나씩 배포합니다. [deploy-api.yml](../deployment/deploy-api.yml)은 잠금 파일이 포함된 예시 API를 API 그룹에 하나씩 배포합니다. 각 서비스는 자기 인스턴스의 응답 식별값을 헬스체크 헤더로 제공합니다.
 
+### Nginx 서비스 자동 복구
+
+Web 배포는 `/etc/systemd/system/nginx.service.d/albatross-restart.conf`를 설치합니다. Nginx가 비정상 종료되면 systemd가 2초 뒤 같은 서버에서 재시작을 시도합니다. 시작은 60초 동안 최대 5회로 제한됩니다. 드롭인이 바뀌면 systemd가 유닛 설정을 다시 읽으며, 실행 중인 Nginx는 다음 장애부터 새 정책을 적용받습니다.
+
+실제 장애 뒤에는 `systemctl show nginx.service -p ActiveState -p MainPID -p NRestarts`와 `curl -fsS http://127.0.0.1/healthz`로 상태를 확인합니다. 같은 노드에서 서비스가 `active`이고, PID가 바뀌고, 재시작 횟수가 늘었으며, 로컬 헬스 체크가 성공하면 자동 복구가 확인된 것입니다. 재시작 제한에 걸리면 `journalctl -u nginx.service`로 원인을 확인합니다. 원인을 해결하고 `sudo nginx -t`가 통과하면 `sudo systemctl reset-failed nginx.service`와 `sudo systemctl start nginx.service`를 순서대로 실행합니다.
+
+### 실습 Web 노드에서 자동 복구 관측
+
+관리 API와 웹을 갱신합니다. Ansible에서 Telegraf를 설치한 스택은 먼저 `deploy-observability.yml --limit web`을 실행해 수집기가 추가 설정 디렉터리를 읽도록 합니다. 이어서 실습 Web 노드에 `deploy-web.yml`을 실행합니다. 이 플레이북은 `/etc/telegraf/telegraf.d/albatross-nginx-runtime.conf`를 검증한 뒤 설치합니다. 운영 현황에서 실습 VPC를 선택하고 Web 노드의 **헬스체크 대상**에 Nginx 표본 시각과 자동 재시작 횟수가 표시될 때까지 기다립니다. 첫 표본은 비교 기준으로 저장됩니다.
+
+실습 Web 노드에 직접 접속한 상태에서 현재 Nginx 주 프로세스의 PID를 읽고 종료합니다.
+
+```bash
+pid=$(systemctl show nginx.service --property=MainPID --value)
+[ "$pid" -gt 1 ] && sudo kill -9 -- "$pid"
+```
+
+운영 현황의 **장애·복구 기록**에서 같은 노드의 Nginx 재시작과 로컬 `/healthz` HTTP 200 확인 시각을 확인합니다. 자동 재시작 횟수가 늘면 자동 재시작으로 표시합니다. PID만 바뀐 경우에는 프로세스 재시작으로 표시합니다. 수집 주기 사이에 장애와 복구가 모두 일어나면 정확한 종료 시각은 알 수 없습니다. 화면에는 systemd 시작 시각과 HTTP 정상 응답을 처음 수집한 시각이 남습니다. 비활성 상태가 확인되거나 복구 관측 창 안에 정상 응답이 확인되지 않으면 **Nginx 자동 복구 미확인**으로 표시합니다.
+
 전체 배포와 개별 배포는 [roles/](../deployment/roles) 아래 역할을 공유합니다. 웹과 API 역할은 설치, 서비스 설정, 응답 확인 순으로 읽으면 됩니다. 단일 PostgreSQL 역할은 배포판별 설정을 읽어 설치, 인증 설정, 앱 계정·DB 준비 순으로 실행합니다.
 
 ```bash

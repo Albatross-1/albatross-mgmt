@@ -186,6 +186,15 @@
         - albatross_loki is defined
         - "'web' in group_names"
 
+    - name: Web 전용 Telegraf 설정 디렉터리 준비
+      ansible.builtin.file:
+        path: /etc/telegraf/telegraf.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      when: "'web' in group_names"
+
     - name: Telegraf와 시스템 서비스 설정
       ansible.builtin.template:
         src: "{{ item.template }}"

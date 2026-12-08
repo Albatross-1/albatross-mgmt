@@ -1,0 +1,37 @@
+---
+- name: Web 노드에 설치된 Telegraf 서비스 확인
+  ansible.builtin.service_facts:
+
+- name: Web 노드의 Telegraf 수집기 선택
+  ansible.builtin.set_fact:
+    nginx_telegraf_service: "{{ 'telegraf.service' if 'telegraf.service' in ansible_facts.services else 'albatross-telegraf.service' }}"
+    nginx_telegraf_binary: "{{ '/usr/bin/telegraf' if 'telegraf.service' in ansible_facts.services else '/usr/local/bin/albatross-telegraf' }}"
+
+- name: Web 전용 Nginx 지표 수집 설정 설치
+  when: nginx_telegraf_service in ansible_facts.services
+  block:
+    - name: Web 전용 Telegraf 설정 디렉터리 준비
+      ansible.builtin.file:
+        path: /etc/telegraf/telegraf.d
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Nginx 읽기 전용 지표 수집 스크립트 설치
+      ansible.builtin.copy:
+        src: nginx_runtime.py
+        dest: /usr/local/bin/albatross-nginx-runtime.py
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Nginx 지표 수집 설정을 검증한 뒤 설치
+      ansible.builtin.copy:
+        src: albatross-nginx-runtime.conf
+        dest: /etc/telegraf/telegraf.d/albatross-nginx-runtime.conf
+        owner: root
+        group: root
+        mode: "0644"
+        validate: "{{ nginx_telegraf_binary }} --test --input-filter exec --config %s"
+      notify: Web Telegraf의 Nginx 관측 설정 반영

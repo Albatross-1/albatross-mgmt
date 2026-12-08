@@ -38,7 +38,9 @@ import { useRecoveryStatus } from './recoveryStatus'
 import type { RecoveryPhase } from './recoveryStatus'
 import { healthPollInterval, useServiceHealth } from './serviceHealth'
 import type { ServiceObservation } from './serviceHealth'
-import { formatTime } from './time'
+import { formatDateTimeWithSeconds, formatTime } from './time'
+import { useNginxRecovery } from './nginxRecovery'
+import type { NginxNode } from './nginxRecovery'
 import { useAlbTraffic } from './trafficData'
 import type { AlbTarget, TrafficSnapshot } from './trafficData'
 import { useVmwareInventory } from './vmwareInventory'
@@ -107,7 +109,7 @@ function nginxAccess(traffic: TrafficSnapshot | undefined, stackId: string | und
   return { origin: traffic.example_origin, href: traffic.example_origin }
 }
 
-function InstanceDetails({ instance, subnet, local, statuses, workloads, services, targets, example, databaseEndpoint, databaseConnected, databaseCheck, recoveryPhase, healthError, audit, onAudit }: {
+function InstanceDetails({ instance, subnet, local, statuses, workloads, services, targets, example, databaseEndpoint, databaseConnected, databaseCheck, recoveryPhase, healthError, nginx, audit, onAudit }: {
   instance?: AwsInstance
   subnet?: AwsSubnet
   local: boolean
@@ -121,6 +123,7 @@ function InstanceDetails({ instance, subnet, local, statuses, workloads, service
   databaseCheck?: DatabaseCheck
   recoveryPhase?: RecoveryPhase
   healthError?: string
+  nginx?: NginxNode
   audit: ReturnType<typeof useAuditCatalog>
   onAudit: (id: string, scope?: AuditScope) => void
 }) {
@@ -214,6 +217,14 @@ function InstanceDetails({ instance, subnet, local, statuses, workloads, service
                   </li>
                 })}</ul>
               )}
+              {nginx && <dl className="console-detail-checks">
+                <div><dt>Nginx 자동 재시작 횟수</dt><dd>{nginx.restarts}회</dd></div>
+                <div><dt>마지막 재시작</dt><dd>{nginx.last_restart_at
+                  ? <time dateTime={nginx.last_restart_at}>{formatDateTimeWithSeconds(Date.parse(nginx.last_restart_at))}</time>
+                  : '관측 기록 없음'}</dd></div>
+                <div><dt>Nginx 표본 시각</dt><dd><time dateTime={nginx.observed_at}>{formatDateTimeWithSeconds(Date.parse(nginx.observed_at))}</time></dd></div>
+              </dl>}
+              {instance.role === 'web' && !nginx && <p className="subtle">Nginx 재시작 정보 없음</p>}
               {!services.some(({ kind }) => kind !== 'collector') && <p className="live-empty">{healthError ?? '수집된 서비스 상태 없음'}</p>}
             </section>}
             <dl>{facts.map(({ label, value }) => <div key={label}><dt>{label}</dt><dd className="mono">{value || '—'}</dd></div>)}</dl>
@@ -355,6 +366,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
 
   const vmware = useVmwareInventory()
   const serviceHealth = useServiceHealth(active && Boolean(inventory?.instances.length || vmware.nodes.length), stackId)
+  const nginxRecovery = useNginxRecovery(active ? stackId : undefined, vpcId)
   const nodeMonitoring = useMemo(() => new Map(inventory?.instances.map((node) =>
     [node.id, monitoringForNode(node, serviceHealth.byNode, serviceHealth.byZone)])), [inventory, serviceHealth.byNode, serviceHealth.byZone])
   const observedServices = useMemo(() => {
@@ -473,6 +485,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
             <InstanceDetails instance={instance} subnet={selectedSubnet} local={Boolean(vm)} statuses={instance && statusFor(instance)}
               workloads={workloads} example={example} databaseEndpoint={inventory?.database_endpoint}
               services={nodeServices}
+              nginx={instance?.role === 'web' ? nginxRecovery.nodes[instance.id] : undefined}
               targets={targetsByNode.get(instance?.id ?? '') ?? []}
               databaseCheck={databaseChecks.get(instance?.id ?? '')}
               databaseConnected={connectedDatabases.has(instance?.id ?? '')} healthError={serviceHealth.error} audit={audit} onAudit={onAudit}
@@ -501,6 +514,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
           operations={operationRuns} instances={inventory?.instances ?? []} evidence={evidence} onSelect={selectNode} />
         {inventory?.vpc && <AvailabilityPanel key={inventory.vpc.id} stackId={active ? stackId : undefined} vpcId={inventory.vpc.id}
           busy={terraformBusy || terraformActive || applyPending || planPending || serviceBusy}
+          nginxEvents={nginxRecovery.events} nginxError={nginxRecovery.error}
           servicesByNode={observedServices} serviceCollectedAt={serviceHealth.collectedAt} alb={alb} nodes={[...inventory.instances, ...vmware.nodes]} />}
       </div>
     </>

@@ -3,3 +3,8 @@
   ansible.builtin.systemd_service:
     name: "{{ nginx_service }}"
     state: reloaded
+
+- name: Web Telegraf의 Nginx 관측 설정 반영
+  ansible.builtin.systemd_service:
+    name: "{{ nginx_telegraf_service }}"
+    state: restarted

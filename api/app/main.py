@@ -55,6 +55,7 @@ from .inventory import (
 from .loki_logs import NodeLogs, read_node_logs
 from .management_host import ManagementHostMetrics, ManagementHostSampler
 from .metrics import MetricsSnapshot, ServiceSnapshot, node_metrics, read_metric_display, service_observations
+from .nginx_recovery import Observation, RecoveryHistory, RecoveryStore, nginx_samples
 from .operations import OperationRuns, read_operation_runs
 from .prometheus_ssm import PrometheusRoutes, indexed_stacks
 from .recovery_status import WATCH_FILENAME, RecoveryStatus, RecoveryWatch, read_recovery_status, read_recovery_watch
@@ -64,7 +65,7 @@ from .stack_registration import (
     set_stack_hidden, update_stack, vpc_registered,
 )
 from .stacks import (
-    ExpectedTopology, StackConfig, StackConfigError, StackId, StackList, StackSelection, StackSummary, legacy_stack,
+    ExpectedTopology, StackConfig, StackConfigError, StackId, StackList, StackSelection, StackSummary, VpcId, legacy_stack,
     load_stack_registry, selected_stack, web_registry_path,
 )
 from .terraform_configurations import catalogue, configuration_modes
@@ -98,6 +99,8 @@ async def lifespan(app: FastAPI):
         yield
         return
     observers = [asyncio.create_task(observe_failover_demos(demo_catalog, elb_client))]
+    if os.getenv("MGMT_PROMETHEUS_SSM_DIR", "").strip():
+        observers.append(asyncio.create_task(observe_nginx_recovery()))
     if os.getenv("MGMT_STACKS_FILE") or all(traffic_probe_settings()):
         observers.append(asyncio.create_task(observe_recovery()))
         if os.getenv("MGMT_TERRAFORM_TARGETS_FILE"):
@@ -614,6 +617,61 @@ def service_health(response: Response, stack: StackSelection) -> ServiceSnapshot
         raise error(502, "HEALTH_QUERY_FAILED", "Prometheus에서 서비스 상태를 불러오지 못했습니다.") from None
 
     return snapshot.model_copy(update={"stack_id": stack.stack_id}) if stack else snapshot
+
+
+@app.get("/api/metrics/nginx-recovery", response_model=RecoveryHistory)
+def nginx_recovery_history(response: Response, stack: StackSelection, vpc_id: VpcId) -> RecoveryHistory:
+    if mode() != "prod" or stack is None or stack.legacy or (stack.vpc_id and stack.vpc_id != vpc_id):
+        raise error(404, "NGINX_RECOVERY_SCOPE", "이 스택과 VPC의 Nginx 복구 기록을 조회할 수 없습니다.")
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        return RecoveryStore(database_dsn()).history(stack.stack_id, vpc_id)
+    except (ValueError, psycopg.Error) as exc:
+        logger.warning("Nginx recovery history unavailable (%s)", type(exc).__name__)
+        raise error(503, "NGINX_RECOVERY_UNAVAILABLE", "Nginx 복구 기록을 불러오지 못했습니다.") from None
+
+
+def collect_nginx_recovery(directory: str, stack: StackConfig):
+    monitor, nodes = scoped_az_monitoring(directory, stack)
+    if monitor is None:
+        return
+    zones: dict[str, dict[str, Instance]] = {}
+    for node in nodes:
+        if node.role == "web" and node.availability_zone and monitor.outside_scope(node) is None:
+            zones.setdefault(node.availability_zone, {})[node.id] = node
+
+    observations = []
+    for az, targets in zones.items():
+        try:
+            _, endpoint = monitor.routes.zone(az, monitor_ids=monitor.monitor_ids(az))
+            if endpoint is None:
+                continue
+            samples = nginx_samples(endpoint, monitor.node_label, monitor.project_label, monitor.project, az, set(targets))
+            observations.extend(Observation(node_id=node, node_name=targets[node].name or node, sample=sample)
+                                for node, sample in samples.items())
+        except (OSError, ValueError, TypeError, LookupError) as exc:
+            logger.warning("Nginx recovery metrics unavailable in %s (%s)", az, type(exc).__name__)
+    if observations:
+        RecoveryStore(database_dsn()).record(stack.stack_id, monitor.routes.vpc_id, observations)
+
+
+async def observe_nginx_recovery():
+    while True:
+        try:
+            directory = os.getenv("MGMT_PROMETHEUS_SSM_DIR", "").strip()
+            registry = load_stack_registry()
+            published = indexed_stacks(Path(directory)) if directory and registry else None
+            if registry and published:
+                for stack in registry.stacks:
+                    if stack.stack_id not in published:
+                        continue
+                    try:
+                        await asyncio.to_thread(collect_nginx_recovery, directory, stack)
+                    except (HTTPException, OSError, ValueError, psycopg.Error) as exc:
+                        logger.warning("Nginx recovery observation unavailable (%s)", type(exc).__name__)
+        except StackConfigError as exc:
+            logger.warning("Nginx recovery stacks unavailable (%s)", type(exc).__name__)
+        await asyncio.sleep(5)
 
 
 def aws_scope(stack: StackConfig | None = None) -> tuple[str, str]:
