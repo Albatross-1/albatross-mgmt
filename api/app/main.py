@@ -60,7 +60,8 @@ from .prometheus_ssm import PrometheusRoutes, indexed_stacks
 from .recovery_status import WATCH_FILENAME, RecoveryStatus, RecoveryWatch, read_recovery_status, read_recovery_watch
 from .service_logs import router as service_logs_router
 from .stack_registration import (
-    StackCreate, StackUpdate, current_stacks, link_existing_states, register_stack, update_stack, vpc_registered,
+    StackCreate, StackUpdate, StackVisibility, current_stacks, hidden_stack_ids, link_existing_states, register_stack,
+    set_stack_hidden, update_stack, vpc_registered,
 )
 from .stacks import (
     ExpectedTopology, StackConfig, StackConfigError, StackId, StackList, StackSelection, StackSummary, legacy_stack,
@@ -261,12 +262,20 @@ def stacks(response: Response) -> StackList:
     legacy = legacy_stack() if registry is None else None
     configured = registry.stacks if registry else [legacy] if legacy else []
     default_id = registry.default_stack_id if registry else legacy.stack_id if legacy else None
+    hidden_ids = set()
+    linked = configured
     if environment == "prod" and registry:
-        configured = link_existing_states(configured, binding_vpc)
-    summaries = [stack_summary(stack, observe=environment == "prod")
-                 for stack in sorted(configured, key=lambda item: item.stack_id != default_id)]
+        location = web_registry_path()
+        if location:
+            response.headers["X-Albatross-Stack-Visibility"] = "1"
+            hidden_ids = hidden_stack_ids(location)
+        linked = link_existing_states([stack for stack in configured if stack.stack_id not in hidden_ids], binding_vpc)
+    ordered = sorted(linked, key=lambda stack: stack.stack_id != default_id)
+    visible = [stack_summary(stack, observe=environment == "prod") for stack in ordered if stack.stack_id not in hidden_ids]
+    hidden = [stack_summary(stack, observe=False) for stack in configured if stack.stack_id in hidden_ids]
+    # Keep the registry default when it is visible and select another card when it is hidden.
     response.headers["Cache-Control"] = "no-store"
-    return StackList(stacks=summaries, default_stack_id=default_id)
+    return StackList(stacks=visible, hidden_stacks=hidden, default_stack_id=visible[0].stack_id if visible else None)
 
 
 def binding_vpc(region: str, vpc_id: str):
@@ -349,6 +358,13 @@ def create_stack(body: StackCreate) -> StackSummary:
            dependencies=[Depends(require_stack_registration), Depends(require_same_origin)])
 def patch_stack(stack_id: StackId, body: StackUpdate) -> StackSummary:
     return stack_summary(update_stack(stack_id, body), observe=False)
+
+
+@app.patch("/api/stacks/{stack_id}/visibility", response_model=StackVisibility,
+           dependencies=[Depends(require_stack_registration), Depends(require_same_origin)])
+def patch_stack_visibility(stack_id: StackId, body: StackVisibility) -> StackVisibility:
+    set_stack_hidden(stack_id, body.hidden)
+    return body
 
 
 @app.get("/api/stacks/{stack_id}/console/stream")

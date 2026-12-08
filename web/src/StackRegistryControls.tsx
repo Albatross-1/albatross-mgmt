@@ -4,14 +4,15 @@ import type { FormEvent, ReactNode } from 'react'
 import type { AwsInventory } from './awsInventory'
 import type { ManagedStack } from './stackScope'
 import { StackSelector } from './StackSelector'
-import { discoverVpcs, readVpcRegions, readVpcTemplates, registerStack, updateStack } from './stackRegistryApi'
+import { discoverVpcs, readVpcRegions, readVpcTemplates, registerStack, setStackHidden, updateStack } from './stackRegistryApi'
 import type { DiscoveredVpc, VpcMode, VpcTemplate } from './stackRegistryApi'
 
-type Task = { kind: 'register' } | { kind: 'settings'; stack: ManagedStack }
+type Task = { kind: 'register' } | { kind: 'settings'; stack: ManagedStack } | { kind: 'hidden'; stacks: ManagedStack[] }
 type Lookup<T> = { values?: T[]; error?: string }
 
-export function StackRegistryControls({ stacks, active, inventory, empty, refresh, onSelect, onSaved }: {
-  stacks: ManagedStack[]; active?: string; inventory?: AwsInventory; empty: boolean
+export function StackRegistryControls({ stacks, hiddenStacks, canHide, active, inventory, empty, refresh, onSelect, onSaved }: {
+  stacks: ManagedStack[]; hiddenStacks: ManagedStack[]; canHide: boolean
+  active?: string; inventory?: AwsInventory; empty: boolean
   refresh?: ReactNode
   onSelect: (id: string) => void; onSaved: (preferredStackId?: string) => void
 }) {
@@ -25,8 +26,13 @@ export function StackRegistryControls({ stacks, active, inventory, empty, refres
 
   return <>
     <div className="console-stack-tools">
-      {empty && <p><strong>등록된 VPC가 없습니다.</strong> 새 VPC를 준비하거나 AWS에서 사용 중인 VPC를 연결하세요.</p>}
+      {empty && (hiddenStacks.length ? <p><strong>표시 중인 VPC가 없습니다.</strong></p>
+        : <p><strong>등록된 VPC가 없습니다.</strong> 새 VPC를 준비하거나 AWS에서 사용 중인 VPC를 연결하세요.</p>)}
       <div className="console-stack-actions" role="group" aria-label="VPC 도구">
+        {canHide && hiddenStacks.length > 0 && <button className="btn btn-outline ops-button" type="button"
+          aria-haspopup="dialog" onClick={(event) => open(event.currentTarget, { kind: 'hidden', stacks: hiddenStacks })}>
+          숨긴 VPC ({hiddenStacks.length})
+        </button>}
         <button ref={addButton} className="btn btn-solid ops-button" type="button"
           aria-haspopup="dialog" onClick={(event) => open(event.currentTarget, { kind: 'register' })}>
           <Plus size={16} aria-hidden="true" />VPC 추가
@@ -36,7 +42,10 @@ export function StackRegistryControls({ stacks, active, inventory, empty, refres
     </div>
     <StackSelector stacks={stacks} active={active} inventory={inventory} onSelect={onSelect}
       onSettings={(stack, button) => open(button, { kind: 'settings', stack })} />
-    {task && <StackRegistryDialog task={task} onSaved={onSaved} onClose={() => {
+    {task && <StackRegistryDialog task={task} canHide={canHide} onSaved={(id, visibilityChanged) => {
+      if (visibilityChanged) trigger.current = addButton.current
+      onSaved(id)
+    }} onClose={() => {
       setTask(undefined)
       window.requestAnimationFrame(() => {
         const target = trigger.current?.isConnected ? trigger.current : addButton.current
@@ -46,7 +55,9 @@ export function StackRegistryControls({ stacks, active, inventory, empty, refres
   </>
 }
 
-function StackRegistryDialog({ task, onClose, onSaved }: { task: Task; onClose: () => void; onSaved: (id?: string) => void }) {
+function StackRegistryDialog({ task, canHide, onClose, onSaved }: {
+  task: Task; canHide: boolean; onClose: () => void; onSaved: (id?: string, visibilityChanged?: boolean) => void
+}) {
   const dialog = useRef<HTMLDialogElement>(null)
   const request = useRef<AbortController | null>(null)
   const id = useId()
@@ -122,30 +133,21 @@ function StackRegistryDialog({ task, onClose, onSaved }: { task: Task; onClose: 
     onClose()
   }
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!canSave || request.current) return
+  async function save(
+    action: (signal: AbortSignal) => Promise<string | undefined>, fallback: string, visibilityChanged = false,
+  ) {
+    if (request.current) return
     const controller = new AbortController()
     request.current = controller
     setSaving(true)
     setError('')
     try {
-      const { signal } = controller
-      const saved = task.kind === 'register' ? await registerStack({
-        display_name: name, region, vpc_mode: mode,
-        configuration_id: chosenTemplate?.id, vpc_id: chosenVpc?.vpc_id,
-      }, signal) : await updateStack(task.stack.stack_id, {
-        display_name: nameChanged ? name : undefined,
-        configuration_id: chosenTemplate?.id,
-      }, signal)
-      if (signal.aborted) return
-      if (!saved?.stack_id || (task.kind !== 'register' && saved.stack_id !== task.stack.stack_id)) {
-        throw new Error('저장한 VPC를 확인하지 못했습니다. AWS 환경 목록을 다시 확인하세요.')
-      }
-      onSaved(registering ? saved.stack_id : undefined)
+      const preferred = await action(controller.signal)
+      if (controller.signal.aborted) return
+      onSaved(preferred, visibilityChanged)
       close()
     } catch (error) {
-      if (!controller.signal.aborted) setError(error instanceof Error ? error.message : 'VPC 설정을 저장하지 못했습니다.')
+      if (!controller.signal.aborted) setError(error instanceof Error ? error.message : fallback)
     } finally {
       if (request.current === controller) {
         request.current = null
@@ -154,7 +156,32 @@ function StackRegistryDialog({ task, onClose, onSaved }: { task: Task; onClose: 
     }
   }
 
-  const title = registering ? 'VPC 추가' : 'VPC 설정'
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!canSave || task.kind === 'hidden') return
+    void save(async (signal) => {
+      const saved = task.kind === 'register' ? await registerStack({
+        display_name: name, region, vpc_mode: mode,
+        configuration_id: chosenTemplate?.id, vpc_id: chosenVpc?.vpc_id,
+      }, signal) : await updateStack(task.stack.stack_id, {
+        display_name: nameChanged ? name : undefined,
+        configuration_id: chosenTemplate?.id,
+      }, signal)
+      if (!saved?.stack_id || (task.kind === 'settings' && saved.stack_id !== task.stack.stack_id)) {
+        throw new Error('저장한 VPC를 확인하지 못했습니다. AWS 환경 목록을 다시 확인하세요.')
+      }
+      return registering ? saved.stack_id : undefined
+    }, 'VPC 설정을 저장하지 못했습니다.')
+  }
+
+  function changeVisibility(stackId: string, hidden: boolean) {
+    void save(async (signal) => {
+      await setStackHidden(stackId, hidden, signal)
+      return undefined
+    }, hidden ? 'VPC를 숨기지 못했습니다.' : 'VPC를 다시 표시하지 못했습니다.', true)
+  }
+
+  const title = task.kind === 'hidden' ? '숨긴 VPC' : registering ? 'VPC 추가' : 'VPC 설정'
   const catalogError = regions.error || templates.error
 
   return <dialog className="console-source-dialog console-stack-dialog" ref={dialog} aria-labelledby={id + '-title'}
@@ -166,7 +193,18 @@ function StackRegistryDialog({ task, onClose, onSaved }: { task: Task; onClose: 
         <X size={19} aria-hidden="true" />
       </button>
     </header>
-    <form className="console-source-body" onSubmit={submit}>
+    {task.kind === 'hidden' ? <div className="console-source-body">
+      <ul className="console-hidden-vpcs">
+        {task.stacks.map((item) => <li key={item.stack_id}>
+          <span><strong>{item.display_name}</strong>
+            <small className="mono">{item.region}{item.vpc_id && ' · ' + item.vpc_id}</small>
+          </span>
+          <button type="button" className="btn btn-outline ops-button" disabled={saving}
+            aria-label={item.display_name + ' 목록에 다시 표시'} onClick={() => changeVisibility(item.stack_id, false)}>다시 표시</button>
+        </li>)}
+      </ul>
+      {error && <p className="console-destroy-state is-error" role="alert">{error}</p>}
+    </div> : <form className="console-source-body" onSubmit={submit}>
       <fieldset className="console-stack-fields" disabled={saving}>
         {registering && <fieldset className="console-vpc-choices">
           <legend>연결 방식</legend>
@@ -237,11 +275,13 @@ function StackRegistryDialog({ task, onClose, onSaved }: { task: Task; onClose: 
       </div>}
       {error && <p className="console-destroy-state is-error" role="alert">{error}</p>}
       <footer className="inventory-actions console-stack-dialog-actions">
+        {stack && canHide && <button className="btn btn-outline ops-button console-stack-hide" type="button"
+          disabled={saving} onClick={() => changeVisibility(stack.stack_id, true)}>목록에서 숨기기</button>}
         <button className="btn btn-outline ops-button" type="button" disabled={saving} onClick={close}>취소</button>
         <button className="btn btn-solid ops-button" type="submit" disabled={!canSave || saving} aria-busy={saving}>
           {saving ? '저장 중' : registering ? discovering ? 'VPC 연결' : 'VPC 등록' : '저장'}
         </button>
       </footer>
-    </form>
+    </form>}
   </dialog>
 }

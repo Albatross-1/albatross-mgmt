@@ -48,11 +48,17 @@ export function scopedApi(path: string, stackId = selectedStack()) {
   return url.pathname + url.search
 }
 
+function isStackList(stacks: unknown): stacks is ManagedStack[] {
+  return Array.isArray(stacks) && stacks.every((stack) => stack && typeof stack.stack_id === 'string' &&
+    typeof stack.display_name === 'string' && typeof stack.project === 'string' && typeof stack.region === 'string')
+}
+
 export function useStackDirectory() {
   const selected = useSyncExternalStore(subscribe, selectedStack)
-  const [directory, setDirectory] = useState<{ stacks: ManagedStack[]; loading: boolean; registryAvailable: boolean; error?: string }>(
-    { stacks: [], loading: true, registryAvailable: false },
-  )
+  const [directory, setDirectory] = useState<{
+    stacks: ManagedStack[]; hiddenStacks: ManagedStack[]; canHide: boolean
+    loading: boolean; registryAvailable: boolean; error?: string
+  }>({ stacks: [], hiddenStacks: [], canHide: false, loading: true, registryAvailable: false })
   const requestedStack = useRef<string | undefined>(undefined)
   const [attempt, retry] = useState(0)
   useEffect(() => {
@@ -64,24 +70,25 @@ export function useStackDirectory() {
         if (response.status === 404 || response.status === 405) {
           if (!controller.signal.aborted) {
             selectStack()
-            setDirectory({ stacks: [], loading: false, registryAvailable: false })
+            setDirectory({ stacks: [], hiddenStacks: [], canHide: false, loading: false, registryAvailable: false })
           }
           return
         }
         if (!response.ok) throw new Error('AWS 환경 목록을 불러오지 못했습니다.')
-        const payload = await response.json()
+        const payload: { stacks?: unknown; hidden_stacks?: unknown; default_stack_id?: string | null } | null = await response.json()
         const registered = payload?.stacks
-        if (!Array.isArray(registered) || registered.some((stack) => !stack || typeof stack.stack_id !== 'string' ||
-          typeof stack.display_name !== 'string' || typeof stack.project !== 'string' || typeof stack.region !== 'string')) {
+        const hidden = payload?.hidden_stacks ?? []
+        if (!isStackList(registered) || !isStackList(hidden)) {
           throw new Error('AWS 환경 목록 응답을 확인하세요.')
         }
         if (!controller.signal.aborted) {
           const current = requestedStack.current ?? selectedStack()
           const initial = registered.find((stack) => stack.stack_id === current)
-            ?? registered.find((stack) => stack.stack_id === payload.default_stack_id) ?? registered[0]
+            ?? registered.find((stack) => stack.stack_id === payload?.default_stack_id) ?? registered[0]
           requestedStack.current = undefined
           selectStack(initial?.stack_id)
-          setDirectory({ stacks: registered, loading: false, registryAvailable: true })
+          setDirectory({ stacks: registered, hiddenStacks: hidden, loading: false, registryAvailable: true,
+            canHide: response.headers.get('X-Albatross-Stack-Visibility') === '1' })
         }
       } catch (error) {
         if (!controller.signal.aborted) setDirectory((previous) => ({ ...previous, loading: false,

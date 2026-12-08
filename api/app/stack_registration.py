@@ -8,11 +8,11 @@ from pathlib import Path
 from uuid import uuid4
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator, model_validator
 
 from .stack_state import ACCOUNT, PROJECT, api_roots, local_states, matches_vpc, read_state
 from .stacks import (
-    StackConfig, StackRegistry, VpcId, VpcMode, load_stack_registry, load_web_stack_registry, web_registry_path,
+    StackConfig, StackId, StackRegistry, VpcId, VpcMode, load_stack_registry, load_web_stack_registry, web_registry_path,
 )
 from .terraform_configurations import CONFIGURATION_ID, WORKTREE, catalogue, configuration_modes
 from .terraform_execution import write_runtime_json
@@ -52,6 +52,16 @@ class StackUpdate(StackFields):
         return self
 
 
+class StackVisibility(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    hidden: bool
+
+
+VISIBILITY_FILE = "web-stack-visibility.json"
+HIDDEN_STACK_IDS = TypeAdapter(set[StackId])
+
+
 def registration_error(status, code, message):
     return HTTPException(status, detail={"code": code, "message": message})
 
@@ -75,6 +85,32 @@ def registry_lock():
 def current_stacks() -> list[StackConfig]:
     registry: StackRegistry | None = load_stack_registry()
     return registry.stacks if registry else []
+
+
+def hidden_stack_ids(registry: Path | None) -> set[str]:
+    if registry is None:
+        return set()
+    try:
+        saved = json.loads(registry.with_name(VISIBILITY_FILE).read_bytes())
+        return HIDDEN_STACK_IDS.validate_python(saved["hidden"])
+    except FileNotFoundError:
+        return set()
+    except (OSError, KeyError, ValueError, TypeError):
+        raise registration_error(503, "STACK_VISIBILITY_UNAVAILABLE", "숨긴 VPC 목록을 읽지 못했습니다.") from None
+
+
+def set_stack_hidden(stack_id: str, hidden: bool) -> None:
+    with registry_lock() as registry:
+        if not any(stack.stack_id == stack_id for stack in current_stacks()):
+            raise registration_error(404, "STACK_NOT_FOUND", "등록된 스택을 찾지 못했습니다.")
+        hidden_ids = hidden_stack_ids(registry)
+        if (stack_id in hidden_ids) == hidden:
+            return
+        if hidden:
+            hidden_ids.add(stack_id)
+        else:
+            hidden_ids.discard(stack_id)
+        write_runtime_json(registry.with_name(VISIBILITY_FILE), {"hidden": sorted(hidden_ids)})
 
 
 def check_configuration(configuration_id: str, mode: VpcMode):

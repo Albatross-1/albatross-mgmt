@@ -25,7 +25,8 @@ export default function ProdApp({ account }: { account: ReactNode }) {
   const awsNotice = <AwsLoginNotice page={page} connection={aws} />
   const emptyRegistry = directory.registryAvailable && !directory.stacks.length && !directory.loading && !directory.error
   const renderSelector = (inventory?: AwsInventory, refresh?: ReactNode) => page === 'overview' && directory.registryAvailable
-    ? <StackRegistryControls stacks={directory.stacks} active={directory.active?.stack_id} inventory={inventory}
+    ? <StackRegistryControls stacks={directory.stacks} hiddenStacks={directory.hiddenStacks} canHide={directory.canHide}
+      active={directory.active?.stack_id} inventory={inventory}
       empty={emptyRegistry} refresh={refresh} onSelect={directory.select} onSaved={directory.refresh} />
     : <>
       {refresh && <div className="console-stack-tools">{refresh}</div>}

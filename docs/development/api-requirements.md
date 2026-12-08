@@ -171,3 +171,7 @@
 - `GET /api/stacks/{stack_id}/failover-demo`는 같은 VPC의 Web·FastAPI·PostgreSQL 시연 대상, 작업별 가능 여부와 진행 중인 실행을 반환한다. `GET .../timeline?vpc_id=…`는 스택과 VPC가 일치하는 저장 이벤트를 최신순으로 반환한다.
 - 시작 `POST`는 관리 세션·동일 출처, `Idempotency-Key`, 작업 종류와 승인한 인스턴스 ID를 확인한다. 같은 VPC에서 한 시연만 진행하고 Terraform 및 예시 서비스 작업과 함께 실행하지 않는다.
 - 서비스 시연은 재시작을 예약한 뒤 한 EC2의 고정 서비스만 중지한다. EC2 시연은 한 대의 자동 재기동을 검증한 FIS 실험을 사용한다. 복구 결과는 EC2 상태, 앱 응답, DB 승격·쓰기·복제 재합류를 관측한 뒤 저장한다.
+
+## VPC 목록 표시 설정
+
+`PATCH /api/stacks/{stack_id}/visibility`는 관리 세션과 동일 출처에서 `{"hidden": true}` 또는 `{"hidden": false}`를 받는다. `GET /api/stacks`는 표시 중인 `stacks`와 숨긴 항목이 있을 때의 `hidden_stacks`를 반환한다. 숨김 설정은 관리 VM의 VPC 목록에 적용한다. Terraform 등록과 실행 이력은 기존 스택 ID로 조회한다.

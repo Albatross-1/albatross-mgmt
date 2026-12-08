@@ -54,7 +54,7 @@ export async function discoverVpcs(region: string, signal: AbortSignal) {
 
 type StackSettings = { display_name?: string; configuration_id?: string }
 
-function jsonMutation(method: 'POST' | 'PATCH', body: StackRegistration | StackSettings) {
+function jsonMutation(method: 'POST' | 'PATCH', body: StackRegistration | StackSettings | { hidden: boolean }) {
   return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
 }
 
@@ -64,4 +64,11 @@ export function registerStack(input: StackRegistration, signal: AbortSignal) {
 
 export function updateStack(stackId: string, input: StackSettings, signal: AbortSignal) {
   return request<ManagedStack>('/' + encodeURIComponent(stackId), signal, 'VPC 설정을 저장하지 못했습니다.', jsonMutation('PATCH', input))
+}
+
+export async function setStackHidden(stackId: string, hidden: boolean, signal: AbortSignal) {
+  const fallback = hidden ? 'VPC를 숨기지 못했습니다.' : 'VPC를 다시 표시하지 못했습니다.'
+  const saved = await request<{ hidden: boolean }>('/' + encodeURIComponent(stackId) + '/visibility', signal, fallback,
+    jsonMutation('PATCH', { hidden }))
+  if (saved.hidden !== hidden) throw new Error(fallback)
 }

@@ -122,6 +122,7 @@ class WebStackRegistry(BaseModel):
 class StackList(BaseModel):
     stacks: list[StackSummary]
     default_stack_id: str | None
+    hidden_stacks: list[StackSummary] = Field(default_factory=list, exclude_if=lambda stacks: not stacks)
 
 
 class ExpectedResource(BaseModel):

@@ -320,6 +320,40 @@ class StackRegistrationTests(TestCase):
         self.assertEqual(self.seed.read_bytes(), original_seed)
         self.stub.assert_no_pending_responses()
 
+    def test_hiding_a_card_preserves_its_registration_and_state(self):
+        hidden = self.linked_request(configuration="existing-base")["stack_id"]
+        self.stub.add_response("describe_vpcs", {"Vpcs": [self.aws_vpc()]}, {"VpcIds": [VPC]})
+        self.assertEqual(self.client.get("/api/stacks").json()["default_stack_id"], hidden)
+        resource = self.root / hidden / "terraform.tfstate"
+        previous_state, previous_registry = resource.read_bytes(), self.web.read_bytes()
+        created = self.client.post("/api/stacks", headers=HEADERS, json={
+            "display_name": "Current", "vpc_mode": "new", "region": REGION, "configuration_id": "new-base",
+        })
+        self.assertEqual(created.status_code, 201, created.text)
+        visible = created.json()["stack_id"]
+        registered = self.web.read_bytes()
+        self.assertNotEqual(registered, previous_registry)
+        path = f"/api/stacks/{hidden}/visibility"
+        self.assertEqual(self.client.patch(path, headers={"Origin": "https://other.invalid"}, json={"hidden": True}).status_code, 403)
+        self.assertEqual(self.client.patch(path, headers=HEADERS, json={"hidden": "true"}).status_code, 422)
+        for _ in range(2):
+            self.assertEqual(self.client.patch(path, headers=HEADERS, json={"hidden": True}).json(), {"hidden": True})
+        with patch("app.main.stack_vpc", return_value=None) as observe:
+            listed = self.client.get("/api/stacks")
+            self.assertEqual(listed.headers["X-Albatross-Stack-Visibility"], "1")
+            self.assertEqual([stack["stack_id"] for stack in listed.json()["stacks"]], [visible])
+            self.assertEqual([stack["stack_id"] for stack in listed.json()["hidden_stacks"]], [hidden])
+            self.assertEqual(listed.json()["default_stack_id"], visible)
+            self.assertEqual([call.args[1] for call in observe.call_args_list], [visible])
+            restored = self.client.patch(path, headers=HEADERS, json={"hidden": False})
+            self.assertEqual(restored.json(), {"hidden": False})
+            listed = self.client.get("/api/stacks").json()
+            self.assertEqual([stack["stack_id"] for stack in listed["stacks"]], [hidden, visible])
+            self.assertNotIn("hidden_stacks", listed)
+        self.assertEqual(self.web.read_bytes(), registered)
+        self.assertEqual(resource.read_bytes(), previous_state)
+        self.stub.assert_no_pending_responses()
+
     def test_display_name_only_update_keeps_the_linked_state_and_s3_backup(self):
         state, _ = self.owned_workspace("existing")
         contents = json.loads(state.read_bytes())

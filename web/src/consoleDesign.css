@@ -125,6 +125,13 @@ html:has(.console-overview) { scrollbar-gutter: stable; }
 .console-vpc-option:has(input:checked) { border-color: var(--blue); }
 .console-vpc-option:has(input:disabled) { background: var(--surface-soft); }
 .console-stack-dialog-actions { justify-content: flex-end; }
+.console-stack-hide { margin-inline-end: auto; }
+.console-hidden-vpcs { display: grid; gap: 8px; padding: 0; margin: 0; list-style: none; }
+.console-hidden-vpcs li {
+  display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere;
+}
+.console-hidden-vpcs small { display: block; color: var(--muted); }
 @container (max-width: 400px) {
   .console-stack-fields-identity { grid-template-columns: minmax(0, 1fr); }
 }
