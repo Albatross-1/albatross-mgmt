@@ -22,6 +22,7 @@ locals {
       "/etc/albatross-mon/alertmanager.yml" = file("${path.module}/monitoring/alertmanager.yml")
       "/etc/albatross-mon/prometheus.yml" = templatefile("${path.module}/monitoring/prometheus.yml.tftpl", {
         prometheus_targets   = jsonencode([for i in values(local.monitoring_ips) : "${i}:9090"])
+        monitoring_ip        = ip
         alertmanager_targets = jsonencode([for i in values(local.monitoring_ips) : "${i}:9093"])
       })
       "/etc/systemd/system/albatross-recovery.service" = templatefile("${path.module}/monitoring/albatross-recovery.service.tftpl", {

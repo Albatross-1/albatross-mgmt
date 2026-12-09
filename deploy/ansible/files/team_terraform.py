@@ -132,7 +132,11 @@ def ignore_local_files(directory: str, names: list[str]) -> set[str]:
         path = root / name
         template = not name.startswith(".") and (path.is_dir() or name.endswith(STACK_TEMPLATE_SUFFIXES))
         team_defaults = root.parent == SOURCE and name == "team.auto.tfvars"
-        if path.is_symlink() or not (template or team_defaults or name in STACK_TEMPLATE_FILES):
+        boot_asset = (
+            root.name == "telegraf" and name in {"setup.sh", "sync.sh", "service-health.sh", "telegraf.conf"}
+            or root.name == "templates" and root.parent.name == "telegraf" and name.endswith(".conf")
+        )
+        if path.is_symlink() or not (template or team_defaults or boot_asset or name in STACK_TEMPLATE_FILES):
             ignored.add(name)
     return ignored
 
