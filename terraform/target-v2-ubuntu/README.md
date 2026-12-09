@@ -66,7 +66,20 @@ terraform validate
 terraform plan -var='aws_region=ap-northeast-2' -var='project=albatross-ubuntu-v2'
 ```
 
-HTTPS를 사용할 때는 `alb_certificate_arn`에 같은 리전의 ACM 인증서를 지정하거나 `lab_certificate_directory`에 준비한 실습용 인증서 디렉터리를 지정합니다. 개인 입력 파일, 인증서·키, state와 저장된 Plan은 관리 VM에 보관합니다.
+개인 입력 파일, 인증서·키, state와 저장된 Plan은 관리 VM에 보관합니다.
+
+## 도메인으로 HTTPS 접속
+
+서비스를 배포한 스택의 개인 Terraform 입력에 아래 두 값을 넣습니다. Route 53 공개 호스팅 영역은 같은 AWS 계정에 미리 만들어 두고, 도메인의 DNS를 그 영역으로 위임해야 합니다.
+
+```hcl
+public_hostname = "app.example.com"
+dns_zone_id     = "Z0123456789ABCDEFGHIJ"
+```
+
+Terraform 계획을 확인하고 적용하면 ACM 인증서 발급과 DNS 검증을 거쳐 기존 공개 ALB의 HTTPS 리스너 및 Route 53 별칭을 설정합니다. 발급과 DNS 반영이 끝나면 `public_url`에 표시된 주소로 접속합니다. ALB 접속 허용 IP도 확인하세요. `alb_certificate_arn`을 지정하면 해당 인증서를 사용합니다.
+
+도메인 설정 없이 HTTPS를 사용할 때는 같은 리전의 ACM 인증서 ARN이나 `lab_certificate_directory`에 준비한 실습용 인증서 디렉터리를 지정합니다.
 
 ## 4. 모니터링과 장애 처리
 
