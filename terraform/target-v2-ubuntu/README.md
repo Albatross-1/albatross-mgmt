@@ -8,15 +8,13 @@ Albatross의 V2 AWS 인프라를 Ubuntu Server 24.04 LTS amd64로 구성합니�
 |---|---|
 | 리전과 가용 영역 | 서울(`ap-northeast-2`), A·C에 서비스 배치, B에 etcd witness 배치 |
 | EC2 9대 | Web 2대, API 2대, DB 2대, etcd witness 1대, 모니터링 2대 |
-| 로드밸런서 | 공개 ALB, API용 내부 ALB, DB용 내부 NLB |
-| API 프록시 | ECS Fargate의 HAProxy 작업 2개 |
+| 로드밸런서 | Web·API용 공개 ALB, DB writer용 내부 NLB |
 | 원격 접속 | AWS Systems Manager(SSM), Ubuntu SSH 사용자 `ubuntu` |
 | 공개 ALB | 기본 HTTP 80, 인증서를 설정하면 HTTPS 443 |
 
 ```text
-사용자 → 공개 ALB → Web EC2 (A, C)
-                        └─→ 내부 ALB → Fargate HAProxy → API EC2 (A, C)
-                                                              └─→ DB NLB → 현재 Primary
+사용자 → 공개 ALB ┬ 기본 경로 → Web EC2 (A, C)
+                 └ /api, /api/* → API EC2 (A, C) → DB NLB → 현재 Primary
 etcd 투표 구성: DB A + DB C + witness B
 모니터링 A ↔ 모니터링 C: 서로 상태를 수집하고 EC2 장애에 대응
 ```
@@ -31,7 +29,6 @@ Terraform이 네트워크와 서버를 만들면 모니터링 서비스는 첫 �
 | `services.tf`, `ssm.tf` | 서비스 EC2, 공개 ALB, 보안 그룹, SSM 권한 |
 | `database-backup.tf` | DB 사설 DNS와 선택적 S3 백업 저장소 및 권한. 백업 작업은 별도 배포 |
 | `target-variables.tf`, `target-network.tf`, `target-security.tf` | V2 입력 검증, witness·모니터링 서브넷, 서비스 간 포트 규칙 |
-| `target-internal-api.tf` | 내부 ALB와 HAProxy로 정상 API 노드에 요청 분배 |
 | `target-database.tf` | DB writer NLB와 사설 DNS, etcd witness EC2 |
 | `target-monitoring.tf`, `monitoring/` | 모니터링 EC2 2대, 데이터 EBS, 첫 부팅 스크립트와 알림 규칙 |
 | `outputs.tf`, `target-outputs.tf` | ALB 주소, 서버 ID·IP, DB writer 주소와 Ansible용 출력 |
@@ -57,6 +54,8 @@ Terraform이 네트워크와 서버를 만들면 모니터링 서비스는 첫 �
 
 새 DB 백업 버킷에는 `team.auto.tfvars`의 `albatross-db` 접두사가 붙습니다. AWS 계정과 스택마다 실제 버킷 이름은 달라집니다. 웹에서 VPC를 삭제해도 백업 버킷은 남으며, 같은 스택을 다시 구성할 때 이어 씁니다. 서비스 가동을 마치면 현재 Primary가 초기 백업과 매일 오전 3시(KST) 백업을 같은 버킷에 저장합니다. [DB 백업 운영 가이드](../../ansible/docs/db-operations.md#patroni의-s3-백업)
 
+내부 API ALB를 쓰던 Ubuntu V2 스택은 기존 state로 변경 계획을 확인하세요. 공개 ALB에 API 대상 그룹과 경로 규칙이 추가되고 내부 API ALB와 Fargate HAProxy가 제거됩니다. 적용 전에 두 AZ의 API가 `/api/v1/utils/db-readiness/`에 HTTP 200을 반환하는지 확인하세요. 전환 중에는 새 대상 그룹의 상태 검사가 끝날 때까지 API 요청이 일시적으로 실패할 수 있습니다.
+
 ### Terraform CLI에서 실행
 
 AWS CLI에 로그인한 관리 서버에서 Terraform 1.11 이상 2.0 미만을 준비한 뒤 이 디렉터리에서 실행합니다. 기존 `terraform.tfvars`에 프로젝트와 리전이 있으면 해당 값으로 `terraform plan`을 실행하세요.
@@ -67,7 +66,20 @@ terraform validate
 terraform plan -var='aws_region=ap-northeast-2' -var='project=albatross-ubuntu-v2'
 ```
 
-HTTPS를 사용할 때는 `alb_certificate_arn`에 같은 리전의 ACM 인증서를 지정하거나 `lab_certificate_directory`에 준비한 실습용 인증서 디렉터리를 지정합니다. 개인 입력 파일, 인증서·키, state와 저장된 Plan은 관리 VM에 보관합니다.
+개인 입력 파일, 인증서·키, state와 저장된 Plan은 관리 VM에 보관합니다.
+
+## 도메인으로 HTTPS 접속
+
+서비스를 배포한 스택의 개인 Terraform 입력에 아래 두 값을 넣습니다. Route 53 공개 호스팅 영역은 같은 AWS 계정에 미리 만들어 두고, 도메인의 DNS를 그 영역으로 위임해야 합니다.
+
+```hcl
+public_hostname = "app.example.com"
+dns_zone_id     = "Z0123456789ABCDEFGHIJ"
+```
+
+Terraform 계획을 확인하고 적용하면 ACM 인증서 발급과 DNS 검증을 거쳐 기존 공개 ALB의 HTTPS 리스너 및 Route 53 별칭을 설정합니다. 발급과 DNS 반영이 끝나면 `public_url`에 표시된 주소로 접속합니다. ALB 접속 허용 IP도 확인하세요. `alb_certificate_arn`을 지정하면 해당 인증서를 사용합니다.
+
+도메인 설정 없이 HTTPS를 사용할 때는 같은 리전의 ACM 인증서 ARN이나 `lab_certificate_directory`에 준비한 실습용 인증서 디렉터리를 지정합니다.
 
 ## 4. 모니터링과 장애 처리
 
@@ -100,4 +112,4 @@ AWS 리소스에는 요금이 발생합니다. 웹으로 생성했다면 같은 
 
 ## 6. 검증 현황
 
-Ubuntu V2에서 `terraform validate`를 통과했습니다. 등록된 Ubuntu 스택의 빈 상태를 복사해 실제 AWS 계정으로 Plan을 실행한 결과, 리소스 생성 145개, 변경 0개, 삭제 0개였습니다. 실제 EC2 부팅, 서비스 배포 및 장애 전환 시험은 별도 검증이 필요합니다.
+기존 스택의 변경 범위는 해당 스택의 state로 실행한 Plan에서 확인합니다. 적용 후 공개 ALB의 Web·API 대상 그룹에서 A·C의 대상 상태를 확인합니다.

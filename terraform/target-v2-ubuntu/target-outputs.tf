@@ -16,7 +16,6 @@ locals {
 output "target_architecture" {
   description = "새 구성의 접속 주소와 서버 정보입니다."
   value = local.target_enabled ? {
-    api_upstream   = "http://${aws_lb.internal_api[0].dns_name}"
     db_writer_host = aws_route53_record.db_writer[0].fqdn
     etcd_members = merge(
       { for name, node in local.db_data_nodes : name => aws_instance.node[name].private_ip },

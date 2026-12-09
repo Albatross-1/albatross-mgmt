@@ -66,8 +66,7 @@ output "deployment_inventory" {
         db_hostname      = local.target_enabled ? aws_route53_record.db_writer[0].fqdn : aws_route53_record.db.fqdn
         db_app_networks  = local.db_app_networks
         api_project_name = var.project
-        }, local.db_backup_destination,
-      { for lb in aws_lb.internal_api : "api_upstream" => "http://${lb.dns_name}" })
+      }, local.db_backup_destination)
       children = {
         for role in toset(concat(["web", "api", "db", "db_restore"], local.target_enabled ? ["db_standby"] : [])) : role => {
           hosts = {

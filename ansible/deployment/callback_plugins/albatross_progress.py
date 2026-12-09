@@ -132,6 +132,13 @@ class CallbackModule(CallbackBase):
         elif self.checkpoint_hosts:
             host = next(iter(self.checkpoint_hosts)) if len(self.checkpoint_hosts) == 1 else None
             self.append_event("succeeded", CHECKPOINTS[self.step], host)
+        elif (
+            self.step == "telegraf"
+            and any(event["step"] == "telegraf" and event["status"] == "succeeded"
+                    for event in self.snapshot["events"])
+        ):
+            # The later Web configuration pass can skip after metrics were verified.
+            self.append_event("succeeded", CHECKPOINTS[self.step])
         else:
             self.append_event("skipped")
 

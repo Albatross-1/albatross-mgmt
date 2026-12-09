@@ -114,3 +114,8 @@ output "client_vpn_id" {
   description = "관리 VM이 VPN 연결을 준비할 때 사용하는 AWS Client VPN 엔드포인트 ID입니다."
   value       = try(aws_ec2_client_vpn_endpoint.project[0].id, null)
 }
+
+output "public_url" {
+  description = "public_hostname을 설정했을 때 사용자가 접속하는 HTTPS 주소입니다. 설정하지 않으면 null입니다."
+  value       = local.public_dns_enabled ? "https://${var.public_hostname}" : null
+}

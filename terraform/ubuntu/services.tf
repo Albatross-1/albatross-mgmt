@@ -15,8 +15,8 @@ locals {
     }
   }
   roles                       = toset(concat(keys(local.app_services), ["db"]))
-  edge_certificate_configured = var.alb_certificate_arn != null || var.lab_certificate_directory != null
-  edge_certificate_arn        = var.alb_certificate_arn != null ? var.alb_certificate_arn : try(aws_acm_certificate.lab["alb"].arn, null)
+  edge_certificate_configured = var.alb_certificate_arn != null || var.lab_certificate_directory != null || local.public_certificate_requested
+  edge_certificate_arn        = var.alb_certificate_arn != null ? var.alb_certificate_arn : try(aws_acm_certificate_validation.public[0].certificate_arn, aws_acm_certificate.lab["alb"].arn, null)
   edge_protocol               = local.edge_certificate_configured ? "HTTPS" : "HTTP"
   edge_port                   = local.edge_certificate_configured ? 443 : 80
   # 집 밖에서는 VPN TCP 443, 터널 안에서는 SSH 22와 Telegraf 9273을 사용한다.

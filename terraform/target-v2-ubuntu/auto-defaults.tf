@@ -129,7 +129,6 @@ locals {
     witness_instance_type     = var.team_defaults.witness_instance_type
     monitoring_instance_type  = "t3.small"
     monitoring_volume_gib     = 20
-    proxy_count               = 2
   }
   target_architecture = var.target_architecture == null ? null : (
     var.target_architecture.witness_availability_zone == "__team_default__" ? (
