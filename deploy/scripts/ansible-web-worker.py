@@ -855,25 +855,35 @@ class Worker:
             arguments.extend(("--tags", tag))
         name = f"albatross-ansible-deploy-{run['run_id']}"
         launch = self.container(name, "host", snapshot, env, mounts, "ansible-playbook", arguments)
-        try:
-            with subprocess.Popen(launch, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                  stderr=subprocess.DEVNULL) as process:
-                timeout = self.releases.DOWNLOAD_WINDOW if deployment or bootstrap else 150
-                deadline = time.monotonic() + timeout
-                while process.poll() is None:
-                    if on_tick:
-                        on_tick()
+        log_dir = Path(self.config["workspace_state"]) / "playbook-logs"
+        log_dir.mkdir(mode=0o700, exist_ok=True)
+        with NamedTemporaryFile(
+            dir=log_dir, prefix=f"{run['run_id']}-", suffix=".log", buffering=0, delete=False,
+        ) as log:
+            log.write(f"playbook={dispatch}\n".encode())
+            process = None
+            try:
+                with subprocess.Popen(launch, stdin=subprocess.DEVNULL, stdout=log,
+                                      stderr=subprocess.STDOUT) as process:
                     try:
-                        process.wait(timeout=1)
-                    except subprocess.TimeoutExpired:
-                        if time.monotonic() >= deadline:
-                            self.remove_container(name)
-                            raise Blocked("ansible_timeout") from None
-                if on_tick:
-                    on_tick()
+                        timeout = self.releases.DOWNLOAD_WINDOW if deployment or bootstrap else 150
+                        deadline = time.monotonic() + timeout
+                        while process.poll() is None:
+                            if on_tick:
+                                on_tick()
+                            try:
+                                process.wait(timeout=1)
+                            except subprocess.TimeoutExpired:
+                                if time.monotonic() >= deadline:
+                                    raise Blocked("ansible_timeout") from None
+                        if on_tick:
+                            on_tick()
+                    finally:
+                        self.remove_container(name)
                 return process.returncode
-        finally:
-            self.remove_container(name)
+            finally:
+                exit_code = process.returncode if process is not None else "unavailable"
+                log.write(f"\nexit_code={exit_code}\n".encode())
 
     @contextmanager
     def prepare(self, run, stack, root, record):

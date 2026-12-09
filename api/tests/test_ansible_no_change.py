@@ -158,7 +158,9 @@ class AnsibleNoChangeTest(TestCase):
             for name in ("vault", "vault-password"):
                 (root / name).touch()
             worker = module.Worker.__new__(module.Worker)
-            worker.config = {"artifacts": root / "artifacts", "github_releases": True}
+            worker.config = {
+                "artifacts": root / "artifacts", "github_releases": True, "workspace_state": root,
+            }
             worker.container = Mock(return_value=["fixture"])
             worker.remove_container = Mock()
             worker.releases = Mock(DOWNLOAD_WINDOW=30)
@@ -168,6 +170,7 @@ class AnsibleNoChangeTest(TestCase):
                 "distribution": "Amazon", "release": "2023",
             }
             run = {"run_id": str(uuid4()), "vpc_id": "vpc-fixture"}
+            popen = module.subprocess.Popen
             with patch.object(module.subprocess, "Popen") as launch:
                 process = launch.return_value.__enter__.return_value
                 process.poll.return_value = process.returncode = 0
@@ -193,10 +196,24 @@ class AnsibleNoChangeTest(TestCase):
                 self.assertNotIn("telegraf_binary", json.loads(args[-1][-1]))
 
                 artifact[0].touch()
-                self.assertEqual(worker.exec_playbook(run, stack, root, "deploy.yml"), 0)
+                worker.container.return_value = [
+                    sys.executable, "-c",
+                    "import sys; print('stdout', flush=True); print('stderr', file=sys.stderr); sys.exit(1)",
+                ]
+                launch.side_effect = popen
+                self.assertEqual(worker.exec_playbook(run, stack, root, "deploy.yml"), 1)
                 args = worker.container.call_args.args
                 self.assertIn(artifact, args[4])
                 self.assertEqual(json.loads(args[-1][-1])["telegraf_binary"], "/assets/telegraf")
+
+                self.assertEqual(launch.call_args.kwargs["stderr"], module.subprocess.STDOUT)
+                logs = list((root / "playbook-logs").glob(f"{run['run_id']}-*.log"))
+                self.assertEqual(len(logs), 4)
+                for log in logs:
+                    self.assertEqual(log.stat().st_mode & 0o777, 0o600)
+                contents = [log.read_text() for log in logs]
+                self.assertEqual(contents.count("playbook=deploy.yml\n\nexit_code=0\n"), 3)
+                self.assertIn("playbook=deploy.yml\nstdout\nstderr\n\nexit_code=1\n", contents)
 
     def test_host_worker_loads_deployment_helpers_without_extra_pythonpath(self):
         deploy = Path(__file__).resolve().parents[2] / "deploy"
