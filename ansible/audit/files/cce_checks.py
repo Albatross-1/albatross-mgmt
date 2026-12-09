@@ -21,6 +21,42 @@ CATALOG = kisa_controls.CATALOG
 SERVICE_NAMES = {"nginx": "Nginx", "postgresql": "PostgreSQL"}
 CONTROL_CODE = re.compile(r"(?:U|WEB|D)-[0-9]{2}")
 SCRIPT_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8"}
+BASELINE_FILE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def load_baseline():
+    """mgmt가 넘긴 항목별 기준값(승인 목록·기관 정책)을 읽는다. 없거나 형식이 틀리면 빈 기준값이다."""
+    try:
+        data = json.loads(os.getenv("ALBATROSS_CCE_BASELINE") or "{}")
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def script_arguments(code, baseline, scratch):
+    """기준값의 "args"를 스크립트 인수로 넘긴다. "@이름"은 "files"의 내용을 쓴 임시 파일 경로로 바뀐다."""
+    entry = baseline.get(code)
+    if not isinstance(entry, dict):
+        return []
+    args, files = entry.get("args", []), entry.get("files", {})
+    if not isinstance(args, list) or not isinstance(files, dict):
+        raise ValueError
+    result = []
+    for arg in args:
+        if not isinstance(arg, str):
+            raise ValueError
+        if not arg.startswith("@"):
+            result.append(arg)
+            continue
+        name = arg[1:]
+        if not BASELINE_FILE.fullmatch(name) or name not in files:
+            raise ValueError
+        content = files[name]
+        path = Path(scratch, f"{code}-{name}")
+        path.write_text(content if isinstance(content, str) else json.dumps(content, ensure_ascii=False),
+                        encoding="utf-8")
+        result.append(str(path))
+    return result
 
 
 def installed_services():
@@ -106,15 +142,18 @@ def script_result(result, code, returncode):
     return status, evidence, "automatic"
 
 
-def script_finding(code, scope, directory, platform, deadline):
+def script_finding(code, scope, directory, platform, deadline, baseline=None):
+    baseline = baseline or {}
     try:
         timeout = min(10, deadline - time.monotonic())
         if timeout <= 0:
             raise TimeoutError
-        environment = {**SCRIPT_ENV, "ALBATROSS_OS_ID": platform["id"], "ALBATROSS_OS_VERSION": platform["version"]}
+        environment = {**SCRIPT_ENV, "ALBATROSS_OS_ID": platform["id"], "ALBATROSS_OS_VERSION": platform["version"],
+                       "ALBATROSS_CCE_BASELINE": json.dumps(baseline, ensure_ascii=False)}
         with TemporaryDirectory(dir=directory) as scratch, TemporaryFile(dir=scratch) as output:
             environment["TMPDIR"] = scratch
-            with subprocess.Popen(["/bin/bash", str(directory / f"{code}.sh")], cwd=directory,
+            arguments = script_arguments(code, baseline, scratch)
+            with subprocess.Popen(["/bin/bash", str(directory / f"{code}.sh"), *arguments], cwd=directory,
                                   env=environment, stdin=subprocess.DEVNULL, stdout=output,
                                   stderr=subprocess.DEVNULL, start_new_session=True) as proc:
                 try:
@@ -142,6 +181,7 @@ def scan(plan, directory):
     services = plan["services"]
     active = {entry["name"] for entry in services}
     results = list(plan["issues"])
+    baseline = load_baseline()
     deadline = time.monotonic() + 100
     for family in plan["scopes"]:
         label = SERVICE_NAMES.get(family, platform["label"])
@@ -151,7 +191,8 @@ def scan(plan, directory):
         if built_in:
             results.extend(kisa_controls.controls_for(family, label, platform, family == "linux" or label in active,
                                                        audit_node.read_command, audit_node.nginx_finding, codes=built_in))
-        results.extend(script_finding(code, label, directory, platform, deadline) for code in selected if code in scripts)
+        results.extend(script_finding(code, label, directory, platform, deadline, baseline)
+                       for code in selected if code in scripts)
         if family == "linux":
             if "linux.auditd.service" in selected:
                 results.append({**audit_node.auditd_finding(platform), "guide": kisa_controls.guide_for("linux.auditd.service")})

@@ -40,6 +40,33 @@ CCE-UNIX 팀 스크립트는 `schema_version`과 항목 코드가 포함된 JSON
 
 웹에서 CCE 저장소와 브랜치를 고르고 **스크립트 동기화**를 누르면 해당 브랜치의 `check/` 파일을 사용합니다. 워커는 관리 앱에 고정된 플레이북과 항목 목록으로 점검을 실행합니다. `MGMT_AUDIT_REPO_DIR`에는 통합 저장소 또는 플레이북이 저장소 루트에 있는 기존 점검 체크아웃을 쓸 수 있습니다.
 
+## 점검 기준값(인자)
+
+KISA 가이드가 "승인 목록", "지정된 IP", "기관 정책"으로 남긴 값은 항목별 기준값으로 넘깁니다. 기준값이 있으면 스크립트가 양호·취약으로 판정하고, 필요한 기준값이 없으면 지금처럼 수동 확인(종료 코드 2)으로 남습니다.
+
+1. `deploy/cce-baseline.policy.example.json`을 `cce-baseline.policy.json`으로 복사해 팀 기준(허용 역할, 비밀번호 사용 기간, 버전 기준 등)을 채웁니다.
+2. Terraform 출력과 합쳐 기준값 파일을 만듭니다. DB 접속 허용 CIDR, 내부 API 주소, ALB TLS 여부가 자동으로 들어갑니다.
+
+   ```bash
+   terraform -chdir=terraform/target-v2-ubuntu output -json > /tmp/tf.json
+   python3 deploy/scripts/cce-baseline.py --terraform /tmp/tf.json \
+       --policy deploy/cce-baseline.policy.json --output ops/inventory/cce-baseline.json
+   ```
+
+3. 만든 파일을 `ops/inventory/cce-baseline.json`에 둡니다. 워커 컨테이너에서는 `/etc/albatross/cce-baseline.json`(`MGMT_CCE_BASELINE_FILE` 기본값)으로 보이며, 파일이 없으면 기준값 없이 점검합니다. 워커가 `albatross_cce_baseline` 변수로 넘기고, [audit.yml](audit.yml)이 대상 서버의 `ALBATROSS_CCE_BASELINE` 환경 변수로 전달합니다.
+
+인수를 받는 UNIX 항목: U-07·U-09 `--allow 목록`, U-28 `--strict`, U-36·U-39 `--unused`, U-38 `--allow-services 목록`, U-64·U-66 `--policy 파일`, U-65 `--approved-source 주소`.
+
+기준값은 항목 코드별 JSON입니다. DB·WEB 스크립트는 `ALBATROSS_CCE_BASELINE`에서 자기 코드의 값을 읽고, `args`가 있는 항목은 그 값을 스크립트 인수로 받습니다. `"@이름"` 인수는 `files`의 내용을 쓴 임시 파일 경로로 바뀝니다.
+
+```json
+{
+  "D-10": {"allowed_cidrs": ["10.20.1.0/24"]},
+  "U-65": {"args": ["--approved-source", "169.254.169.123"]},
+  "U-66": {"args": ["--policy", "@policy"], "files": {"policy": "auth,authpriv.* /var/log/auth.log\n"}}
+}
+```
+
 ## 점검 실행
 
 관리 화면의 **CCE 점검**에서 승인한 스크립트를 동기화한 뒤 등록 노드와 범위를 선택해 **점검 실행**을 누릅니다. 관리 워커는 승인된 Git 리비전의 [audit.yml](audit.yml)을 노드별로 실행합니다. 워커가 `target` 인벤토리, 검증된 SSH 설정, `albatross_cce_archive` 및 `albatross_report_path`를 준비하고 결과를 저장합니다. [워커 설정](../../docs/operations/api.md#cce-점검-및-보고서)

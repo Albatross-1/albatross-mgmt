@@ -32,6 +32,7 @@ SCRIPT_GROUPS = {repository.scope: (repository.directory, repository.prefix) for
 WEB16_PLAYBOOK = "remediate-kisa.yml"
 WEB16_SCRIPT = "files/remediate_kisa.py"
 DEFAULT_AUDIT_KEY = "/run/audit-auth/node_key"
+CCE_BASELINE_ENV = "MGMT_CCE_BASELINE_FILE"
 
 
 @dataclass(frozen=True)
@@ -408,6 +409,22 @@ def write_inventory(path: Path, run: AuditRun, node: NodeSettings, settings: Aud
     path.write_text(json.dumps(payload), encoding="utf-8")
 
 
+def cce_baseline() -> dict:
+    """MGMT_CCE_BASELINE_FILE의 항목별 점검 기준값을 읽는다. 지정하지 않았거나 파일이 없으면 빈 기준값으로 점검한다."""
+    location = os.environ.get(CCE_BASELINE_ENV)
+    if not location:
+        return {}
+    try:
+        data = json.loads(Path(location).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        raise AuditUnavailable(f"CCE 점검 기준값 파일({CCE_BASELINE_ENV})을 읽지 못했습니다.") from None
+    if not isinstance(data, dict):
+        raise AuditUnavailable(f"CCE 점검 기준값 파일({CCE_BASELINE_ENV})은 항목 코드별 JSON 객체여야 합니다.")
+    return data
+
+
 def build_cce_archive(root: Path, scripts: list[dict], unix_support: tuple[str, ...]) -> Path:
     files = {
         name: f"files/{name}"
@@ -469,7 +486,8 @@ def run_playbook(
                 variables.update(kisa_apply=True, kisa_expected_plan=expected_plan)
         elif checks is not None:
             variables = {"albatross_cce_codes": [check.code for check in checks],
-                         "albatross_progress_path": str(progress_file)}
+                         "albatross_progress_path": str(progress_file),
+                         "albatross_cce_baseline": cce_baseline()}
             if bundled:
                 variables["albatross_cce_archive"] = str(build_cce_archive(root, scripts, unix_support))
             else:

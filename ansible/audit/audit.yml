@@ -55,6 +55,8 @@
             ALBATROSS_CCE_PLAN: "{{ cce_plan | to_json }}"
             ALBATROSS_SCAP_DATASTREAM: "{{ albatross_scap.datastream | default('') }}"
             ALBATROSS_SCAP_PROFILE: "{{ albatross_scap.profile | default('') }}"
+            # 항목별 기준값(승인 목록·기관 정책). 수동 확인 항목을 양호·취약으로 판정하는 데 쓴다.
+            ALBATROSS_CCE_BASELINE: "{{ albatross_cce_baseline | default({}) | to_json }}"
           changed_when: false
           no_log: true
           register: observation

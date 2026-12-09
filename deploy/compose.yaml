@@ -194,6 +194,7 @@ services: # 기본 5개 서비스와 선택 프로필
       MGMT_AUDIT_SSH_KEY: "${MGMT_AUDIT_SSH_KEY:-/run/audit-auth/node_key}" # 대상 EC2에 등록한 공개 키와 짝인 VM 키 파일
       MGMT_AUDIT_SSM_SSH_KEY: /run/audit-auth/team-terraform # 자동 등록한 EC2용 기존 Terraform 키
       MGMT_WEB_STACKS_FILE: "${MGMT_PROMETHEUS_SSM_HOST:+/run/albatross-prometheus-ssm/cce-web-stacks.json}" # 워커용 웹 등록 목록
+      MGMT_CCE_BASELINE_FILE: "${MGMT_CCE_BASELINE_FILE:-/etc/albatross/cce-baseline.json}" # CCE 항목별 기준값(ops/inventory/cce-baseline.json, 없으면 기준값 없이 점검)
     volumes: # 점검 과정에서 운영 파일은 읽기만 합니다.
       - *db-password # 호스트 DB 비밀번호
       - *inventory # 스택과 점검 인벤토리

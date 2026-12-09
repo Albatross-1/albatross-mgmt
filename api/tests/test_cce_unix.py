@@ -88,6 +88,23 @@ class UnixScriptTests(TestCase):
             with self.subTest(result=result, exit_code=exit_code):
                 self.assertEqual(self.run_script(result, exit_code)["assessment"], "error")
 
+    def test_baseline_arguments_and_files(self):
+        command = ('policy=$(cat "$2")\n'
+                   'printf \'{"schema_version":1,"code":"U-01","status":"pass","evidence":"%s %s %s"}\' '
+                   '"$1" "$policy" "${#ALBATROSS_CCE_BASELINE}"\n')
+        baseline = {"U-01": {"args": ["--policy", "@policy"], "files": {"policy": "journal persistent"}}}
+        with TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            (directory / "U-01.sh").write_text(command, encoding="utf-8")
+            finding = cce_checks.script_finding("U-01", self.platform["label"], directory,
+                                                self.platform, time.monotonic() + 5, baseline)
+            invalid = cce_checks.script_finding("U-01", self.platform["label"], directory,
+                                                self.platform, time.monotonic() + 5,
+                                                {"U-01": {"args": ["@missing"]}})
+        self.assertEqual(finding["status"], "pass")
+        self.assertTrue(finding["evidence"].startswith("--policy journal persistent "))
+        self.assertEqual(invalid["assessment"], "error")
+
     def test_script_timeout(self):
         finding = self.run_script({}, command="sleep 10\n", budget=0.15)
         self.assertEqual(finding["assessment"], "error")
