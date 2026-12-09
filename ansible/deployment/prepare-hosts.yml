@@ -60,11 +60,15 @@
             replace: 'https://'
           loop: "{{ ubuntu_sources }}"
 
-        - name: 기본 Ubuntu 패키지 저장소 주소를 공식 HTTPS 미러로 변경
+        - name: Ubuntu 패키지 저장소에 HTTPS 적용
           ansible.builtin.replace:
             path: "{{ item }}"
             regexp: "{{ ubuntu_repositories.apt_archive_pattern }}"
-            replace: "{{ ubuntu_repositories.apt_archive_mirror }}"
+            replace: >-
+              {{ apt_archive_mirror | default(ubuntu_repositories.apt_archive_mirror)
+                 | default(apt_archive_https) }}
+          vars:
+            apt_archive_https: 'https://\1'
           loop: "{{ ubuntu_sources }}"
       vars:
         ubuntu_sources: >-

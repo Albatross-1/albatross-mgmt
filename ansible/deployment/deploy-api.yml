@@ -3,7 +3,7 @@
   hosts: api
   vars:
     albatross_progress_step: fastapi
-  serial: 1
+  serial: "{{ 1 if albatross_rolling_update | default(false) | bool else '100%' }}"
   become: true
   any_errors_fatal: true
   roles:
