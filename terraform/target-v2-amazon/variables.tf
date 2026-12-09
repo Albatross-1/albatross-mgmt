@@ -208,6 +208,28 @@ variable "alb_certificate_arn" {
   default     = null
 }
 
+variable "dns_zone_id" {
+  type        = string
+  description = "공개 도메인을 관리하는 Route 53 공개 호스팅 영역 ID입니다(같은 AWS 계정). public_hostname과 함께 적으면 인증서 검증 레코드와 ALB 연결 레코드를 Terraform이 만듭니다. 개인 값이라 Git에 올라가지 않는 *.auto.tfvars에 적습니다."
+  default     = null
+
+  validation {
+    condition     = var.dns_zone_id == null || can(regex("^Z[A-Z0-9]+$", var.dns_zone_id))
+    error_message = "dns_zone_id는 Z로 시작하는 Route 53 호스팅 영역 ID여야 합니다(예: Z0123456789ABCDEFGHIJ)."
+  }
+}
+
+variable "public_hostname" {
+  type        = string
+  description = "사용자가 접속할 도메인 이름입니다(예: amazon.example.com). dns_zone_id의 영역에 속해야 하며, 둘을 함께 적으면 ACM 공개 인증서 발급과 ALB 연결 레코드까지 자동으로 처리합니다."
+  default     = null
+
+  validation {
+    condition     = var.public_hostname == null || can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.public_hostname))
+    error_message = "public_hostname은 소문자 도메인 이름이어야 합니다(예: amazon.example.com). 와일드카드(*)와 마지막 점은 쓰지 않습니다."
+  }
+}
+
 variable "enable_nat" {
   type        = bool
   description = "켜면 프라이빗 인스턴스가 패키지 설치 등에 필요한 외부 연결을 NAT로 보냅니다."

@@ -147,7 +147,7 @@ resource "aws_ec2_client_vpn_authorization_rule" "project" {
 # 개인키는 Terraform 상태 파일(관리 서버 안)에 저장되므로 상태 파일을 Git에 올리지 않습니다.
 locals {
   lab_certificates = toset(concat(
-    var.alb_certificate_arn == null ? ["alb"] : [],
+    var.alb_certificate_arn == null && !local.public_certificate_requested ? ["alb"] : [],
     var.client_vpn == null ? [] : ["vpn"],
   ))
 }

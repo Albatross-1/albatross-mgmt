@@ -7,8 +7,8 @@ locals {
   }
   api_paths = ["/api", "/api/*"]
   roles = toset(concat(keys(local.app_services), ["db"]))
-  # 인증서는 직접 넣은 ARN이 우선이고, 없으면 network.tf가 만든 자체 서명 인증서를 씁니다.
-  edge_certificate_arn = var.alb_certificate_arn != null ? var.alb_certificate_arn : try(aws_acm_certificate.lab["alb"].arn, null)
+  # 인증서 우선순위: 직접 넣은 ARN > public-dns.tf가 발급한 도메인 인증서 > network.tf의 자체 서명 인증서.
+  edge_certificate_arn = var.alb_certificate_arn != null ? var.alb_certificate_arn : try(aws_acm_certificate_validation.public[0].certificate_arn, aws_acm_certificate.lab["alb"].arn, null)
   edge_protocol        = "HTTPS"
   edge_port            = 443
   edge_target_arns     = { for role, group in aws_lb_target_group.app : role => group.arn }
