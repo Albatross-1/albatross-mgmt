@@ -47,8 +47,8 @@
         return_content: true
       register: existing_telegraf_metrics
       until: existing_telegraf_metrics.status | default(-1) == 200 and 'cpu_usage' in existing_telegraf_metrics.content | default('')
-      retries: 10
-      delay: 2
+      retries: 20
+      delay: 3
       when: >-
         infrastructure_telegraf.stat.exists or
         ansible_facts.get('services', {}).get('telegraf.service', {}).get('state') == 'running'
@@ -247,8 +247,8 @@
         return_content: true
       register: metrics
       until: metrics.status | default(-1) == 200 and 'cpu_usage' in metrics.content | default('')
-      retries: 10
-      delay: 2
+      retries: 20
+      delay: 3
 
     - name: 이전 배포가 설치한 Alloy 유닛 확인
       ansible.builtin.stat:
