@@ -1,4 +1,9 @@
+import importlib.util
+import os
+import shutil
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -15,6 +20,45 @@ LEGACY_MONITORING_FILES = (
     "deploy-observability.yml", "files/service_health.py",
     "templates/telegraf.conf.j2", "templates/telegraf.service.j2",
 )
+REPO = Path(__file__).resolve().parents[2]
+DEPLOYMENT = REPO / "ansible/deployment"
+
+
+class DeploymentSourceTests(unittest.TestCase):
+    def test_worker_sources_include_all_deployment_files(self):
+        # Syntax checks don't open runtime src files or dynamic task includes.
+        # Compare the full deployment tree independently of the worker allowlist.
+        expected = {
+            path.relative_to(DEPLOYMENT).as_posix()
+            for path in DEPLOYMENT.rglob("*")
+            if path.is_file()
+            and not any(part.startswith(".") or part == "__pycache__"
+                        for part in path.relative_to(DEPLOYMENT).parts)
+        }
+        for snapshot in (deployment_source, checkout_source):
+            with self.subTest(snapshot=snapshot.__name__):
+                self.assertEqual(expected - snapshot(DEPLOYMENT).keys(), set())
+
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("ansible-playbook"),
+                         "Requires the Linux worker and ansible-playbook (ops dependency group)")
+    def test_materialized_worker_sources_pass_syntax_check(self):
+        script = REPO / "deploy/scripts/ansible-web-worker.py"
+        spec = importlib.util.spec_from_file_location("ansible_web_worker", script)
+        worker = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(worker)
+        for snapshot in (deployment_source, checkout_source):
+            with self.subTest(snapshot=snapshot.__name__), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                source = root / "source"
+                worker.materialize(source, snapshot(DEPLOYMENT))
+                config = root / "ansible.cfg"
+                config.touch()
+                result = subprocess.run(
+                    ["ansible-playbook", "-i", "localhost,", "--syntax-check", "deploy.yml"],
+                    cwd=source, capture_output=True, text=True, timeout=60,
+                    env={**os.environ, "ANSIBLE_CONFIG": str(config), "ANSIBLE_LOCAL_TEMP": str(root / "tmp")},
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 class DeploymentStoreTests(unittest.TestCase):

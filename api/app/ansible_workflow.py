@@ -26,6 +26,8 @@ OPTIONAL_DEPLOYMENT_FILES = (
     "deploy-monitoring-access.yml", "tasks/prepare-postgresql-uuid.yml",
     "deploy-observability.yml", "files/service_health.py", "tasks/telegraf-nginx-log-access.yml",
     "templates/telegraf.conf.j2", "templates/telegraf.service.j2",
+    "roles/example_web/files/nginx_runtime.py",
+    "roles/example_web/files/albatross-nginx-runtime.conf",
 )
 RUNNING = ("queued", "running")
 REVISION = re.compile(r"[0-9a-f]{64}")
