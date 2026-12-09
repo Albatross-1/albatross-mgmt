@@ -32,3 +32,5 @@ MGMT_DOCKER_SUDO=1 sh scripts/team-compose.sh deploy
 스택에 연결된 Terraform state에서 VPC가 교체되면 CCE 대상은 새 VPC의 EC2로 갱신됩니다. 관측 전용 스택은 등록한 VPC ID를 기준으로 조회합니다. 다른 스택이 이미 연결한 VPC의 점검 대상은 그 스택에서 볼 수 있습니다.
 
 배포 뒤 `-e cce_verify_running=true`를 지정하면 API 컨테이너의 읽기 경로에서 커밋 객체도 확인합니다. 로그인한 관리 콘솔의 CCE 화면에서 `GET /api/audit/catalog?stack_id=amazon`의 준비 상태와 등록 대상이 표시되는지 확인합니다. 새 워커 코드가 필요한 경우 호환 GHCR 태그가 발행된 뒤 이미지를 갱신합니다. 미발행 소스를 검증할 때는 [개발 이미지 사용](team-deploy.md#테스트-vm에서-로컬-이미지-확인) 절차를 따릅니다.
+
+여러 범위의 미준수 항목을 한 번에 조치하려면 [CCE 미준수 항목 일괄 조치](cce-remediation.md)를 참고하세요. 계획을 먼저 확인하고 서버별 허용 계정·네트워크·서비스 기준을 입력한 뒤 재점검 결과를 확인합니다.

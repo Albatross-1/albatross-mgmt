@@ -71,13 +71,21 @@ KISA 가이드가 "승인 목록", "지정된 IP", "기관 정책"으로 남긴 
 
 관리 화면의 **CCE 점검**에서 승인한 스크립트를 동기화한 뒤 등록 노드와 범위를 선택해 **점검 실행**을 누릅니다. 관리 워커는 승인된 Git 리비전의 [audit.yml](audit.yml)을 노드별로 실행합니다. 워커가 `target` 인벤토리, 검증된 SSH 설정, `albatross_cce_archive` 및 `albatross_report_path`를 준비하고 결과를 저장합니다. [워커 설정](../../docs/operations/api.md#cce-점검-및-보고서)
 
+## CCE 일괄 조치
+
+새 `remediate-cce.yml`은 Unix·Nginx·PostgreSQL의 미준수 항목을 여러 개 받아 한 번에 처리합니다. 항목마다 조치 전에 현재 점검을 다시 실행하고, 변경 뒤 같은 CCE 저장소의 점검 스크립트로 재검증합니다.
+
+기준 목록의 99개 항목을 모두 다룹니다. 이 가운데 14개는 기본 조치기가 처리하고, 69개는 코드별 필수값과 허용 작업을 입력하면 실행합니다. 계정 이전, 네트워크 차단, 권한 이관, 패치처럼 영향 확인이 필요한 16개는 `manual_required`로 표시하고 자동 변경하지 않습니다.
+
+`cce_apply` 기본값은 `false`입니다. 먼저 계획을 확인하고, 실제 조치 때만 `true`로 설정합니다. 저장소별 점검 스크립트 경로와 정책 입력 예시는 [CCE 조치 안내](../../docs/operations/cce-remediation.md)에 있습니다.
+
 아래는 `ansible/audit/`에서 실행하는 구문 검사입니다.
 
 ```bash
-ansible-playbook -i 'target,' --syntax-check audit.yml recheck.yml remediate-kisa.yml
+ansible-playbook -i 'target,' --syntax-check audit.yml recheck.yml remediate-kisa.yml remediate-cce.yml
 ```
 
-- [CCE 조치와 재점검](../docs/cce-remediation.md)
+- [CCE 조치와 재점검](../../docs/operations/cce-remediation.md)
 - [Web·API 배포](../docs/deploy.md)
 - [PostgreSQL 백업과 복구](../docs/db-operations.md)
 - [운영 지표 수집](../docs/metrics.md)

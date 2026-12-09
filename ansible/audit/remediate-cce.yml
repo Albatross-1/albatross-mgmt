@@ -1,0 +1,184 @@
+---
+- name: Remediate selected CCE findings and re-run their checks
+  hosts: target
+  serial: 1
+  gather_facts: false
+  become: true
+  vars:
+    cce_apply: false
+    cce_remediation_findings: []
+    cce_remediation_repositories: {}
+    cce_remediation_policy: {}
+  tasks:
+    - name: Check remediation inputs
+      ansible.builtin.assert:
+        that:
+          - cce_remediation_findings | length > 0
+          - cce_remediation_repositories is mapping
+          - >-
+            (cce_remediation_findings | map(attribute='scope') | unique | list
+             | difference(['unix', 'web', 'dbms']) | length) == 0
+          - >-
+            (cce_remediation_findings | map(attribute='scope') | unique | list
+             | difference(cce_remediation_repositories.keys() | list) | length) == 0
+        fail_msg: >-
+          status=fail 항목과 범위별 CCE 저장소 경로를 지정하세요.
+          cce_apply는 실제 변경 때만 true로 설정합니다.
+
+    - name: Create a private staging directory
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: albatross-cce-remediate-
+      register: cce_remediation_stage
+      changed_when: false
+
+    - name: Stage the executor and selected CCE checks
+      block:
+        - name: Build the staged check repository path map
+          ansible.builtin.set_fact:
+            cce_remediation_check_paths: >-
+              {{ cce_remediation_check_paths | default({}) | combine({
+                 item: cce_remediation_stage.path + '/repos/' + item }) }}
+          loop: "{{ cce_remediation_findings | map(attribute='scope') | unique | list }}"
+          no_log: true
+
+        - name: Create private directories for the executor and checks
+          ansible.builtin.file:
+            path: "{{ cce_remediation_stage.path }}/{{ item }}"
+            state: directory
+            owner: root
+            group: root
+            mode: "0700"
+          loop:
+            - bin
+            - repos
+            - repos/unix/check
+            - repos/web/check
+            - repos/dbms/check
+          changed_when: false
+
+        - name: Copy the CCE remediation executor and control catalog
+          ansible.builtin.copy:
+            src: "{{ item }}"
+            dest: "{{ cce_remediation_stage.path }}/bin/{{ item | basename }}"
+            owner: root
+            group: root
+            mode: "0700"
+          loop:
+            - files/remediate_cce.py
+            - files/kisa_controls.json
+            - files/cce_remediation_requirements.json
+          changed_when: false
+
+        - name: Copy each selected CCE check repository from the controller
+          ansible.builtin.copy:
+            src: "{{ cce_remediation_repositories[item] }}/check/"
+            dest: "{{ cce_remediation_stage.path }}/repos/{{ item }}/check/"
+            owner: root
+            group: root
+            directory_mode: "0750"
+          loop: "{{ cce_remediation_findings | map(attribute='scope') | unique | list }}"
+          changed_when: false
+
+        - name: Write the selected failing controls
+          ansible.builtin.copy:
+            content: "{{ {'findings': cce_remediation_findings} | to_nice_json }}"
+            dest: "{{ cce_remediation_stage.path }}/findings.json"
+            owner: root
+            group: root
+            mode: "0600"
+          no_log: true
+          changed_when: false
+
+        - name: Write this host's CCE policy values
+          ansible.builtin.copy:
+            content: "{{ cce_remediation_policy | to_nice_json }}"
+            dest: "{{ cce_remediation_stage.path }}/policy.json"
+            owner: root
+            group: root
+            mode: "0600"
+          no_log: true
+          changed_when: false
+
+        - name: Write the staged check repository paths
+          ansible.builtin.copy:
+            content: "{{ cce_remediation_check_paths | to_nice_json }}"
+            dest: "{{ cce_remediation_stage.path }}/check-repos.json"
+            owner: root
+            group: root
+            mode: "0600"
+          changed_when: false
+
+        - name: Preview every selected failing control
+          ansible.builtin.command:
+            argv:
+              - /usr/bin/python3
+              - "{{ cce_remediation_stage.path }}/bin/remediate_cce.py"
+              - --findings
+              - "{{ cce_remediation_stage.path }}/findings.json"
+              - --check-repos
+              - "{{ cce_remediation_stage.path }}/check-repos.json"
+              - --catalog
+              - "{{ cce_remediation_stage.path }}/bin/kisa_controls.json"
+              - --requirements
+              - "{{ cce_remediation_stage.path }}/bin/cce_remediation_requirements.json"
+              - --policy
+              - "{{ cce_remediation_stage.path }}/policy.json"
+          register: cce_remediation_preview
+          failed_when: false
+          no_log: true
+          when: not (cce_apply | bool)
+
+        - name: Apply each selected failing control
+          ansible.builtin.command:
+            argv:
+              - /usr/bin/python3
+              - "{{ cce_remediation_stage.path }}/bin/remediate_cce.py"
+              - --findings
+              - "{{ cce_remediation_stage.path }}/findings.json"
+              - --check-repos
+              - "{{ cce_remediation_stage.path }}/check-repos.json"
+              - --catalog
+              - "{{ cce_remediation_stage.path }}/bin/kisa_controls.json"
+              - --requirements
+              - "{{ cce_remediation_stage.path }}/bin/cce_remediation_requirements.json"
+              - --policy
+              - "{{ cce_remediation_stage.path }}/policy.json"
+              - --apply
+          register: cce_remediation_applied
+          changed_when: >-
+            '"changed": true' in cce_remediation_applied.stdout
+          failed_when: false
+          no_log: true
+          when: cce_apply | bool
+
+        - name: Select the preview or applied result
+          ansible.builtin.set_fact:
+            cce_remediation_result: >-
+              {{ cce_remediation_applied if cce_apply | bool else cce_remediation_preview }}
+          no_log: true
+
+        - name: Display remediation and recheck results
+          ansible.builtin.debug:
+            msg: "{{ cce_remediation_result.stdout }}"
+          when: cce_remediation_result.stdout | default('') | length > 0
+
+        - name: Display executor errors, if any
+          ansible.builtin.debug:
+            msg: "{{ cce_remediation_result.stderr }}"
+          when: cce_remediation_result.stderr | default('') | length > 0
+
+        - name: Stop when an applied batch still has unresolved findings
+          ansible.builtin.assert:
+            that:
+              - not (cce_apply | bool) or cce_remediation_result.rc == 0
+            fail_msg: >-
+              일부 항목은 정책 입력이 더 필요하거나 재점검에 통과하지 못했습니다.
+              위 결과의 항목별 status와 remediation_guide를 확인하세요.
+      always:
+        - name: Remove staged scripts, checks, and policy values
+          ansible.builtin.file:
+            path: "{{ cce_remediation_stage.path }}"
+            state: absent
+          when: cce_remediation_stage.path is defined
+          changed_when: false
