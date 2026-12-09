@@ -30,13 +30,16 @@ locals {
     db-to-witness-etcd = { from = "db", to = "etcd", port = 2379, end = 2380 }
     witness-to-db-etcd = { from = "etcd", to = "db", port = 2379, end = 2380 }
     # 모니터링 이중화: 서로 수집하고, 두 Alertmanager로 알림을 보내며, 상태를 공유합니다.
-    mon-prometheus   = { from = "monitoring", to = "monitoring", port = 9090, end = 9090 }
-    mon-alertmanager = { from = "monitoring", to = "monitoring", port = 9093, end = 9093 }
-    mon-cluster      = { from = "monitoring", to = "monitoring", port = 9094, end = 9094 }
-    metrics-web      = { from = "monitoring", to = "web", port = 9273, end = 9273 }
-    metrics-api      = { from = "monitoring", to = "api", port = 9273, end = 9273 }
-    metrics-db       = { from = "monitoring", to = "db", port = 9273, end = 9273 }
-    metrics-etcd     = { from = "monitoring", to = "etcd", port = 9273, end = 9273 }
+    mon-prometheus     = { from = "monitoring", to = "monitoring", port = 9090, end = 9090 }
+    mon-alertmanager   = { from = "monitoring", to = "monitoring", port = 9093, end = 9093 }
+    mon-cluster        = { from = "monitoring", to = "monitoring", port = 9094, end = 9094 }
+    metrics-web        = { from = "monitoring", to = "web", port = 9273, end = 9273 }
+    metrics-api        = { from = "monitoring", to = "api", port = 9273, end = 9273 }
+    metrics-db         = { from = "monitoring", to = "db", port = 9273, end = 9273 }
+    metrics-monitoring = { from = "monitoring", to = "monitoring", port = 9273, end = 9273 }
+    logs-web           = { from = "web", to = "monitoring", port = 3100, end = 3100 }
+    logs-api           = { from = "api", to = "monitoring", port = 3100, end = 3100 }
+    logs-db            = { from = "db", to = "monitoring", port = 3100, end = 3100 }
   }
   flows = { for name, f in local.flow_list : name => f if local.target_enabled }
 

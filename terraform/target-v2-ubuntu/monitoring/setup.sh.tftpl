@@ -22,6 +22,11 @@ UUID=$(blkid -s UUID -o value "$disk")
 mkdir -p /data
 grep -qF "UUID=$UUID " /etc/fstab || echo "UUID=$UUID /data $filesystem defaults,nofail 0 2" >> /etc/fstab
 mountpoint -q /data || mount /data
+install -d -o 472 -g 472 /data/grafana
+install -d -o 10001 -g 10001 /data/loki
+if [ ! -s /etc/albatross-mon/grafana.env ]; then
+  ( umask 077; printf 'GF_SECURITY_ADMIN_PASSWORD=%s\nGF_SERVER_HTTP_ADDR=127.0.0.1\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')" > /etc/albatross-mon/grafana.env )
+fi
 mkdir -p /data/prometheus /data/alertmanager
 chown 65534:65534 /data/prometheus /data/alertmanager
 chmod 0755 /etc/albatross-mon
@@ -29,6 +34,8 @@ chmod 0755 /etc/albatross-mon
 systemctl enable --now docker
 retry docker pull ${prometheus_image}
 retry docker pull ${alertmanager_image}
+retry docker pull ${grafana_image}
+retry docker pull ${loki_image}
 systemctl daemon-reload
-systemctl enable --now albatross-recovery alertmanager prometheus
+systemctl enable --now albatross-recovery alertmanager prometheus loki grafana
 echo "[완료] 모니터링 서비스 시작"

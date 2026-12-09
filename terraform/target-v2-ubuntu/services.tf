@@ -141,7 +141,7 @@ resource "aws_instance" "node" {
   for_each = local.instances
 
   ami                         = each.value.ami_id
-  user_data                   = local.ubuntu_user_data
+  user_data_base64            = local.workload_user_data[each.key]
   instance_type               = each.value.instance_type
   key_name                    = aws_key_pair.management.key_name
   associate_public_ip_address = false
@@ -155,7 +155,22 @@ resource "aws_instance" "node" {
     http_tokens = "required"
   }
 
-  depends_on = [aws_iam_role_policy_attachment.ssm_database]
+  depends_on = [
+    aws_iam_role_policy_attachment.ssm_database,
+    aws_route.private_egress, aws_route_table_association.tier,
+    aws_vpc_security_group_egress_rule.packages,
+    aws_vpc_security_group_egress_rule.flow, aws_vpc_security_group_ingress_rule.flow,
+  ]
+
+  lifecycle {
+    # cloud-init is first-boot only. Keep existing service hosts running on upgrades.
+    ignore_changes = [user_data, user_data_base64]
+
+    precondition {
+      condition     = length(local.workload_user_data[each.key]) <= 21800
+      error_message = "Telegraf cloud-init exceeds the EC2 user data limit."
+    }
+  }
 
   root_block_device {
     encrypted   = true

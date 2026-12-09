@@ -31,6 +31,7 @@ Terraform이 네트워크와 서버를 만들면 모니터링 서비스는 첫 �
 | `target-variables.tf`, `target-network.tf`, `target-security.tf` | V2 입력 검증, witness·모니터링 서브넷, 서비스 간 포트 규칙 |
 | `target-database.tf` | DB writer NLB와 사설 DNS, etcd witness EC2 |
 | `target-monitoring.tf`, `monitoring/` | 모니터링 EC2 2대, 데이터 EBS, 첫 부팅 스크립트와 알림 규칙 |
+| `telegraf.tf`, `telegraf/` | 서비스 및 모니터링 EC2의 Telegraf 첫 부팅 설치와 로그 수집 |
 | `outputs.tf`, `target-outputs.tf` | ALB 주소, 서버 ID·IP, DB writer 주소와 Ansible용 출력 |
 | `dedicated-ingress.tf`, `legacy-failover.tf`, `az_priority.py` | 기존 인그레스와 AZ 전환 기능. V2에서는 두 기능을 끔 |
 | `team.auto.tfvars`, `auto-defaults.tf` | 새 스택의 공통 입력과 리전별 기본값 |
@@ -83,7 +84,13 @@ Terraform 계획을 확인하고 적용하면 ACM 인증서 발급과 DNS 검증
 
 ## 4. 모니터링과 장애 처리
 
-첫 부팅에 cloud-init이 Ubuntu 패키지 저장소를 HTTPS로 맞추고, 모니터링 노드에 Docker, AWS CLI, Python과 XFS 도구를 설치합니다. 볼륨 ID로 데이터 EBS를 찾아 `/data`에 마운트하고 Prometheus, Alertmanager 및 복구 서비스를 실행합니다. Prometheus 데이터 보관 기간은 15일입니다.
+모니터링 EC2는 첫 부팅에 Docker를 설치하고 Prometheus, Grafana, Loki를 시작합니다. Alertmanager와 EC2 복구 서비스도 함께 실행합니다. 데이터는 별도 EBS의 `/data`에 저장하며 Prometheus는 15일, Loki는 7일 동안 보관합니다.
+
+Web·API·DB와 모니터링 EC2는 첫 부팅에 Telegraf를 설치합니다. etcd witness에는 설치하지 않습니다. Prometheus는 각 서버의 9273 포트에서 지표를 수집하고, 서비스 노드의 Telegraf는 같은 AZ의 Loki로 로그를 보냅니다. 설치 로그는 해당 EC2의 `/var/log/albatross-telegraf.log`에 남습니다.
+
+기존 스택에서는 적용 전에 Terraform 계획을 확인하세요. 모니터링 EC2를 교체해 새 구성을 적용하며 데이터 EBS는 따로 유지합니다. 기존 서비스 EC2에는 서비스 가동 단계의 Telegraf 설치 절차를 계속 사용합니다.
+
+Grafana는 `bash mon.sh ui a`로 연 SSM 터널에서 접속합니다. 초기 사용자 이름은 `admin`입니다. 초기 비밀번호는 해당 모니터링 EC2의 `/etc/albatross-mon/grafana.env`에 있습니다. Grafana에는 같은 EC2의 Prometheus와 Loki가 데이터 소스로 등록됩니다.
 
 | 상태 | 알림 조건 | 자동 조치 |
 |---|---|---|

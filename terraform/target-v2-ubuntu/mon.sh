@@ -56,7 +56,7 @@ ui)
   z="${2:-a}"; id=$(find_id $P-monitoring-$z); [ -n "$id" ] || die "모니터링 서버가 없어요"
   PIDS=()
   trap 'kill ${PIDS[@]} 2>/dev/null' EXIT
-  for pair in 9090:19090 9093:19093; do
+  for pair in 9090:19090 9093:19093 3000:13000; do
     aws ssm start-session --region $R --target $id --document-name AWS-StartPortForwardingSession \
       --parameters "portNumber=${pair%:*},localPortNumber=${pair#*:}" & PIDS+=($!)
   done
@@ -64,10 +64,11 @@ ui)
   cat <<MSG
 
 관리자 PC의 새 터미널에서:
-  ssh -L 19090:127.0.0.1:19090 -L 19093:127.0.0.1:19093 user1@<관리 서버 IP>
+  ssh -L 19090:127.0.0.1:19090 -L 19093:127.0.0.1:19093 -L 13000:127.0.0.1:13000 user1@<관리 서버 IP>
 브라우저:
   Prometheus 알림   http://localhost:19090/alerts
   Alertmanager      http://localhost:19093
+  Grafana           http://localhost:13000
 종료하려면 이 창에서 Ctrl+C
 MSG
   wait

@@ -1,0 +1,4 @@
+[[inputs.exec]]
+  commands = [["/opt/albatross/telegraf-service-health.sh", ${jsonencode(role)}]]
+  data_format = "influx"
+  timeout = "5s"

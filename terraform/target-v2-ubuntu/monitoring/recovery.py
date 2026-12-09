@@ -17,6 +17,7 @@ LISTEN = os.getenv("LISTEN", "127.0.0.1")
 POLL = int(os.getenv("POLL_SECONDS", "15"))
 COOLDOWN = int(os.getenv("COOLDOWN_SECONDS", "240"))  # 같은 서버를 다시 조치하기까지 대기
 MAX_PER_HOUR = int(os.getenv("MAX_PER_HOUR", "3"))
+TELEGRAF_ROLES = {"web", "api", "db", "db_standby", "db_restore", "monitoring"}
 ACTIONS = {"InstanceStopped": "start-instances", "InstanceStatusCheckFailed": "reboot-instances"}
 
 lock = threading.Lock()
@@ -50,6 +51,7 @@ def collect(instance_id=None):
             found.append({
                 "id": item["InstanceId"], "name": tags.get("Name", item["InstanceId"]),
                 "az": item["Placement"]["AvailabilityZone"], "state": item["State"]["Name"],
+                "ip": item.get("PrivateIpAddress"), "role": tags.get("Role"),
                 "auto": tags.get("AutoRecover", "true").lower() != "false", "checks": {},
             })
     running = [i["id"] for i in found if i["state"] == "running"]
@@ -102,6 +104,26 @@ def metrics():
     return "\n".join(lines) + "\n"
 
 
+def telegraf_targets():
+    with lock:
+        if not snapshot["ok"]:
+            return None
+        instances = [
+            item for item in snapshot["instances"]
+            if item["state"] == "running" and item["ip"] and item["role"] in TELEGRAF_ROLES
+        ]
+    return [
+        {
+            "targets": [f"{item['ip']}:9273"],
+            "labels": {
+                "instance_id": item["id"], "name": item["name"],
+                "role": item["role"], "az": item["az"], "project": PROJECT,
+            },
+        }
+        for item in instances
+    ]
+
+
 def record(item, action, result):
     with lock:
         key = (item["id"], item["name"], action, result)
@@ -142,15 +164,20 @@ def recover(alertname, instance_id):
 
 
 class Handler(BaseHTTPRequestHandler):
-    def reply(self, code, body=""):
+    def reply(self, code, body="", kind="text/plain; version=0.0.4; charset=utf-8"):
         data = body.encode()
         self.send_response(code)
-        self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+        self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
 
     def do_GET(self):
+        if self.path == "/targets":
+            targets = telegraf_targets()
+            if targets is None:
+                return self.reply(503)
+            return self.reply(200, json.dumps(targets), "application/json")
         if self.path != "/metrics":
             return self.reply(404)
         self.reply(200, metrics())
