@@ -78,6 +78,26 @@
       loop_control:
         label: "{{ item.path | basename }}"
 
+    # remote_src 디렉터리 복사는 하위 항목의 원본 권한을 보존할 수 있다.
+    - name: 게시 디렉터리의 정적 파일과 하위 디렉터리 조회
+      ansible.builtin.find:
+        paths: /var/www/albatross
+        recurse: true
+        hidden: true
+        file_type: any
+      register: web_published_entries
+      failed_when: web_published_entries.skipped_paths | length > 0
+
+    - name: Nginx가 정적 파일을 읽도록 게시 권한 설정
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        follow: false
+        mode: "{{ '0755' if item.isdir else '0644' }}"
+      loop: "{{ web_published_entries.files }}"
+      loop_control:
+        label: "{{ item.path }}"
+      when: item.isdir or item.isreg
+
     - name: 양쪽 웹 서버의 파일 준비 후 새 HTML 게시
       ansible.builtin.copy:
         src: "{{ web_stage.path }}/index.html"
