@@ -37,6 +37,16 @@
     timeout: 2
   when: albatross_workload_staging | default(false) | bool and not ansible_check_mode
 
+# 첫 가동에서는 정적 파일을 풀기 전에 수집기를 다시 읽혀 첫 CPU 표본을 준비한다.
+- name: 웹 파일 배치 중에도 Telegraf가 지표를 수집하도록 설정
+  when: albatross_workload_staging | default(false) | bool
+  block:
+    - name: Nginx 런타임 지표 수집 설정 준비
+      ansible.builtin.import_tasks: observe-nginx.yml
+
+    - name: 정적 파일을 배치하기 전에 지표 수집 설정 적용
+      ansible.builtin.meta: flush_handlers
+
 # 어느 AZ에서 응답해도 새 HTML이 참조하는 파일을 받을 수 있도록 정적 파일을 두 노드에 먼저 둔다.
 - name: 모든 웹 서버에 정적 파일을 준비한 뒤 새 HTML 게시
   block:
