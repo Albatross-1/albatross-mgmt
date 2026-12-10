@@ -1,0 +1,53 @@
+%{ if role == "web" ~}
+%{ for stream in ["access", "error"] ~}
+[[inputs.tail]]
+  files = [${jsonencode("/var/log/nginx/${stream}.log")}]
+  initial_read_offset = "saved-or-end"
+  path_tag = ""
+  name_override = "albatross_service_log"
+  data_format = "value"
+  data_type = "string"
+  value_field_name = "message"
+  [inputs.tail.tags]
+    collector = "albatross-telegraf"
+    instance_id = "$${ALBATROSS_EC2_INSTANCE_ID}"
+    az = ${jsonencode(az)}
+    project = ${jsonencode(project)}
+    host = ${jsonencode(host)}
+    unit = "nginx.${stream}"
+
+%{ endfor ~}
+%{ else ~}
+[[inputs.execd]]
+  command = [
+    "/usr/bin/journalctl", "--no-pager", "--follow", "--since=-30min", "--no-tail",
+    "--output=json", "--output-fields=MESSAGE,_SYSTEMD_UNIT",
+    "--cursor-file=/var/lib/telegraf/albatross/journal.cursor",
+%{ for unit in journal_units ~}
+    ${jsonencode("_SYSTEMD_UNIT=${unit}")},
+%{ endfor ~}
+  ]
+  signal = "none"
+  name_override = "albatross_service_log"
+  data_format = "json_v2"
+  [[inputs.execd.json_v2]]
+    timestamp_path = "__REALTIME_TIMESTAMP"
+    timestamp_format = "unix_us"
+    [[inputs.execd.json_v2.field]]
+      path = "MESSAGE"
+      rename = "message"
+      type = "string"
+    [[inputs.execd.json_v2.tag]]
+      path = "_SYSTEMD_UNIT"
+      rename = "unit"
+  [inputs.execd.tags]
+    collector = "albatross-telegraf"
+    instance_id = "$${ALBATROSS_EC2_INSTANCE_ID}"
+    az = ${jsonencode(az)}
+    project = ${jsonencode(project)}
+    host = ${jsonencode(host)}
+
+%{ endif ~}
+[[outputs.loki]]
+  domain = ${jsonencode(loki_domain)}
+  namepass = ["albatross_service_log"]

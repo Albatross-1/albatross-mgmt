@@ -50,12 +50,11 @@ locals {
   }
   monitoring_user_data = {
     for zone, files in local.monitoring_files : zone => base64gzip(join("\n", ["#cloud-config", yamlencode({
-      bootcmd = local.ubuntu_apt_bootcmd
       write_files = concat(
         [for path, content in files : { path = path, content = content, permissions = "0644" }],
         local.telegraf_boot_files,
       )
-      runcmd = concat([["bash", "/opt/albatross/setup.sh"]], local.telegraf_start)
+      runcmd = concat(local.ubuntu_apt_https_commands, [["bash", "/opt/albatross/setup.sh"]], local.telegraf_start)
     })]))
   }
 }

@@ -6,7 +6,20 @@ retry() { for i in $(seq 1 30); do "$@" && return 0; echo "재시도 $i: $*"; sl
 
 export DEBIAN_FRONTEND=noninteractive
 retry apt-get -o APT::Update::Error-Mode=any update
-retry apt-get install -y docker.io awscli python3 xfsprogs
+retry apt-get install -y docker.io ca-certificates curl unzip python3 xfsprogs
+
+install_aws_cli() (
+  command -v aws >/dev/null && exit 0
+  tmp=$(mktemp -d) || exit 1
+  trap 'rm -rf "$tmp"' EXIT
+  cd "$tmp" || exit 1
+  curl -fsSL --connect-timeout 10 --max-time 180 \
+    https://awscli.amazonaws.com/awscli-exe-linux-x86_64-2.42.1.zip -o awscli.zip || exit 1
+  echo "ff2631c32c5db291b099600f404bc493454ec66c125ff4604625da90480c1f47  awscli.zip" | sha256sum -c - || exit 1
+  unzip -q awscli.zip || exit 1
+  ./aws/install --update
+)
+retry install_aws_cli
 
 # Nitro EC2에서 NVMe 번호는 달라질 수 있으므로 Terraform이 만든 EBS ID로 찾습니다.
 disk="/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${volume_serial}"

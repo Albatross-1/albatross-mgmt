@@ -1,0 +1,13 @@
+route:
+  receiver: recovery
+  group_by: [alertname, instance_id]
+  group_wait: 10s
+  group_interval: 30s
+  # 아직 해결되지 않으면 5분 뒤 다시 보내 재시도합니다.
+  repeat_interval: 5m
+
+receivers:
+  - name: recovery
+    webhook_configs:
+      - url: http://127.0.0.1:9100/webhook
+        send_resolved: true

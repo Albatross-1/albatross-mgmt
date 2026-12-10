@@ -63,7 +63,7 @@ locals {
       for role in(index == 0 ? ["web", "api", "db"] : ["web", "api"]) : { role = role, zone = zone }
     ]
   ])
-  instances = var.instances != null ? var.instances : {
+  base_instances = var.instances != null ? var.instances : {
     for node in local.team_nodes : "${node.role}-${node.zone}" => {
       role                = node.role
       zone                = node.zone
@@ -74,6 +74,14 @@ locals {
       scap                = null
     }
   }
+
+  primary_db = one([for node in values(local.base_instances) : node if node.role == "db"])
+  standby_zone = one([
+    for zone in keys(local.zones) : zone if zone != local.primary_db.zone
+  ])
+  instances = merge(local.base_instances, local.target_enabled ? {
+    "db-${local.standby_zone}" = merge(local.primary_db, { role = "db_standby", zone = local.standby_zone })
+  } : {})
 
   ssh_key_paths = ["/opt/albatross/team-terraform.pub", "~/.ssh/albatross-ubuntu.pub", "~/.ssh/id_ed25519.pub", "~/.ssh/id_rsa.pub"]
   ssh_key_files = [for path in local.ssh_key_paths : pathexpand(path) if fileexists(pathexpand(path))]

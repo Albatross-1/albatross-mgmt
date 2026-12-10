@@ -75,8 +75,8 @@ variable "zones" {
 }
 
 locals {
-  ubuntu_apt_bootcmd = [["sed", "-i", "/^URIs:/s|http://|https://|g", "/etc/apt/sources.list.d/ubuntu.sources"]]
-  ubuntu_user_data   = "#cloud-config\n${yamlencode({ bootcmd = local.ubuntu_apt_bootcmd })}"
+  ubuntu_apt_https_commands = [["sed", "-i", "/^URIs:/s|http://|https://|g", "/etc/apt/sources.list.d/ubuntu.sources"]]
+  ubuntu_user_data          = "#cloud-config\n${yamlencode({ runcmd = local.ubuntu_apt_https_commands })}"
 }
 
 variable "instances" {

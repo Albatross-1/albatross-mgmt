@@ -23,19 +23,29 @@ output "vpc_id" {
 
 output "instances" {
   description = "인스턴스 이름별 EC2 ID, 사설 IP, 가용 영역과 서비스 역할입니다."
-  value = {
-    for name, node in aws_instance.node : name => {
-      id                = node.id
-      private_ip        = node.private_ip
-      availability_zone = node.availability_zone
-      role              = local.instances[name].role
-    }
-  }
+  value = merge(
+    {
+      for name, node in aws_instance.node : name => {
+        id                = node.id
+        private_ip        = node.private_ip
+        availability_zone = node.availability_zone
+        role              = local.instances[name].role
+      }
+    },
+    {
+      for zone, node in aws_instance.monitoring : "${var.project}-monitoring-${zone}" => {
+        id                = node.id
+        private_ip        = node.private_ip
+        availability_zone = node.availability_zone
+        role              = "monitoring"
+      }
+    },
+  )
 }
 
 output "audit_nodes" {
   description = "CCE 보안 점검에 등록할 SSH 접속 정보입니다. SSH 사용자가 설정된 노드를 EC2 ID로 구분합니다."
-  value = {
+  value = merge(local.target_audit_nodes, {
     for name, node in aws_instance.node : node.id => {
       name                = name
       address             = node.private_ip
@@ -44,7 +54,7 @@ output "audit_nodes" {
       allow_auditd_repair = local.instances[name].allow_auditd_repair
       scap                = local.instances[name].scap
     } if local.instances[name].ssh_user != null
-  }
+  })
 }
 
 output "alb" {
@@ -63,12 +73,13 @@ output "deployment_inventory" {
   value = {
     all = {
       vars = merge({
-        db_hostname      = aws_route53_record.db.fqdn
+        db_hostname      = local.target_enabled ? aws_route53_record.db_writer[0].fqdn : aws_route53_record.db.fqdn
         db_app_networks  = local.db_app_networks
         api_project_name = var.project
+        loki_push_urls   = [for zone in sort(keys(local.monitoring_ips)) : "http://${local.monitoring_ips[zone]}:3100/loki/api/v1/push"]
       }, local.db_backup_destination)
       children = {
-        for role in toset(["web", "api", "db", "db_restore"]) : role => {
+        for role in toset(concat(["web", "api", "db", "db_restore"], local.target_enabled ? ["db_standby"] : [])) : role => {
           hosts = {
             for name, node in aws_instance.node : node.id => merge({
               ansible_host            = node.private_ip

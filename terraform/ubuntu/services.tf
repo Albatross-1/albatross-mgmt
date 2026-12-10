@@ -141,20 +141,37 @@ resource "aws_instance" "node" {
   for_each = local.instances
 
   ami                         = each.value.ami_id
+  user_data_base64            = lookup(local.workload_user_data, each.key, null)
   instance_type               = each.value.instance_type
   key_name                    = aws_key_pair.management.key_name
   associate_public_ip_address = false
   private_ip                  = each.value.role == "db" ? var.db_primary_private_ip : null
-  iam_instance_profile        = try(aws_iam_instance_profile.database[each.value.role].name, aws_iam_instance_profile.ssm_workload[0].name, null)
+  iam_instance_profile        = try(aws_iam_instance_profile.database[each.value.role == "db_standby" ? "db" : each.value.role].name, aws_iam_instance_profile.ssm_workload[0].name, null)
 
   subnet_id              = aws_subnet.tier["${each.value.zone}-${contains(keys(local.app_services), each.value.role) ? "app" : "db"}"].id
-  vpc_security_group_ids = [aws_security_group.service[each.value.role == "db_restore" ? "db" : each.value.role].id]
+  vpc_security_group_ids = [aws_security_group.service[contains(["db_restore", "db_standby"], each.value.role) ? "db" : each.value.role].id]
 
   metadata_options {
     http_tokens = "required"
   }
 
-  depends_on = [aws_iam_role_policy_attachment.ssm_database]
+  depends_on = [
+    aws_iam_role_policy_attachment.ssm_database,
+    aws_route.private_egress, aws_route_table_association.tier,
+    aws_vpc_security_group_egress_rule.packages,
+    aws_vpc_security_group_egress_rule.monitoring_flow,
+    aws_vpc_security_group_ingress_rule.monitoring_flow,
+  ]
+
+  lifecycle {
+    # 기존 서비스 EC2에는 서비스 가동 단계에서 Telegraf를 준비합니다.
+    ignore_changes = [ami, user_data, user_data_base64]
+
+    precondition {
+      condition     = try(length(local.workload_user_data[each.key]) <= 21800, !local.enable_nat)
+      error_message = "Telegraf cloud-init exceeds the EC2 user data limit."
+    }
+  }
 
   root_block_device {
     encrypted   = true

@@ -21,7 +21,6 @@ locals {
 
   workload_user_data = {
     for name, node in local.instances : name => base64gzip("#cloud-config\n${yamlencode({
-      bootcmd = local.ubuntu_apt_bootcmd
       write_files = concat(local.telegraf_boot_files, [
         {
           path        = "/opt/albatross/telegraf-service-health.sh"
@@ -45,7 +44,7 @@ locals {
           })
           permissions = "0644"
       }] : [])
-      runcmd = local.telegraf_start
+      runcmd = concat(local.ubuntu_apt_https_commands, local.telegraf_start)
     })}")
   }
 }

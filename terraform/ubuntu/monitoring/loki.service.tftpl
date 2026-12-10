@@ -1,0 +1,15 @@
+[Unit]
+Description=Loki
+Requires=docker.service
+After=docker.service
+RequiresMountsFor=/data
+
+[Service]
+ExecStartPre=-/usr/bin/docker rm -f loki
+ExecStart=/usr/bin/docker run --rm --name loki --network host --user 10001:10001 -v /etc/albatross-mon/loki.yml:/etc/loki/loki.yml:ro -v /data/loki:/loki ${image} -config.file=/etc/loki/loki.yml
+ExecStop=/usr/bin/docker stop loki
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

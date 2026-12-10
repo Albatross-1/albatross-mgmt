@@ -9,6 +9,18 @@ resource "aws_vpc" "project" {
 
   lifecycle {
     precondition {
+      condition = !local.target_enabled || (
+        local.enable_nat && local.nat_availability_mode == "regional" && var.enable_ssm_management &&
+        local.witness_zone != null && local.primary_db.ssh_user != null &&
+        !contains(keys(local.base_instances), "db-${local.standby_zone}") &&
+        alltrue([for role in ["web", "api"] :
+          length([for node in values(local.base_instances) : node if node.role == role]) == 2
+        ])
+      )
+      error_message = "PostgreSQL HA requires Regional NAT, SSM, a third AZ, two Web and API nodes each, a DB SSH user, and an available standby instance name."
+    }
+
+    precondition {
       condition     = var.zones != null || length(local.team_zones) == 2
       error_message = "The selected AWS region and credentials must expose two availability zones."
     }

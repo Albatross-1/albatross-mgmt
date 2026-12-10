@@ -1,0 +1,44 @@
+# Loki 단일 서버 설정. 서버마다 따로 저장합니다(서버끼리 복제하지 않음).
+# 로그를 보낼 때는 모니터링 서버 전부(또는 하나 이상)의 :3100/loki/api/v1/push 로 보냅니다.
+auth_enabled: false
+
+server:
+  http_listen_address: 0.0.0.0
+  http_listen_port: 3100
+  grpc_listen_address: 127.0.0.1
+  grpc_listen_port: 9096
+
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /loki
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+
+schema_config:
+  configs:
+    - from: 2024-04-01
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+limits_config:
+  retention_period: ${retention}
+  allow_structured_metadata: true
+
+# 보관 기간이 지난 로그를 지워서 데이터 디스크가 차지 않게 합니다.
+compactor:
+  working_directory: /loki/compactor
+  retention_enabled: true
+  delete_request_store: filesystem
+
+analytics:
+  reporting_enabled: false
