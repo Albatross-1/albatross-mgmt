@@ -255,17 +255,20 @@ class UnixRemediationTests(TestCase):
         owned = home / "data"
         owned.write_text("fixture", encoding="utf-8")
         owner = owned.stat().st_uid
+        occupied_uid = 1001 if owner != 1001 else 1002
         records = [
-            ["alice", "x", "1000", "1000", "", str(self.root / "home" / "alice"), "/bin/sh"],
+            ["alice", "x", str(owner), str(owner), "", str(self.root / "home" / "alice"), "/bin/sh"],
             ["service", "x", str(owner), str(owner), "", str(home), "/usr/sbin/nologin"],
+            ["runner", "x", str(occupied_uid), str(occupied_uid), "", str(self.root / "home" / "runner"), "/bin/sh"],
         ]
+        new_uid = max(int(row[2]) for row in records) + 1
         with patch.object(remediate_unix.kisa_controls, "local_accounts", return_value=records), \
                 patch.object(remediate_unix, "_assessment", side_effect=[("fail", "duplicate UID"), ("pass", "no duplicate UID")]), \
                 patch.object(remediate_unix, "_backup") as backup, \
                 patch.object(remediate_unix, "_run") as command:
-            outcome = remediate_unix._account_apply("U-10", ["service:1001"])
+            outcome = remediate_unix._account_apply("U-10", [f"service:{new_uid}"])
         self.assertEqual(outcome["status"], "pass")
-        self.assertEqual(command.call_args.args, ("usermod", "--uid", "1001", "service"))
+        self.assertEqual(command.call_args.args, ("usermod", "--uid", str(new_uid), "service"))
         ownership = backup.call_args.kwargs["extra"]["ownership"]
         self.assertIn(str(owned), [item["path"] for item in ownership])
 
@@ -340,6 +343,7 @@ class UnixRemediationTests(TestCase):
 
         platform = {"id": "amzn", "version": "2023", "label": "Amazon Linux 2023"}
         with patch.object(remediate_unix, "_platform", return_value=platform), \
+                patch.object(remediate_unix.shutil, "which", side_effect={"dnf": "/usr/bin/dnf"}.get), \
                 patch.object(remediate_unix, "_assessment", side_effect=[("fail", "auditd absent"), ("pass", "active")]), \
                 patch.object(remediate_unix, "_auditd_state", return_value={"LoadState": "not-found", "ActiveState": "inactive", "UnitFileState": ""}), \
                 patch.object(remediate_unix, "_auditd_package_installed", return_value=False), \
