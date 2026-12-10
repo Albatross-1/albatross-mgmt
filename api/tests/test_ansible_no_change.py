@@ -146,7 +146,7 @@ class AnsibleNoChangeTest(TestCase):
             "lifecycle_port": 5432, "lifecycle_action": "start",
         })
 
-    def test_deploy_mounts_telegraf_only_for_the_legacy_install_playbook(self):
+    def test_deploy_streams_playbook_output_and_ignores_legacy_telegraf_artifact(self):
         path = Path(__file__).resolve().parents[2] / "deploy" / "scripts" / "ansible-web-worker.py"
         spec = importlib.util.spec_from_file_location("ansible_web_worker", path)
         module = importlib.util.module_from_spec(spec)
@@ -170,50 +170,40 @@ class AnsibleNoChangeTest(TestCase):
                 "distribution": "Amazon", "release": "2023",
             }
             run = {"run_id": str(uuid4()), "vpc_id": "vpc-fixture"}
-            popen = module.subprocess.Popen
-            with patch.object(module.subprocess, "Popen") as launch:
-                process = launch.return_value.__enter__.return_value
-                process.poll.return_value = process.returncode = 0
-                self.assertEqual(worker.exec_playbook(run, stack, root, "deploy.yml"), 0)
-                args = worker.container.call_args.args
-                self.assertEqual(json.loads(args[-1][-1])["api_uv_binary"], "/usr/local/bin/uv")
-                override_uv = (root / "artifacts/uv", "/assets/uv")
-                self.assertNotIn(override_uv, args[4])
+            worker.container.return_value = [sys.executable, "-c", "pass"]
+            self.assertEqual(worker.exec_playbook(run, stack, root, "deploy.yml"), 0)
+            args = worker.container.call_args.args
+            self.assertEqual(json.loads(args[-1][-1])["api_uv_binary"], "/usr/local/bin/uv")
+            self.assertNotIn("-v", args[-1])
 
-                override_uv[0].touch()
-                self.assertEqual(worker.exec_playbook(run, stack, root, "deploy.yml"), 0)
-                args = worker.container.call_args.args
-                self.assertEqual(json.loads(args[-1][-1])["api_uv_binary"], "/assets/uv")
-                self.assertIn(override_uv, args[4])
+            override_uv = (root / "artifacts/uv", "/assets/uv")
+            override_uv[0].touch()
+            artifact = (root / "artifacts/telegraf", "/assets/telegraf")
+            artifact[0].touch()
+            (root / "source/deploy-observability.yml").touch()
+            events = []
+            run["publish_console"] = lambda stream, line: events.append((stream, line))
+            worker.container.return_value = [
+                sys.executable, "-c",
+                "import sys; print('stdout', flush=True); print('stderr', file=sys.stderr); sys.exit(1)",
+            ]
+            self.assertEqual(worker.exec_playbook(run, stack, root, "deploy.yml"), 1)
+            args = worker.container.call_args.args
+            self.assertEqual(json.loads(args[-1][-1])["api_uv_binary"], "/assets/uv")
+            self.assertIn(override_uv, args[4])
+            self.assertNotIn(artifact, args[4])
+            self.assertNotIn("telegraf_binary", json.loads(args[-1][-1]))
+            self.assertIn("-v", args[-1])
+            self.assertCountEqual(events, [("stdout", "stdout\n"), ("stderr", "stderr\n")])
 
-                artifact = (root / "artifacts/telegraf", "/assets/telegraf")
-                self.assertNotIn(artifact, worker.container.call_args.args[4])
-
-                (root / "source/deploy-observability.yml").touch()
-                self.assertEqual(worker.exec_playbook(run, stack, root, "deploy.yml"), 0)
-                args = worker.container.call_args.args
-                self.assertNotIn(artifact, args[4])
-                self.assertNotIn("telegraf_binary", json.loads(args[-1][-1]))
-
-                artifact[0].touch()
-                worker.container.return_value = [
-                    sys.executable, "-c",
-                    "import sys; print('stdout', flush=True); print('stderr', file=sys.stderr); sys.exit(1)",
-                ]
-                launch.side_effect = popen
-                self.assertEqual(worker.exec_playbook(run, stack, root, "deploy.yml"), 1)
-                args = worker.container.call_args.args
-                self.assertIn(artifact, args[4])
-                self.assertEqual(json.loads(args[-1][-1])["telegraf_binary"], "/assets/telegraf")
-
-                self.assertEqual(launch.call_args.kwargs["stderr"], module.subprocess.STDOUT)
-                logs = list((root / "playbook-logs").glob(f"{run['run_id']}-*.log"))
-                self.assertEqual(len(logs), 4)
-                for log in logs:
-                    self.assertEqual(log.stat().st_mode & 0o777, 0o600)
-                contents = [log.read_text() for log in logs]
-                self.assertEqual(contents.count("playbook=deploy.yml\n\nexit_code=0\n"), 3)
-                self.assertIn("playbook=deploy.yml\nstdout\nstderr\n\nexit_code=1\n", contents)
+            logs = list((root / "playbook-logs").glob(f"{run['run_id']}-*.log"))
+            self.assertEqual(len(logs), 2)
+            for log in logs:
+                self.assertEqual(log.stat().st_mode & 0o777, 0o600)
+            contents = [log.read_text() for log in logs]
+            self.assertIn("playbook=deploy.yml\n\nexit_code=0\n", contents)
+            failed = next(log for log in contents if "exit_code=1" in log)
+            self.assertCountEqual(failed.splitlines(), ["playbook=deploy.yml", "stdout", "stderr", "", "exit_code=1"])
 
     def test_host_worker_loads_deployment_helpers_without_extra_pythonpath(self):
         deploy = Path(__file__).resolve().parents[2] / "deploy"
@@ -449,7 +439,8 @@ class VaultGenerationTest(TestCase):
         with patch.object(self.module, "command", side_effect=encrypt):
             self.worker.ensure_vault(self.run, self.stack, first_start=True)
         self.assertEqual(captured["api_first_superuser"], "admin@example.com")
-        self.assertEqual((captured["api_uv_binary"], captured["telegraf_binary"]), ("/assets/uv", "/assets/telegraf"))
+        self.assertEqual(captured["api_uv_binary"], "/assets/uv")
+        self.assertNotIn("telegraf_binary", captured)
         self.assertRegex(captured["db_app_name"], r"^[a-z_][a-z0-9_]{0,62}$")
         self.assertNotEqual(captured["db_app_role"], "postgres")
         passwords = {captured[key] for key in ("db_app_password", "api_secret_key", "api_first_superuser_password")}

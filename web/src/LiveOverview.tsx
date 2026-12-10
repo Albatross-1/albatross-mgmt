@@ -2,10 +2,10 @@ import { Activity, ChevronDown, Cloud, ExternalLink, RefreshCw, Server, ShieldCh
 import { Fragment, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { albStatus } from './albTargetStatus'
-import { emptyAlbTimeline, observeAlb } from './availabilityTimeline'
 import { catalogHasChecks, useAuditCatalog } from './auditApi'
 import type { AuditScope } from './auditApi'
-import { AvailabilityPanel } from './AvailabilityPanel'
+import { FailoverDemo } from './FailoverDemo'
+import type { Workload } from './FailoverDemo'
 import { fetchAwsInventory } from './awsInventory'
 import type { AwsInstance, AwsInventory, AwsSubnet } from './awsInventory'
 import { databaseEvidence } from './databaseEvidence'
@@ -307,13 +307,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
   const traffic = useAlbTraffic(vpcId, refreshRequest, { stackId })
   const albStructure = useAlbTraffic(active && terraformAvailable ? vpcId : undefined, refreshRequest, { stackId, includeProbes: false })
   const mapTraffic = albStructure.snapshot ?? traffic.snapshot
-  const [albTimeline, setAlbTimeline] = useState(emptyAlbTimeline)
   const trafficSnapshot = traffic.snapshot
-  const trafficInventory = state.inventory?.instances
-  useEffect(() => {
-    if (trafficSnapshot) setAlbTimeline((previous) => observeAlb(previous, trafficSnapshot, trafficInventory))
-  }, [trafficSnapshot, trafficInventory])
-  const alb = vpcId && albTimeline.vpcId === vpcId ? albTimeline : emptyAlbTimeline
   const progress = applyProgress({ stackId, inventory: state.inventory, traffic: albStructure.snapshot,
     run: terraform.run, expected: expected.topology, topologyError: expected.error, inventoryError: Boolean(state.error), trafficError: Boolean(albStructure.error),
     disconnected: terraform.error, requesting: applyPending })
@@ -366,7 +360,6 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
 
   const vmware = useVmwareInventory()
   const serviceHealth = useServiceHealth(active && Boolean(inventory?.instances.length || vmware.nodes.length), stackId)
-  const nginxRecovery = useNginxRecovery(active ? stackId : undefined, vpcId)
   const nodeMonitoring = useMemo(() => new Map(inventory?.instances.map((node) =>
     [node.id, monitoringForNode(node, serviceHealth.byNode, serviceHealth.byZone)])), [inventory, serviceHealth.byNode, serviceHealth.byZone])
   const observedServices = useMemo(() => {
@@ -413,6 +406,10 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
   const vm = vmware.nodes.find(({ id }) => id === selectedId)
   const instance = vm ?? inventory?.instances.find(({ id }) => id === selectedId)
   const witness = instance && isMonitoringWitness(instance)
+  const role = instance?.role
+  const demoWorkload: Workload | undefined = role === 'web' || role === 'api' || role === 'db' ? role
+    : role === 'db_standby' ? 'db' : undefined
+  const nginxRecovery = useNginxRecovery(active && !vm && role === 'web' ? stackId : undefined, vpcId)
   const audit = useAuditCatalog(active && Boolean(instance) && !witness)
   const selectedSubnet = inventory?.subnets.find(({ id }) => id === instance?.subnet_id)
   const workloads = serviceNamesByNode.get(instance?.id ?? '') ?? []
@@ -490,6 +487,9 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
               databaseCheck={databaseChecks.get(instance?.id ?? '')}
               databaseConnected={connectedDatabases.has(instance?.id ?? '')} healthError={serviceHealth.error} audit={audit} onAudit={onAudit}
               recoveryPhase={recovery && recovery.target_id === instance?.id ? recovery.phase : undefined} />
+            {active && stackId && vpcId && instance && !vm && demoWorkload && <FailoverDemo
+              key={vpcId + ':' + instance.id + ':' + demoWorkload} stackId={stackId} vpcId={vpcId} nodeId={instance.id} workload={demoWorkload}
+              busy={terraformBusy || terraformActive || applyPending || planPending || serviceBusy} />}
             {active && instance && !witness && <Fragment key={instance.id}>
               <ServerMetrics nodeId={instance.id} load={fetchNodeMetrics} refreshMs={healthPollInterval}
                 availabilityZone={!vm ? instance.availability_zone : undefined} monitoringNode={!vm && instance.role === 'monitoring'} />
@@ -512,10 +512,6 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
         {awsAvailable && !stackId && provisioning && <ProvisioningPanel key={inventory?.vpc?.id} inventory={inventory} services={observedServices} healthAt={serviceHealth.collectedAt} />}
         <RecoveryPanel status={recovery} watch={recoveryQuery.watch} error={recoveryQuery.error ?? recoveryQuery.watchError}
           operations={operationRuns} instances={inventory?.instances ?? []} evidence={evidence} onSelect={selectNode} />
-        {inventory?.vpc && <AvailabilityPanel key={inventory.vpc.id} stackId={active ? stackId : undefined} vpcId={inventory.vpc.id}
-          busy={terraformBusy || terraformActive || applyPending || planPending || serviceBusy}
-          nginxEvents={nginxRecovery.events} nginxError={nginxRecovery.error}
-          servicesByNode={observedServices} serviceCollectedAt={serviceHealth.collectedAt} alb={alb} nodes={[...inventory.instances, ...vmware.nodes]} />}
       </div>
     </>
   )

@@ -92,7 +92,7 @@ function ManagementViews({ stack, renderSelector, awsAvailable, awsVersion, awsN
       </div>
       <Fragment key={stackId ?? ''}>
         {page === 'audit' && <LiveAudit stackSelector={stackSelector} nodeId={selection.audit?.nodeId} initialScope={selection.audit?.scope} onReport={openReport} />}
-        {(page === 'incidents' || incidentReport) && <Incidents stackSelector={stackSelector} id={incidentId} report={incidentReport} />}
+        {(page === 'incidents' || incidentReport) && <Incidents stackSelector={stackSelector} stack={stack} id={incidentId} report={incidentReport} />}
         {page === 'reports' && !incidentReport && (
           <div className="page report-page">
             <header className="page-heading"><h1 tabIndex={-1}>점검 보고서</h1></header>

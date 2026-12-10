@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from app.ansible_workflow import DeploymentStore, WorkflowError, digest, pinned_source
-from app.deployment_console import ConsoleSpool, spool_path
+from app.deployment_console import ConsoleSpool, DashboardConsole, relay_command, spool_path
 from app.stack_state import WORKER_INDEX, read_state, web_rows, web_state_root, web_state_scope
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -611,7 +611,7 @@ class Worker:
             "db_app_name": VAULT_APP_NAME, "db_app_role": VAULT_APP_NAME,
             "db_app_password": secrets.token_hex(24), "api_secret_key": secrets.token_hex(32),
             "api_first_superuser": "admin@example.com", "api_first_superuser_password": secrets.token_hex(24),
-            "api_uv_binary": "/assets/uv", "telegraf_binary": "/assets/telegraf",
+            "api_uv_binary": "/assets/uv",
         }
         try:
             if directory.resolve() != directory:
@@ -803,16 +803,11 @@ class Worker:
             mounts.append((cluster_bundle, "/credentials/cluster.yml"))
             vault_args.extend(("-e", "@/credentials/cluster.yml"))
         uv_binary = "/usr/local/bin/uv"
-        telegraf_binary = None
         if deployment:
             artifacts = Path(self.config["artifacts"])
             if (override_uv := artifacts / "uv").is_file():
                 uv_binary = "/assets/uv"
                 mounts.append((override_uv, uv_binary))
-            override_telegraf = artifacts / "telegraf"
-            if (snapshot / "deploy-observability.yml").is_file() and override_telegraf.is_file():
-                telegraf_binary = "/assets/telegraf"
-                mounts.append((override_telegraf, telegraf_binary))
             if not self.config.get("github_releases") and not (root / "github.sock").is_socket():
                 web, api = Path(self.config["web_build"]), Path(self.config["api_source"])
                 if not (web / "index.html").is_file() or not (api / "uv.lock").is_file():
@@ -821,13 +816,14 @@ class Worker:
         release_socket = root / "github.sock"
         if deployment and release_socket.is_socket():
             mounts.append((release_socket, "/runtime/github.sock"))
-        env = {}
+        publish = run.get("publish_console")
+        env = {"PYTHONUNBUFFERED": "1"} if publish else {}
         if deployment:
-            env = {
+            env.update({
                 "ANSIBLE_CALLBACK_PLUGINS": "/trusted/callback_plugins", "ANSIBLE_CALLBACKS_ENABLED": "albatross_progress",
                 "ALBATROSS_PROGRESS_DIR": "/runtime/progress", "ALBATROSS_PROGRESS_RUN_ID": run["run_id"],
                 "ALBATROSS_PROGRESS_VPC_ID": run["vpc_id"], "ALBATROSS_PROGRESS_INVENTORY_SET": stack.project,
-            }
+            })
         extra = {
             "api_source_dir": "/assets/api", "web_build_dir": "/assets/web",
             "api_uv_binary": uv_binary,
@@ -835,8 +831,6 @@ class Worker:
             "albatross_expected_release": stack.config["release"],
             **(variables or {}),
         }
-        if telegraf_binary:
-            extra["telegraf_binary"] = telegraf_binary
         if deployment and release_socket.is_socket():
             extra["github_release_socket"] = "/runtime/github.sock"
         arguments = [
@@ -853,37 +847,44 @@ class Worker:
             arguments[:0] = ["-i", "/runtime/controller-inventory.json"]
         if tag:
             arguments.extend(("--tags", tag))
+        if publish:
+            arguments.insert(0, "-v")
         name = f"albatross-ansible-deploy-{run['run_id']}"
         launch = self.container(name, "host", snapshot, env, mounts, "ansible-playbook", arguments)
         log_dir = Path(self.config["workspace_state"]) / "playbook-logs"
         log_dir.mkdir(mode=0o700, exist_ok=True)
+        timeout = self.releases.DOWNLOAD_WINDOW if deployment or bootstrap else 150
+
+        def wait_for_playbook(process):
+            deadline = time.monotonic() + timeout
+            while process.poll() is None:
+                if on_tick:
+                    on_tick()
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise Blocked("ansible_timeout")
+                try:
+                    process.wait(timeout=min(1, remaining))
+                except subprocess.TimeoutExpired:
+                    continue
+            if on_tick:
+                on_tick()
+            return process.returncode
+
         with NamedTemporaryFile(
             dir=log_dir, prefix=f"{run['run_id']}-", suffix=".log", buffering=0, delete=False,
         ) as log:
             log.write(f"playbook={dispatch}\n".encode())
-            process = None
+            exit_code = "unavailable"
             try:
-                with subprocess.Popen(launch, stdin=subprocess.DEVNULL, stdout=log,
-                                      stderr=subprocess.STDOUT) as process:
-                    try:
-                        timeout = self.releases.DOWNLOAD_WINDOW if deployment or bootstrap else 150
-                        deadline = time.monotonic() + timeout
-                        while process.poll() is None:
-                            if on_tick:
-                                on_tick()
-                            try:
-                                process.wait(timeout=1)
-                            except subprocess.TimeoutExpired:
-                                if time.monotonic() >= deadline:
-                                    raise Blocked("ansible_timeout") from None
-                        if on_tick:
-                            on_tick()
-                    finally:
-                        self.remove_container(name)
-                return process.returncode
+                exit_code = relay_command(launch, publish, wait=wait_for_playbook, stdin=subprocess.DEVNULL,
+                                          output={"stdout": log, "stderr": log})
+                return exit_code
             finally:
-                exit_code = process.returncode if process is not None else "unavailable"
-                log.write(f"\nexit_code={exit_code}\n".encode())
+                try:
+                    self.remove_container(name)
+                finally:
+                    log.write(f"\nexit_code={exit_code}\n".encode())
 
     @contextmanager
     def prepare(self, run, stack, root, record):
@@ -1092,12 +1093,14 @@ class Worker:
         spool.initialize()
         if new_spool:
             os.chown(spool.path, *(int(part) for part in self.uid.split(":")))
-        spool.append("run", tool="ansible", run_id=ident, status="running", exit_code=None)
+        console = DashboardConsole(spool, ident, tool="ansible")
+        console.append("run", status="running", exit_code=None)
+        run = {**run, "publish_console": console.publish}
 
         def record(event_step, status, code, **scope):
             self.workspace.record(ident, event_step, status, code, **scope)
-            spool.append("log", tool="ansible", run_id=ident, stream="stdout",
-                         text=f"{code} · {event_step} · {status} · {ident} · {run['source_revision']}")
+            console.append("log", stream="stderr" if status == "failed" else "stdout",
+                           text=f"{code} · {event_step} · {status}")
 
         step = "source"
         failure = None

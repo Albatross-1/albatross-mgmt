@@ -2,7 +2,7 @@
 
 ### 첫 배포
 
-[deploy/sync-terraform.py](../../deploy/sync-terraform.py)가 생성한 배포 인벤토리를 사용합니다. 관리 VM에서 대상 서버에 연결할 경로와 검증한 SSH 호스트 키, 배포 키, 대상 아키텍처용 Linux `uv`를 준비합니다. x86_64 EC2에서 이전 수집기가 필요하면 자동으로 다운로드합니다. 그 외 대상에 이전 수집기를 설치할 때는 `telegraf_binary`로 실행 파일 경로를 지정합니다. 아래 예시에서는 `example-fe`, `example-be`를 `albatross-mgmt` 옆에 내려받았다고 가정합니다. 명령은 `ansible/deployment/`에서 실행합니다. 전체 배포 진입점은 [deploy.yml](../deployment/deploy.yml)입니다.
+[deploy/sync-terraform.py](../../deploy/sync-terraform.py)가 생성한 배포 인벤토리를 사용합니다. 관리 VM에서 대상 서버에 연결할 경로와 검증한 SSH 호스트 키, 배포 키, 대상 아키텍처용 Linux `uv`를 준비합니다. 대상 호스트의 Telegraf는 인프라 구성에서 준비합니다. 아래 예시에서는 `example-fe`, `example-be`를 `albatross-mgmt` 옆에 내려받았다고 가정합니다. 명령은 `ansible/deployment/`에서 실행합니다. 전체 배포 진입점은 [deploy.yml](../deployment/deploy.yml)입니다.
 
 ```sh
 (cd ../../../example-fe && npm ci && VITE_API_URL= npm run build)
@@ -45,7 +45,7 @@ Web 배포는 `/etc/systemd/system/nginx.service.d/albatross-restart.conf`를 �
 
 ### 실습 Web 노드에서 자동 복구 관측
 
-관리 API와 웹을 갱신합니다. Ansible에서 Telegraf를 설치한 스택은 먼저 `deploy-observability.yml --limit web`을 실행해 수집기가 추가 설정 디렉터리를 읽도록 합니다. 이어서 실습 Web 노드에 `deploy-web.yml`을 실행합니다. 이 플레이북은 `/etc/telegraf/telegraf.d/albatross-nginx-runtime.conf`를 검증한 뒤 설치합니다. 운영 현황에서 실습 VPC를 선택하고 Web 노드의 **헬스체크 대상**에 Nginx 표본 시각과 자동 재시작 횟수가 표시될 때까지 기다립니다. 첫 표본은 비교 기준으로 저장됩니다.
+관리 API와 웹을 갱신합니다. 기존 `albatross-telegraf.service`를 사용하는 스택은 먼저 `deploy-observability.yml --limit web`을 실행해 수집기가 추가 설정 디렉터리를 읽도록 합니다. 이어서 실습 Web 노드에 `deploy-web.yml`을 실행합니다. 이 플레이북은 `/etc/telegraf/telegraf.d/albatross-nginx-runtime.conf`를 검증한 뒤 설치합니다. 운영 현황에서 실습 VPC를 선택하고 Web 노드의 **헬스체크 대상**에 Nginx 표본 시각과 자동 재시작 횟수가 표시될 때까지 기다립니다. 첫 표본은 비교 기준으로 저장됩니다.
 
 실습 Web 노드에 직접 접속한 상태에서 현재 Nginx 주 프로세스의 PID를 읽고 종료합니다.
 

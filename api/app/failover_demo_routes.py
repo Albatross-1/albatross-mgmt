@@ -54,8 +54,8 @@ class DemoConfig(BaseModel):
     vpc_id: VpcId
     node_id: NodeId | None = None
     fis_template_id: TemplateId | None = None
-    web: AppTarget | None = None
-    api: ApiTarget | None = None
+    web: AppTarget | list[AppTarget] | None = None
+    api: ApiTarget | list[ApiTarget] | None = None
     db: DbTarget | None = None
 
     @model_validator(mode="after")
@@ -66,18 +66,26 @@ class DemoConfig(BaseModel):
             self.web = AppTarget(node_id=self.node_id, fis_template_id=self.fis_template_id)
         if not (self.web or self.api or self.db):
             raise ValueError("At least one workload must be registered")
+        for targets in (self.web, self.api):
+            if isinstance(targets, list) and len({target.node_id for target in targets}) != len(targets):
+                raise ValueError("An EC2 can be registered only once per workload")
         return self
 
+    def app_target(self, workload: str, node_id: str | None = None) -> AppTarget | None:
+        targets = self.web if workload == "web" else self.api
+        if isinstance(targets, list):
+            return next((target for target in targets if node_id is None or target.node_id == node_id), None)
+        return targets if targets and (node_id is None or targets.node_id == node_id) else None
+
     def includes(self, run: DemoRun) -> bool:
-        target = getattr(self, run.workload)
-        if isinstance(target, DbTarget):
-            return bool(run.standby and set(target.members) == {run.target.id, run.standby.id})
-        return bool(target and target.node_id == run.target.id)
+        if run.workload == "db":
+            return bool(self.db and run.standby and set(self.db.members) == {run.target.id, run.standby.id})
+        return self.app_target(run.workload, run.target.id) is not None
 
     def template_for(self, run: DemoRun) -> str | None:
-        target = getattr(self, run.workload)
-        if isinstance(target, DbTarget):
-            return target.members.get(run.target.id)
+        if run.workload == "db":
+            return self.db.members.get(run.target.id) if self.db else None
+        target = self.app_target(run.workload, run.target.id)
         return target.fis_template_id if target else None
 
 

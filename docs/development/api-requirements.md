@@ -109,8 +109,8 @@
 - 웹 원문 편집, 검증 및 승인 저장 API는 철회됐다. 변경 요청은 운영 세션, 동일 출처와 `X-Albatross-Ansible: 1`을 확인한다.
 - 같은 스택의 같은 키와 요청 본문은 현재 배포 버전이 바뀌어도 기존 실행 ID를 반환한다. 같은 키에 다른 재시도 대상은 409다. 이전 실행을 재시도할 때는 같은 스택의 실패 ID와 새 키를 사용하며 현재 서버 버전을 실행한다.
 - 실행기는 등록된 소스의 해시를 대조한 뒤 전체 `deploy.yml`을 실행한다. 같은 스택은 한 번에 하나만 실행하고 중단된 배포를 자동으로 다시 실행하지 않는다.
-- Terraform이 Telegraf를 설치하는 스택의 Ansible 소스에는 기존 모니터링 플레이북과 설치 파일이 없어도 된다. 모니터링 파일이 포함된 배포본은 해당 내용도 같은 해시에 포함한다.
-- 기존 `/api/stacks/{stack_id}/console/stream`의 `tool=ansible` 이벤트는 같은 실행 UUID를 사용한다. 기존 VPC별 Ansible·복구 조회를 유지하고 서버 자격 증명과 원시 stdout/stderr를 응답에 싣지 않는다.
+- 인프라 구성에서 Telegraf를 설치한다. Ansible 서비스 가동은 기존 Telegraf를 확인하고 배포 소스의 수집 설정만 적용한다. 모니터링 파일이 포함된 배포본은 해당 내용도 같은 해시에 포함한다.
+- `/api/stacks/{stack_id}/console/stream`은 Terraform의 진행 출력·stderr 진단과 `ansible-playbook -v`의 stdout·stderr를 실행 중 전달한다. 실행 UUID는 이벤트 메타데이터에 넣는다. 출력을 저장하기 전에 알려진 민감값과 Terraform이 인용한 입력 원문을 가린다. Terraform의 기계 판독용 Plan 본문은 승인 처리에 사용한다.
 - 호스트 워커는 웹 등록을 다시 읽어 각 VPC의 원본 state·EC2·공유 실행 잠금을 사용한다. 관리 API는 워커의 최신 VPC·lineage와 상태 관측을 대조한 뒤 서비스 가동·중지를 허용하며 기존의 수동 스택 등록도 지원한다.
 
 ### 인프라와 서비스 수명 주기

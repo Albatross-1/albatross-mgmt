@@ -2,6 +2,8 @@ import { ArrowLeft, ArrowRight, ChevronDown, Database, FileText, ShieldCheck } f
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ReportSections } from './AppShell'
+import { IncidentActivity } from './IncidentActivity'
+import type { ManagedStack } from './stackScope'
 import { cceUnavailable, duration, eventDurations, getIncident, incidentDate, incidentHref, incidentStages, incidentState, listIncidents, objectiveStatus } from './incidentData'
 import type { Incident, IncidentDetail, IncidentEvent } from './incidentData'
 import { exportIncidentHtml, exportIncidentXlsx, incidentEventHeaders } from './incidentExports'
@@ -191,7 +193,7 @@ function CurrentCce({ detail }: { detail: IncidentDetail }) {
   )
 }
 
-export function Incidents({ id, report, stackSelector }: { id?: string; report: boolean; stackSelector?: ReactNode }) {
+export function Incidents({ id, report, stackSelector, stack }: { id?: string; report: boolean; stackSelector?: ReactNode; stack?: ManagedStack }) {
   const { list, detail, error } = useIncidents(id)
   const incident = detail?.incident
   const state = incident && incidentState(incident)
@@ -207,6 +209,7 @@ export function Incidents({ id, report, stackSelector }: { id?: string; report: 
         </div>}
       </header>
       {stackSelector}
+      {!report && stack && <IncidentActivity stack={stack} incidents={list ?? (error ? [] : undefined)} />}
       {report && <ReportSections incident />}
       {(incident || Boolean(list?.length)) && <div className="incident-toolbar">
         {list && <IncidentSelect items={list} id={id || incident?.id} report={report} />}
@@ -224,7 +227,9 @@ export function Incidents({ id, report, stackSelector }: { id?: string; report: 
         <Summary detail={detail} report={report} />
         {report ? <div className="incident-report-facts"><IncidentOverview incident={detail.incident} /><CurrentCce detail={detail} /></div> : <Progress detail={detail} />}
         <EventLog events={detail.events} report={report} />
-      </> : !error && <p className="card panel panel-body subtle" role="status">{list?.length === 0 ? '저장된 사고 기록이 없습니다.' : '사고 기록을 불러오는 중입니다.'}</p>}
+      </> : !error && (report || !stack) && <p className="card panel panel-body subtle" role="status">
+        {list?.length === 0 ? '저장된 사고 기록이 없습니다.' : '사고 기록을 불러오는 중입니다.'}
+      </p>}
     </div>
   )
 }

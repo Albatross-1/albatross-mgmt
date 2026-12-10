@@ -1,7 +1,7 @@
 export type OperationGuidance = { reason: string; next: string }
 
 const wait: OperationGuidance = { reason: '실행 가능 여부를 확인하는 중입니다.', next: '잠시 뒤 같은 버튼을 다시 누르세요.' }
-const busy: OperationGuidance = { reason: '이 VPC에서 다른 작업이 진행 중입니다.', next: '인프라 실행 콘솔에서 진행 상황을 확인하고 작업이 끝난 뒤 다시 시도하세요.' }
+const busy: OperationGuidance = { reason: '이 VPC에서 다른 작업이 진행 중입니다.', next: '인프라 콘솔 로그에서 진행 상황을 확인하고 작업이 끝난 뒤 다시 시도하세요.' }
 const serviceBusy: OperationGuidance = { ...busy, reason: '이 VPC에서 서비스 가동 또는 중지가 진행 중입니다.' }
 const unavailable: OperationGuidance = { reason: '실행 상태를 불러오지 못했습니다.', next: '관리 화면의 연결을 확인하고 잠시 뒤 다시 시도하세요.' }
 const login: OperationGuidance = { reason: 'AWS 연결이 끊겨 요청을 진행할 수 없습니다.', next: '화면 위쪽의 AWS 로그인에서 연결한 뒤 다시 시도하세요.' }
@@ -18,7 +18,7 @@ const guidance: Record<string, OperationGuidance> = {
   origin_denied: { reason: '현재 주소에서 보낸 요청이 거부됐습니다.', next: '팀에 등록된 관리 화면 주소로 접속한 뒤 다시 시도하세요.' },
   state_busy: busy,
   service_busy: serviceBusy,
-  failover_demo_busy: { reason: '이 VPC에서 장애 시연이 진행 중입니다.', next: '장애·복구 관측에서 복구를 확인한 뒤 다시 누르세요.' },
+  failover_demo_busy: { reason: '이 VPC에서 장애 시연이 진행 중입니다.', next: '시연한 서버의 상세에서 복구를 확인한 뒤 다시 누르세요.' },
   deployment_busy: serviceBusy,
   terraform_running: { ...busy, reason: '이 VPC에서 Terraform 작업이 진행 중입니다.' },
   plan_running: { ...busy, reason: '이 VPC에서 인프라 구성 계획을 처리하고 있습니다.' },
@@ -48,7 +48,7 @@ const guidance: Record<string, OperationGuidance> = {
   terraform_outputs_missing: { reason: '이 VPC의 Terraform 출력을 읽을 수 없습니다.', next: '해당 스택의 인프라 구성과 Terraform 출력을 확인하세요.' },
   awaiting_observation: { reason: '예시 서비스를 실행할 대상의 상태를 확인하는 중입니다.', next: '인프라 구성이 끝났는지 확인하고 잠시 뒤 다시 시도하세요.' },
   observation_failed: { reason: '등록된 서버의 서비스 상태를 확인하지 못했습니다.', next: '관리 VM의 Ansible 실행기와 이 VPC의 서버 연결을 확인하세요.' },
-  observe_verification_failed: { reason: '서버의 서비스 또는 포트 상태를 확인하지 못했습니다.', next: '인프라 실행 콘솔에서 서버 연결과 최근 확인 결과를 확인하세요.' },
+  observe_verification_failed: { reason: '서버의 서비스 또는 포트 상태를 확인하지 못했습니다.', next: '인프라 콘솔 로그에서 서버 연결과 최근 확인 결과를 확인하세요.' },
   service_not_ready: { reason: '예시 서비스를 실행할 준비가 되지 않았습니다.', next: 'Terraform 구성과 등록된 서버 상태를 확인한 뒤 다시 시도하세요.' },
   deletion_unavailable: { reason: '서버에서 이 VPC의 삭제를 허용하지 않았습니다.', next: 'Terraform 실행기 설정과 선택한 VPC의 등록 상태를 확인하세요.' },
 }

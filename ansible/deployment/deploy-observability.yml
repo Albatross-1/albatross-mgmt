@@ -9,7 +9,10 @@
     albatross_progress_step: telegraf
     telegraf_state_directory: /var/lib/albatross-telegraf
     telegraf_nginx_log_dir: /var/log/nginx
-    telegraf_ec2_amd64: "{{ (albatross_node_id | default('')) is match('^i-[a-f0-9]+$') and ansible_facts.get('architecture') == 'x86_64' }}"
+    package_telegraf: >-
+      {{ infrastructure_telegraf.stat.exists or
+         ('telegraf.service' in ansible_facts.get('services', {}) and
+          ansible_facts.services['telegraf.service'].get('status') != 'not-found') }}
     journal_units_by_role:
       web: [nginx.service]
       api: [fastapi.service]
@@ -25,7 +28,7 @@
       db_restore: [{service: PostgreSQL, kind: postgres, port: 5432, installed_unit: postgresql.service}]
     configured_checks: "{{ telegraf_checks | default(group_names | intersect(role_checks.keys() | list) | map('extract', role_checks) | flatten) }}"
   pre_tasks:
-    - name: Terraform이 설치하는 Telegraf 부팅 스크립트 확인
+    - name: 인프라 Telegraf 부팅 설정 확인
       ansible.builtin.stat:
         path: /opt/albatross/telegraf-setup.sh
         get_checksum: false
@@ -49,24 +52,28 @@
       until: existing_telegraf_metrics.status | default(-1) == 200 and 'cpu_usage' in existing_telegraf_metrics.content | default('')
       retries: 20
       delay: 3
-      when: >-
-        infrastructure_telegraf.stat.exists or
-        ansible_facts.get('services', {}).get('telegraf.service', {}).get('state') == 'running'
+      when: package_telegraf | bool
 
     - name: 지표를 제공하는 기존 Telegraf 유지
       ansible.builtin.meta: end_host
-      when: >-
-        infrastructure_telegraf.stat.exists or
-        ansible_facts.get('services', {}).get('telegraf.service', {}).get('state') == 'running'
+      when: package_telegraf | bool
+
+    - name: 기존 Albatross Telegraf 실행 파일 확인
+      ansible.builtin.stat:
+        path: /usr/local/bin/albatross-telegraf
+        get_checksum: false
+        get_mime: false
+        get_attributes: false
+      register: legacy_telegraf
+
+    - name: 지표 수집기가 인프라에서 준비되어 있는지 확인
+      ansible.builtin.assert:
+        that:
+          - legacy_telegraf.stat.executable | default(false)
+          - ansible_facts.get('services', {}).get('albatross-telegraf.service', {}).get('status') not in [none, 'not-found']
+        fail_msg: 이 호스트에서 Telegraf를 찾을 수 없습니다. 인프라 구성에서 Telegraf가 준비됐는지 확인하세요.
 
   tasks:
-    - name: 지표 수집 서비스 계정 생성
-      ansible.builtin.user:
-        name: albatross-telegraf
-        system: true
-        create_home: false
-        shell: /usr/sbin/nologin
-
     - name: 지표 수집 설정 디렉터리 생성
       ansible.builtin.file:
         path: /etc/albatross
@@ -75,110 +82,7 @@
         group: root
         mode: "0755"
 
-    - name: EC2 아키텍처 확인
-      ansible.builtin.setup:
-        gather_subset: ["!all", "!min", architecture]
-      when:
-        - not telegraf_config_only | default(false) | bool
-        - (albatross_node_id | default('')) is match('^i-[a-f0-9]+$')
-
-    # EC2는 아키텍처에 맞는 아카이브와 실행 파일을 각각 검증한 뒤 설치한다.
-    - name: EC2에서 Telegraf 직접 다운로드 및 설치
-      when:
-        - not telegraf_config_only | default(false) | bool
-        - telegraf_ec2_amd64
-      vars:
-        telegraf_install_path: /usr/local/bin/albatross-telegraf
-        telegraf_member: telegraf-1.40.4/usr/bin/telegraf
-        telegraf_sha256: 53fc7f3624175a96ed12f67813c240f45771f88c598b574fd8ce04957f0c4cba
-      block:
-        - name: 설치된 Telegraf 체크섬 확인
-          ansible.builtin.stat:
-            path: "{{ telegraf_install_path }}"
-            checksum_algorithm: sha256
-          register: telegraf_installed
-
-        - name: Telegraf가 없거나 체크섬이 다르면 교체
-          when: telegraf_installed.stat.checksum | default('') != telegraf_sha256
-          block:
-            - name: Telegraf 다운로드 임시 디렉터리 생성
-              ansible.builtin.tempfile:
-                state: directory
-                prefix: albatross-telegraf-
-              register: telegraf_download_dir
-
-            - name: EC2에서 Telegraf HTTPS 다운로드 및 아카이브 체크섬 검증
-              ansible.builtin.get_url:
-                url: https://dl.influxdata.com/telegraf/releases/telegraf-1.40.4_linux_amd64.tar.gz
-                dest: "{{ telegraf_download_dir.path }}/telegraf.tar.gz"
-                checksum: sha256:f7f255210961a6dc1601b3ef987c6547116d88a8d64438a5a0b644b8357d577b
-                use_proxy: false
-                timeout: 60
-                mode: "0600"
-              register: telegraf_download
-              until: telegraf_download is succeeded
-              retries: 2
-              delay: 2
-
-            - name: 아카이브에서 Telegraf 실행 파일만 추출
-              ansible.builtin.unarchive:
-                src: "{{ telegraf_download_dir.path }}/telegraf.tar.gz"
-                dest: "{{ telegraf_download_dir.path }}"
-                remote_src: true
-                include: ["{{ telegraf_member }}"]
-
-            - name: 추출한 Telegraf 실행 파일의 체크섬 검증
-              ansible.builtin.stat:
-                path: "{{ telegraf_download_dir.path }}/{{ telegraf_member }}"
-                checksum_algorithm: sha256
-              register: telegraf_extracted
-              failed_when: telegraf_extracted.stat.checksum | default('') != telegraf_sha256
-
-            - name: 검증한 Telegraf 실행 파일 설치
-              ansible.builtin.copy:
-                src: "{{ telegraf_download_dir.path }}/{{ telegraf_member }}"
-                dest: "{{ telegraf_install_path }}"
-                remote_src: true
-                owner: root
-                group: root
-                mode: "0755"
-              notify: Telegraf 지표 수집기 재시작
-          always:
-            - name: Telegraf 다운로드 임시 디렉터리 삭제
-              ansible.builtin.file:
-                path: "{{ telegraf_download_dir.path }}"
-                state: absent
-              when: telegraf_download_dir.path is defined
-
-        - name: Telegraf 실행 권한과 소유자 확인
-          ansible.builtin.file:
-            path: "{{ telegraf_install_path }}"
-            state: file
-            owner: root
-            group: root
-            mode: "0755"
-
-    - name: 외부 바이너리가 필요한 기존 호스트의 입력 확인
-      ansible.builtin.assert:
-        that: telegraf_binary | default('') | length > 0
-        fail_msg: 이 호스트에 기존 수집기를 설치하려면 관리 노드에 대상 아키텍처의 Telegraf 실행 파일을 준비하세요.
-      when:
-        - not telegraf_config_only | default(false) | bool
-        - not telegraf_ec2_amd64
-
-    - name: 그 외 대상에 관리 노드의 Telegraf 실행 파일 설치
-      ansible.builtin.copy:
-        src: "{{ telegraf_binary }}"
-        dest: /usr/local/bin/albatross-telegraf
-        owner: root
-        group: root
-        mode: "0755"
-      when:
-        - not telegraf_config_only | default(false) | bool
-        - not telegraf_ec2_amd64
-      notify: Telegraf 지표 수집기 재시작
-
-    - name: 로컬 서비스 상태 점검 스크립트 설치
+    - name: 로컬 서비스 상태 점검 스크립트 배치
       ansible.builtin.copy:
         src: files/service_health.py
         dest: /usr/local/bin/albatross-service-health.py
@@ -255,7 +159,7 @@
         path: /etc/systemd/system/albatross-alloy.service
       register: previous_log_collector
 
-    # 새 Telegraf의 지표 응답을 확인한 뒤 이전 배포에서 쓰던 전용 수집기를 내린다.
+    # Telegraf의 지표 응답을 확인한 뒤 이전 배포에서 쓰던 전용 수집기를 내린다.
     - name: 이전 배포의 Alloy 서비스를 중지하고 설정 정리
       when: previous_log_collector.stat.isreg | default(false)
       block:

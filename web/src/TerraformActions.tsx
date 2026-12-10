@@ -133,7 +133,7 @@ export function TerraformActions({ stack, active, prerequisite, run, serviceBusy
       } else {
         setDestroyError({
           reason: '삭제 요청의 결과를 확인하지 못했습니다.',
-          next: '인프라 실행 콘솔과 실행 기록을 확인한 뒤 다시 시도하세요.',
+          next: '인프라 콘솔 로그와 실행 기록을 확인한 뒤 다시 시도하세요.',
         })
         refreshExecution()
       }
