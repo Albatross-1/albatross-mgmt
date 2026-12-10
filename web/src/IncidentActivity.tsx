@@ -1,0 +1,76 @@
+import { Activity, Check, TriangleAlert } from 'lucide-react'
+import { DemoObservation, useDemoHistory } from './FailoverHistory'
+import { incidentHref, incidentState } from './incidentData'
+import type { Incident } from './incidentData'
+import { useNginxRecovery } from './nginxRecovery'
+import type { NginxRecoveryEvent } from './nginxRecovery'
+import type { ManagedStack } from './stackScope'
+import { formatDateTimeWithSeconds } from './time'
+
+function NginxRecoveryObservation({ event }: { event: NginxRecoveryEvent }) {
+  const { status } = event
+  const count = event.restarts_after - event.restarts_before
+  const Icon = status === 'recovered' ? Check : status === 'failed' ? TriangleAlert : Activity
+  const tone = status === 'recovered' ? 'good' : status === 'failed' ? 'bad' : 'blue'
+  const title = status === 'failed' ? 'Nginx 자동 복구 미확인'
+    : status === 'pending' ? 'Nginx 재시작 관측 중'
+      : count > 0 ? 'Nginx 자동 재시작 · 응답 정상' : 'Nginx 프로세스 재시작 · 응답 정상'
+  return <li className="availability-row">
+    <span className={'alert-icon ' + tone}><Icon size={16} aria-hidden="true" /></span>
+    <div className="availability-event">
+      <div className="availability-event-title">
+        <strong>{title}</strong>
+        <span className="availability-event-target">{event.node_name}</span>
+      </div>
+      <small>
+        같은 노드 · {count > 0 ? `자동 재시작 ${count}회` : event.restarted_at ? 'PID 변경' : '정상 기동 미확인'}
+        {event.restarted_at && <> · 시작 {formatDateTimeWithSeconds(Date.parse(event.restarted_at))}</>}
+        {event.response_at && <> · HTTP 200 확인 {formatDateTimeWithSeconds(Date.parse(event.response_at))}</>}
+      </small>
+    </div>
+    <time className="mono" dateTime={event.observed_at}>{formatDateTimeWithSeconds(Date.parse(event.observed_at))}</time>
+  </li>
+}
+
+function DatabaseIncident({ incident }: { incident: Incident }) {
+  const at = incident.outage_at ?? incident.detected_at
+  const state = incidentState(incident)
+  const Icon = state.tone === 'good' ? Check : state.tone === 'bad' ? TriangleAlert : Activity
+  return <li className="availability-row">
+    <span className={'alert-icon ' + state.tone}><Icon size={16} aria-hidden="true" /></span>
+    <div className="availability-event">
+      <div className="availability-event-title">
+        <a href={incidentHref(false, incident.id)} aria-label={'PostgreSQL 장애 · ' + incident.primary_id + ' · ' + formatDateTimeWithSeconds(Date.parse(at))}>PostgreSQL 장애</a>
+        <span className="availability-event-target">{incident.primary_id}</span>
+      </div>
+      <small>{state.label} · {incident.vpc_id}</small>
+    </div>
+    <time className="mono" dateTime={at}>{formatDateTimeWithSeconds(Date.parse(at))}</time>
+  </li>
+}
+
+export function IncidentActivity({ stack, incidents }: { stack: ManagedStack; incidents?: Incident[] }) {
+  const vpcId = stack.vpc_id ?? undefined
+  const demos = useDemoHistory(stack.stack_id, vpcId)
+  const nginx = useNginxRecovery(stack.stack_id, vpcId)
+  const rows = [
+    ...demos.events.map((event) => ({ type: 'demo' as const, at: Date.parse(event.observed_at), event })),
+    ...nginx.events.map((event) => ({ type: 'nginx' as const, at: Date.parse(event.observed_at), event })),
+    ...(incidents ?? []).map((event) => ({ type: 'incident' as const, at: Date.parse(event.outage_at ?? event.detected_at), event })),
+  ].sort((a, b) => b.at - a.at)
+  return <section className="card panel incident-activity" aria-labelledby="incident-activity-title">
+    <header className="panel-heading"><h2 id="incident-activity-title">최근 장애·복구 기록</h2><span className="subtle mono">KST</span></header>
+    <div className="panel-body">
+      {demos.error && <p className="subtle" role="status">모의 사고 기록을 갱신하지 못했습니다.</p>}
+      {nginx.error && <p className="subtle" role="status">Nginx 복구 기록을 갱신하지 못했습니다.</p>}
+      {rows.length ? <ol className="availability-list" aria-label="장애·복구 기록">
+        {rows.map(({ type, event }) => type === 'demo'
+          ? <DemoObservation key={event.run_id + ':' + event.kind} event={event} currentVpcId={stack.vpc_id} />
+          : type === 'nginx' ? <NginxRecoveryObservation key={'nginx:' + event.id} event={event} />
+            : <DatabaseIncident key={'incident:' + event.id} incident={event} />)}
+      </ol> : !demos.error && !nginx.error && <p className="subtle" role="status">
+        {demos.loading || !incidents ? '장애 기록을 불러오는 중입니다.' : '저장된 장애 기록이 없습니다.'}
+      </p>}
+    </div>
+  </section>
+}

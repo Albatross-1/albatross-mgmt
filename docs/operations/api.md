@@ -158,7 +158,7 @@ python3 /path/to/albatross-mgmt/api/app/deployment_console.py --directory "$CONS
   -i /path/to/inventory/deployment.json deploy.yml --ask-vault-pass -e @/path/to/workloads.vault.yml
 ```
 
-`GET /api/stacks/{stack_id}/console/stream`는 `ready`, `log`, `run`, `reset` 이벤트를 반환합니다. 최초 연결은 최근 200개를 보여주며 이후 연결은 `Last-Event-ID` 또는 `after`부터 이어 받습니다. 웹에는 공개 가능한 진행 출력만 표시합니다.
+`GET /api/stacks/{stack_id}/console/stream`는 `ready`, `log`, `run`, `reset` 이벤트를 반환합니다. 최초 연결은 최근 200개를 보여주며 이후 연결은 `Last-Event-ID` 또는 `after`부터 이어 받습니다. 웹에서 시작한 Terraform 작업은 진행 출력과 stderr의 진단을, 서비스 가동·중지는 `ansible-playbook -v`의 stdout·stderr를 콘솔에 전달합니다. 민감값은 브라우저로 보내기 전에 가립니다.
 
 ## API 사용법
 

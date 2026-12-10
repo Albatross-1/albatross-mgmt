@@ -232,7 +232,7 @@ export function TerraformPlanControl({ root, stack, active, block, variableEditi
   const blockedChanges = blocksApply && 'configuration_id' in plan && Array.isArray(plan.blocked_changes) ? plan.blocked_changes : []
   const planFailure = failed && !blocksApply ? operationGuidance(plan.error, undefined, undefined, {
     reason: '계획을 만들지 못했습니다.',
-    next: '인프라 실행 콘솔에서 원인을 확인한 뒤 다시 시도하세요.',
+    next: '인프라 콘솔 로그에서 원인을 확인한 뒤 다시 시도하세요.',
   }) : undefined
   const loaded = useCatalog ? catalog : configuration
   const waiting = !loaded && !loadError || running === 'plan' || Boolean(pendingPlan)

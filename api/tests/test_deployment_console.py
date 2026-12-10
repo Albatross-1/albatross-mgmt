@@ -8,9 +8,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase, TestCase
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
-from app.deployment_console import ConsoleSpool, ansible_task_names, public_line, record, spool_path
+from app.deployment_console import ConsoleSpool, DashboardConsole, ansible_task_names, public_line, record, spool_path
 from app.main import deployment_console
 from app.terraform_execution import ExecutionError, TerraformExecutor
 
@@ -19,9 +19,9 @@ class ConsoleRecorderTests(TestCase):
     def test_dashboard_streams_plan_and_apply_but_keeps_the_machine_readable_plan_private(self):
         runner = SimpleNamespace(executable="terraform-fixture", root=Path.cwd(), environment={})
         lock = SimpleNamespace(fileno=lambda: 7)
-        console = SimpleNamespace(publish=lambda stream, line: None)
+        console = SimpleNamespace(publish=Mock())
         with (patch("app.terraform_execution.relay_command", return_value=0) as relay,
-              patch("app.terraform_execution.subprocess.run", return_value=SimpleNamespace(stdout=b"plan")) as run):
+              patch("app.terraform_execution.subprocess.run", return_value=SimpleNamespace(stdout=b"plan", stderr=b"Error: invalid plan\n")) as run):
             self.assertEqual(TerraformExecutor.command(runner, lock, "plan", "-no-color", failure="plan_failed",
                                                         console=console), b"")
             self.assertEqual(TerraformExecutor.command(runner, lock, "show", "-json", "fixture.tfplan",
@@ -29,7 +29,37 @@ class ConsoleRecorderTests(TestCase):
         relay.assert_called_once()
         self.assertEqual(relay.call_args.args, (("terraform-fixture", "plan", "-no-color"), console.publish))
         self.assertEqual(relay.call_args.kwargs["pass_fds"], (7,))
-        self.assertEqual(run.call_args.kwargs["stderr"], subprocess.DEVNULL)
+        self.assertEqual(run.call_args.kwargs["stderr"], subprocess.PIPE)
+        console.publish.assert_called_once_with("stderr", "Error: invalid plan")
+
+    def test_dashboard_keeps_terraform_error_and_hides_sensitive_output(self):
+        with TemporaryDirectory() as temporary:
+            spool = ConsoleSpool(spool_path(Path(temporary), "fixture"))
+            spool.initialize()
+            terraform = DashboardConsole(spool, "plan")
+            ansible = DashboardConsole(spool, "start", tool="ansible")
+            terraform.publish("stdout", "Plan: 3 to add, 0 to change, 0 to destroy.\n")
+            terraform.publish("stderr", "Error: Invalid value for variable\n")
+            terraform.publish("stderr", "  on public-dns.auto.tfvars line 1:\n")
+            terraform.publish("stderr", "│  1: variable_with_secret = exposed-tfvar\n")
+            terraform.publish("stderr", "Details: the hosted zone ID must begin with Z.\n")
+            ansible.publish("stdout", "TASK [Configure Nginx] *****\n")
+            ansible.publish("stderr", 'fatal: [web-a]: FAILED! => {"password":"hidden-secret"}\n')
+            ansible.publish("stderr", "-----BEGIN OPENSSH PRIVATE KEY-----\n")
+            ansible.publish("stderr", "hidden-key-content\n")
+            ansible.publish("stderr", "-----END OPENSSH PRIVATE KEY-----\n")
+            ansible.publish("stdout", "PLAY RECAP *****\n")
+            events = [json.loads(value) for _, _, value in spool.read(None)[1]]
+            self.assertEqual([(row["tool"], row["stream"], row["text"]) for row in events], [
+                ("terraform", "stdout", "Plan: 3 to add, 0 to change, 0 to destroy."),
+                ("terraform", "stderr", "Error: Invalid value for variable"),
+                ("terraform", "stderr", "  on public-dns.auto.tfvars line 1:"),
+                ("terraform", "stderr", "Details: the hosted zone ID must begin with Z."),
+                ("ansible", "stdout", "TASK [Configure Nginx] *****"),
+                ("ansible", "stderr", 'fatal: [web-a]: FAILED! => {"password":[민감값 가림]'),
+                ("ansible", "stderr", "[민감값 가림]"),
+                ("ansible", "stdout", "PLAY RECAP *****"),
+            ])
 
     def test_nonempty_backup_bucket_records_only_the_bucket_and_failure_reason(self):
         runner = SimpleNamespace(executable="terraform-fixture", root=Path.cwd(), environment={})

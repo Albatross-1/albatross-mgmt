@@ -370,8 +370,13 @@ class TerraformExecutor:
     def run_command(lock, operation, command, environment, directory, *, isolated, failure, timeout, console) -> bytes:
         options = {"cwd": directory, "env": environment, "stdin": subprocess.DEVNULL,
                    "pass_fds": (lock.fileno(),), "timeout": timeout}
+        def publish_stderr(output):
+            if console and output:
+                for line in output.decode(errors="replace").splitlines():
+                    console.publish("stderr", line)
+
         try:
-            if (console and operation in {"plan", "apply", "destroy"}) or failure == "destroy_failed":
+            if (console and operation in {"init", "plan", "apply", "destroy"}) or failure == "destroy_failed":
                 bucket = None
 
                 def publish(stream: str, line: str):
@@ -392,8 +397,11 @@ class TerraformExecutor:
                         raise ExecutionError("backup_bucket_not_empty", bucket)
                     raise ExecutionError(failure)
                 return b""
-            result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, **options)
+            result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE if console else subprocess.DEVNULL,
+                                    check=True, **options)
+            publish_stderr(result.stderr)
         except subprocess.CalledProcessError as exc:
+            publish_stderr(exc.stderr)
             if isolated and exc.returncode == 125:
                 raise ExecutionError("sandbox_unavailable") from None
             raise ExecutionError(failure) from None
@@ -414,7 +422,7 @@ class TerraformExecutor:
             self.remove_legacy_account_guard(self.root)
         self.command(lock, "plan", "-input=false", "-lock-timeout=0s", "-no-color", *state, *variables,
                      f"-out={path}", failure="plan_failed", console=console, **options)
-        data = json.loads(self.command(lock, "show", "-json", str(path), failure="plan_failed", **options))
+        data = json.loads(self.command(lock, "show", "-json", str(path), failure="plan_failed", console=console, **options))
         if (data.get("format_version", "").split(".")[0] != "1" or data.get("complete") is not True
                 or data.get("errored") or data.get("action_invocations")):
             raise ExecutionError("plan_unsupported")
@@ -747,7 +755,7 @@ class TerraformExecutor:
                             self.checkout_inputs(configuration)
                     except (OSError, ValueError):
                         raise ExecutionError("configuration_unavailable") from None
-                    self.prepare_isolated_root(lock, configuration)
+                    self.prepare_isolated_root(lock, configuration, console=console)
                     stored.isolated = True
                 else:
                     self.validate_registered_root()
@@ -804,7 +812,7 @@ class TerraformExecutor:
         self.check_configuration_state(stored, state)
         return stored
 
-    def prepare_isolated_root(self, lock: IO[bytes], configuration: Path):
+    def prepare_isolated_root(self, lock: IO[bytes], configuration: Path, *, console: DashboardConsole | None = None):
         self.remove_legacy_account_guard(configuration)
         try:
             validate_sandbox_root(configuration, protect_vpc=bool(self.target.vpc_id))
@@ -818,7 +826,7 @@ class TerraformExecutor:
         if prepared.is_file() and not prepared.is_symlink():
             return
         self.command(lock, "init", "-backend=false", "-input=false", "-no-color",
-                     failure="configuration_init_failed", configuration=configuration)
+                     failure="configuration_init_failed", configuration=configuration, console=console)
         prepared.parent.mkdir(mode=0o700, exist_ok=True)
         prepared.touch(mode=0o600)
 
@@ -941,9 +949,9 @@ class TerraformExecutor:
                 # A registered root can point at a provider cache visible only to host Terraform.
                 command_options = {"data_directory": data_directory}
                 self.command(lock, "init", "-backend=false", "-input=false", "-lockfile=readonly", "-no-color",
-                             failure="configuration_init_failed", **command_options)
+                             failure="configuration_init_failed", console=console, **command_options)
             else:
-                self.prepare_isolated_root(lock, configuration)
+                self.prepare_isolated_root(lock, configuration, console=console)
                 command_options = self.configuration_options(configuration)
         self.invalidate_variable_plan()
         self.invalidate_configuration_plan()

@@ -302,10 +302,10 @@ def read_observations(stack, config, catalog):
     return inventory, edges
 
 
-def read_route(stack, config, inventory, edges, elb, workload, run=None) -> Route:
-    target = getattr(config, workload)
+def read_route(stack, config, inventory, edges, elb, workload, run=None, *, node_id=None) -> Route:
+    target = config.db if workload == "db" else config.app_target(workload, run.target.id if run else node_id)
     if not target:
-        raise DemoUnavailable(f"실습용 {WORKLOAD_NAMES[workload]} 대상을 등록하세요.")
+        raise DemoUnavailable(f"선택한 EC2를 실습용 {WORKLOAD_NAMES[workload]} 대상으로 등록하세요.")
     if workload == "db":
         return database_route(stack, inventory, elb, target, run)
     return app_route(stack, inventory, edges, elb, workload, target)
@@ -365,17 +365,20 @@ def make_router(catalog, fresh_catalog, ec2, elb):
         config = demo_configurations().get(stack_id) if stack and not stack.legacy and os.getenv("MGMT_ENV") == "prod" else None
         return stack, config, DemoStore() if config else None
 
-    def resolve(stack, config, workload, run=None):
+    def resolve(stack, config, workload, run=None, *, node_id=None):
         inventory, edges = read_observations(stack, config, fresh_catalog)
-        return read_route(stack, config, inventory, edges, elb(stack.region), workload, run)
+        return read_route(stack, config, inventory, edges, elb(stack.region), workload, run, node_id=node_id)
 
-    def workload_view(stack, config, inventory, edges, workload, previous, active, store):
+    def workload_view(stack, config, inventory, edges, workload, previous, active, store, node_id):
         view = WorkloadView(run=previous)
         try:
-            run = active if active and active.workload == workload and active.stack_id == stack.stack_id else None
+            run = (active if active and active.workload == workload and active.stack_id == stack.stack_id
+                   and (node_id is None or active.target.id == node_id) else None)
             if run and (run.vpc_id != config.vpc_id or not config.includes(run)):
                 raise DemoUnavailable("진행 중인 시연의 실습 대상 등록을 확인하세요.")
-            route = read_route(stack, config, inventory, edges, elb(stack.region), workload, run)
+            route = read_route(stack, config, inventory, edges, elb(stack.region), workload, run, node_id=node_id)
+            if node_id is not None and route.node.id != node_id:
+                raise DemoUnavailable("PostgreSQL 시연은 현재 Primary에서 시작할 수 있습니다.")
             view.target = demo_node(route.node)
             view.edge_arn, view.group_arn = route.edge_arn, route.group_arn
             if isinstance(route, DatabaseRoute):
@@ -404,7 +407,7 @@ def make_router(catalog, fresh_catalog, ec2, elb):
         return view
 
     @router.get("")
-    def status(stack_id: StackId, response: Response) -> DemoView:
+    def status(stack_id: StackId, response: Response, node_id: NodeId | None = None) -> DemoView:
         response.headers["Cache-Control"] = "no-store"
         view = DemoView(stack_id=stack_id, workloads={workload: WorkloadView() for workload in WORKLOADS})
         try:
@@ -412,17 +415,27 @@ def make_router(catalog, fresh_catalog, ec2, elb):
             if not config:
                 raise DemoUnavailable("장애 시연에 사용할 실습 VPC를 등록하세요.")
             view.vpc_id = config.vpc_id
-            previous = store.latest(stack_id, config.vpc_id)
+            previous = store.latest(stack_id, config.vpc_id, node_id)
             active = store.active_for(stack_id, config.vpc_id)
             view.workloads = {workload: WorkloadView(run=previous.get(workload)) for workload in WORKLOADS}
             if active and (active.vpc_id != config.vpc_id or active.stack_id != stack_id):
                 raise DemoUnavailable("같은 스택 또는 VPC의 이전 시연이 진행 중입니다.")
             inventory, edges = read_observations(stack, config, catalog)
-            for workload in WORKLOADS:
+            if node_id is None:
+                workloads = WORKLOADS
+            else:
+                role = next((node.role for node in inventory.instances if node.id == node_id), None)
+                workload = "db" if role == "db_standby" else role
+                if workload not in WORKLOADS:
+                    raise DemoUnavailable("이 VPC의 Web, FastAPI 또는 PostgreSQL 시연 대상을 선택하세요.")
+                workloads = (workload,)
+            for workload in workloads:
                 view.workloads[workload] = workload_view(stack, config, inventory, edges, workload,
-                                                        previous.get(workload), active, store)
+                                                        previous.get(workload), active, store, node_id)
             if active:
-                current = view.workloads[active.workload].run or active
+                current = view.workloads[active.workload].run
+                if current is None or current.run_id != active.run_id:
+                    current = active
                 view.active_run = current if current.phase in ACTIVE else None
             return view.model_copy(update={key: getattr(view.workloads["web"], key) for key in WorkloadView.model_fields})
         except DemoUnavailable as exc:
@@ -434,7 +447,7 @@ def make_router(catalog, fresh_catalog, ec2, elb):
         return view
 
     @router.get("/timeline")
-    def timeline(stack_id: StackId, vpc_id: VpcId, response: Response) -> list[DemoEvent]:
+    def timeline(stack_id: StackId, response: Response, vpc_id: VpcId | None = None) -> list[DemoEvent]:
         response.headers["Cache-Control"] = "no-store"
         if not selected_stack(stack_id) or os.getenv("MGMT_ENV") != "prod":
             return []
@@ -468,7 +481,7 @@ def make_router(catalog, fresh_catalog, ec2, elb):
                 tasks = service_store(stack_id, web_managed=bool(stack.terraform_lineage))
                 if tasks and tasks.active(stack_id):
                     raise DemoUnavailable("서비스 가동 또는 중지가 진행 중입니다.")
-                route = resolve(stack, config, body.workload)
+                route = resolve(stack, config, body.workload, node_id=body.node_id)
                 standby = demo_node(route.standby) if isinstance(route, DatabaseRoute) else None
                 if (route.node.id, standby.id if standby else None) != (body.node_id, body.standby_id):
                     raise DemoUnavailable("시연 대상 또는 현재 DB Primary가 변경됐습니다. 대상을 다시 확인하세요.")

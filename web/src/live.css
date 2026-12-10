@@ -13,18 +13,12 @@
 .provisioning-list strong, .provisioning-list small { display: block; }
 .provisioning-list strong { font-size: .875rem; font-weight: 550; }
 .provisioning-list small, .provisioning-list time { color: var(--muted); font-size: .75rem; }
-.availability-panel .panel-heading h2 { display: flex; align-items: center; gap: 7px; }
-.availability-panel .panel-body { container-type: inline-size; }
+.incident-activity .panel-body { container-type: inline-size; }
 .availability-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.availability-drills { display: grid; gap: 10px; margin-block-end: 16px; }
-.availability-drills h3, .availability-drill h4 { margin: 0; font-size: .95rem; }
-.availability-drills p { margin: 0; overflow-wrap: anywhere; }
-.availability-drill-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 8px; }
-.availability-drill {
-  display: grid; align-content: start; gap: 8px; min-inline-size: 0;
-  padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft);
-}
-.availability-drills .inventory-actions { justify-content: start; }
+.node-failover-demo { display: grid; gap: 8px; padding: 12px 16px; border-block-start: 1px solid var(--line); }
+.node-failover-demo h3 { margin: 0; font-size: .95rem; }
+.node-failover-demo p { margin: 0; overflow-wrap: anywhere; }
+.node-failover-demo .inventory-actions { justify-content: start; }
 .availability-drill-result { display: grid; gap: 4px; font-size: .8125rem; }
 .availability-row {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 5px 12px;

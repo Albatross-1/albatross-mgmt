@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowDownToLine, ChevronDown, LoaderCircle, Plug, SquareTerminal, Unplug } from 'lucide-react'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { formatTime } from './time'
+import { consoleLogText } from './consoleLogText'
 import './consoleDisclosure.css'
 
 type Connection = 'connecting' | 'ready' | 'reconnecting' | 'closed'
@@ -43,8 +44,8 @@ function ConsoleRows({ entries }: { entries: ConsoleEntry[] }) {
   return <ol className="infrastructure-console-entries">
     {entries.map((entry) => <li key={entry.id} data-error={entry.kind === 'log' ? entry.stream === 'stderr' : entry.status === 'failed'}>
       <time dateTime={entry.at}>{formatTime(Date.parse(entry.at))}</time>
-      <span title={entry.run_id}>{entry.tool}</span>
-      <span>{entry.kind === 'log' ? entry.text : <strong>{runLabels[entry.status]}
+      <span title={entry.tool === 'ansible' ? undefined : entry.run_id}>{entry.tool}</span>
+      <span>{entry.kind === 'log' ? consoleLogText(entry) : <strong>{runLabels[entry.status]}
         {entry.exit_code !== null && <> · 종료 코드 {entry.exit_code}</>}</strong>}</span>
     </li>)}
   </ol>
@@ -144,7 +145,7 @@ export function InfrastructureConsole({ stackId, active, openRequest = 0 }: {
           if (!expanded) setConnection('connecting')
           setExpanded(!expanded)
         }}>
-        <SquareTerminal size={16} aria-hidden="true" />인프라 실행 콘솔
+        <SquareTerminal size={16} aria-hidden="true" />인프라 콘솔 로그
         <ChevronDown className="console-disclosure-chevron" size={16} aria-hidden="true" />
       </button></h2>
       {expanded && <span className="subtle infrastructure-console-status">읽기 전용

@@ -16,11 +16,11 @@ const titles = {
 export type DemoEvent = {
   run_id: string; kind: keyof typeof titles; action: 'service' | 'ec2'; workload?: Workload; observed_at: string
   target: DemoNode; response: { node: DemoNode; http_status: number } | null; message: string | null
-  standby?: DemoNode | null; db_write?: DemoWrite | null
+  standby?: DemoNode | null; db_write?: DemoWrite | null; vpc_id?: string
 }
-type History = { events: DemoEvent[]; error?: boolean }
+type History = { events: DemoEvent[]; error?: boolean; loading?: boolean }
 
-export function DemoObservation({ event }: { event: DemoEvent }) {
+export function DemoObservation({ event, currentVpcId }: { event: DemoEvent; currentVpcId?: string | null }) {
   const { kind } = event
   const style = kind === 'service_down' || kind === 'ec2_down' || kind === 'failed' ? { tone: 'bad', Icon: TriangleAlert }
     : kind === 'service_up' || kind === 'web_rejoined' || kind === 'api_rejoined' || kind === 'db_replica_rejoined' || kind === 'completed'
@@ -33,12 +33,13 @@ export function DemoObservation({ event }: { event: DemoEvent }) {
     <span className={`alert-icon ${style.tone}`}><style.Icon size={16} aria-hidden="true" /></span>
     <div className="availability-event">
       <div className="availability-event-title">
-        <strong>{titles[kind]}</strong>
+        <strong>{titles[kind]}</strong><span className="app-environment is-demo">모의 사고</span>
         <span className="availability-event-target">{event.target.name} · {event.target.zone}{alternative && <>
           <ArrowRight size={13} role="img" aria-label="에서" />{alternative.name} · {alternative.zone}
         </>}</span>
       </div>
       <small>{workloadNames[event.workload ?? 'web']} {event.action === 'service' ? '서비스 시연' : 'EC2 시연'}
+        {event.vpc_id && event.vpc_id !== currentVpcId && <> · 이전 VPC <code>{event.vpc_id}</code></>}
         {event.response && <> · HTTP {event.response.http_status}</>}
         {event.db_write && <> · {event.db_write.via.name} 경유 · 임시 쓰기와 롤백</>}
         {event.message && <> · {event.message}</>}
@@ -50,19 +51,26 @@ export function DemoObservation({ event }: { event: DemoEvent }) {
 
 export function useDemoHistory(stackId?: string, vpcId?: string): History {
   const [data, setData] = useState<History & { scope: string }>()
-  const scope = stackId && vpcId ? `${stackId}:${vpcId}` : undefined
+  const scope = stackId ? `${stackId}:${vpcId ?? ''}` : undefined
   useEffect(() => {
-    if (!stackId || !vpcId) return
-    const requestScope = `${stackId}:${vpcId}`
-    const path = `/api/stacks/${encodeURIComponent(stackId)}/failover-demo/timeline?` + new URLSearchParams({ vpc_id: vpcId })
+    if (!stackId || !scope) return
+    const requestScope = scope
+    const path = `/api/stacks/${encodeURIComponent(stackId)}/failover-demo/timeline`
+    let legacy = false
     const controller = new AbortController()
     let timer: number | undefined
     let available = true
     async function poll() {
       try {
-        const response = await fetch(path, { cache: 'no-store',
+        const read = (url: string) => fetch(url, { cache: 'no-store',
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]) })
-        if (response.status === 404) {
+        const oldPath = vpcId && path + '?' + new URLSearchParams({ vpc_id: vpcId })
+        let response = await read(legacy && oldPath ? oldPath : path)
+        if (!legacy && response.status === 422 && oldPath) {
+          legacy = true
+          response = await read(oldPath)
+        }
+        if (response.status === 404 || (response.status === 422 && !vpcId)) {
           available = false
           if (!controller.signal.aborted) setData({ scope: requestScope, events: [] })
           return
@@ -72,7 +80,9 @@ export function useDemoHistory(stackId?: string, vpcId?: string): History {
         if (!Array.isArray(rows) || rows.some((row) => !Object.hasOwn(titles, row.kind) || !Number.isFinite(Date.parse(row.observed_at)))) {
           throw new Error('Invalid failover history')
         }
-        if (!controller.signal.aborted) setData({ scope: requestScope, events: rows })
+        if (!controller.signal.aborted) setData({ scope: requestScope, events: rows.map((row) =>
+          legacy && !row.vpc_id && vpcId ? { ...row, vpc_id: vpcId } : row)
+          .filter((row) => !legacy || row.vpc_id === vpcId) })
       } catch {
         if (!controller.signal.aborted) setData((previous) => ({ scope: requestScope, events: previous?.scope === requestScope ? previous.events : [], error: true }))
       } finally {
@@ -81,6 +91,6 @@ export function useDemoHistory(stackId?: string, vpcId?: string): History {
     }
     void poll()
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [stackId, vpcId])
-  return data && data.scope === scope ? data : { events: [] }
+  }, [scope, stackId, vpcId])
+  return data && data.scope === scope ? data : { events: [], loading: Boolean(stackId) }
 }

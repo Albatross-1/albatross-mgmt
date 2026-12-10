@@ -17,7 +17,7 @@ const statusLabels: Record<string, string> = {
 }
 const stageLabels: Record<string, string> = {
   source: '배포 소스 버전', terraform: '인프라 확인', vpn: 'Client VPN', inventory: '인벤토리와 사설 SSH 경로', ssh: 'SSH 호스트 키와 OS',
-  deployment: '플레이북 실행', preflight: '배포 준비', prepare_hosts: '호스트 준비', telegraf: 'Telegraf',
+  deployment: '플레이북 실행', preflight: '배포 준비', prepare_hosts: '호스트 준비', telegraf: 'Telegraf 설정',
   scap: 'OpenSCAP', postgresql: 'PostgreSQL', fastapi: 'FastAPI', nginx: 'Nginx', initial_backup: '초기 백업', logs: 'Loki 로그 수집',
   postgresql_verify: 'PostgreSQL 쿼리', fastapi_verify: 'FastAPI DB 조회', nginx_verify: 'Nginx 응답',
   postgresql_stop: 'PostgreSQL 중지', fastapi_stop: 'FastAPI 중지', nginx_stop: 'Nginx 중지',
@@ -191,7 +191,7 @@ export function DeploymentRuns({ runs, registeredRevision, currentVpcId }: {
       {noChange ? <p role="status">{stageDetails[noChangeCode]}</p> : <RunPhases run={latest} stages={stages} />}
       {latest.status === 'failed' && <div className="deployment-failure">
         <strong>{failedStage ? `${stageLabels[failedStage.step] ?? '배포'} 단계에서 멈췄습니다.` : '서비스 작업을 완료하지 못했습니다.'}</strong>
-        <p>{stageDetails[failedStage?.code ?? ''] ?? '인프라 실행 콘솔에서 로그를 확인하세요.'}</p>
+        <p>{stageDetails[failedStage?.code ?? ''] ?? '인프라 콘솔 로그에서 로그를 확인하세요.'}</p>
       </div>}
       <details className="deployment-disclosure">
         <summary>실행 상세 <ChevronDown className="console-disclosure-chevron" size={15} aria-hidden="true" /></summary>

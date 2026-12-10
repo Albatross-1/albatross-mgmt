@@ -271,6 +271,39 @@ class DemoIntegrationTests(TestCase):
         self.fis.start_experiment.assert_not_called()
         self.assertEqual(self.timeline(), [])
 
+    def test_selected_node_uses_its_registration_and_timeline_survives_vpc_change(self):
+        self.config.write_text(json.dumps({self.stack_id: {
+            "vpc_id": VPC,
+            "web": [{"node_id": WEST, "fis_template_id": TEMPLATE_ID}, {"node_id": EAST}],
+        }}), encoding="utf-8")
+        self.ssm.describe_instance_information.return_value = {"InstanceInformationList": [
+            {"InstanceId": EAST, "PingStatus": "Online", "PlatformType": "Linux"},
+        ]}
+        selected = self.http.get(self.base, params={"node_id": EAST}).json()["workloads"]["web"]
+        self.assertEqual(selected["target"]["id"], EAST)
+        self.assertTrue(selected["service_enabled"])
+        self.assertFalse(selected["ec2_enabled"])
+        self.assertEqual(self.start("ec2", node=EAST).status_code, 409)
+        self.fis.start_experiment.assert_not_called()
+
+        start = self.start(node=EAST)
+        self.assertEqual(start.status_code, 202, start.text)
+        self.ssm.send_command.assert_called_once()
+        self.assertEqual(self.ssm.send_command.call_args.kwargs["InstanceIds"], [EAST])
+        west = self.http.get(self.base, params={"node_id": WEST}).json()
+        self.assertFalse(west["workloads"]["web"]["service_enabled"])
+        self.assertEqual(west["active_run"]["target"]["id"], EAST)
+
+        self.config.unlink()
+        self.stack = self.stack.model_copy(update={"vpc_id": OTHER_VPC})
+        response = self.http.get(self.base + "/timeline")
+        self.assertEqual(response.status_code, 200, response.text)
+        history = response.json()
+        self.assertEqual({event["kind"] for event in history}, {"requested", "accepted"})
+        self.assertTrue(all(event["target"]["id"] == EAST and event["vpc_id"] == VPC for event in history))
+        self.assertEqual(self.timeline(VPC), history)
+        self.assertEqual(self.timeline(OTHER_VPC), [])
+
     def test_unconfigured_views_do_not_call_aws(self):
         self.config.unlink()
         response = self.http.get(self.base)

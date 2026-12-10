@@ -17,11 +17,9 @@ type WorkloadView = { target: Node | null; standby?: Node | null; message: strin
 type View = WorkloadView & { stack_id: string; vpc_id: string | null; workloads?: Record<Workload, WorkloadView>; active_run?: Run | null }
 type Selection = { workload: Workload; kind: Kind; target: Node; standby?: Node | null }
 
-const workloads: Workload[] = ['web', 'api', 'db']
 export const workloadNames = { web: 'Web', api: 'FastAPI', db: 'PostgreSQL' }
 const services = { web: 'Nginx', api: 'FastAPI', db: 'Patroni' }
-const label = (workload: Workload, kind: Kind) => kind === 'service'
-  ? `${workloadNames[workload]} 서비스 중지 시연` : `${workloadNames[workload]} EC2 중지 시연`
+const actionLabels: Record<Kind, string> = { service: '모의 서비스 중지', ec2: '모의 서버 중지' }
 const isActive = (run?: Run | null) => run?.phase === 'requested' || run?.phase === 'running' || run?.phase === 'restoring'
 const phases: Record<Phase, string> = {
   requested: 'AWS 요청 확인 중', running: '시연 중', restoring: '복구 확인 중',
@@ -57,7 +55,7 @@ function EvidenceTime({ at }: { at: string }) {
 function Result({ run }: { run: Run }) {
   const workload = run.workload ?? 'web'
   return <div className="availability-drill-result" aria-label={`${workloadNames[workload]} 시연 관측 결과`}>
-    <p role="status"><strong>{label(workload, run.kind)} · {phases[run.phase]}</strong></p>
+    <p role="status"><strong>{actionLabels[run.kind]} · {phases[run.phase]}</strong></p>
     {run.message && <p>{run.message}</p>}
     {run.outage_at && <p>중지 관측 · {run.target.name} · <EvidenceTime at={run.outage_at} /></p>}
     {run.other_response && <Observation label="다른 AZ 응답" evidence={run.other_response} />}
@@ -69,8 +67,11 @@ function Result({ run }: { run: Run }) {
   </div>
 }
 
-export function FailoverDemo({ stackId, vpcId, busy }: { stackId: string; vpcId: string; busy: boolean }) {
+export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy }: {
+  stackId: string; vpcId: string; nodeId: string; workload: Workload; busy: boolean
+}) {
   const base = '/api/stacks/' + encodeURIComponent(stackId) + '/failover-demo'
+  const details = base + '?' + new URLSearchParams({ node_id: nodeId })
   const [view, setView] = useState<View>()
   const [unsupported, setUnsupported] = useState(false)
   const [loadError, setLoadError] = useState('')
@@ -86,10 +87,12 @@ export function FailoverDemo({ stackId, vpcId, busy }: { stackId: string; vpcId:
   const dialogId = useId()
 
   const inScope = (run: Run) => run.stack_id === stackId && run.vpc_id === vpcId
-  const scoped = view?.vpc_id === vpcId ? view : undefined
-  const activeRun = scoped?.active_run ?? (isActive(scoped?.run) ? scoped?.run : undefined)
-  const disabled = busy || isActive(activeRun) || sending || Boolean(loadError) || !scoped
-  const targets = scoped?.workloads ?? (scoped ? { web: scoped, api: undefined, db: undefined } : undefined)
+    && run.target?.id === nodeId && (run.workload ?? 'web') === workload
+  const scoped = view?.stack_id === stackId && view.vpc_id === vpcId ? view : undefined
+  const candidate = scoped?.workloads?.[workload] ?? (workload === 'web' ? scoped : undefined)
+  const run = candidate?.run && inScope(candidate.run) ? candidate.run : undefined
+  const activeRun = scoped?.active_run ?? (isActive(run) ? run : undefined)
+  const disabled = unsupported || busy || isActive(activeRun) || sending || Boolean(loadError) || !scoped
 
   useEffect(() => {
     const controller = new AbortController()
@@ -98,7 +101,7 @@ export function FailoverDemo({ stackId, vpcId, busy }: { stackId: string; vpcId:
     async function refresh() {
       const observedVersion = version.current
       try {
-        const data = await request<View>(base, controller.signal)
+        const data = await request<View>(details, controller.signal)
         if (controller.signal.aborted || observedVersion !== version.current) return
         if (data?.stack_id !== stackId || (data.vpc_id !== null && data.vpc_id !== vpcId)) {
           throw new Error('현재 VPC의 시연 대상을 다시 확인하세요.')
@@ -125,23 +128,23 @@ export function FailoverDemo({ stackId, vpcId, busy }: { stackId: string; vpcId:
     }
     void refresh()
     return () => { controller.abort(); window.clearTimeout(timer); mutation.current?.abort() }
-  }, [base, stackId, vpcId])
+  }, [details, stackId, vpcId, nodeId, workload])
 
-  function allowed(workload: Workload, kind: Kind) {
-    const candidate = targets?.[workload]
-    return !disabled && (kind === 'service' ? candidate?.service_enabled === true : candidate?.ec2_enabled === true)
+  function allowed(kind: Kind) {
+    return !disabled && candidate?.target?.id === nodeId
+      && (workload !== 'db' || Boolean(candidate.standby && candidate.standby.id !== nodeId))
+      && (kind === 'service' ? candidate.service_enabled === true : candidate.ec2_enabled === true)
   }
 
-  function confirm(workload: Workload, kind: Kind, button: HTMLButtonElement) {
-    const candidate = targets?.[workload]
-    if (candidate?.target && allowed(workload, kind)) {
+  function confirm(kind: Kind, button: HTMLButtonElement) {
+    if (candidate?.target && allowed(kind)) {
       trigger.current = button
       setSelected({ workload, kind, target: candidate.target, standby: candidate.standby })
       dialog.current?.showModal()
     }
   }
 
-  async function submit(path: string, body: object, workload: Workload, key?: string) {
+  async function submit(path: string, body: object, expectedRunId: string, key?: string) {
     if (mutation.current) return
     const controller = new AbortController()
     mutation.current = controller
@@ -150,14 +153,14 @@ export function FailoverDemo({ stackId, vpcId, busy }: { stackId: string; vpcId:
     setSubmitError('')
     try {
       const result = await request<Run>(path, controller.signal, body, key)
-      if (!inScope(result) || (result.workload ?? 'web') !== workload) throw new Error('현재 VPC의 시연 결과를 확인할 수 없습니다.')
+      if (!inScope(result) || result.run_id !== expectedRunId) throw new Error('선택한 서버의 시연 결과를 확인할 수 없습니다.')
       pending.current = undefined
       if (!controller.signal.aborted) setView((previous) => {
         if (!previous) return previous
         const update = { run: result, service_enabled: false, ec2_enabled: false, restore_allowed: false }
-        const candidate = previous.workloads?.[workload]
+        const previousCandidate = previous.workloads?.[workload]
         return { ...previous, ...(workload === 'web' && update), active_run: isActive(result) ? result : null,
-          workloads: candidate && previous.workloads ? { ...previous.workloads, [workload]: { ...candidate, ...update } } : previous.workloads }
+          workloads: previousCandidate && previous.workloads ? { ...previous.workloads, [workload]: { ...previousCandidate, ...update } } : previous.workloads }
       })
     } catch (error) {
       if (error instanceof DemoRequestError && error.status < 500) pending.current = undefined
@@ -170,71 +173,67 @@ export function FailoverDemo({ stackId, vpcId, busy }: { stackId: string; vpcId:
   }
 
   function reviewed(selection: Selection) {
-    const current = targets?.[selection.workload]
-    return current?.target?.id === selection.target.id && current.standby?.id === selection.standby?.id
+    return selection.target.id === nodeId && candidate?.target?.id === nodeId && candidate.standby?.id === selection.standby?.id
   }
 
   function launch() {
-    if (!selected || !reviewed(selected) || !allowed(selected.workload, selected.kind) || mutation.current) return
-    const { workload, kind, target, standby } = selected
+    if (!selected || !reviewed(selected) || !allowed(selected.kind) || mutation.current) return
+    const { workload, kind, standby } = selected
     const previous = pending.current?.selection
     if (!previous || previous.workload !== workload || previous.kind !== kind || !reviewed(previous)) {
       pending.current = { key: crypto.randomUUID(), selection: selected }
     }
     dialog.current?.close()
-    const payload = view?.workloads ? { workload, kind, node_id: target.id, vpc_id: vpcId, ...(standby && { standby_id: standby.id }) }
-      : { kind, node_id: target.id, vpc_id: vpcId }
-    void submit(base, payload, workload, pending.current?.key)
+    const payload = view?.workloads ? { workload, kind, node_id: nodeId, vpc_id: vpcId, ...(standby && { standby_id: standby.id }) }
+      : { kind, node_id: nodeId, vpc_id: vpcId }
+    const key = pending.current?.key
+    if (key) void submit(base, payload, key, key)
   }
 
   const changed = selected && !reviewed(selected)
   const notice = unsupported ? '이 관리 API에서 장애 시연을 지원하지 않습니다.'
-    : !targets ? view?.message ?? '실습 시연 대상 확인 중'
-      : busy ? '인프라 또는 예시 서비스 작업이 끝나면 시연할 수 있습니다.' : ''
-  return <section className="availability-drills" aria-labelledby={`${dialogId}-heading`}>
-    <h3 id={`${dialogId}-heading`} ref={heading} tabIndex={-1}>장애·복구 시연</h3>
-    {notice && <p className="subtle" role="status">{notice}</p>}
-    <p role="alert" className="subtle" hidden={!submitError && !loadError}>{submitError || loadError}</p>
-    <div className="availability-drill-grid">
-      {workloads.map((workload) => {
-          const candidate = targets?.[workload]
-          const run = candidate?.run && inScope(candidate.run) && (candidate.run.workload ?? 'web') === workload ? candidate.run : undefined
-          return <section key={workload} className="availability-drill" aria-labelledby={`${dialogId}-${workload}`}>
-            <h4 id={`${dialogId}-${workload}`}>{workloadNames[workload]}</h4>
-            {candidate?.target && <p className="subtle">{workload === 'db' && '시연 대상 · '}{candidate.target.name} · {candidate.target.zone}</p>}
-            {candidate?.standby && <p className="subtle">Standby · {candidate.standby.name} · {candidate.standby.zone}</p>}
-            <div className="inventory-actions">
-              {(['service', 'ec2'] as const).map((kind) => <button key={kind} type="button" className="btn btn-outline ops-button"
-                aria-haspopup="dialog" disabled={!allowed(workload, kind)} onClick={(event) => confirm(workload, kind, event.currentTarget)}>
-                {label(workload, kind)}</button>)}
-              {run && isActive(run) && <button type="button" className="btn btn-outline ops-button"
-                disabled={sending || Boolean(loadError) || !candidate?.restore_allowed}
-                onClick={() => void submit(`${base}/${run.run_id}/restore`, {}, workload)}>지금 복구</button>}
-            </div>
-            {candidate?.message && <p className="subtle">{candidate.message}</p>}
-            {candidate?.ec2_message && <p className="subtle">{candidate.ec2_message}</p>}
-            {run && <Result run={run} />}
-          </section>
-        })}
+    : isActive(activeRun) ? (isActive(run) ? '' : '이 VPC에서 다른 시연이 진행 중입니다.')
+    : busy ? '인프라 또는 예시 서비스 작업이 끝난 뒤 시연할 수 있습니다.'
+    : !scoped ? view?.message ?? (!loadError ? '선택한 서버의 시연 가능 여부를 확인 중입니다.' : '')
+    : candidate?.target?.id !== nodeId ? candidate?.message || '선택한 EC2는 현재 시연 대상이 아닙니다.'
+    : candidate.message ?? ''
+  const confirmationNotice = changed ? '시연 대상이 변경됐습니다. 창을 닫고 새 대상을 확인하세요.'
+    : selected && !allowed(selected.kind) ? loadError || notice
+      || (selected.kind === 'ec2' ? candidate?.ec2_message : '') || '시연 가능 상태를 다시 확인하세요.' : ''
+  return <section className="node-failover-demo" aria-labelledby={dialogId + '-heading'}>
+    <h3 id={dialogId + '-heading'} ref={heading} tabIndex={-1}>장애 시연</h3>
+    <div className="inventory-actions">
+      {(['service', 'ec2'] as const).map((kind) => <button key={kind} type="button" className="btn btn-outline ops-button"
+        aria-haspopup="dialog" disabled={!allowed(kind)} onClick={(event) => confirm(kind, event.currentTarget)}>
+        {actionLabels[kind]}
+      </button>)}
+      {run && isActive(run) && <button type="button" className="btn btn-outline ops-button"
+        disabled={unsupported || sending || Boolean(loadError) || !candidate?.restore_allowed}
+        onClick={() => void submit(`${base}/${run.run_id}/restore`, {}, run.run_id)}>지금 복구</button>}
     </div>
+    <p className="subtle" role="status" hidden={!notice}>{notice}</p>
+    {candidate?.target?.id === nodeId && candidate.ec2_message && <p className="subtle">{candidate.ec2_message}</p>}
+    <p role="alert" className="subtle" hidden={!submitError && !loadError}>{submitError || loadError}</p>
+    {run && <Result run={run} />}
     <dialog ref={dialog} className="console-terraform-dialog" role="alertdialog"
+      onKeyDown={(event) => { if (event.key === 'Escape') event.stopPropagation() }}
       aria-labelledby={dialogId} aria-describedby={dialogId + '-description'} onClose={() => {
         setSelected(undefined)
         if (trigger.current?.disabled) heading.current?.focus()
         else trigger.current?.focus()
       }}>
-      <h3 id={dialogId}>{selected ? label(selected.workload, selected.kind) : '장애 시연'}</h3>
+      <h3 id={dialogId}>{selected ? actionLabels[selected.kind] : '장애 시연'}</h3>
       <div id={dialogId + '-description'}>{selected && <>
         <p><strong>{selected.target.name}</strong> · {selected.target.zone} · <code>{selected.target.id}</code></p>
         {selected.standby && <p>전환 대상 Standby · {selected.standby.name} · {selected.standby.zone} · <code>{selected.standby.id}</code></p>}
         <p>{selected.kind === 'service' ? `이 EC2의 ${services[selected.workload]} 서비스를 중지합니다. 중지 전에 ${selected.workload === 'db' ? 2 : 1}분 뒤 자동 시작을 예약합니다.`
           : '이 EC2 한 대를 중지합니다. AWS FIS가 중지 후 1~2분 뒤 재기동을 시도합니다.'}</p>
       </>}</div>
-      <p role="status" hidden={!changed}>시연 대상이 변경됐습니다. 창을 닫고 새 대상을 확인하세요.</p>
+      <p role="status">{confirmationNotice}</p>
       <div className="inventory-actions">
         <button type="button" className="btn btn-outline ops-button" autoFocus onClick={() => dialog.current?.close()}>취소</button>
         <button type="button" className="btn btn-danger ops-button"
-          disabled={!selected || changed || !allowed(selected.workload, selected.kind)} onClick={launch}>시연 시작</button>
+          disabled={!selected || changed || !allowed(selected.kind)} onClick={launch}>시연 시작</button>
       </div>
     </dialog>
   </section>

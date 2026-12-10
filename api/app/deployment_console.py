@@ -30,6 +30,16 @@ TF_RESOURCE = re.compile(
 )
 ANSIBLE_RESULT = re.compile(r"(ok|changed|skipping|fatal|failed): \[([\w.-]{1,96})\](?:.*)")
 ANSIBLE_TOTALS = re.compile(r"([\w.-]{1,96})\s+: ((?:(?:ok|changed|unreachable|failed|skipped|rescued|ignored)=\d+\s*)+)")
+SENSITIVE_FIELD = re.compile(
+    r"""(?i)\b[\w.-]*(?:password|passwd|secret|token|private[_-]?key|access[_-]?key|authorization|credential)"""
+    r"""[\w.-]*["']?\s*[:=]\s*|--(?:password|token|private-key|secret-key)(?:\s+|=)"""
+)
+CREDENTIAL_IN_URL = re.compile(r"(?<=://)[^/\s@]+@")
+AWS_ACCESS_KEY = re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b")
+BEARER = re.compile(r"(?i)\b(?:bearer|basic)\s+[a-zA-Z0-9._~+/=-]{8,}")
+PRIVATE_KEY_START = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+PRIVATE_KEY_END = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY-----")
+TF_SOURCE_EXCERPT = re.compile(r"^\s*(?:│\s*)?\d+:\s")
 
 
 def spool_path(directory: Path, stack_id: str) -> Path:
@@ -121,7 +131,7 @@ class ConsoleSpool:
             return False, rows
 
 
-def relay_command(command, publish, *, output=None, timeout=None, **options) -> int:
+def relay_command(command, publish, *, output=None, timeout=None, wait=None, **options) -> int:
     """Drain both pipes concurrently so progress reaches the spool while the child runs."""
     def copy_stream(source, name):
         continued = False
@@ -131,7 +141,7 @@ def relay_command(command, publish, *, output=None, timeout=None, **options) -> 
                     output[name].write(raw)
                     output[name].flush()
                 complete = raw.endswith(b"\n") or len(raw) < 8192
-                if complete and not continued:
+                if publish is not None and complete and not continued:
                     publish(name, raw.decode(errors="replace"))
                 continued = not complete
 
@@ -140,9 +150,10 @@ def relay_command(command, publish, *, output=None, timeout=None, **options) -> 
             stdout = workers.submit(copy_stream, process.stdout, "stdout")
             stderr = workers.submit(copy_stream, process.stderr, "stderr")
             try:
-                code = process.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                process.kill()
+                code = process.wait(timeout=timeout) if wait is None else wait(process)
+            except BaseException:
+                if process.poll() is None:
+                    process.kill()
                 process.wait()
                 raise
             stdout.result()
@@ -151,23 +162,48 @@ def relay_command(command, publish, *, output=None, timeout=None, **options) -> 
 
 
 class DashboardConsole:
-    def __init__(self, spool: ConsoleSpool, run_id: str):
+    def __init__(self, spool: ConsoleSpool, run_id: str, tool: str = "terraform"):
         self.spool = spool
         self.run_id = run_id
+        self.tool = tool
         self.unavailable = False
+        self.private_key_streams = set()
 
     def append(self, kind: str, **payload):
         if self.unavailable:
             return
         try:
-            self.spool.append(kind, run_id=self.run_id, tool="terraform", **payload)
+            self.spool.append(kind, run_id=self.run_id, tool=self.tool, **payload)
         except (OSError, sqlite3.Error):
             self.unavailable = True
             print("Could not write the dashboard console spool.", file=sys.stderr)
 
+    def terminal_line(self, stream: str, line: str) -> str | None:
+        text = ANSI.sub("", line).rstrip("\r\n")
+        if stream in self.private_key_streams:
+            if PRIVATE_KEY_END.search(text):
+                self.private_key_streams.discard(stream)
+            return None
+        if PRIVATE_KEY_START.search(text):
+            if not PRIVATE_KEY_END.search(text):
+                self.private_key_streams.add(stream)
+            return "[민감값 가림]"
+        if self.tool == "terraform" and TF_SOURCE_EXCERPT.match(text):
+            # A diagnostic can quote local tfvars verbatim. Keep its filename and message.
+            return None
+        if secret := SENSITIVE_FIELD.search(text):
+            text = text[:secret.end()] + "[민감값 가림]"
+        text = CREDENTIAL_IN_URL.sub("[민감값 가림]@", text)
+        text = AWS_ACCESS_KEY.sub("[민감값 가림]", text)
+        return BEARER.sub("[민감값 가림]", text)
+
     def publish(self, stream: str, line: str):
-        if text := public_line("terraform", line):
-            self.append("log", stream=stream, text=text if not text.startswith("Error:") else "Error: check the Terraform run result.")
+        if self.tool == "terraform" and stream == "stdout":
+            text = public_line(self.tool, line)
+        else:
+            text = self.terminal_line(stream, line)
+        if text:
+            self.append("log", stream=stream, text=text)
 
 
 def dashboard_console(stack_id: str, run_id: str) -> DashboardConsole | None:

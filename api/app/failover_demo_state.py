@@ -80,6 +80,7 @@ DemoEventKind = Literal["requested", "accepted", "service_down", "ec2_down", "ec
 
 class DemoEvent(BaseModel):
     run_id: UUID
+    vpc_id: str | None = None
     kind: DemoEventKind
     action: DemoKind
     workload: DemoWorkload = "web"
@@ -106,7 +107,7 @@ def observations(run: DemoRun):
     ]
     for kind, observed_at, response in candidates:
         if observed_at is not None:
-            yield DemoEvent(run_id=run.run_id, action=run.kind, workload=run.workload, kind=kind,
+            yield DemoEvent(run_id=run.run_id, vpc_id=run.vpc_id, action=run.kind, workload=run.workload, kind=kind,
                             observed_at=observed_at, target=run.target, response=response,
                             standby=run.standby if kind == "db_promoted" else None,
                             db_write=run.db_write if kind == "db_writer_verified" else None,
@@ -149,13 +150,14 @@ class DemoStore:
             )).fetchone()
         return DemoRun.from_record(row[0]) if row else None
 
-    def latest(self, stack_id: str, vpc_id: str) -> dict[DemoWorkload, DemoRun]:
+    def latest(self, stack_id: str, vpc_id: str, node_id: str | None = None) -> dict[DemoWorkload, DemoRun]:
         with connect(self.dsn) as connection:
             rows = connection.execute(
                 """SELECT DISTINCT ON (COALESCE(record->>'workload', 'web')) record
                    FROM public.albatross_failover_demo_run WHERE stack_id = %s AND vpc_id = %s
+                   AND (%s::text IS NULL OR record->'target'->>'id' = %s)
                    ORDER BY COALESCE(record->>'workload', 'web'), started_at DESC, run_id DESC""",
-                (stack_id, vpc_id),
+                (stack_id, vpc_id, node_id, node_id),
             ).fetchall()
         runs = [DemoRun.from_record(record) for (record,) in rows]
         return {run.workload: run for run in runs}
@@ -219,15 +221,15 @@ def demo_active(stack_id: str) -> bool:
         ).fetchone())
 
 
-def recent_events(stack_id: str, vpc_id: str) -> list[DemoEvent]:
+def recent_events(stack_id: str, vpc_id: str | None) -> list[DemoEvent]:
     with connect(database_dsn()) as connection:
         if not connection.execute("SELECT to_regclass('public.albatross_failover_demo_event')").fetchone()[0]:
             return []
         rows = connection.execute(
-            """SELECT event.evidence FROM public.albatross_failover_demo_event AS event
+            """SELECT run.vpc_id, event.evidence FROM public.albatross_failover_demo_event AS event
                JOIN public.albatross_failover_demo_run AS run USING (run_id)
-               WHERE run.stack_id = %s AND run.vpc_id = %s
+               WHERE run.stack_id = %s AND (%s::text IS NULL OR run.vpc_id = %s)
                ORDER BY event.observed_at DESC, event.run_id, event.kind LIMIT 50""",
-            (stack_id, vpc_id),
+            (stack_id, vpc_id, vpc_id),
         ).fetchall()
-    return [DemoEvent.model_validate(row[0]) for row in rows]
+    return [DemoEvent.model_validate({**evidence, "vpc_id": run_vpc}) for run_vpc, evidence in rows]
