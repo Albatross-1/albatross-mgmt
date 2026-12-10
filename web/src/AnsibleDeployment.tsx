@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { Play, Square } from 'lucide-react'
 import { formatTime } from './time'
 import { OperationFeedback } from './OperationFeedback'
+import { operationPollInterval, startPolling } from './observations/polling'
 import { operationGuidance } from './operationGuidance'
 import type { OperationGuidance } from './operationGuidance'
 
@@ -43,6 +44,11 @@ async function api<T>(path: string, signal: AbortSignal, body?: object, key?: st
 }
 
 const actionLabels = { start: '서비스 가동', stop: '서비스 중지' }
+const idlePollInterval = 4_000
+
+function isWorking(run?: Deployment) {
+  return run?.status === 'queued' || run?.status === 'running'
+}
 
 function serviceReasonCode(code: string | null | undefined, action?: Action) {
   return code === 'ec2_stopped' && action === 'stop' ? 'ec2_stopped_for_stop' : code
@@ -66,6 +72,8 @@ export function AnsibleDeployment({ stackId, active, prerequisite, observationOn
   const submitRequest = useRef<AbortController | undefined>(undefined)
   const pending = useRef<Partial<Record<Action, SubmitRequest>>>({})
   const responseVersion = useRef(0)
+  const activeRun = useRef<string | undefined>(undefined)
+  const refreshStatus = useRef<() => void>(() => {})
   const [release, setRelease] = useState<string>()
   const [runs, setRuns] = useState<Deployment[]>([])
   const [lifecycle, setLifecycle] = useState<Lifecycle>()
@@ -74,7 +82,7 @@ export function AnsibleDeployment({ stackId, active, prerequisite, observationOn
   const [loadError, setLoadError] = useState<OperationGuidance>()
   const [submitting, setSubmitting] = useState(false)
   const run = runs[0]
-  const working = run?.status === 'queued' || run?.status === 'running'
+  const working = isWorking(run)
   const ownBusy = submitting || working
   const commonBlock = prerequisite ?? (!stackId ? operationGuidance('stack_unselected')
     : !active ? operationGuidance('loading')
@@ -105,29 +113,54 @@ export function AnsibleDeployment({ stackId, active, prerequisite, observationOn
       return
     }
     const endpoint = base
-    const request = new AbortController()
-    let refreshing = false
-    async function refresh() {
-      if (refreshing) return
-      refreshing = true
+    let detailsAvailable = true
+    const poll = startPolling(async (signal) => {
+      if (submitRequest.current) return idlePollInterval
       const version = responseVersion.current
+      const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(15_000)])
+      const current = detailsAvailable ? activeRun.current : undefined
+      const obsolete = () => signal.aborted || responseVersion.current !== version
       try {
-        const deployments = await api<DeploymentList>(endpoint, AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]))
-        if (request.signal.aborted || responseVersion.current !== version) return
+        if (current) {
+          const deployment = await api<Deployment>(endpoint + '/' + encodeURIComponent(current), requestSignal)
+          if (obsolete()) return idlePollInterval
+          if (deployment.stack_id !== stackId || deployment.run_id !== current) throw new Error('Deployment scope changed')
+          if (isWorking(deployment)) {
+            setRuns((previous) => previous.map((run) => run.run_id === current ? deployment : run))
+            setLoadError(undefined)
+            return operationPollInterval
+          }
+          // The history and the verified lifecycle need to advance together.
+          activeRun.current = undefined
+          return 0
+        }
+        const deployments = await api<DeploymentList>(endpoint, requestSignal)
+        if (obsolete()) return idlePollInterval
+        const latest = deployments.runs[0]
+        activeRun.current = isWorking(latest) ? latest.run_id : undefined
         setRelease(deployments.source_revision)
         setRuns(deployments.runs)
         setLifecycle(deployments.lifecycle)
         setLoadError(undefined)
+        return detailsAvailable && activeRun.current ? operationPollInterval : idlePollInterval
       } catch (error) {
-        if (!request.signal.aborted) setLoadError(serviceIssue(error))
-      } finally {
-        refreshing = false
+        if (obsolete()) return idlePollInterval
+        if (current && error instanceof ApiError && error.status === 404) {
+          detailsAvailable = false
+          return 0
+        }
+        setLoadError(serviceIssue(error))
+        return idlePollInterval
       }
+    })
+    refreshStatus.current = poll.refresh
+    return () => {
+      poll.stop()
+      refreshStatus.current = () => {}
+      activeRun.current = undefined
+      submitRequest.current?.abort()
     }
-    void refresh()
-    const timer = window.setInterval(refresh, 4000)
-    return () => { request.abort(); window.clearInterval(timer); submitRequest.current?.abort() }
-  }, [base, enabledScope])
+  }, [base, enabledScope, stackId])
 
   function clearPending(action: Action) {
     delete pending.current[action]
@@ -143,6 +176,7 @@ export function AnsibleDeployment({ stackId, active, prerequisite, observationOn
     setFeedbackAction(undefined)
     const controller = new AbortController()
     submitRequest.current = controller
+    responseVersion.current++
     const actionStorage = storage + ':' + action
     if (!pending.current[action]) {
       try { pending.current[action] = JSON.parse(sessionStorage.getItem(actionStorage) ?? 'null') ?? undefined }
@@ -159,9 +193,10 @@ export function AnsibleDeployment({ stackId, active, prerequisite, observationOn
     setSubmitting(true)
     try {
       const result = await api<Deployment>(base, controller.signal, { action, retry_of: request.retry_of }, request.id)
+      if (result.stack_id !== stackId) throw new Error('Deployment scope changed')
       clearPending(action)
       if (!controller.signal.aborted) {
-        responseVersion.current++
+        activeRun.current = isWorking(result) ? result.run_id : undefined
         setRuns((previous) => [result, ...previous.filter((run) => run.run_id !== result.run_id)]
           .sort((a, b) => b.created_at.localeCompare(a.created_at)))
       }
@@ -174,10 +209,11 @@ export function AnsibleDeployment({ stackId, active, prerequisite, observationOn
     } finally {
       submitRequest.current = undefined
       setSubmitting(false)
+      if (!controller.signal.aborted) refreshStatus.current()
     }
   }
 
-  const state = working ? (run.action === 'stop' ? 'stopping' : 'starting') : lifecycle?.state
+  const state = working ? (run?.action === 'stop' ? 'stopping' : 'starting') : lifecycle?.state
   const reason = !working && lifecycle && stageDetails[lifecycle.code]
   const stateLabel = prerequisite ? '실행 대상 미확인'
     : !working && lifecycle?.code === 'state_busy' ? '다른 작업 진행 중'

@@ -7,6 +7,7 @@ import './consoleDisclosure.css'
 type Stage = { seq: number; step: string; status: string; code: string }
 export type Action = 'start' | 'stop'
 export type Deployment = {
+  stack_id: string
   run_id: string; source_revision: string; status: 'queued' | 'running' | 'succeeded' | 'failed'
   action: Action
   retry_of: string | null; created_at: string; vpc_id: string | null; vpn_endpoint_id: string | null; events: Stage[]

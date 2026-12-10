@@ -1,5 +1,5 @@
-import type { AwsInventory, AwsSubnet } from './awsInventory'
-import type { TrafficSnapshot } from './trafficData'
+import type { AwsInventory, AwsSubnet } from './observations/awsInventory'
+import type { TrafficSnapshot } from './observations/trafficData'
 
 const stageKinds = {
   vpc: ['vpc', 'aws_vpc'],

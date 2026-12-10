@@ -59,6 +59,8 @@ class CallbackModule(CallbackBase):
             return
 
         kind, self.steps = workflow
+        if kind == "deploy" and os.environ.get("ALBATROSS_PROGRESS_WORKLOADS_PREPARED") == "1":
+            self.steps = tuple(step for step in self.steps if step not in {"prepare_hosts", "telegraf"})
         vpc = os.environ.get("ALBATROSS_PROGRESS_VPC_ID", "")
         inventory_set = os.environ.get("ALBATROSS_PROGRESS_INVENTORY_SET", "")
         incident = os.environ.get("ALBATROSS_PROGRESS_INCIDENT_ID", "") if kind == "recovery" else ""

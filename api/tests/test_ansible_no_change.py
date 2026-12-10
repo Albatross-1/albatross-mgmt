@@ -5,6 +5,7 @@ import sys
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Barrier, Event
 from unittest import TestCase, skipUnless
 from unittest.mock import Mock, patch
 from uuid import uuid4
@@ -12,6 +13,32 @@ from uuid import uuid4
 
 @skipUnless(sys.platform == "linux", "The Ansible host worker uses Linux file locking")
 class AnsibleNoChangeTest(TestCase):
+    def test_ssm_stack_does_not_require_vpn_configuration_or_output(self):
+        scripts = Path(__file__).resolve().parents[2] / "deploy/scripts"
+        spec = importlib.util.spec_from_file_location("ansible_web_worker", scripts / "ansible-web-worker.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        example = json.loads((scripts / "ansible-web-config.example.json").read_text())
+        settings = example["stacks"]["amazon"]
+        worker = Mock(config=example)
+        stack = module.Stack(worker, "amazon")
+        state = b"fixture-state"
+        stack.state = Mock(return_value=state)
+        vpc = "vpc-0123456789abcdef0"
+        outputs = {
+            "management_env": {"value": {"AWS_REGION": stack.region, "MGMT_AWS_PROJECT": stack.project}},
+            "vpc_id": {"value": vpc},
+        }
+        stack.aws = Mock(return_value={"Vpcs": [{
+            "VpcId": vpc, "CidrBlock": str(stack.network), "Tags": [{"Key": "Project", "Value": stack.project}],
+        }]})
+
+        with patch.object(module, "read_json", return_value=outputs):
+            self.assertEqual(stack.outputs(), (state, outputs, vpc, None))
+        stack.aws.assert_called_once_with("ec2", "describe-vpcs", "--vpc-ids", vpc)
+        with self.assertRaisesRegex(ValueError, "requires SSM"):
+            module.Stack(worker, "amazon", {**settings, "management_transport": "vpn"})
+
     def test_inventory_excludes_verified_stopped_nodes_from_service_connections(self):
         path = Path(__file__).resolve().parents[2] / "deploy" / "scripts" / "ansible-web-worker.py"
         spec = importlib.util.spec_from_file_location("ansible_web_worker", path)
@@ -72,7 +99,6 @@ class AnsibleNoChangeTest(TestCase):
             worker.uid = f"{os.getuid()}:{os.getgid()}"
             worker.exec_playbook = Mock(return_value=0)
             stack = Mock()
-            stack.transport = "ssm"
             stack.config = {"ssh_key": key, "vault": root / "unavailable-vault", "vault_password": root / "unavailable-password"}
             stack.outputs.return_value = (b"state", {}, "vpc-fixture", None)
             stack.state.return_value = b"state"
@@ -89,9 +115,15 @@ class AnsibleNoChangeTest(TestCase):
             stack.inventory.side_effect = inventory
             stack.stopped_targets.return_value = {"api"}
             run = {"action": "stop", "source_files": {}}
-            with worker.prepare(run, stack, root, Mock()) as (state, targets, db, stopped):
+            record = Mock()
+            with worker.prepare(run, stack, root, record) as (state, targets, db, stopped):
                 self.assertEqual((state, db, stopped), (b"state", "db", {"api"}))
                 self.assertEqual(set(targets), {"db", "api"})
+                host = json.loads((root / "deployment.json").read_text())["all"]["children"]["db"]["hosts"]["db"]
+                self.assertEqual(host["ansible_port"], 50422)
+                self.assertIn("-o HostName=127.0.0.1", host["ansible_ssh_common_args"])
+            record.assert_any_call("transport", "succeeded", "ssm_transport_verified")
+            record.assert_any_call("inventory", "succeeded", "ssm_ssh_verified")
             stack.connections.assert_called_once_with("vpc-fixture", {"db": ("10.0.0.5", "db")}, root)
             worker.exec_playbook.assert_called_once_with(run, stack, root, "/trusted/verify.yml", tag="identity")
             stack.active_database.assert_not_called()
@@ -109,6 +141,7 @@ class AnsibleNoChangeTest(TestCase):
         spec.loader.exec_module(module)
         worker = module.Worker.__new__(module.Worker)
         worker.service = Mock()
+        worker.exec_playbook = Mock(return_value=0)
         targets = {
             "db-a": ("10.0.0.5", "db"), "db-c": ("10.0.0.6", "db_standby"),
             "api-a": ("10.0.0.7", "api"), "web-a": ("10.0.0.8", "web"),
@@ -123,10 +156,15 @@ class AnsibleNoChangeTest(TestCase):
             (progress / "nginx-web-a.json").write_text(sample)
             result = worker.inspect_services({}, "stack", root, targets, "db-a", stopped)
             self.assertEqual(result, ("partial", True, False))
-            self.assertEqual([call.args[3] for call in worker.service.call_args_list], ["postgresql", "nginx"])
-            worker.service.reset_mock()
+            worker.exec_playbook.assert_called_once_with({}, "stack", root, "/trusted/lifecycle.yml", variables={
+                "lifecycle_hosts": ["db-c", "web-a"],
+                "lifecycle_targets": {"db-c": {"unit": "patroni", "port": 5432},
+                                      "web-a": {"unit": "nginx", "port": 80}},
+                "lifecycle_action": "observe",
+            })
+            worker.exec_playbook.reset_mock()
             self.assertEqual(worker.inspect_services({}, "stack", root, targets, "db-a", set(targets))[0], "stopped")
-            worker.service.assert_not_called()
+            worker.exec_playbook.assert_not_called()
 
             record = Mock()
             worker.stop({}, "stack", root, "db-a", record, patroni=True, running_roles={"db_standby", "web"})
@@ -145,6 +183,86 @@ class AnsibleNoChangeTest(TestCase):
             "lifecycle_hosts": "db:db_standby", "lifecycle_unit": "patroni",
             "lifecycle_port": 5432, "lifecycle_action": "start",
         })
+
+    def test_read_only_verification_waits_for_postgresql_then_overlaps_fastapi_and_nginx(self):
+        module = load_worker()
+        worker = module.Worker.__new__(module.Worker)
+        worker.service = Mock()
+
+        for fail in (False, True):
+            with self.subTest(fail=fail):
+                joined = Barrier(2, timeout=4)
+                record = Mock()
+
+                def execute(_run, _stack, _root, _playbook, *, tag):
+                    if tag == "postgresql":
+                        return 0
+                    record.assert_any_call("postgresql_verify", "succeeded", "postgresql_verified")
+                    joined.wait()
+                    return int(fail and tag == "fastapi")
+
+                worker.exec_playbook = Mock(side_effect=execute)
+                args = ({}, "stack", Path("runtime"), "db-a", record)
+                if fail:
+                    with self.assertRaisesRegex(module.Blocked, "^service_verification_failed$") as error:
+                        worker.verify_services(*args)
+                    self.assertEqual(error.exception.step, "fastapi_verify")
+                    record.assert_any_call("fastapi_verify", "failed", "service_verification_failed")
+                else:
+                    worker.verify_services(*args)
+                    record.assert_any_call("fastapi_verify", "succeeded", "fastapi_verified")
+                record.assert_any_call("nginx_verify", "succeeded", "nginx_verified")
+                self.assertEqual(worker.exec_playbook.call_count, 3)
+        worker.service.assert_not_called()
+
+    def test_starting_existing_services_keeps_each_start_before_its_verification(self):
+        module = load_worker()
+        worker = module.Worker.__new__(module.Worker)
+        actions = []
+        worker.service = Mock(side_effect=lambda *args, **kwargs: actions.append(("start", args[3])))
+        worker.exec_playbook = Mock(side_effect=lambda *args, tag: actions.append(("verify", tag)) or 0)
+        worker.verify_services({}, "stack", Path("runtime"), "db-a", Mock(), start=True)
+        self.assertEqual(actions, [
+            ("start", "postgresql"), ("verify", "postgresql"),
+            ("start", "fastapi"), ("verify", "fastapi"),
+            ("start", "nginx"), ("verify", "nginx"),
+        ])
+
+    def test_verification_uses_remaining_operation_time_and_cleans_up_on_timeout(self):
+        module = load_worker()
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "source").mkdir()
+            for name in ("vault", "vault-password"):
+                (root / name).touch()
+            worker = module.Worker.__new__(module.Worker)
+            worker.config = {"workspace_state": root}
+            worker.container = Mock(return_value=["fixture"])
+            worker.remove_container = Mock()
+            stack = Mock()
+            stack.config = {
+                "ssh_key": root / "ssh", "vault": root / "vault", "vault_password": root / "vault-password",
+                "distribution": "Amazon", "release": "2023",
+            }
+            run = {"run_id": str(uuid4()), "deadline": 480.0}
+            process = Mock()
+            process.poll.return_value = None
+            process.wait.side_effect = module.subprocess.TimeoutExpired("fixture", 1)
+
+            def relay(_command, _publish, *, wait, **_options):
+                return wait(process)
+
+            with patch.object(module, "relay_command", side_effect=relay) as runner:
+                with patch.object(module.time, "monotonic", side_effect=[478.5, 478.5, 479.5, 480.0]):
+                    with self.assertRaisesRegex(module.Blocked, "^ansible_timeout$"):
+                        worker.exec_playbook(run, stack, root, "/trusted/verify.yml", tag="nginx")
+                self.assertEqual([call.kwargs["timeout"] for call in process.wait.call_args_list], [1, 0.5])
+                worker.remove_container.assert_called_once_with(f"albatross-ansible-deploy-{run['run_id']}-nginx")
+
+                with patch.object(module.time, "monotonic", return_value=480.0):
+                    with self.assertRaisesRegex(module.Blocked, "^ansible_timeout$"):
+                        worker.exec_playbook(run, stack, root, "/trusted/verify.yml", tag="fastapi")
+                runner.assert_called_once()
 
     def test_deploy_streams_playbook_output_and_ignores_legacy_telegraf_artifact(self):
         path = Path(__file__).resolve().parents[2] / "deploy" / "scripts" / "ansible-web-worker.py"
@@ -245,9 +363,14 @@ class AnsibleNoChangeTest(TestCase):
                 worker.verify_services = Mock()
                 worker.service = Mock()
                 run_id = str(uuid4())
-                worker.deploy({"run_id": run_id, "stack_id": stack.id, "source_kind": "release",
-                               "source_revision": worker.revision, "action": action, "vpc_id": "vpc-fixture"})
+                with patch.object(module.time, "monotonic", return_value=100.0):
+                    worker.deploy({"run_id": run_id, "stack_id": stack.id, "source_kind": "release",
+                                   "source_revision": worker.revision, "action": action, "vpc_id": "vpc-fixture"})
                 worker.inspect_services.assert_called_once()
+                run = worker.inspect_services.call_args.args[0]
+                self.assertEqual(run["deadline"], 580.0)
+                if action == "start":
+                    self.assertIs(worker.verify_services.call_args.args[0], run)
                 worker.prepare_release.assert_not_called()
                 worker.exec_playbook.assert_not_called()
                 worker.service.assert_not_called()
@@ -296,6 +419,101 @@ class AnsibleNoChangeTest(TestCase):
         run = {"vpc_id": "vpc-fixture", "run_id": str(uuid4())}
         worker.start(run, Mock(), Path("runtime"), targets, "db-a", Mock(), installed=False)
         self.assertEqual(actions, ["bootstrap", "service", "deploy.yml"])
+
+    def test_cold_preparation_overlaps_bootstrap_and_checks_metrics_after_web_setup(self):
+        module = load_worker()
+        worker = module.Worker.__new__(module.Worker)
+        started = Barrier(3, timeout=5)
+        web_prepared = Event()
+        record = Mock()
+
+        def playbook(_run, _stack, _root, dispatch, *, tag, **options):
+            self.assertEqual(dispatch, module.WORKLOAD_PREPARATION)
+            self.assertTrue(options["variables"]["albatross_workload_staging"])
+            if tag in {"api", "web"}:
+                started.wait()
+            if tag == "web":
+                web_prepared.set()
+            if tag == "metrics":
+                self.assertTrue(web_prepared.is_set())
+            return 0
+
+        worker.exec_playbook = Mock(side_effect=playbook)
+        def bootstrap(*args):
+            started.wait()
+            return True
+
+        worker.bootstrap_patroni = Mock(side_effect=bootstrap)
+        self.assertTrue(worker.prepare_first_start({}, Mock(), Path("runtime"), {}, record))
+        self.assertEqual({call.kwargs["tag"] for call in worker.exec_playbook.call_args_list}, {"api", "web", "metrics"})
+        record.assert_any_call("telegraf", "succeeded", "ansible_succeeded")
+
+    def test_cold_start_backs_up_after_api_and_waits_for_the_backup_before_returning(self):
+        module = load_worker()
+        worker = module.Worker.__new__(module.Worker)
+        worker.prepare_first_start = Mock(return_value=True)
+        worker.service = Mock()
+        backup_started = Event()
+        allow_backup_to_finish = Event()
+        record = Mock()
+
+        def playbook(run, _stack, root, dispatch, *, on_tick=None, **options):
+            if dispatch == "backup-db.yml":
+                backup_started.set()
+                self.assertTrue(allow_backup_to_finish.wait(5))
+                return 0
+            self.assertEqual(dispatch, "deploy.yml")
+            self.assertTrue(options["variables"]["albatross_workloads_prepared"])
+            self.assertTrue(options["variables"]["albatross_run_initial_backup_separately"])
+            self.assertFalse(backup_started.is_set())
+            (root / "progress" / f"{run['run_id']}.json").write_text(json.dumps({
+                "run_id": run["run_id"], "vpc_id": run["vpc_id"],
+                "events": [{"step": "fastapi", "status": "succeeded"}],
+            }))
+            on_tick()
+            self.assertTrue(backup_started.wait(5))
+            return 0
+
+        def verify(*args, **kwargs):
+            self.assertTrue(backup_started.is_set())
+            allow_backup_to_finish.set()
+
+        worker.exec_playbook = Mock(side_effect=playbook)
+        worker.verify_services = Mock(side_effect=verify)
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "source").mkdir()
+            (root / "progress").mkdir()
+            (root / "source" / module.WORKLOAD_PREPARATION).touch()
+            (root / "deployment.json").write_text(json.dumps({"all": {"vars": {"backup_bucket": "fixture-backup"}}}))
+            run = {"run_id": str(uuid4()), "vpc_id": "vpc-fixture"}
+            worker.start(run, Mock(), root, {"primary": ("primary", "db"), "standby": ("standby", "db_standby")},
+                         "primary", record, installed=False)
+        worker.service.assert_not_called()
+        worker.verify_services.assert_called_once()
+        record.assert_any_call("initial_backup", "succeeded", "ansible_succeeded")
+
+    def test_retry_finishes_only_an_incomplete_backup_for_the_same_vpc(self):
+        module = load_worker()
+        worker = module.Worker.__new__(module.Worker)
+        worker.workspace = Mock()
+        worker.backup_deployment = Mock()
+        stack = Mock()
+        record = Mock()
+        run = {"run_id": str(uuid4()), "vpc_id": "vpc-current", "retry_of": str(uuid4())}
+
+        for vpc, statuses, expected in (
+            ("vpc-previous", ["running"], False),
+            ("vpc-current", ["running", "succeeded"], False),
+            ("vpc-current", ["running", "failed"], True),
+        ):
+            with self.subTest(vpc=vpc, statuses=statuses):
+                worker.backup_deployment.reset_mock()
+                worker.workspace.deployments.return_value = {
+                    "vpc_id": vpc, "events": [{"step": "initial_backup", "status": status} for status in statuses],
+                }
+                worker.retry_initial_backup(run, stack, Path("runtime"), record)
+                self.assertEqual(worker.backup_deployment.called, expected)
 
     def test_existing_patroni_nodes_do_not_enroll_witness_or_bootstrap(self):
         module = load_worker()
@@ -531,7 +749,7 @@ class VaultGenerationTest(TestCase):
     def test_patroni_ready_before_application_still_allows_first_vault(self):
         progress = self.root / "progress"
         progress.mkdir()
-        self.worker.service = Mock()
+        self.worker.exec_playbook = Mock(return_value=0)
         targets = {
             "db-a": ("10.0.0.5", "db"), "db-c": ("10.0.0.6", "db_standby"),
             "api-a": ("10.0.0.7", "api"), "web-a": ("10.0.0.8", "web"),

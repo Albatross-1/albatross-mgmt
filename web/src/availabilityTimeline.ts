@@ -1,6 +1,6 @@
-import type { ServiceObservation } from './serviceHealth'
-import type { AlbEdge, AlbTarget, TrafficSnapshot } from './trafficData'
-import type { AwsInstance } from './awsInventory'
+import type { ServiceObservation } from './observations/serviceHealth'
+import type { AlbEdge, AlbTarget, TrafficSnapshot } from './observations/trafficData'
+import type { AwsInstance } from './observations/awsInventory'
 
 type Signal = 'prometheus' | 'collector' | 'alb'
 type CheckState = 'healthy' | 'unhealthy'

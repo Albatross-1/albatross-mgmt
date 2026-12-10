@@ -81,8 +81,10 @@ def read_node_logs(monitoring: AzMonitoring, node: Instance, nodes: list[Instanc
     outside = monitoring.outside_scope(node, require_running=False)
     if outside is not None:
         return NodeLogs(**fields, status=outside.status, reason=outside.reason)
-    monitor_ids = {item.id for item in nodes if item.availability_zone == az
-                   and item.role == "monitoring" and item.state == "running"}
+    monitor_ids = monitoring.monitor_ids(az)
+    if monitor_ids is None:
+        monitor_ids = {item.id for item in nodes if item.availability_zone == az
+                       and item.role == "monitoring" and item.state == "running"}
     state, endpoint = monitoring.routes.zone(az, channel="loki", monitor_ids=monitor_ids)
     if endpoint is None:
         return NodeLogs(**fields, status=state.status, reason=state.reason)

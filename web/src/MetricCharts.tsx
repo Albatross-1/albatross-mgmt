@@ -6,7 +6,7 @@ import { init, use } from 'echarts/core'
 import type { ComposeOption, EChartsType } from 'echarts/core'
 import { SVGRenderer } from 'echarts/renderers'
 import { useEffect, useRef } from 'react'
-import type { MetricSeries } from './metricsData'
+import type { MetricSeries } from './observations/metricsData'
 import { formatMetric } from './metricFormat'
 import { formatTime } from './time'
 

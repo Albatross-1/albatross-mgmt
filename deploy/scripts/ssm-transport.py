@@ -36,6 +36,7 @@ class Forwarding:
                     os.killpg(process.pid, signal.SIGTERM)
                 except ProcessLookupError:
                     pass
+        sessions = []
         for process, log in self.processes.values():
             try:
                 process.wait(timeout=4)
@@ -47,10 +48,16 @@ class Forwarding:
                 process.wait()
             session = SESSION_ID.search(log.read_text(encoding="utf-8", errors="replace"))
             if session:
-                try:
-                    self.stack.aws("ssm", "terminate-session", "--session-id", session[1])
-                except RuntimeError:
-                    pass
+                sessions.append(session[1])
+        if sessions:
+            with ThreadPoolExecutor(max_workers=min(len(sessions), 6)) as executor:
+                list(executor.map(self.terminate, sessions))
+
+    def terminate(self, session_id):
+        try:
+            self.stack.aws("ssm", "terminate-session", "--session-id", session_id)
+        except RuntimeError:
+            pass
 
     def wait_online(self, targets):
         members = set(targets)

@@ -1,0 +1,13 @@
+---
+- name: 잠금 파일이 포함된 예시 API 프로젝트 복사
+  ansible.builtin.copy:
+    src: "{{ api_source_dir }}/{{ item }}"
+    dest: "/opt/albatross-api/{{ item }}"
+    owner: albatross-api
+    mode: "u=rwX,g=rX,o=rX"
+  loop:
+    - pyproject.toml
+    - uv.lock
+    - alembic.ini
+    - app/
+  notify: FastAPI 서비스 재시작

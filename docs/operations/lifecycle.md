@@ -43,6 +43,8 @@ Terraform 출력의 VPC ID·리전·프로젝트와 state에 기록된 VPC 소�
 
 ## 호스트 워커와 SSM 연결
 
+호스트 워커는 AWS Systems Manager로만 대상에 연결합니다. 수동 등록 스택에는 `"management_transport": "ssm"`을 설정합니다.
+
 1. VM에 AWS Session Manager 플러그인과 Python 3.12용 [관리 API 소스 및 의존성](../../api/)을 준비합니다. `/etc/albatross/ansible-web.env`에 그 소스·패키지를 찾을 `PYTHONPATH`, 현재 저장소 워커의 절대 경로인 `ALBATROSS_ANSIBLE_WORKER`, 워커 JSON의 절대 경로인 `ALBATROSS_ANSIBLE_CONFIG`를 설정합니다.
 2. [워커 JSON 예시](../../deploy/scripts/ansible-web-config.example.json)를 참고해 스택별 Terraform 경로·실행 잠금, 공유 디렉터리, SSH 키와 Vault 경로를 입력합니다. `ansible_source`는 이 저장소의 `ansible/deployment/`에 대한 절대 경로이고, 지문은 관리 API의 `digest(deployment_source(Path(...)))`으로 계산합니다. 워커는 이미지에 포함된 `uv`를 사용합니다. 대상 아키텍처에 맞춘 `artifacts/uv`가 있으면 그 파일을 우선합니다. `artifacts/telegraf`는 인프라 수집기가 없는 서버에 이전 방식을 적용할 때 x86_64 EC2 공식 설치 경로를 쓸 수 없는 대상에만 필요합니다.
    VM에서 사용 중인 [팀 릴리스 파일](../../deploy/releases/README.md)의 `MGMT_ANSIBLE_IMAGE` 값을 워커 JSON의 `ansible_image`에 사용합니다.
@@ -82,7 +84,9 @@ ansible-playbook -i localhost, ../ansible/management/configure-prometheus-ssm.ym
 MGMT_DOCKER_SUDO=1 sh scripts/team-compose.sh deploy
 ```
 
-고정 배포 지문을 쓰는 VM은 API와 호스트 워커가 새 플레이북 지문을 함께 사용하도록 위의 등록 값을 갱신합니다. 인프라가 Telegraf를 설치한 호스트는 서비스 배포에서 이전 수집기 설정을 건너뜁니다. 이전 수집기를 쓰는 호스트는 해당 AZ의 Loki 주소로 로그를 보냅니다. 서비스가 이미 가동 중이면 배포를 반복하지 않고 서비스 상태를 확인합니다. [수집 항목과 로그 확인](../../ansible/docs/metrics.md#prometheus와-loki-연결)
+고정 배포 지문을 쓰는 VM은 API와 호스트 워커가 새 플레이북 지문을 함께 사용하도록 위의 등록 값을 갱신합니다. 인프라가 Telegraf를 설치한 호스트는 서비스 배포에서 이전 수집기 설정을 건너뜁니다. 이전 수집기를 쓰는 호스트는 해당 AZ의 Loki 주소로 로그를 보냅니다. 가동을 접수하면 PostgreSQL·FastAPI·Nginx의 상태를 한 플레이북에서 동시에 조회합니다. 새로 배포했거나 이미 가동 중인 서비스를 확인할 때는 PostgreSQL 검증을 마친 뒤 FastAPI와 Nginx의 응답을 병렬로 확인합니다. [수집 항목과 로그 확인](../../ansible/docs/metrics.md#prometheus와-loki-연결)
+
+서비스 가동과 중지는 워커가 작업을 시작한 때부터 최대 8분 동안 실행합니다. 배포와 응답 검증에 이 시간을 함께 사용합니다. 제한 시간에 도달하면 실행 중인 플레이북을 종료하고 SSM 포워딩을 정리합니다.
 
 ### 개인 팀 VM의 Git 작업 트리 사용
 

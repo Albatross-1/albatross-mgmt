@@ -1,6 +1,6 @@
 import { scopedApi } from './stackScope'
 import { useEffect, useState } from 'react'
-import { healthPollInterval } from './serviceHealth'
+import { healthPollInterval } from './observations/serviceHealth'
 
 const phases = ['restoring', 'switching_dns', 'dns_active', 'dns_observed', 'restore_failed', 'dns_failed'] as const
 const watchPhases = ['waiting', 'fenced', 'completed', 'failed'] as const

@@ -2,10 +2,11 @@
 # 서버를 처음 만들 때 한 번 실행됩니다. 기록: /var/log/albatross-monitoring-setup.log
 # [Ubuntu 전용] target-v2-amazon과 다른 부분은 세 곳입니다.
 #  1) dnf 대신 apt로 Docker(docker.io)와 도구를 설치합니다.
-#  2) Ubuntu AMI에는 AWS CLI가 없어서 AWS가 Snap Store에 올린 aws-cli(v2, 스토어 서명 검증)를 설치합니다.
-#     recovery.py(EC2 조회·시작)와 아래 Telegram 설정 읽기가 aws 명령을 씁니다.
-#     systemd 서비스의 PATH에는 /snap/bin이 없어서 /usr/local/bin/aws 링크를 만듭니다.
-#     (설치 파일을 직접 받는 방식은 user data 16KB 한도를 넘어서 쓰지 않습니다.)
+#  2) Ubuntu AMI에는 AWS CLI가 없어서 AWS 공식 설치 파일(x86_64/aarch64)을 HTTPS로 받아
+#     /usr/local/aws-cli 에 설치하고 /usr/local/bin/aws 링크를 만듭니다.
+#     recovery.py(EC2 조회·시작·재부팅)와 아래 Telegram 설정 읽기가 aws 명령을 씁니다.
+#     snap 패키지는 쓰지 않습니다. recovery 서비스는 DynamicUser(읽기 전용 파일 시스템, 권한 제한)로 돌아서
+#     snap-confine이 실행되지 못해 EC2 조회가 실패합니다(Prometheus의 telegraf 대상 0개, /targets 503).
 #  3) 데이터 디스크를 /dev/sdf 대신 EBS 볼륨 ID로 찾습니다(Ubuntu에는 /dev/sdf 링크가 없음).
 set -euo pipefail
 exec > >(tee -a /var/log/albatross-monitoring-setup.log) 2>&1
@@ -13,9 +14,17 @@ retry() { for i in $(seq 1 30); do "$@" && return 0; echo "재시도 $i: $*"; sl
 
 export DEBIAN_FRONTEND=noninteractive
 retry apt-get -o APT::Update::Error-Mode=any update
-retry apt-get install -y docker.io xfsprogs
-command -v aws >/dev/null || retry snap install aws-cli --classic
-[ -x /usr/local/bin/aws ] || ln -s /snap/bin/aws /usr/local/bin/aws
+retry apt-get install -y docker.io xfsprogs unzip
+# AWS CLI: aws를 쓰는 Telegram 설정 읽기와 recovery 시작보다 먼저 설치합니다. 실패하면 retry가 기록하고 중단합니다.
+awscli() {
+  [ -x /usr/local/aws-cli/v2/current/bin/aws ] && return 0
+  rm -rf /tmp/awscli && mkdir /tmp/awscli && curl -fsSL --connect-timeout 10 --max-time 300 -o /tmp/awscli/a.zip \
+    "https://awscli.amazonaws.com/awscli-exe-linux-$(uname -m).zip" && unzip -q /tmp/awscli/a.zip -d /tmp/awscli &&
+    /tmp/awscli/aws/install --update -i /usr/local/aws-cli -b /usr/local/bin
+}
+retry awscli
+rm -rf /tmp/awscli
+aws --version
 
 # 별도 EBS를 /data에 연결합니다. 이미 파일 시스템이 있으면 포맷하지 않습니다.
 # Nitro EC2의 NVMe 번호는 바뀔 수 있어 Terraform이 넘긴 EBS 볼륨 ID로 디스크를 찾습니다.

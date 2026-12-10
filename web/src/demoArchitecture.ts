@@ -1,6 +1,6 @@
-import type { AwsInstance, AwsInventory, AwsSubnet } from './awsInventory'
+import type { AwsInstance, AwsInventory, AwsSubnet } from './observations/awsInventory'
 import type { DemoEnvironment, ServerNode } from './demo'
-import type { TrafficSnapshot } from './trafficData'
+import type { TrafficSnapshot } from './observations/trafficData'
 
 export function demoNode(node: ServerNode, subnetId: string | null, zone: string | null): AwsInstance {
   return { id: node.id, name: node.name ?? node.id, subnet_id: subnetId, availability_zone: zone, private_ip: null,

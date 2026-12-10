@@ -35,7 +35,7 @@ Terraform은 네트워크와 서버만 만듭니다. Nginx, API 앱, PostgreSQL,
 
 - **SSH 공개 키:** 팀 설치 프로그램이 만든 `/opt/albatross/team-terraform.pub`를 자동으로 찾습니다.
 - **ALB 접속 허용 IP:** 관리 VM의 개인 입력 파일에 `edge_ipv4_cidrs`로 적습니다. 비워 두면 ALB 접속이 모두 닫힙니다.
-- **Telegram 알림(선택):** 인프라를 만들기 전에 Parameter Store의 `/albatross-ubuntu/telegram/bot-token`과 `/albatross-ubuntu/telegram/chat-id`에 값을 넣어 둡니다. 경로는 `telegram_ssm_prefix`로 바꿀 수 있습니다.
+- **Telegram 알림(선택):** Amazon 구성과 같은 Parameter Store 경로 `/albatross-amazon/telegram/bot-token`, `/albatross-amazon/telegram/chat-id`를 읽습니다. Amazon 구성용으로 이미 값을 넣었다면 따로 준비할 것이 없습니다. 값은 모니터링 서버가 처음 켜질 때 한 번 읽으므로, 값을 넣기 전에 만든 스택은 다시 구성해야 알림이 켜집니다. 알림에 서버 이름이 들어가서 같은 채팅방에서도 어느 스택인지 구분됩니다. 경로는 `telegram_ssm_prefix`로 바꿀 수 있습니다.
 
 새 DB 백업 버킷 이름은 `team.auto.tfvars`의 `albatross-db` 접두사로 시작합니다. 웹에서 VPC를 지워도 버킷은 남습니다. 같은 스택을 다시 구성하면 그 버킷을 이어 씁니다. [DB 백업 운영 가이드](../../ansible/docs/db-operations.md#patroni의-s3-백업)
 
@@ -73,11 +73,10 @@ dns_zone_id     = "Z0123456789ABCDEFGHIJ"
 | 기본 프로젝트 이름 | `albatross-amazon` | `albatross-ubuntu` | `variables.tf` |
 | VPC·서브넷 기본 대역 | `10.40.0.0/16` | `10.92.0.0/16` (기존 Ubuntu V2 값 유지) | `variables.tf`, `target-variables.tf`, `team.auto.tfvars` |
 | 사설 DNS 도메인 | `amazon.albatross.test` | `ubuntu-v2.albatross.test` | `team.auto.tfvars` |
-| Telegram 경로 기본값 | `/albatross-amazon/telegram` | `/albatross-ubuntu/telegram` | `telegram-path.tf` |
-| 첫 부팅 APT 설정 | 해당 없음 | cloud-init이 APT 저장소 주소를 `http`에서 `https`로 바꿈 | `telegraf.tf`, `target-monitoring.tf` |
-| Telegraf 설치 | dnf + InfluxData yum 저장소 | apt + InfluxData 서명 키링 | `telegraf/setup.sh` |
+| 첫 부팅 APT 설정 | 해당 없음 | Telegraf와 모니터링 설치 전에 Ubuntu 미러를 HTTPS로 전환 | `telegraf/setup.sh`, `target-monitoring.tf` |
+| Telegraf 설치 | OS 감지 후 dnf로 설치 | OS 감지 후 apt-get과 InfluxData 서명 키링으로 설치 | `telegraf/setup.sh` |
 | 모니터링 서버 패키지 | `dnf install docker` | `apt-get install docker.io xfsprogs` | `monitoring/setup.sh.tftpl` |
-| 모니터링 서버 AWS CLI | AMI에 기본 포함 | snap으로 `aws-cli` 설치 후 `/usr/local/bin/aws` 링크 | `monitoring/setup.sh.tftpl` |
+| 모니터링 서버 AWS CLI | AMI에 기본 포함 | AWS 공식 설치 파일(x86_64/aarch64)로 `/usr/local/aws-cli`에 설치하고 `/usr/local/bin/aws` 링크 생성 | `monitoring/setup.sh.tftpl` |
 | 모니터링 데이터 디스크 | `/dev/sdf` | `/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_<볼륨ID>` | `monitoring/setup.sh.tftpl`, `target-monitoring.tf` |
 | SSM 에이전트 | AMI에 기본 포함 | AMI에 snap으로 기본 포함(설치 코드 없음) | `ssm.tf` |
 
@@ -85,7 +84,8 @@ APT 저장소 주소를 바꾸는 까닭은 보안 그룹입니다. 프라이빗
 
 ## 4. 주의사항
 
-- **모니터링 user data 여유가 거의 없습니다.** 모니터링 서버로 보내는 cloud-init은 압축 후 16KB가 한도입니다. Ubuntu는 AWS CLI 설치와 APT 설정이 더해져 Amazon보다 큽니다. 지금 한도까지 남은 여유는 base64 기준 50자 안팎입니다. `monitoring/` 파일을 늘리면 `terraform test`의 `ubuntu_boot.tftest.hcl`이 먼저 실패하고 계획 단계의 사전 조건도 막습니다. 설명은 줄 끝 주석 대신 단독 주석 줄로 적으세요. 단독 주석 줄은 서버 사본에서 빠집니다.
+- **AWS CLI를 snap으로 설치하지 마세요.** `recovery.py`는 `DynamicUser` systemd 서비스(읽기 전용 파일 시스템, 권한 제한)로 도는데, 이 안에서는 snap-confine이 실행되지 않습니다. 그러면 EC2 조회가 실패하고 Prometheus의 Telegraf 대상이 0개가 되어, 콘솔의 서버 지표와 서비스 상태가 "첫 수집 대기"에 머뭅니다.
+- **모니터링 user data 여유가 적습니다.** 모니터링 서버로 보내는 cloud-init은 압축 후 16KB가 한도입니다. Ubuntu는 AWS CLI 설치와 APT 설정이 더해져 Amazon보다 큽니다. 그래서 `recovery.py` 사본에서는 줄 끝 주석과 빈 줄도 뺍니다. 지금 남은 여유는 base64 기준 약 350자입니다. `monitoring/` 파일을 늘리면 `terraform test`의 `ubuntu_boot.tftest.hcl`이 먼저 실패하고 계획 단계의 사전 조건도 막습니다. 설명은 단독 주석 줄로 적으세요. 단독 주석 줄은 서버 사본에서 빠집니다.
 - **`monitoring/` 파일을 바꾸면 모니터링 서버가 교체됩니다.** 웹 콘솔은 교체가 들어간 적용을 막습니다. 이미 만든 환경은 지우고 다시 만드는 편이 가장 간단합니다.
 - **서비스 EC2는 부팅 설정이 바뀌어도 교체되지 않습니다.** `ami`, `user_data`는 변경을 무시합니다.
 

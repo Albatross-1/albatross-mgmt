@@ -282,6 +282,16 @@ class AzMonitoringTests(TestCase):
         self.assertEqual((snapshot["series"], snapshot["overview"]), ([], {}))
         self.assertEqual([series["latest"] for series in snapshot["process_series"]], [100])
 
+    def test_overview_view_queries_only_normalized_metrics_in_the_selected_az(self):
+        self.a.overview = True
+        response = self.client.get("/api/metrics/nodes/i-a?stack_id=amazon&view=overview")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["overview"]["cpu"]["latest"], 23)
+        self.assertEqual(len(self.a.calls), 1)
+        self.assertIn('az="' + ZONE_A + '"', self.a.calls[0])
+        self.assertEqual(self.c.calls, [])
+        self.assertEqual(self.health()["vpc_id"], VPC)
+
     def test_a_observed_c_permission_denied_and_b_excluded(self):
         self.a.overview = True
         self.a.vectors = [vector("up", "i-a", ZONE_A, 1), vector("service_health", "i-a", ZONE_A, 0, service="API"),

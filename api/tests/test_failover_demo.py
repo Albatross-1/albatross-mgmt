@@ -411,6 +411,15 @@ class DemoIntegrationTests(TestCase):
         key = str(uuid4())
         result = self.start(workload="web", node=EAST, key=key)
         self.assertEqual(result.status_code, 202, result.text)
+        read_path = f"{self.base}/runs/{key}"
+        scope = {"vpc_id": VPC, "node_id": EAST, "workload": "web"}
+        before_queries = self.catalog.call_count
+        progress = self.http.get(read_path, params=scope)
+        self.assertEqual(progress.status_code, 200)
+        self.assertEqual(progress.json()["run_id"], key)
+        for mismatch in ({"node_id": WEST}, {"vpc_id": OTHER_VPC}, {"workload": "api"}):
+            self.assertEqual(self.http.get(read_path, params={**scope, **mismatch}).status_code, 404)
+        self.assertEqual(self.catalog.call_count, before_queries)
         self.assertEqual(self.start(workload="web", node=EAST, key=key).json()["run_id"], key)
         self.assertEqual(self.start(workload="web", node=WEST, key=key).status_code, 409)
         self.ssm.send_command.assert_called_once()

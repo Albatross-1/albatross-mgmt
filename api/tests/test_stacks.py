@@ -81,14 +81,23 @@ class StackTests(TestCase):
         ec2.assert_not_called()
 
     def inventory_stub(self):
-        ec2 = boto3.client("ec2", region_name=REGION, aws_access_key_id="test", aws_secret_access_key="test")
-        stub = Stubber(ec2)
+        # Independent operations can complete in any order. Use a Stubber per operation.
+        clients = {}
+        paginators = {}
+
+        def stub_for(operation):
+            client = boto3.client("ec2", region_name=REGION, aws_access_key_id="test", aws_secret_access_key="test")
+            clients[operation] = client
+            paginators[operation] = client.get_paginator
+            stub = self.enterContext(Stubber(client))
+            self.addCleanup(stub.assert_no_pending_responses)
+            return stub
         vpc_filter = {"Name": "vpc-id", "Values": [VPC]}
         params = {"Filters": [vpc_filter]}
-        stub.add_response("describe_vpcs", {"Vpcs": [{"VpcId": VPC, "State": "available",
+        stub_for("describe_vpcs").add_response("describe_vpcs", {"Vpcs": [{"VpcId": VPC, "State": "available",
                                                         "Tags": [{"Key": "Project", "Value": "test-ubuntu"}]}]},
                           {"Filters": [{"Name": "tag:Project", "Values": ["test-ubuntu"]}]})
-        stub.add_response("describe_route_tables", {"RouteTables": [
+        stub_for("describe_route_tables").add_response("describe_route_tables", {"RouteTables": [
             {"RouteTableId": "rtb-public", "Associations": [
                 {"SubnetId": "subnet-public"},
                 {"SubnetId": "subnet-pending", "AssociationState": {"State": "associating"}},
@@ -97,26 +106,27 @@ class StackTests(TestCase):
             {"RouteTableId": "rtb-main", "Associations": [{"Main": True}],
              "Routes": [{"DestinationCidrBlock": "0.0.0.0/0", "NatGatewayId": "nat-1", "State": "active"}]},
         ]}, params)
-        stub.add_response("describe_subnets", {"Subnets": [
+        stub_for("describe_subnets").add_response("describe_subnets", {"Subnets": [
             {"SubnetId": subnet, "AvailabilityZone": REGION + "a", "State": "available", "MapPublicIpOnLaunch": False}
             for subnet in ("subnet-public", "subnet-private", "subnet-pending")
         ]}, params)
-        stub.add_response("describe_instances", {"Reservations": []}, {"Filters": [
+        stub_for("describe_instances").add_response("describe_instances", {"Reservations": []}, {"Filters": [
             vpc_filter, {"Name": "instance-state-name", "Values": ["pending", "running", "stopping", "stopped", "shutting-down"]},
         ]})
-        stub.add_response("describe_internet_gateways", {"InternetGateways": [
+        stub_for("describe_internet_gateways").add_response("describe_internet_gateways", {"InternetGateways": [
             {"InternetGatewayId": "igw-1", "Attachments": [{"VpcId": VPC, "State": "available"}]},
         ]}, {"Filters": [{"Name": "attachment.vpc-id", "Values": [VPC]}]})
-        return ec2, stub, vpc_filter
+        ec2 = clients["describe_vpcs"]
+        self.enterContext(patch.object(ec2, "get_paginator", side_effect=lambda op: paginators[op](op)))
+        return ec2, stub_for, vpc_filter
 
     def test_scoped_topology_returns_real_gateways_and_effective_route_associations(self):
-        ec2, stub, vpc_filter = self.inventory_stub()
-        stub.add_response("describe_nat_gateways", {"NatGateways": [
+        ec2, stub_for, vpc_filter = self.inventory_stub()
+        stub_for("describe_nat_gateways").add_response("describe_nat_gateways", {"NatGateways": [
             {"NatGatewayId": "nat-1", "SubnetId": "subnet-public", "VpcId": VPC, "State": "available"},
         ]}, {"Filter": [vpc_filter]})
-        with stub, patch("app.main.ec2_client", return_value=ec2):
+        with patch("app.main.ec2_client", return_value=ec2):
             response = self.client.get("/api/inventory/aws?stack_id=ubuntu")
-            stub.assert_no_pending_responses()
         self.assertEqual(response.status_code, 200)
         result = response.json()
         self.assertEqual(result["stack_id"], "ubuntu")
@@ -128,12 +138,11 @@ class StackTests(TestCase):
         self.assertEqual((public["route_table_id"], public["default_routes"][0]["target_id"]), ("rtb-public", "igw-1"))
 
     def test_gateway_failure_keeps_observed_topology_and_reports_the_missing_source(self):
-        ec2, stub, vpc_filter = self.inventory_stub()
-        stub.add_client_error("describe_nat_gateways", service_error_code="ServiceUnavailable", http_status_code=503,
+        ec2, stub_for, vpc_filter = self.inventory_stub()
+        stub_for("describe_nat_gateways").add_client_error("describe_nat_gateways", service_error_code="ServiceUnavailable", http_status_code=503,
                               expected_params={"Filter": [vpc_filter]})
-        with stub, patch("app.main.ec2_client", return_value=ec2):
+        with patch("app.main.ec2_client", return_value=ec2):
             response = self.client.get("/api/inventory/aws?stack_id=ubuntu")
-            stub.assert_no_pending_responses()
         self.assertEqual(response.status_code, 200)
         result = response.json()
         self.assertEqual(result["vpc"]["id"], VPC)

@@ -52,33 +52,40 @@
     - name: 처음 초기화하는 서버에 기존 DB와 etcd가 없는지 확인
       when: not cluster_owner.stat.exists
       block:
-        - name: 기존 systemd 유닛 조회
-          ansible.builtin.service_facts:
-        - name: 기존 데이터 파일 확인
-          ansible.builtin.stat:
-            path: "{{ item }}"
-          loop:
-            - /var/lib/pgsql/data/PG_VERSION
-            - /var/lib/pgsql/16/data/PG_VERSION
-            - /var/lib/postgresql/16/main/PG_VERSION
-            - /var/lib/albatross-patroni/data/PG_VERSION
-            - /var/lib/etcd/member
-            - /var/lib/albatross-etcd/member
-          register: prior_data
-        - name: 빈 노드에서만 초기화 진행
-          ansible.builtin.assert:
-            that:
-              - prior_data.results | selectattr('stat.exists') | list | length == 0
-              - ansible_facts.services.get('patroni.service', {}).get('status', 'not-found') == 'not-found'
-              - ansible_facts.services.get('etcd.service', {}).get('status', 'not-found') == 'not-found'
-              - ansible_facts.services.get('postgresql.service', {}).get('status', 'not-found') == 'not-found'
-              - ansible_facts.services.get('postgresql-16.service', {}).get('status', 'not-found') == 'not-found'
-            fail_msg: 기존 DB 또는 etcd가 있습니다. 기존 클러스터의 상태를 확인하세요.
+        - name: 기존 PostgreSQL과 etcd의 설치 및 데이터 흔적 확인
+          ansible.builtin.command:
+            argv:
+              - /usr/bin/python3
+              - -c
+              - |
+                import os
+                import subprocess
+                import sys
+
+                paths = (
+                    "/var/lib/pgsql/data/PG_VERSION",
+                    "/var/lib/pgsql/16/data/PG_VERSION",
+                    "/var/lib/postgresql/16/main/PG_VERSION",
+                    "/var/lib/albatross-patroni/data/PG_VERSION",
+                    "/var/lib/etcd/member",
+                    "/var/lib/albatross-etcd/member",
+                )
+                units = ("patroni", "etcd", "postgresql", "postgresql-16")
+                result = subprocess.run(
+                    ["systemctl", "show", "--property=LoadState", *[unit + ".service" for unit in units]],
+                    capture_output=True, text=True, check=False,
+                )
+                states = [line for line in result.stdout.splitlines() if line.startswith("LoadState=")]
+                if states != ["LoadState=not-found"] * len(units) or any(os.path.lexists(path) for path in paths):
+                    sys.exit("기존 DB 또는 etcd가 있습니다. 기존 클러스터의 상태를 확인하세요.")
+          changed_when: false
+          check_mode: false
 
 - name: 서버의 최초 부팅과 패키지 저장소 준비
   ansible.builtin.import_playbook: prepare-hosts.yml
   vars:
     albatross_prepare_hosts: db:db_standby:etcd_bootstrap
+    albatross_ssh_verified: true
 
 - name: DB 두 대와 투표 서버에서 etcd 구성
   hosts: db:db_standby:etcd_bootstrap
@@ -93,6 +100,10 @@
       arm64: 567d9b8fa9e75b349600d2b64ef9bf6bc6d512cea75a2ce1c39b1b3046131244
     etcd_archive: "etcd-{{ etcd_version }}-linux-{{ etcd_arch }}"
     etcd_bin_dir: "/opt/albatross-etcd/{{ etcd_archive }}"
+    patroni_data_node: "{{ inventory_hostname in (groups['db'] + groups['db_standby']) }}"
+    patroni_packages:
+      Amazon: [postgresql16-server, python3-pip]
+      Ubuntu: [postgresql-16, python3-venv]
   tasks:
     - name: etcd와 Patroni가 인증서를 읽을 그룹 생성
       ansible.builtin.group:
@@ -117,6 +128,39 @@
         content: "{{ albatross_db_cluster }}\n"
         dest: /etc/albatross/db-ha/member
         mode: '0600'
+
+    # 패키지 설치는 etcd 파일 배치와 별개다. VPC 기록을 저장한 뒤 설치를 시작한다.
+    - name: DB에서 PostgreSQL과 Patroni 의존성 설치 시작
+      when: patroni_data_node | bool
+      block:
+        - name: Ubuntu 패키지의 자동 클러스터 생성 해제
+          when: ansible_facts.distribution == 'Ubuntu'
+          block:
+            - name: Ubuntu의 PostgreSQL 공통 도구 설치
+              ansible.builtin.apt:
+                name: postgresql-common
+                state: present
+                policy_rc_d: 101
+            - name: Ubuntu 기본 클러스터 자동 생성 해제
+              ansible.builtin.lineinfile:
+                path: /etc/postgresql-common/createcluster.conf
+                regexp: '^\s*#?\s*create_main_cluster\s*='
+                line: 'create_main_cluster = false'
+
+        - name: 검사 모드에서 PostgreSQL 패키지 설치 확인
+          ansible.builtin.package:
+            name: "{{ patroni_packages[ansible_facts.distribution] }}"
+            state: present
+          when: ansible_check_mode
+
+        - name: PostgreSQL 16과 Patroni용 Python 패키지 설치
+          ansible.builtin.package:
+            name: "{{ patroni_packages[ansible_facts.distribution] }}"
+            state: present
+          async: 240
+          poll: 0
+          register: patroni_packages_job
+          when: not ansible_check_mode
     - name: etcd 설치 폴더 준비
       ansible.builtin.file:
         path: /opt/albatross-etcd
@@ -139,6 +183,37 @@
         dest: /opt/albatross-etcd
         remote_src: true
         creates: "{{ etcd_bin_dir }}/etcd"
+
+    - name: etcd 설정 중에 Patroni 가상 환경 준비
+      when:
+        - patroni_data_node | bool
+        - not ansible_check_mode
+      block:
+        - name: PostgreSQL과 가상 환경 패키지 설치 확인
+          block:
+            - name: PostgreSQL 패키지 설치 결과 조회
+              ansible.builtin.async_status:
+                jid: "{{ patroni_packages_job.ansible_job_id }}"
+              register: patroni_packages_install
+              until: patroni_packages_install.finished | default(false) | bool
+              retries: 120
+              delay: 2
+          always:
+            - name: 끝난 패키지 설치 작업 기록 정리
+              ansible.builtin.async_status:
+                jid: "{{ patroni_packages_job.ansible_job_id }}"
+                mode: cleanup
+              when: patroni_packages_install.finished | default(false) | bool
+
+        - name: 분리된 Python 환경에 Patroni 설치
+          ansible.builtin.pip:
+            name: 'patroni[etcd3,psycopg3]==4.1.5'
+            virtualenv: /opt/albatross-patroni
+            virtualenv_command: /usr/bin/python3 -m venv
+            state: present
+          async: 240
+          poll: 0
+          register: patroni_pip_job
     - name: 현재 노드의 인증서와 키 배치
       ansible.builtin.copy:
         content: "{{ item.content }}"
@@ -194,37 +269,26 @@
   become: true
   any_errors_fatal: true
   vars:
-    db_packages:
-      Amazon: [postgresql16-server, python3-pip]
-      Ubuntu: [postgresql-16, python3-venv]
     db_bin_dirs:
       Amazon: /usr/bin
       Ubuntu: /usr/lib/postgresql/16/bin
   tasks:
-    # PostgreSQL 패키지가 자동으로 단일 DB를 만들기 전에 Patroni 초기화 경로를 준비합니다.
-    - name: Ubuntu 패키지의 자동 클러스터 생성 해제
-      when: ansible_facts.distribution == 'Ubuntu'
+    - name: PostgreSQL을 시작하기 전에 Patroni 설치 결과 확인
+      when: not ansible_check_mode
       block:
-        - name: Ubuntu의 PostgreSQL 공통 도구 설치
-          ansible.builtin.apt:
-            name: postgresql-common
-            state: present
-            policy_rc_d: 101
-        - name: Ubuntu 기본 클러스터 자동 생성 해제
-          ansible.builtin.lineinfile:
-            path: /etc/postgresql-common/createcluster.conf
-            regexp: '^\s*#?\s*create_main_cluster\s*='
-            line: 'create_main_cluster = false'
-    - name: PostgreSQL 16과 Patroni용 Python 패키지 설치
-      ansible.builtin.package:
-        name: "{{ db_packages[ansible_facts.distribution] }}"
-        state: present
-    - name: 분리된 Python 환경에 Patroni 설치
-      ansible.builtin.pip:
-        name: 'patroni[etcd3,psycopg3]==4.1.5'
-        virtualenv: /opt/albatross-patroni
-        virtualenv_command: /usr/bin/python3 -m venv
-        state: present
+        - name: Patroni 설치 결과 조회
+          ansible.builtin.async_status:
+            jid: "{{ patroni_pip_job.ansible_job_id }}"
+          register: patroni_pip_install
+          until: patroni_pip_install.finished | default(false) | bool
+          retries: 120
+          delay: 2
+      always:
+        - name: 끝난 Patroni 설치 작업 기록 정리
+          ansible.builtin.async_status:
+            jid: "{{ patroni_pip_job.ansible_job_id }}"
+            mode: cleanup
+          when: patroni_pip_install.finished | default(false) | bool
     - name: 복제용 Patroni 설정 저장
       ansible.builtin.template:
         src: templates/patroni-bootstrap.yml.j2
@@ -253,8 +317,8 @@
         use_proxy: false
       register: patroni_ready
       until: patroni_ready.status | default(0) == 200
-      retries: 60
-      delay: 3
+      retries: 180
+      delay: 1
       when: not ansible_check_mode
     - name: 로컬 PostgreSQL에서 Primary와 Standby 역할 조회
       ansible.builtin.import_tasks: tasks/read-patroni-db-role.yml

@@ -1,0 +1,41 @@
+---
+- name: Patroni 스택에서는 인벤토리의 Writer 주소를 사용
+  ansible.builtin.assert:
+    that:
+      - api_env_file is not defined
+    fail_msg: Patroni 스택의 API는 Writer DNS와 Vault 변수로 DB 연결 설정을 생성합니다.
+  when: groups.get('db_standby', []) | length > 0
+
+# 앱 환경 파일에는 DB 접속 정보가 들어가므로 관리자만 읽게 하고 실행 결과에도 숨긴다.
+- name: 준비한 API 환경 파일 설치
+  ansible.builtin.copy:
+    src: "{{ api_env_file }}"
+    dest: /etc/albatross/example-api.env
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  when: api_env_file is defined
+  notify: FastAPI 서비스 재시작
+
+- name: 인벤토리와 Vault로 DB 연결 및 앱 설정 생성
+  ansible.builtin.template:
+    src: example-api.env.j2
+    dest: /etc/albatross/example-api.env
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  when: api_env_file is not defined
+  notify: FastAPI 서비스 재시작
+
+- name: 스키마 초기화용 일회성 systemd 유닛 설치
+  ansible.builtin.template:
+    src: fastapi-prepare-db.service.j2
+    dest: /etc/systemd/system/fastapi-prepare-db.service
+    owner: root
+    group: root
+    mode: "0644"
+  when:
+    - api_prepare_database | default(false) | bool
+    - inventory_hostname == ansible_play_hosts_all[0]
