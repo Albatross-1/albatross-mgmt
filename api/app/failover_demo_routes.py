@@ -166,7 +166,7 @@ def single_app_group(edge, rules, role):
     raise DemoUnavailable("승인한 서비스 EC2로 직접 연결하는 ALB 대상 그룹을 확인할 수 없습니다.")
 
 
-def app_route(stack, inventory, edges, elb, role, config: AppTarget) -> AppRoute:
+def app_route(stack, inventory, edges, elb, role, config: AppTarget, *, automatic=False) -> AppRoute:
     nodes = {node.id: node for node in inventory.instances if node.role == role and node.availability_zone}
     node = nodes.get(config.node_id)
     if not node:
@@ -179,7 +179,7 @@ def app_route(stack, inventory, edges, elb, role, config: AppTarget) -> AppRoute
         api_rules = [rule for rule in listener.routes if not rule.default
                      and any(fnmatchcase(API_PATH, path) for path in rule.paths)]
         if not api_rules:
-            return proxied_api(stack, inventory, edges, elb, config, node, nodes, edge, defaults)
+            return proxied_api(stack, inventory, edges, elb, config, node, nodes, edge, defaults, automatic=automatic)
         if any(rule.hosts or rule.other_conditions for rule in api_rules):
             raise DemoUnavailable("공개 ALB에서 FastAPI 확인 요청의 전달 경로를 확정할 수 없습니다.")
         group = single_app_group(edge, api_rules, "api")
@@ -189,18 +189,23 @@ def app_route(stack, inventory, edges, elb, role, config: AppTarget) -> AppRoute
     probe = stack.alb_probe
     probes = observe_traffic(probe.origin, json.dumps([APP_PATHS[role]]), edge.name, [scoped],
                             [GroupHealth(group_arn=group.arn, targets=list(targets.values()))],
-                            ca_file=str(probe.ca_file) if probe.ca_file else None)
+                            ca_file=str(probe.ca_file) if probe.ca_file else None, bind_alb=automatic)
     return AppRoute(edge.arn, group.arn, node, nodes, targets, probes, role, config.fis_template_id)
 
 
-def proxied_api(stack, inventory, edges, elb, config: ApiTarget, node, nodes, web_edge, defaults):
+def proxied_api(stack, inventory, edges, elb, config: ApiTarget, node, nodes, web_edge, defaults, *, automatic=False):
     web_group = single_app_group(web_edge, defaults, "web")
-    proxy = next((item for item in inventory.instances if item.id == config.proxy_probe_node_id
-                  and item.role == "web" and item.state == "running"), None)
     web = web_edge.model_copy(update={"groups": [web_group]})
-    if not proxy or not any(target.node_id == proxy.id and target.state == "healthy"
-                            for target in target_health(elb, [web], inventory)[0].targets):
-        raise DemoUnavailable("내부 API 경로를 확인하는 Web EC2가 등록되어 있고 정상이어야 합니다.")
+    healthy_web = {target.node_id for target in target_health(elb, [web], inventory)[0].targets
+                   if target.state == "healthy" and target.node_id == target.id and target.port in (None, web_group.port)}
+    candidates = sorted(
+        (item for item in inventory.instances if item.id in healthy_web and item.role == "web" and item.state == "running"
+         and (automatic or item.id == config.proxy_probe_node_id)),
+        key=lambda item: (item.availability_zone == node.availability_zone, item.id),
+    )
+    if not candidates:
+        raise DemoUnavailable("내부 API 경로를 확인할 공개 ALB의 정상 Web EC2가 필요합니다.")
+    proxy = candidates[0]
     project = stack.vpc_project or stack.project
     candidates = [(edge, group) for edge in edges if edge.name == f"{project}-int" and edge.scheme == "internal"
                   and edge.state == "active" for group in edge.groups if group.name == f"{project}-apiproxy"

@@ -168,9 +168,11 @@
 
 ## 실습 VPC 장애·복구 시연
 
-- `GET /api/stacks/{stack_id}/failover-demo`는 같은 VPC의 Web·FastAPI·PostgreSQL 시연 대상, 작업별 가능 여부와 진행 중인 실행을 반환한다. `GET .../timeline?vpc_id=…`는 스택과 VPC가 일치하는 저장 이벤트를 최신순으로 반환한다.
-- 시작 `POST`는 관리 세션·동일 출처, `Idempotency-Key`, 작업 종류와 승인한 인스턴스 ID를 확인한다. 같은 VPC에서 한 시연만 진행하고 Terraform 및 예시 서비스 작업과 함께 실행하지 않는다.
-- 서비스 시연은 재시작을 예약한 뒤 한 EC2의 고정 서비스만 중지한다. EC2 시연은 한 대의 자동 재기동을 검증한 FIS 실험을 사용한다. 복구 결과는 EC2 상태, 앱 응답, DB 승격·쓰기·복제 재합류를 관측한 뒤 저장한다.
+- `GET /api/stacks/{stack_id}/failover-demo`는 `vpc_id`, `node_id`, `workload`를 함께 받는다. 가능 여부와 관계없이 정상 응답의 `scope`에 요청 범위를 돌려준다. `workloads[workload]`는 검증한 대상·대기 DB, `service_enabled`·`ec2_enabled`, 각각의 차단 사유 `message`·`ec2_message`를 포함한다. 이전 수동 등록과 범위가 일치하면 기존 설정도 쓸 수 있다.
+- 자동 대상은 등록한 Terraform state, 해당 리전에서 조회한 AWS VPC 소유권, 같은 VPC에서 실제 관측한 EC2의 ID와 역할로 확인한다. HTTPS 프로브는 확인한 AWS ALB로 연결한다. 선택한 노드와 확인창에 표시한 DB Standby가 달라졌으면 시작 요청은 409를 반환한다.
+- 시작 `POST`는 관리 세션·동일 출처, `Idempotency-Key`, 선택한 VPC·EC2와 서비스·작업 종류를 확인한다. 같은 VPC 또는 스택에서 한 시연만 진행하고 Terraform 및 예시 서비스 작업과 함께 실행하지 않는다.
+- 서비스 시연은 팀 공용 SSM 문서로 재시작을 예약한 뒤 한 EC2의 고정 서비스만 중지한다. EC2 시연은 `AlbatrossFailoverDemo=true` 태그로 승인한 FIS 템플릿에서 선택한 EC2 한 대의 자동 재기동을 검증한다. 시작 요청에서 관측과 복구 조건을 다시 확인한다.
+- 복구 결과는 EC2 상태, 앱 응답, DB 승격·쓰기·복제 재합류를 관측한 뒤 저장한다. `GET .../timeline?vpc_id=…`는 스택과 VPC가 일치하는 저장 이벤트를 최신순으로 반환한다.
 
 ## VPC 목록 표시 설정
 

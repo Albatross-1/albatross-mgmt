@@ -50,6 +50,7 @@ class DemoRun(BaseModel):
     workload: DemoWorkload = "web"
     standby: DemoNode | None = None
     fis_template_id: str | None = None
+    automatic: bool = False
     phase: DemoPhase = "requested"
     started_at: datetime
     provider_id: str | None = None

@@ -1,5 +1,6 @@
 import json
 import os
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -7,12 +8,13 @@ from unittest import TestCase, skipUnless
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from botocore.exceptions import EndpointConnectionError
+from botocore.exceptions import ClientError, EndpointConnectionError
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app import failover_demo as demo
 from app import failover_demo_routes as routes
+from app import failover_demo_selection as selection
 from app.auth import require_session
 from app.failover_demo_state import DemoStore, connect
 from app.inventory import AwsInventory, Instance, Vpc
@@ -31,6 +33,7 @@ WITNESS = "i-0123456789abcdef6"
 DB_IPS = {DB_WEST: "10.0.2.4", DB_EAST: "10.0.3.5"}
 ACCOUNT = "111122223333"
 REGION = "ap-northeast-2"
+ALB_DNS = f"test-alb-0001.{REGION}.elb.amazonaws.com"
 EDGE = f"arn:aws:elasticloadbalancing:{REGION}:{ACCOUNT}:loadbalancer/app/test/1"
 GROUP = f"arn:aws:elasticloadbalancing:{REGION}:{ACCOUNT}:targetgroup/test-web/2"
 API_GROUP = GROUP.replace("-web", "-api")
@@ -49,6 +52,13 @@ def fis_template(node_id=WEST):
     template = json.loads(path.read_bytes())
     template["targets"]["WebInstance"]["resourceArns"] = [TARGET_ARN.replace(WEST, node_id)]
     return template
+
+
+def document_fixture(name):
+    files = {routes.DOCUMENTS["web"]: "ssm-document.json", routes.DOCUMENTS["api"]: "api-ssm-document.json",
+             routes.DOCUMENTS["db"]: "db-ssm-document.json", routes.PROXY_DOCUMENT: "api-proxy-ssm-document.json"}
+    path = Path(__file__).resolve().parents[2] / "deploy/failover-demo" / files[name]
+    return {"DocumentType": "Command", "Status": "Active", "DocumentVersion": "1", "Content": path.read_text()}
 
 
 class DemoPolicyTests(TestCase):
@@ -73,10 +83,24 @@ class DemoPolicyTests(TestCase):
                     demo.verify_fis_template(template, TARGET_ARN)
 
 
+    def test_version_one_command_bodies_match_the_team_files(self):
+        for name in (*routes.DOCUMENTS.values(), routes.PROXY_DOCUMENT):
+            with self.subTest(name=name):
+                document = document_fixture(name)
+                ssm = Mock(get_document=Mock(return_value=document))
+                selection.verify_document(ssm, name)
+                ssm.get_document.assert_called_once_with(Name=name, DocumentVersion="1", DocumentFormat="JSON")
+                tampered = json.loads(document["Content"])
+                tampered["mainSteps"].clear()
+                document["Content"] = json.dumps(tampered)
+                with self.assertRaisesRegex(demo.DemoUnavailable, "팀 공용 문서"):
+                    selection.verify_document(ssm, name)
+
+
 @skipUnless(TEST_DSN, "Requires a disposable PostgreSQL via ALBATROSS_FAILOVER_TEST_DSN")
 class DemoIntegrationTests(TestCase):
     def setUp(self):
-        temp = Path(self.enterContext(TemporaryDirectory()))
+        self.temp = temp = Path(self.enterContext(TemporaryDirectory()))
         self.stack_id = "demo-" + uuid4().hex[:10]
         self.stack = StackConfig(stack_id=self.stack_id, display_name="실습", region=REGION, project="fixture",
                                  vpc_id=VPC, alb_probe=AlbProbeSettings(name="test-alb", origin="https://fixture.invalid",
@@ -90,8 +114,10 @@ class DemoIntegrationTests(TestCase):
         self.enterContext(patch.object(demo, "selected_stack", side_effect=lambda stack_id: self.stack if stack_id == self.stack_id else None))
         self.enterContext(patch.object(demo, "service_store", return_value=None))
         self.enterContext(patch.object(demo, "load_runner", side_effect=demo.ExecutionError("stack_observation_only")))
-        self.ssm, self.fis, self.ec2, self.elb = Mock(), Mock(), Mock(), Mock()
-        self.enterContext(patch.object(demo, "client", side_effect=lambda service, region: {"ssm": self.ssm, "fis": self.fis}[service]))
+        self.ssm, self.fis, self.ec2, self.elb, self.sts = Mock(), Mock(), Mock(), Mock(), Mock()
+        self.enterContext(patch.object(demo, "client", side_effect=lambda service, region: {
+            "ssm": self.ssm, "fis": self.fis, "sts": self.sts,
+        }[service]))
         self.ssm.describe_instance_information.return_value = {"InstanceInformationList": [
             {"InstanceId": WEST, "PingStatus": "Online", "PlatformType": "Linux"},
         ]}
@@ -139,7 +165,7 @@ class DemoIntegrationTests(TestCase):
         vpc = Vpc(id=VPC, name="fixture", state="available", cidrs=["10.0.0.0/16"])
         inventory = AwsInventory(region=REGION, project="fixture", vpc=vpc, subnets=[], instances=nodes,
                                  collected_at=datetime.now(UTC))
-        edge = Edge(arn=EDGE, name="test-alb", scheme="internet-facing", state="active",
+        edge = Edge(arn=EDGE, name="test-alb", scheme="internet-facing", state="active", dns_name=ALB_DNS,
                     listeners=[Listener(protocol="HTTPS", port=443, routes=[
                         Route(id="route", default=True, paths=[], hosts=[], other_conditions=[],
                               forward=[Forward(group_arn=GROUP)]),
@@ -251,7 +277,7 @@ class DemoIntegrationTests(TestCase):
         return {"Command": {"CommandId": command}}
 
     def observe(self):
-        demo.collect_running_demos(self.catalog, lambda _: self.elb)
+        demo.collect_running_demos(self.catalog, lambda _: self.elb, lambda _: self.ec2)
 
     def timeline(self, vpc=VPC):
         response = self.http.get(self.base + "/timeline", params={"vpc_id": vpc})
@@ -311,6 +337,146 @@ class DemoIntegrationTests(TestCase):
         self.assertFalse(response.json()["service_enabled"])
         self.catalog.assert_not_called()
 
+    def managed_stack(self, node_ids=(WEST, EAST)):
+        self.config.unlink()
+        lineage = uuid4()
+        self.stack = self.stack.model_copy(update={
+            "vpc_mode": "new", "vpc_id": None, "configuration_id": "another-team-configuration",
+            "terraform_lineage": lineage, "alb_probe": None,
+        })
+        workspace = self.temp / self.stack_id
+        workspace.mkdir()
+        self.enterContext(patch.dict(os.environ, MGMT_WEB_STACKS_FILE=str(self.temp / "web-stacks.json")))
+        state = {
+            "version": 4, "serial": 1, "lineage": str(lineage),
+            "outputs": {
+                "management_env": {"value": {"AWS_REGION": REGION, "MGMT_AWS_PROJECT": "fixture"}},
+                "vpc_id": {"value": VPC}, "public_url": {"value": "https://fixture.invalid"},
+                "alb": {"value": {"name": "test-alb", "dns_name": ALB_DNS}},
+            },
+            "resources": [
+                {"type": "aws_vpc", "mode": "managed", "instances": [{"attributes": {
+                    "id": VPC, "owner_id": ACCOUNT, "arn": f"arn:aws:ec2:{REGION}:{ACCOUNT}:vpc/{VPC}",
+                    "tags": {"Project": "fixture"}, "cidr_block": "10.0.0.0/16",
+                }}]},
+                {"type": "aws_instance", "mode": "managed",
+                 "instances": [{"attributes": {"id": node_id}} for node_id in node_ids]},
+            ],
+        }
+        (workspace / "terraform.tfstate").write_text(json.dumps(state), encoding="utf-8")
+        self.ec2.describe_vpcs.return_value = {"Vpcs": [
+            {"VpcId": VPC, "OwnerId": ACCOUNT, "State": "available", "Tags": [{"Key": "Project", "Value": "fixture"}]},
+        ]}
+        self.sts.get_caller_identity.return_value = {"Account": ACCOUNT}
+        self.ec2.describe_instances.side_effect = lambda InstanceIds: {"Reservations": [{"OwnerId": ACCOUNT, "Instances": [
+            {"InstanceId": InstanceIds[0], "VpcId": VPC, "RootDeviceType": "ebs", "State": {"Name": "running"}},
+        ]}]}
+        demo.load_runner.side_effect = None
+        demo.load_runner.return_value = Mock(reserve=Mock(side_effect=nullcontext))
+        self.ssm.describe_instance_information.side_effect = lambda Filters: {"InstanceInformationList": [
+            {"InstanceId": Filters[0]["Values"][0], "PingStatus": "Online", "PlatformType": "Linux",
+             "AgentVersion": "3.3.2746.0"},
+        ]}
+        self.ssm.get_document.side_effect = lambda Name, **_: document_fixture(Name)
+        self.fis_templates = []
+        self.fis.get_paginator.return_value.paginate.side_effect = lambda: iter([{"experimentTemplates": self.fis_templates}])
+
+    def approval(self, *, node=WEST, template_id=TEMPLATE_ID):
+        template = fis_template(node)
+        template["roleArn"] = f"arn:aws:iam::{ACCOUNT}:role/albatross-lab"
+        self.fis_templates.append({"id": template_id, "tags": template["tags"]})
+        return template
+
+    def selected_view(self, node=WEST, *, vpc=VPC, workload="web"):
+        scope = {"node_id": node, "vpc_id": vpc, "workload": workload}
+        response = self.http.get(self.base, params=scope)
+        self.assertEqual(response.status_code, 200, response.text)
+        view = response.json()
+        self.assertEqual(view["scope"], scope)
+        self.assertEqual(view["vpc_id"], vpc)
+        return view
+
+    def test_selection_uses_actual_node_without_an_inventory_file_and_records_recovery(self):
+        self.managed_stack()
+        selected = self.selected_view(node=EAST)["workloads"]["web"]
+        self.assertEqual(selected["target"]["id"], EAST)
+        self.assertEqual(self.catalog.call_args.args[0].vpc_id, VPC)
+        self.assertEqual(self.probes.call_args.kwargs["bind_alb"], True)
+        self.assertTrue(selected["service_enabled"])
+        self.assertFalse(selected["ec2_enabled"])
+        self.assertIn("FIS", selected["ec2_message"])
+        self.ssm.send_command.assert_not_called()
+        self.fis.start_experiment.assert_not_called()
+
+        key = str(uuid4())
+        result = self.start(workload="web", node=EAST, key=key)
+        self.assertEqual(result.status_code, 202, result.text)
+        self.assertEqual(self.start(workload="web", node=EAST, key=key).json()["run_id"], key)
+        self.assertEqual(self.start(workload="web", node=WEST, key=key).status_code, 409)
+        self.ssm.send_command.assert_called_once()
+        self.assertEqual(self.ssm.send_command.call_args.kwargs["InstanceIds"], [EAST])
+
+        self.east_health = "unhealthy"
+        self.observe()
+        self.probes.return_value = [self.probe(WEST)]
+        self.observe()
+        self.east_health = "healthy"
+        self.probes.return_value = [self.probe(EAST)]
+        self.observe()
+        self.assertEqual(self.selected_view(node=EAST)["run"]["phase"], "completed")
+        self.assertEqual({event["kind"] for event in self.timeline()},
+                         {"requested", "accepted", "service_down", "other_response", "service_up", "completed"})
+
+    def test_unmanaged_or_mismatched_scope_never_dispatches(self):
+        self.managed_stack(node_ids=(WEST,))
+        for node, vpc, workload in ((EAST, VPC, "web"), (WEST, OTHER_VPC, "web"), (WEST, VPC, "api")):
+            with self.subTest(node=node, vpc=vpc, workload=workload):
+                view = self.selected_view(node, vpc=vpc, workload=workload)["workloads"][workload]
+                self.assertFalse(view["service_enabled"])
+                self.assertFalse(view["ec2_enabled"])
+                self.assertEqual(self.start(workload=workload, node=node, vpc=vpc).status_code, 409)
+        self.sts.get_caller_identity.return_value = {"Account": "444455556666"}
+        self.assertIn("AWS 인증 계정", self.selected_view()["message"])
+        self.assertEqual(self.start().status_code, 409)
+        self.assertEqual(self.http.get(self.base, params={"vpc_id": VPC, "node_id": WEST}).status_code, 422)
+        self.ssm.send_command.assert_not_called()
+        self.fis.start_experiment.assert_not_called()
+
+    def test_ec2_with_missing_service_document_uses_only_the_exact_approved_template(self):
+        self.managed_stack()
+        self.ssm.get_document.side_effect = ClientError({"Error": {"Code": "InvalidDocument"}}, "GetDocument")
+        foreign = self.approval(node=EAST, template_id="EXTOther")
+        chosen = self.approval()
+        lookup = {"EXTOther": foreign, TEMPLATE_ID: chosen}
+        self.fis.get_experiment_template.side_effect = lambda id: {"experimentTemplate": lookup[id]}
+        selected = self.selected_view()["workloads"]["web"]
+        self.assertFalse(selected["service_enabled"])
+        self.assertIn("SSM", selected["message"])
+        self.assertTrue(selected["ec2_enabled"])
+        self.assertEqual(self.start().status_code, 409)
+        # Change the provider template after the status response and before approval.
+        chosen["actions"]["StopWeb"]["parameters"].pop("startInstancesAfterDuration")
+        self.assertEqual(self.start("ec2").status_code, 409)
+        self.fis.start_experiment.assert_not_called()
+        chosen["actions"]["StopWeb"]["parameters"]["startInstancesAfterDuration"] = "PT1M"
+        submitted = self.start("ec2")
+        self.assertEqual(submitted.status_code, 202, submitted.text)
+        self.fis.start_experiment.assert_called_once_with(experimentTemplateId=TEMPLATE_ID,
+            clientToken=submitted.json()["run_id"], tags={"AlbatrossDemoRun": submitted.json()["run_id"]})
+        self.ssm.send_command.assert_not_called()
+
+    def test_selected_db_primary_is_quietly_read_and_must_match_again_on_approval(self):
+        self.configure_workloads()
+        self.managed_stack(node_ids=(WEST, EAST, API_WEST, API_EAST, DB_WEST, DB_EAST, WITNESS))
+        selected = self.selected_view(node=DB_WEST, workload="db")["workloads"]["db"]
+        self.assertEqual((selected["target"]["id"], selected["standby"]["id"]), (DB_WEST, DB_EAST))
+        self.assertTrue(selected["service_enabled"])
+        self.ssm.send_command.assert_not_called()
+        self.db_health = {DB_WEST: "unhealthy", DB_EAST: "healthy"}
+        self.assertEqual(self.start(node=DB_WEST, workload="db", standby=DB_EAST).status_code, 409)
+        self.ssm.send_command.assert_not_called()
+        self.fis.start_experiment.assert_not_called()
+
     def test_display_names_do_not_choose_the_nodes(self):
         self.configure_workloads()
         self.db_health = {DB_WEST: "unhealthy", DB_EAST: "healthy"}
@@ -333,17 +499,17 @@ class DemoIntegrationTests(TestCase):
         self.assertIsNone(submitted.json()["outage_at"])
         self.west_health = "unhealthy"
         self.probes.return_value = [self.probe(EAST, datetime.now(UTC) - timedelta(seconds=2))]
-        demo.collect_running_demos(self.catalog, lambda _: self.elb)
+        demo.collect_running_demos(self.catalog, lambda _: self.elb, lambda _: self.ec2)
         self.assertIn("service_down", [event["kind"] for event in self.timeline()])
         self.assertNotIn("other_response", [event["kind"] for event in self.timeline()])
         self.probes.return_value = [self.probe(EAST, status=503)]
-        demo.collect_running_demos(self.catalog, lambda _: self.elb)
+        demo.collect_running_demos(self.catalog, lambda _: self.elb, lambda _: self.ec2)
         self.assertNotIn("other_response", [event["kind"] for event in self.timeline()])
         self.probes.return_value = [self.probe(EAST)]
-        demo.collect_running_demos(self.catalog, lambda _: self.elb)
+        demo.collect_running_demos(self.catalog, lambda _: self.elb, lambda _: self.ec2)
         self.west_health = "healthy"
         self.probes.return_value = [self.probe(WEST)]
-        demo.collect_running_demos(self.catalog, lambda _: self.elb)
+        demo.collect_running_demos(self.catalog, lambda _: self.elb, lambda _: self.ec2)
         response = self.http.get(self.base)
         self.assertEqual(response.json()["run"]["phase"], "completed", response.text)
         events = self.timeline()

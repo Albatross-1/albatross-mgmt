@@ -98,7 +98,7 @@ async def lifespan(app: FastAPI):
     if os.getenv("MGMT_ENV") != "prod":
         yield
         return
-    observers = [asyncio.create_task(observe_failover_demos(demo_catalog, elb_client))]
+    observers = [asyncio.create_task(observe_failover_demos(demo_catalog, elb_client, ec2_client))]
     if os.getenv("MGMT_PROMETHEUS_SSM_DIR", "").strip():
         observers.append(asyncio.create_task(observe_nginx_recovery()))
     if os.getenv("MGMT_STACKS_FILE") or all(traffic_probe_settings()):

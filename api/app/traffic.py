@@ -213,7 +213,7 @@ class TlsAlbConnection(http.client.HTTPSConnection):
 def observe_traffic(
     origin: str, configured_paths: str, edge_name: str, edges: list[Edge], health: list[GroupHealth],
     database_nodes: dict[str, str] | None = None, *, api_nodes: set[str] | None = None,
-    ca_file: str | None = None,
+    ca_file: str | None = None, bind_alb: bool = False,
 ) -> list[Probe]:
     url = urlsplit(origin)
     if (
@@ -232,9 +232,9 @@ def observe_traffic(
     connection_type = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
     paths = probe_paths(configured_paths)
     context = None
-    if ca_file:
+    if ca_file or bind_alb:
         if url.scheme != "https" or not selected.dns_name:
-            raise ValueError("A private CA probe needs HTTPS and an AWS-discovered ALB DNS name")
+            raise ValueError("An ALB-bound probe needs HTTPS and an AWS-discovered ALB DNS name")
         try:
             context = ssl.create_default_context(cafile=ca_file)
         except OSError as exc:
