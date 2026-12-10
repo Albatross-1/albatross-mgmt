@@ -1,5 +1,5 @@
-import type { AwsInstance, AwsInventory } from './awsInventory'
-import type { AlbEdge, AlbTarget, TrafficSnapshot } from './trafficData'
+import type { AwsInstance, AwsInventory } from './observations/awsInventory'
+import type { AlbEdge, AlbTarget, TrafficSnapshot } from './observations/trafficData'
 
 export type AlbMapTarget = {
   node: AwsInstance

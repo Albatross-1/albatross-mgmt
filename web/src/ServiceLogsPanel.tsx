@@ -1,5 +1,5 @@
 import { ArrowDownToLine, Maximize2, RefreshCw, X } from 'lucide-react'
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { ResourceMark } from './visuals'
 import { mergeServiceLogHistory, parseNodeLogs, parseServiceLogs, serviceLogExpiry, sourcesForNode } from './serviceLogs'
 import type { LogSnapshot, NodeLogStatus, ServiceLogHistory, ServiceLogKind, ServiceLogNode, ServiceLogRow } from './serviceLogs'
@@ -37,14 +37,14 @@ export function NodeLogsPanel({ stackId, node, availabilityZone }: { stackId: st
   </section>
 }
 
-function LogRows({ rows }: { rows: ServiceLogRow[] }) {
+const LogRows = memo(function LogRows({ rows }: { rows: ServiceLogRow[] }) {
   if (!rows.length) return null
   return <ol className="console-service-log-rows">{rows.map(({ key, position, node, stream, timestamp, message }) =>
     <li key={key} data-log-position={position}>
       <small>{node} · {stream}{timestamp ? ` · ${timestamp}` : ''}</small>
       <span>{message}</span>
     </li>)}</ol>
-}
+})
 
 type LogBoundary = { position: number }
 

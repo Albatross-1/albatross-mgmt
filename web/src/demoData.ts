@@ -1,5 +1,5 @@
 import type { DemoEnvironment } from './demo'
-import type { MetricsSnapshot } from './metricsData'
+import type { MetricsSnapshot } from './observations/metricsData'
 
 async function readDemoData<T>(url: string, signal: AbortSignal): Promise<T> {
   const response = await fetch(url, { signal, cache: 'no-store' })

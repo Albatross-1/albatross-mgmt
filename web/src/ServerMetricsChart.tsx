@@ -9,7 +9,7 @@ import { ChartColumn, ChartLine } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import { formatMetric } from './metricFormat'
-import type { MetricsSnapshot, MetricSeries } from './metricsData'
+import type { MetricsSnapshot, MetricSeries } from './observations/metricsData'
 import { networkChartLimit } from './networkChartScale'
 import { formatTime } from './time'
 

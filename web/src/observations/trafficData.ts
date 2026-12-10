@@ -1,4 +1,4 @@
-import { scopedApi } from './stackScope'
+import { scopedApi } from '../stackScope'
 import { useEffect, useState } from 'react'
 
 export type AlbEdge = {

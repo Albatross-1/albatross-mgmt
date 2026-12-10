@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import time
@@ -273,15 +274,27 @@ class StackRegistrationTests(TestCase):
         self.assertEqual((duplicate.status_code, duplicate.json()["detail"]["code"]), (409, "VPC_ALREADY_REGISTERED"))
         self.stub.add_response("describe_vpcs", {"Vpcs": [self.aws_vpc()]}, {"VpcIds": [VPC]})
         empty = {"Filters": [{"Name": "vpc-id", "Values": [VPC]}]}
-        self.stub.add_response("describe_route_tables", {"RouteTables": []}, empty)
-        self.stub.add_response("describe_subnets", {"Subnets": []}, empty)
         self.stub.add_response("describe_instances", {"Reservations": []}, {"Filters": [
             *empty["Filters"], {"Name": "instance-state-name", "Values": ["pending", "running", "stopping", "stopped", "shutting-down"]},
         ]})
-        self.stub.add_response("describe_internet_gateways", {"InternetGateways": []},
-                               {"Filters": [{"Name": "attachment.vpc-id", "Values": [VPC]}]})
-        self.stub.add_response("describe_nat_gateways", {"NatGateways": []}, {"Filter": empty["Filters"]})
-        inventory = self.client.get("/api/inventory/aws", params={"stack_id": stack_id})
+        network_calls = {
+            "describe_route_tables": ("RouteTables", empty),
+            "describe_subnets": ("Subnets", empty),
+            "describe_internet_gateways": ("InternetGateways", {"Filters": [{"Name": "attachment.vpc-id", "Values": [VPC]}]}),
+            "describe_nat_gateways": ("NatGateways", {"Filter": empty["Filters"]}),
+        }
+        with ExitStack() as context:
+            get_paginators = {}
+            for operation, (key, params) in network_calls.items():
+                client = boto3.client("ec2", region_name=REGION, aws_access_key_id="test", aws_secret_access_key="test")
+                stub = context.enter_context(Stubber(client))
+                context.callback(stub.assert_no_pending_responses)
+                stub.add_response(operation, {key: []}, params)
+                get_paginators[operation] = client.get_paginator
+            existing = self.ec2.get_paginator
+            context.enter_context(patch.object(self.ec2, "get_paginator",
+                                                side_effect=lambda op: get_paginators.get(op, existing)(op)))
+            inventory = self.client.get("/api/inventory/aws", params={"stack_id": stack_id})
         self.assertEqual(inventory.status_code, 200, inventory.text)
         self.assertEqual(inventory.json()["vpc"]["id"], VPC)
         rejected = self.client.patch(f"/api/stacks/{stack_id}", json={

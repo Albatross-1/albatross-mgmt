@@ -10,6 +10,7 @@ from contextlib import asynccontextmanager, contextmanager, suppress
 from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 from time import monotonic
 from typing import Any, Literal
 from urllib.parse import urlsplit
@@ -56,8 +57,10 @@ from .loki_logs import NodeLogs, read_node_logs
 from .management_host import ManagementHostMetrics, ManagementHostSampler
 from .metrics import MetricsSnapshot, ServiceSnapshot, node_metrics, read_metric_display, service_observations
 from .nginx_recovery import Observation, RecoveryHistory, RecoveryStore, nginx_samples
+from .observations.aws_inventory import observe_vpc_inventory
+from .observations.az_scope import bind_monitoring
 from .operations import OperationRuns, read_operation_runs
-from .prometheus_ssm import PrometheusRoutes, indexed_stacks
+from .prometheus_ssm import indexed_stacks
 from .recovery_status import WATCH_FILENAME, RecoveryStatus, RecoveryWatch, read_recovery_status, read_recovery_watch
 from .service_logs import router as service_logs_router
 from .stack_registration import (
@@ -176,23 +179,34 @@ app.include_router(ansible_router)
 app.include_router(service_logs_router)
 
 
-@lru_cache(maxsize=8)
+aws_client_lock = Lock()
+
+
+@lru_cache(maxsize=16)
+def create_aws_client(service: str, region: str):
+    return boto3.client(service, region_name=region, config=Config(
+        connect_timeout=3, read_timeout=8, retries={"mode": "standard", "total_max_attempts": 2},
+    ))
+
+
 def ec2_client(region: str):
-    return boto3.client("ec2", region_name=region, config=Config(
-        connect_timeout=3, read_timeout=8, retries={"mode": "standard", "total_max_attempts": 2},
-    ))
+    with aws_client_lock:
+        return create_aws_client("ec2", region)
 
 
-@lru_cache(maxsize=8)
 def elb_client(region: str):
-    return boto3.client("elbv2", region_name=region, config=Config(
-        connect_timeout=3, read_timeout=8, retries={"mode": "standard", "total_max_attempts": 2},
-    ))
+    with aws_client_lock:
+        return create_aws_client("elbv2", region)
 
 
 @lru_cache(maxsize=4)
 def traffic_catalog(region: str, project: str, refresh_slot: int, vpc_id: str | None = None) -> tuple[AwsInventory, list[Edge]]:
-    inventory = query_inventory(ec2_client(region), project, vpc_id=vpc_id)
+    if vpc_id is None:
+        inventory = query_inventory(ec2_client(region), project)
+    else:
+        observed = observe_vpc_inventory(ec2_client(region), project, vpc_id)
+        inventory = AwsInventory(region=region, project=project, collected_at=datetime.now(UTC),
+                                 vpc=observed.vpc, subnets=[], instances=list(observed.instances))
     return inventory, discover_edges(elb_client(region), inventory.vpc.id) if inventory.vpc else []
 
 
@@ -201,7 +215,12 @@ def demo_catalog(stack: StackConfig) -> tuple[AwsInventory, list[Edge]]:
 
 
 def fresh_demo_catalog(stack: StackConfig) -> tuple[AwsInventory, list[Edge]]:
-    return traffic_catalog.__wrapped__(stack.region, stack.project, 0, stack.vpc_id)
+    client = ec2_client(stack.region)
+    vpc = find_vpc(client, stack.project, stack.vpc_id)
+    instances = instances_in_vpc(client, vpc.id) if vpc else []
+    inventory = AwsInventory(region=stack.region, project=stack.project, collected_at=datetime.now(UTC),
+                             vpc=vpc, subnets=[], instances=instances)
+    return inventory, discover_edges(elb_client(stack.region), vpc.id) if vpc else []
 
 
 app.include_router(make_failover_demo_router(demo_catalog, fresh_demo_catalog, ec2_client, elb_client))
@@ -246,6 +265,7 @@ def stack_summary(stack: StackConfig, *, observe: bool) -> StackSummary:
         stack_id=stack.stack_id, display_name=stack.display_name, os=stack.os, project=stack.project,
         region=stack.region, vpc_id=stack.vpc_id, vpc_mode=stack.vpc_mode, configuration_id=stack.configuration_id,
         terraform_available=bool(stack.configuration_id) if stack.vpc_mode else None,
+        alb_probes_configured=bool(stack.alb_probe) if not stack.legacy else None,
     )
     if observe:
         try:
@@ -510,11 +530,9 @@ def prometheus_scope(stack: StackConfig | None = None) -> tuple[str, str, str, s
 
 
 @lru_cache(maxsize=16)
-def monitoring_inventory(client, project: str, refresh_slot: int, vpc_id: str | None = None) -> tuple[str | None, list[Instance]]:
-    vpc = find_vpc(client, project, vpc_id)
-    if vpc is None:
-        return None, []
-    return vpc.id, instances_in_vpc(client, vpc.id)
+def monitoring_inventory(client, project: str, vpc_id: str | None = None) -> tuple[str | None, list[Instance]]:
+    observed = observe_vpc_inventory(client, project, vpc_id)
+    return (observed.vpc.id, list(observed.instances)) if observed.vpc else (None, [])
 
 
 def scoped_az_monitoring(directory: str, stack: StackConfig | None) -> tuple[AzMonitoring | None, list[Instance]]:
@@ -524,24 +542,11 @@ def scoped_az_monitoring(directory: str, stack: StackConfig | None) -> tuple[AzM
     if {node_label, project_label} & {"az", "job"}:
         raise error(503, "METRICS_CONFIG_MISSING", "AZ 지표의 노드·프로젝트 라벨이 수집기 라벨과 중복됩니다.")
     with aws_read_errors("관리 백엔드의 IAM 역할에 EC2 인벤토리 조회 권한이 필요합니다.", "지표 대상 인벤토리"):
-        vpc_id, nodes = monitoring_inventory(ec2_client(stack.region), project, int(monotonic()) // 5, stack.vpc_id)
+        vpc_id, nodes = monitoring_inventory(ec2_client(stack.region), project, stack.vpc_id)
     if vpc_id is None:
         return None, []
-    path = Path(directory)
-    published = indexed_stacks(path)
-    routes = PrometheusRoutes(path, stack.stack_id, stack.region, vpc_id, published)
-    monitors = None
-    if stack.vpc_mode:
-        monitors = {}
-        for node in nodes:
-            if node.role == "monitoring" and node.availability_zone and node.state == "running":
-                monitors.setdefault(node.availability_zone, set()).add(node.id)
-        route = (published or {}).get(stack.stack_id)
-        if (isinstance(route, dict) and route.get("vpc_id") == vpc_id and route.get("region") == stack.region
-                and isinstance(reported := route.get("project"), str)
-                and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}", reported)):
-            project = reported
-    return AzMonitoring(routes, node_label, project_label, project, monitors), nodes
+    monitor = bind_monitoring(directory, stack, vpc_id, nodes, node_label, project_label, project)
+    return monitor, nodes
 
 
 @app.get("/api/stacks/{stack_id}/nodes/{node_id}/logs", response_model=NodeLogs)
@@ -563,23 +568,25 @@ def aws_node_logs(stack_id: StackId, node_id: str, response: Response) -> NodeLo
 
 
 @app.get("/api/metrics/nodes/{node_id}", response_model=MetricsSnapshot)
-def metrics(node_id: str, response: Response, stack: StackSelection) -> MetricsSnapshot:
+def metrics(node_id: str, response: Response, stack: StackSelection,
+            view: Literal["full", "overview"] = "full") -> MetricsSnapshot:
     if mode() != "prod":
         raise error(409, "METRICS_DISABLED", "운영 지표 API는 prod 환경에서 연결됩니다.")
+    response.headers["Cache-Control"] = "no-store"
+    directory = os.getenv("MGMT_PROMETHEUS_SSM_DIR", "").strip()
+    overview_only = bool(directory) and view == "overview"
     try:
-        display = read_metric_display(os.getenv("MGMT_METRICS_DISPLAY_FILE", ""))
+        display = () if overview_only else read_metric_display(os.getenv("MGMT_METRICS_DISPLAY_FILE", ""))
     except (OSError, ValueError) as exc:
         logger.warning("Metric display file ignored due to %s", type(exc).__name__)
         display = ()
 
-    response.headers["Cache-Control"] = "no-store"
-    directory = os.getenv("MGMT_PROMETHEUS_SSM_DIR", "").strip()
     if directory:
         monitor, nodes = scoped_az_monitoring(directory, stack)
         node = next((item for item in nodes if item.id == node_id), None)
         if monitor is None or node is None:
             raise error(404, "METRICS_NODE_NOT_FOUND", "선택한 스택의 AWS 인벤토리에서 서버를 찾을 수 없습니다.")
-        return monitor.node(node, display, stack.network_interface_pattern)
+        return monitor.node(node, display, stack.network_interface_pattern, overview_only=overview_only)
 
     url, node_label, project_label, project = prometheus_scope(stack)
     try:
@@ -603,7 +610,7 @@ def service_health(response: Response, stack: StackSelection) -> ServiceSnapshot
         if monitor is None:
             return ServiceSnapshot(collected_at=datetime.now(UTC), services=[], stack_id=stack.stack_id,
                                    az_status={}, node_status={})
-        return monitor.services(nodes)
+        return monitor.services(nodes).model_copy(update={"vpc_id": monitor.routes.vpc_id})
 
     url, node_label, project_label, project = prometheus_scope(stack)
     metric = os.getenv("MGMT_PROMETHEUS_HEALTH_METRIC", "").strip()
@@ -837,8 +844,11 @@ def aws_inventory(response: Response, stack: StackSelection) -> AwsInventory:
         raise error(409, "AWS_INVENTORY_DISABLED", "실제 인벤토리를 조회하려면 백엔드의 MGMT_ENV를 prod로 설정하세요.")
     region, project = aws_scope(stack)
     with aws_read_errors("관리 백엔드의 IAM 역할에 EC2 인벤토리 조회 권한이 필요합니다.", "인벤토리"):
-        inventory = query_inventory(ec2_client(region), project, include_gateways=stack is not None,
-                                    include_status_checks=True, vpc_id=stack.vpc_id if stack else None)
+        client = ec2_client(region)
+        vpc_id = stack.vpc_id if stack else None
+        observed = observe_vpc_inventory(client, project, vpc_id) if stack and not stack.legacy else None
+        inventory = query_inventory(client, project, include_gateways=stack is not None,
+                                    include_status_checks=True, vpc_id=vpc_id, observed=observed)
     response.headers["Cache-Control"] = "no-store"
     if stack:
         inventory.stack_id = stack.stack_id

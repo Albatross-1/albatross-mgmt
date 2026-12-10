@@ -1,5 +1,5 @@
-import type { AwsInstance } from './awsInventory'
-import type { ServiceObservation } from './serviceHealth'
+import type { AwsInstance } from './observations/awsInventory'
+import type { ServiceObservation } from './observations/serviceHealth'
 
 const knownNames = new Map([
   ['nginx', 'NGINX'], ['fastapi', 'FastAPI'], ['postgresql', 'PostgreSQL'],

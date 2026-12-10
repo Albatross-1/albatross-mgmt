@@ -90,6 +90,7 @@ class ServiceSnapshot(BaseModel):
     collected_at: datetime
     services: list[ServiceObservation]
     stack_id: str | None = None
+    vpc_id: str | None = None
     az_status: dict[str, MonitoringStatus] | None = None
     node_status: dict[str, NodeMonitoringStatus] | None = None
 
@@ -190,6 +191,7 @@ def node_overview(url: PrometheusTarget, node_label: str, node_id: str, project_
 def node_metrics(
     url: PrometheusTarget, node_label: str, node_id: str, project_label: str, project: str,
     display: tuple[MetricDisplay, ...] = (), *, interface_pattern: str = "eth.*|en.*", availability_zone: str | None = None,
+    overview_only: bool = False,
 ) -> MetricsSnapshot:
     # Quote values as PromQL string literals. Label keys come from validated server configuration.
     node_value = json.dumps(node_id, ensure_ascii=False)
@@ -197,6 +199,10 @@ def node_metrics(
              else f"{project_label}={json.dumps(project, ensure_ascii=False)}")
     selector = f"{{{node_label}={node_value},{scope}}}"
     end = int(datetime.now(UTC).timestamp())
+    if overview_only:
+        overview = node_overview(url, node_label, node_id, project_label, project, selector, interface_pattern, end,
+                                 availability_zone)
+        return MetricsSnapshot(collected_at=datetime.fromtimestamp(end, UTC), series=[], overview=overview)
     # A range function keeps metric names distinct when raw metrics share labels.
     query = f"last_over_time({selector}[{MAX_HEALTH_AGE_SECONDS}s])" if availability_zone else selector
     results = query_prometheus(url, "query_range", "matrix", {

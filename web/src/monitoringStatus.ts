@@ -1,6 +1,6 @@
 import { Check, Link2, LoaderCircle, LockKeyhole, Unplug } from 'lucide-react'
-import type { AwsInstance } from './awsInventory'
-import type { ServiceObservation } from './serviceHealth'
+import type { AwsInstance } from './observations/awsInventory'
+import type { ServiceObservation } from './observations/serviceHealth'
 import type { ResourceStatus } from './visuals'
 
 export type MonitoringStatus = 'observed' | 'preparing' | 'awaiting_samples' | 'unavailable' | 'permission_denied' | 'not_monitored'

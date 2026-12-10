@@ -1,13 +1,13 @@
 import { Activity, ChevronDown, Cloud, ExternalLink, RefreshCw, Server, ShieldCheck, TriangleAlert } from 'lucide-react'
-import { Fragment, useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { albStatus } from './albTargetStatus'
 import { catalogHasChecks, useAuditCatalog } from './auditApi'
 import type { AuditScope } from './auditApi'
 import { FailoverDemo } from './FailoverDemo'
 import type { Workload } from './FailoverDemo'
-import { fetchAwsInventory } from './awsInventory'
-import type { AwsInstance, AwsInventory, AwsSubnet } from './awsInventory'
+import { fetchAwsInventory } from './observations/awsInventory'
+import type { AwsInstance, AwsInventory, AwsSubnet } from './observations/awsInventory'
 import { databaseEvidence } from './databaseEvidence'
 import { useDatabaseBackup } from './databaseBackup'
 import type { DatabaseEvidence } from './databaseEvidence'
@@ -20,7 +20,8 @@ import { applyProgress, terraformRunActive } from './terraformProgressState'
 import { TerraformActions } from './TerraformActions'
 import { TerraformSourceControl } from './TerraformSourceControl'
 import type { ManagedStack } from './stackScope'
-import { fetchNodeMetrics } from './metricsData'
+import { fetchNodeOverview } from './observations/metricsData'
+import { startPolling } from './observations/polling'
 import { compareAvailabilityZones, computeStatus, isMonitoringWitness, monitoringConnectionStatus, monitoringForNode, monitoringStatus, monitoringUnavailable, serviceStatus } from './monitoringStatus'
 import type { DeploymentObservation, MonitoringObservation, NodeStatuses } from './monitoringStatus'
 import { NodeStatusList } from './TopologyNodeCard'
@@ -36,13 +37,13 @@ import { needsProvisioningWatch, provisioningPollInterval } from './provisioning
 import { RecoveryPanel } from './RecoveryPanel'
 import { useRecoveryStatus } from './recoveryStatus'
 import type { RecoveryPhase } from './recoveryStatus'
-import { healthPollInterval, useServiceHealth } from './serviceHealth'
-import type { ServiceObservation } from './serviceHealth'
+import { healthForVpc, healthPollInterval, useServiceHealth } from './observations/serviceHealth'
+import type { ServiceObservation } from './observations/serviceHealth'
 import { formatDateTimeWithSeconds, formatTime } from './time'
 import { useNginxRecovery } from './nginxRecovery'
 import type { NginxNode } from './nginxRecovery'
-import { useAlbTraffic } from './trafficData'
-import type { AlbTarget, TrafficSnapshot } from './trafficData'
+import { useAlbTraffic } from './observations/trafficData'
+import type { AlbTarget, TrafficSnapshot } from './observations/trafficData'
 import { useVmwareInventory } from './vmwareInventory'
 import { ResourceMark, WorkloadMark } from './visuals'
 import type { ResourceStatus, Tone } from './visuals'
@@ -304,7 +305,9 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
   const expected = useExpectedTopology(stackId, active && awsAvailable && terraformAvailable, terraform.run, refreshRequest, vpcId)
   const terraformActive = terraformRunActive(terraform.run)
   useTerraformVerificationDeadline(terraform.run)
-  const traffic = useAlbTraffic(vpcId, refreshRequest, { stackId })
+  const supportsAlbProbes = stack?.alb_probes_configured !== false
+  const traffic = useAlbTraffic(active && (supportsAlbProbes || !terraformAvailable) ? vpcId : undefined, refreshRequest,
+    { stackId, includeProbes: supportsAlbProbes })
   const albStructure = useAlbTraffic(active && terraformAvailable ? vpcId : undefined, refreshRequest, { stackId, includeProbes: false })
   const mapTraffic = albStructure.snapshot ?? traffic.snapshot
   const trafficSnapshot = traffic.snapshot
@@ -316,27 +319,22 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
   const working = !terraform.error && (applyPending || terraformActive || progress.verification === 'waiting')
   useEffect(() => {
     if (!active || !awsAvailable) return
-    const controller = new AbortController()
-    let timer: number | undefined
     function update(updateValue: (previous: InventoryState) => InventoryState) {
       setCache((previous) => ({ version: awsVersion, value: updateValue(previous?.version === awsVersion ? previous.value : emptyInventory) }))
     }
 
-    async function load() {
+    update((previous) => ({ ...previous, loading: true }))
+    return startPolling(async (signal) => {
       try {
-        const inventory = await fetchAwsInventory(AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]))
+        const inventory = await fetchAwsInventory(AbortSignal.any([signal, AbortSignal.timeout(15_000)]), stackId)
         if (stackId && inventory.stack_id && inventory.stack_id !== stackId) throw new Error('선택한 환경의 응답과 일치하지 않습니다.')
-        if (!controller.signal.aborted) update(() => ({ inventory, loading: false }))
+        if (!signal.aborted) update(() => ({ inventory, loading: false }))
       } catch (error) {
         const message = error instanceof Error ? error.message : 'AWS 인벤토리 조회에 실패했습니다.'
-        if (!controller.signal.aborted) update((previous) => ({ ...previous, loading: false, error: message }))
+        if (!signal.aborted) update((previous) => ({ ...previous, loading: false, error: message }))
       }
-      if (!controller.signal.aborted) timer = window.setTimeout(load, provisioningPollInterval)
-    }
-
-    update((previous) => ({ ...previous, loading: true }))
-    void load()
-    return () => { controller.abort(); window.clearTimeout(timer) }
+      return provisioningPollInterval
+    }).stop
   }, [active, awsAvailable, awsVersion, refreshRequest, stackId])
 
   const { inventory, loading, error } = state
@@ -359,7 +357,11 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
   }, [stackId, awsVersion, inventory, loading, onHeaderChange])
 
   const vmware = useVmwareInventory()
-  const serviceHealth = useServiceHealth(active && Boolean(inventory?.instances.length || vmware.nodes.length), stackId)
+  const queriedHealth = useServiceHealth(active && (
+    (awsAvailable && Boolean(stackId || inventory?.instances.length)) || Boolean(vmware.nodes.length)), stackId, awsVersion)
+  const serviceHealth = healthForVpc(queriedHealth, vpcId)
+  const loadNodeOverview = useCallback((nodeId: string, signal: AbortSignal) =>
+    fetchNodeOverview(nodeId, signal, stackId), [stackId])
   const nodeMonitoring = useMemo(() => new Map(inventory?.instances.map((node) =>
     [node.id, monitoringForNode(node, serviceHealth.byNode, serviceHealth.byZone)])), [inventory, serviceHealth.byNode, serviceHealth.byZone])
   const observedServices = useMemo(() => {
@@ -491,7 +493,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
               key={stackId + ':' + vpcId + ':' + instance.id + ':' + demoWorkload} stackId={stackId} vpcId={vpcId} nodeId={instance.id} workload={demoWorkload}
               busy={terraformBusy || terraformActive || applyPending || planPending || serviceBusy} />}
             {active && instance && !witness && <Fragment key={instance.id}>
-              <ServerMetrics nodeId={instance.id} load={fetchNodeMetrics} refreshMs={healthPollInterval}
+              <ServerMetrics nodeId={instance.id} load={loadNodeOverview} refreshMs={healthPollInterval}
                 availabilityZone={!vm ? instance.availability_zone : undefined} monitoringNode={!vm && instance.role === 'monitoring'} />
               {stackId && (vm
                 ? <ServiceLogsPanel stackId={stackId} node={{ id: instance.id, name: logNodeName }} kinds={nodeLogServices(workloads)} />

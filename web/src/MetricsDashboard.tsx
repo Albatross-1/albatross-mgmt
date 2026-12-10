@@ -3,7 +3,7 @@ import { ChartColumn, ChartLine, ChartNoAxesCombined, ChevronDown, Network } fro
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { MetricChart, recentSampleCount } from './MetricCharts'
 import { formatMetric } from './metricFormat'
-import type { MetricSeries, MetricsLoader, MetricsSnapshot } from './metricsData'
+import type { MetricSeries, MetricsLoader, MetricsSnapshot } from './observations/metricsData'
 import { formatTime } from './time'
 
 const MetricGrid = lazy(async () => ({ default: (await import('./DataGrid')).DataGrid<MetricSeries> }))

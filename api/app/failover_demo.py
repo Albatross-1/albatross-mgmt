@@ -426,7 +426,8 @@ def optional_configurations() -> dict[str, DemoConfig]:
 def collect_running_demos(catalog, elb, ec2):
     settings = optional_configurations()
     store = DemoStore()
-    for run in store.active():
+    active = store.active()
+    for run in active:
         config = settings.get(run.stack_id)
         if not run.automatic and (not config or run.vpc_id != config.vpc_id or not config.includes(run)):
             continue
@@ -447,15 +448,17 @@ def collect_running_demos(catalog, elb, ec2):
                     "phase": "unverified", "finished_at": now,
                     "message": "원래 EC2의 자동 복구를 확인하지 못했습니다. 해당 VPC의 AWS 상태를 확인하세요.",
                 }))
+    return bool(active)
 
 
 async def observe_failover_demos(catalog, elb, ec2):
     while True:
         try:
-            await asyncio.to_thread(collect_running_demos, catalog, elb, ec2)
+            active = await asyncio.to_thread(collect_running_demos, catalog, elb, ec2)
         except (OSError, ValueError, psycopg.Error):
+            active = False
             logger.debug("Cannot read failover demo configuration or history")
-        await asyncio.sleep(5)
+        await asyncio.sleep(2 if active else 5)
 
 
 def make_router(catalog, fresh_catalog, ec2, elb):
@@ -604,6 +607,20 @@ def make_router(catalog, fresh_catalog, ec2, elb):
             return recent_events(stack_id, vpc_id)
         except (ValueError, psycopg.Error):
             raise HTTPException(503, detail={"message": "관리 PostgreSQL의 장애 타임라인을 읽지 못했습니다."}) from None
+
+    @router.get("/runs/{run_id}", response_model=DemoRun)
+    def progress(stack_id: StackId, run_id: UUID, response: Response, vpc_id: VpcId, node_id: NodeId,
+                 workload: DemoWorkload) -> DemoRun:
+        response.headers["Cache-Control"] = "no-store"
+        stack = selected_stack(stack_id)
+        if stack and not stack.legacy and os.getenv("MGMT_ENV") == "prod" and stack.vpc_id in (None, vpc_id):
+            try:
+                run = DemoStore().read(stack_id, run_id)
+            except (ValueError, psycopg.Error):
+                raise HTTPException(503, detail={"message": "장애 시연 진행 기록을 읽지 못했습니다."}) from None
+            if run and (run.vpc_id, run.target.id, run.workload) == (vpc_id, node_id, workload):
+                return run
+        raise HTTPException(404, detail={"message": "선택한 서버의 장애 시연 기록을 찾지 못했습니다."})
 
     @router.post("", status_code=202, dependencies=[Depends(require_same_origin), Depends(require_session)])
     def start(stack_id: StackId, body: StartDemo, request_id: Annotated[UUID, Header(alias="Idempotency-Key")]) -> DemoRun:
