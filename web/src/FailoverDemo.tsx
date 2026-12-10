@@ -1,8 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { sameFailoverScope } from './failoverScope'
+import type { FailoverScope, Workload } from './failoverScope'
 import { formatTime } from './time'
 
 type Kind = 'service' | 'ec2'
-export type Workload = 'web' | 'api' | 'db'
+export type { Workload } from './failoverScope'
 type Phase = 'requested' | 'running' | 'restoring' | 'completed' | 'unverified' | 'failed'
 export type DemoNode = { id: string; name: string; zone: string }
 type Node = DemoNode
@@ -14,8 +16,9 @@ type Run = { run_id: string; stack_id: string; vpc_id: string; workload?: Worklo
   outage_at: string | null; other_response: Evidence | null; recovered_response: Evidence | null; message: string | null }
 type WorkloadView = { target: Node | null; standby?: Node | null; message: string | null; run: Run | null;
   service_enabled: boolean; ec2_enabled: boolean; ec2_message?: string | null; restore_allowed: boolean }
-type View = WorkloadView & { stack_id: string; vpc_id: string | null; workloads?: Record<Workload, WorkloadView>; active_run?: Run | null }
-type Selection = { workload: Workload; kind: Kind; target: Node; standby?: Node | null }
+type View = { stack_id: string; vpc_id: string | null; scope?: FailoverScope; message?: string | null;
+  workloads?: Partial<Record<Workload, WorkloadView>>; active_run?: Run | null }
+type Selection = { scope: FailoverScope; kind: Kind; target: Node; standby?: Node | null }
 
 export const workloadNames = { web: 'Web', api: 'FastAPI', db: 'PostgreSQL' }
 const services = { web: 'Nginx', api: 'FastAPI', db: 'Patroni' }
@@ -71,7 +74,8 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy }: {
   stackId: string; vpcId: string; nodeId: string; workload: Workload; busy: boolean
 }) {
   const base = '/api/stacks/' + encodeURIComponent(stackId) + '/failover-demo'
-  const details = base + '?' + new URLSearchParams({ node_id: nodeId })
+  const scope: FailoverScope = { vpc_id: vpcId, node_id: nodeId, workload }
+  const details = base + '?' + new URLSearchParams(scope)
   const [view, setView] = useState<View>()
   const [unsupported, setUnsupported] = useState(false)
   const [loadError, setLoadError] = useState('')
@@ -88,8 +92,8 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy }: {
 
   const inScope = (run: Run) => run.stack_id === stackId && run.vpc_id === vpcId
     && run.target?.id === nodeId && (run.workload ?? 'web') === workload
-  const scoped = view?.stack_id === stackId && view.vpc_id === vpcId ? view : undefined
-  const candidate = scoped?.workloads?.[workload] ?? (workload === 'web' ? scoped : undefined)
+  const scoped = view?.stack_id === stackId && view.vpc_id === vpcId && sameFailoverScope(view.scope, scope) ? view : undefined
+  const candidate = scoped?.workloads?.[workload]
   const run = candidate?.run && inScope(candidate.run) ? candidate.run : undefined
   const activeRun = scoped?.active_run ?? (isActive(run) ? run : undefined)
   const disabled = unsupported || busy || isActive(activeRun) || sending || Boolean(loadError) || !scoped
@@ -106,10 +110,14 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy }: {
         if (data?.stack_id !== stackId || (data.vpc_id !== null && data.vpc_id !== vpcId)) {
           throw new Error('현재 VPC의 시연 대상을 다시 확인하세요.')
         }
+        if (!data.scope) throw new Error('선택한 서버의 시연 상태를 확인하려면 관리 API를 업데이트하세요.')
+        if (!sameFailoverScope(data.scope, { vpc_id: vpcId, node_id: nodeId, workload })) {
+          throw new Error('선택한 서버와 시연 조회 결과가 다릅니다. 서버를 다시 선택하세요.')
+        }
         setView(data)
         setLoadError('')
         const submitted = pending.current
-        const saved = submitted && (data.workloads?.[submitted.selection.workload]?.run ?? data.run)
+        const saved = submitted && data.workloads?.[submitted.selection.scope.workload]?.run
         if (submitted && saved?.run_id === submitted.key && inScope(saved)) {
           pending.current = undefined
           setSubmitError('')
@@ -139,7 +147,7 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy }: {
   function confirm(kind: Kind, button: HTMLButtonElement) {
     if (candidate?.target && allowed(kind)) {
       trigger.current = button
-      setSelected({ workload, kind, target: candidate.target, standby: candidate.standby })
+      setSelected({ scope, kind, target: candidate.target, standby: candidate.standby })
       dialog.current?.showModal()
     }
   }
@@ -159,7 +167,7 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy }: {
         if (!previous) return previous
         const update = { run: result, service_enabled: false, ec2_enabled: false, restore_allowed: false }
         const previousCandidate = previous.workloads?.[workload]
-        return { ...previous, ...(workload === 'web' && update), active_run: isActive(result) ? result : null,
+        return { ...previous, active_run: isActive(result) ? result : null,
           workloads: previousCandidate && previous.workloads ? { ...previous.workloads, [workload]: { ...previousCandidate, ...update } } : previous.workloads }
       })
     } catch (error) {
@@ -173,19 +181,19 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy }: {
   }
 
   function reviewed(selection: Selection) {
-    return selection.target.id === nodeId && candidate?.target?.id === nodeId && candidate.standby?.id === selection.standby?.id
+    return sameFailoverScope(selection.scope, scope) && selection.target.id === nodeId
+      && candidate?.target?.id === nodeId && candidate.standby?.id === selection.standby?.id
   }
 
   function launch() {
     if (!selected || !reviewed(selected) || !allowed(selected.kind) || mutation.current) return
-    const { workload, kind, standby } = selected
+    const { kind, standby } = selected
     const previous = pending.current?.selection
-    if (!previous || previous.workload !== workload || previous.kind !== kind || !reviewed(previous)) {
+    if (!previous || previous.kind !== kind || !reviewed(previous)) {
       pending.current = { key: crypto.randomUUID(), selection: selected }
     }
     dialog.current?.close()
-    const payload = view?.workloads ? { workload, kind, node_id: nodeId, vpc_id: vpcId, ...(standby && { standby_id: standby.id }) }
-      : { kind, node_id: nodeId, vpc_id: vpcId }
+    const payload = { ...selected.scope, kind, ...(standby && { standby_id: standby.id }) }
     const key = pending.current?.key
     if (key) void submit(base, payload, key, key)
   }
@@ -195,7 +203,7 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy }: {
     : isActive(activeRun) ? (isActive(run) ? '' : '이 VPC에서 다른 시연이 진행 중입니다.')
     : busy ? '인프라 또는 예시 서비스 작업이 끝난 뒤 시연할 수 있습니다.'
     : !scoped ? view?.message ?? (!loadError ? '선택한 서버의 시연 가능 여부를 확인 중입니다.' : '')
-    : candidate?.target?.id !== nodeId ? candidate?.message || '선택한 EC2는 현재 시연 대상이 아닙니다.'
+    : candidate?.target?.id !== nodeId ? candidate?.message || scoped.message || '선택한 EC2의 시연 조건을 확인하지 못했습니다.'
     : candidate.message ?? ''
   const confirmationNotice = changed ? '시연 대상이 변경됐습니다. 창을 닫고 새 대상을 확인하세요.'
     : selected && !allowed(selected.kind) ? loadError || notice
@@ -212,7 +220,8 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy }: {
         onClick={() => void submit(`${base}/${run.run_id}/restore`, {}, run.run_id)}>지금 복구</button>}
     </div>
     <p className="subtle" role="status" hidden={!notice}>{notice}</p>
-    {candidate?.target?.id === nodeId && candidate.ec2_message && <p className="subtle">{candidate.ec2_message}</p>}
+    {candidate?.target?.id === nodeId && candidate.ec2_message && candidate.ec2_message !== notice
+      && <p className="subtle">{candidate.ec2_message}</p>}
     <p role="alert" className="subtle" hidden={!submitError && !loadError}>{submitError || loadError}</p>
     {run && <Result run={run} />}
     <dialog ref={dialog} className="console-terraform-dialog" role="alertdialog"
@@ -226,7 +235,7 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy }: {
       <div id={dialogId + '-description'}>{selected && <>
         <p><strong>{selected.target.name}</strong> · {selected.target.zone} · <code>{selected.target.id}</code></p>
         {selected.standby && <p>전환 대상 Standby · {selected.standby.name} · {selected.standby.zone} · <code>{selected.standby.id}</code></p>}
-        <p>{selected.kind === 'service' ? `이 EC2의 ${services[selected.workload]} 서비스를 중지합니다. 중지 전에 ${selected.workload === 'db' ? 2 : 1}분 뒤 자동 시작을 예약합니다.`
+        <p>{selected.kind === 'service' ? `이 EC2의 ${services[selected.scope.workload]} 서비스를 중지합니다. 중지 전에 ${selected.scope.workload === 'db' ? 2 : 1}분 뒤 자동 시작을 예약합니다.`
           : '이 EC2 한 대를 중지합니다. AWS FIS가 중지 후 1~2분 뒤 재기동을 시도합니다.'}</p>
       </>}</div>
       <p role="status">{confirmationNotice}</p>

@@ -1,5 +1,6 @@
 {
-  "description": "Stop one Albatross demo Web EC2 and start it again after one minute",
+  "description": "Stop one Albatross demo EC2 and start it again after one minute",
+  "tags": { "AlbatrossFailoverDemo": "true" },
   "targets": {
     "WebInstance": {
       "resourceType": "aws:ec2:instance",

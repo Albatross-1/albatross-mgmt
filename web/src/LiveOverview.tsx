@@ -488,7 +488,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
               databaseConnected={connectedDatabases.has(instance?.id ?? '')} healthError={serviceHealth.error} audit={audit} onAudit={onAudit}
               recoveryPhase={recovery && recovery.target_id === instance?.id ? recovery.phase : undefined} />
             {active && stackId && vpcId && instance && !vm && demoWorkload && <FailoverDemo
-              key={vpcId + ':' + instance.id + ':' + demoWorkload} stackId={stackId} vpcId={vpcId} nodeId={instance.id} workload={demoWorkload}
+              key={stackId + ':' + vpcId + ':' + instance.id + ':' + demoWorkload} stackId={stackId} vpcId={vpcId} nodeId={instance.id} workload={demoWorkload}
               busy={terraformBusy || terraformActive || applyPending || planPending || serviceBusy} />}
             {active && instance && !witness && <Fragment key={instance.id}>
               <ServerMetrics nodeId={instance.id} load={fetchNodeMetrics} refreshMs={healthPollInterval}
