@@ -83,23 +83,19 @@ def discover(scope, available=None):
     names = {entry["name"] for entry in services} | (installed or set())
     issues = []
     scopes = []
-    if not kisa_controls.supported_linux(platform):
-        issues.append(audit_node.finding("linux.audit_platform", platform["label"], "점검 운영체제 확인", "unknown",
-                                         "자동 점검 대상은 Ubuntu 24.04, Rocky Linux 9, Amazon Linux 2023입니다."))
-    else:
-        if scope in {"auto", "linux"}:
-            scopes.append("linux")
-        for family, label in SERVICE_NAMES.items():
-            if scope not in {"auto", family}:
-                continue
-            if label in names:
-                scopes.append(family)
-            elif scope == family or installed is None:
-                known_absent = installed is not None
-                evidence = f"{label} systemd 유닛이 없습니다." if known_absent else "systemd 유닛 목록을 읽지 못했습니다."
-                issues.append(audit_node.finding(f"{family}.service_discovery", label, "점검 대상 서비스 확인", "unknown",
-                                                 evidence, assessment="not_applicable" if known_absent else "error"))
-    ready = set(available) if available is not None else {code for code, entry in CATALOG.items() if entry.get("built_in")}
+    if scope in {"auto", "linux"}:
+        scopes.append("linux")
+    for family, label in SERVICE_NAMES.items():
+        if scope not in {"auto", family}:
+            continue
+        if label in names:
+            scopes.append(family)
+        elif scope == family or installed is None:
+            known_absent = installed is not None
+            evidence = f"{label} systemd 유닛이 없습니다." if known_absent else "systemd 유닛 목록을 읽지 못했습니다."
+            issues.append(audit_node.finding(f"{family}.service_discovery", label, "점검 대상 서비스 확인", "unknown",
+                                             evidence, assessment="not_applicable" if known_absent else "error"))
+    ready = set(available) if available is not None else {code for code, entry in CATALOG.items() if entry.get("built_in") or code in kisa_controls.UNIX_CONTROLS}
     codes = [code for code, entry in CATALOG.items() if code in ready and entry["scope"] in scopes and entry["method"] == "automatic"]
     configured = {CATALOG[code]["scope"] for code in codes}
     for family in scopes:
@@ -186,7 +182,7 @@ def scan(plan, directory):
     for family in plan["scopes"]:
         label = SERVICE_NAMES.get(family, platform["label"])
         selected = [code for code in plan["codes"] if CATALOG[code]["scope"] == family]
-        scripts = {code for code in selected if CONTROL_CODE.fullmatch(code) and (directory / f"{code}.sh").is_file()}
+        scripts = {code for code in selected if code not in kisa_controls.UNIX_CONTROLS and CONTROL_CODE.fullmatch(code) and (directory / f"{code}.sh").is_file()}
         built_in = set(selected) - scripts - {"linux.auditd.service"}
         if built_in:
             results.extend(kisa_controls.controls_for(family, label, platform, family == "linux" or label in active,

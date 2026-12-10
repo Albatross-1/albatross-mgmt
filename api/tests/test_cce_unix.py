@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import shlex
 import shutil
 import subprocess
@@ -138,6 +139,54 @@ class UnixScriptTests(TestCase):
         command.assert_not_called()
         self.assertEqual(findings[0]["assessment"], "not_applicable")
 
+    def test_shared_unix_verdicts_override_bundled_legacy_scripts(self):
+        from app.audit_models import Finding
+
+        with TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            passwd = directory / "passwd"
+            shadow = directory / "shadow"
+            passwd.write_text("root:x:0:0:root:/root:/bin/sh\n")
+            shadow.write_text("root:*LK*distribution-placeholder:1::::::\n")
+            samples = {code: ((str(directory / code),), limit, owners, True)
+                       for code, (_, limit, owners, _) in kisa_controls.FILE_CONTROLS.items()}
+            for code, (paths, _, _, _) in samples.items():
+                if code != "U-21":
+                    Path(paths[0]).touch(mode=0o400)
+                (directory / f"{code}.sh").write_text("exit 1\n")
+            (directory / "U-04.sh").write_text("exit 1\n")
+            actual_accounts = kisa_controls.account_observations
+            with patch.dict(kisa_controls.FILE_CONTROLS, samples), \
+                    patch.dict(kisa_controls.DROP_IN_DIRECTORIES, {"U-20": (), "U-21": ()}), \
+                    patch.object(kisa_controls, "account_observations", side_effect=lambda: actual_accounts(passwd, shadow)), \
+                    patch.object(kisa_controls, "journald_only", return_value=True), \
+                    patch.object(kisa_controls, "uid_allowed", return_value=True), \
+                    patch.object(audit_node, "auditd_finding", return_value={
+                        "code": "linux.auditd.service", "title": "auditd", "scope": "Linux",
+                        "status": "pass", "assessment": "automatic", "evidence": "enabled and active",
+                    }), \
+                    patch.object(cce_checks, "script_finding") as script:
+                import sys
+                sys.path.insert(0, str(AUDIT / "files"))
+                try:
+                    import remediate_unix
+                finally:
+                    sys.path.pop(0)
+                codes = [*sorted(kisa_controls.UNIX_CONTROLS), remediate_unix.AUDITD_CODE]
+                plan = {"platform": {"id": "debian", "version": "12", "label": "Linux"},
+                        "services": [], "issues": [], "scopes": ["linux"], "codes": codes, "audit_scope": "linux"}
+                findings = {item["code"]: Finding.model_validate(item)
+                            for item in cce_checks.scan(plan, directory)["findings"]}
+                for code in codes:
+                    with self.subTest(code=code):
+                        applied = remediate_unix.execute(code, "apply")
+                        self.assertFalse(applied["changed"])
+                        self.assertEqual((applied["status"], applied["assessment"]),
+                                         (findings[code].status, findings[code].assessment))
+                script.assert_not_called()
+                self.assertEqual(findings["U-04"].status, "pass")
+                self.assertEqual(findings["U-21"].assessment, "not_applicable")
+
     def test_unix_support_file_selection(self):
         settings = AuditSettings("0" * 40, AUDIT, {}, Path("/dev/null"), None)
         listing = (b"100644 blob aa\tfiles/checks/unix/lib/load.sh\0"
@@ -217,10 +266,91 @@ class UnixScriptTests(TestCase):
                 "albatross_audit_scope": "linux", "albatross_cce_codes": ["U-01"],
                 "albatross_cce_archive": str(archive), "albatross_report_path": str(report),
             }}}}))
+            environment = {
+                **os.environ,
+                "ANSIBLE_LOCAL_TEMP": str(root / "ansible-tmp"),
+                "ANSIBLE_REMOTE_TEMP": str(root / "remote-tmp"),
+            }
             result = subprocess.run(["ansible-playbook", "-i", str(inventory), str(playbook)],
-                                    capture_output=True, text=True, timeout=45)
+                                    capture_output=True, text=True, timeout=45, env=environment)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(result.stdout.count("TASK [Transfer and extract the audit archive]"), 1)
             findings = {item["code"]: item for item in json.loads(report.read_text())["findings"]}
             self.assertEqual(findings["U-01"]["status"], "pass")
             self.assertFalse(Path(findings["U-01"]["evidence"]).parent.exists())
+
+    @skipUnless(shutil.which("ansible-playbook"), "Ansible Core is required for the argument routing test")
+    def test_unix_preview_ignores_web16_plan(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            result = root / "result.json"
+            inventory = root / "inventory.json"
+            inventory.write_text(json.dumps({"all": {"hosts": {"localhost": {
+                "ansible_connection": "local", "ansible_become": False,
+                "ansible_python_interpreter": sys.executable,
+            }}}}))
+            process = subprocess.run(
+                ["ansible-playbook", "-i", str(inventory), str(AUDIT / "remediate-kisa.yml"),
+                 "-e", json.dumps({"kisa_control": "U-16", "kisa_expected_plan": "web-only",
+                                   "albatross_change_path": str(result)})],
+                capture_output=True, text=True, timeout=45,
+                env={**os.environ, "ANSIBLE_LOCAL_TEMP": str(root / "ansible-tmp"),
+                     "ANSIBLE_REMOTE_TEMP": str(root / "remote-tmp")},
+            )
+            self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+            output = json.loads(result.read_text())
+            self.assertEqual(output["code"], "U-16")
+            self.assertFalse(output["changed"])
+            self.assertEqual(output["reason_code"], "remediation_result")
+
+    @skipUnless(shutil.which("ansible-playbook"), "Ansible Core is required for the shadow policy test")
+    def test_shadow_policy_resolves_after_target_os_family_is_gathered(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            inventory = root / "inventory.json"
+            inventory.write_text(json.dumps({"all": {"hosts": {"localhost": {
+                "ansible_connection": "local", "ansible_become": False,
+                "ansible_python_interpreter": sys.executable,
+            }}}}))
+            policy = root / "group_vars" / "all" / "kisa.json"
+            policy.parent.mkdir(parents=True)
+            policy.write_text(json.dumps({
+                "kisa_shadow_policy": "{{ 'inspect' if ansible_facts.os_family is defined else 'missing-os-family' }}",
+            }))
+            result_path = root / "result.json"
+            process = subprocess.run(
+                ["ansible-playbook", "-i", str(inventory), str(AUDIT / "remediate-kisa.yml"),
+                 "-e", json.dumps({"kisa_control": "U-18", "albatross_change_path": str(result_path)})],
+                capture_output=True, text=True, timeout=45,
+                env={**os.environ, "ANSIBLE_LOCAL_TEMP": str(root / "ansible-tmp"),
+                     "ANSIBLE_REMOTE_TEMP": str(root / "remote-tmp")},
+            )
+            self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+            output = json.loads(result_path.read_text())
+            self.assertEqual(output["code"], "U-18")
+            self.assertFalse(output["changed"])
+
+    @skipUnless(shutil.which("ansible-playbook"), "Ansible Core is required for the standalone guard test")
+    def test_recheck_without_worker_archive_fails_with_actionable_message(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            shutil.copyfile(AUDIT / "recheck.yml", root / "recheck.yml")
+            shutil.copyfile(AUDIT / "audit.yml", root / "audit.yml")
+            inventory = root / "inventory.json"
+            inventory.write_text(json.dumps({"all": {"children": {"target": {"hosts": {
+                "unreachable": {"ansible_connection": "ssh", "ansible_host": "127.0.0.1",
+                                "ansible_ssh_common_args": "-o ProxyCommand=false"},
+            }}}}}))
+            result = subprocess.run(
+                ["ansible-playbook", "-i", str(inventory), str(root / "recheck.yml")],
+                capture_output=True, text=True, timeout=45,
+                env={
+                    **os.environ,
+                    "ANSIBLE_LOCAL_TEMP": str(root / "ansible-tmp"),
+                    "ANSIBLE_REMOTE_TEMP": str(root / "remote-tmp"),
+                },
+            )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("recheck.yml needs albatross_cce_archive and albatross_report_path",
+                      result.stdout + result.stderr)
+        self.assertNotIn("Gather facts after validating the controller inputs", result.stdout)

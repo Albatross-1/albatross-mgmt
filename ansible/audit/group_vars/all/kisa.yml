@@ -1,0 +1,7 @@
+---
+# An inventory can override the top-level options without competing with
+# playbook-directory group variable precedence.
+kisa_defaults:
+  kisa_backup_root: /var/backups/kisa
+  kisa_shadow_policy: inspect
+  kisa_u05_chown_home: false

@@ -1,6 +1,8 @@
 """KISA 2026 settings observations for the enrolled project workloads."""
 
 import json
+import os
+import subprocess
 import re
 import stat
 from collections import Counter
@@ -64,7 +66,7 @@ def describe(code, scope, status, evidence, assessment):
         "title": entry["title"],
         "status": status,
         "assessment": assessment,
-        "evidence": evidence,
+        "evidence": evidence[:1024],
         "guide": guide_for(code),
     }
 
@@ -89,10 +91,58 @@ def uid_allowed(uid, owners):
         return False
 
 
+ACCOUNT_CONTROLS = ("U-04", "U-05", "U-10")
+UNIX_CONTROLS = frozenset((*ACCOUNT_CONTROLS, *FILE_CONTROLS))
+DROP_IN_DIRECTORIES = {"U-20": ("/etc/xinetd.d", "/etc/systemd"), "U-21": ("/etc/rsyslog.d",)}
+U20_GUIDE = "KISA 2026 46~47쪽: (x)inetd.conf 및 xinetd.d·systemd 내 일반 파일은 root 소유, 0600 이하"
+
+
+def file_paths(code):
+    paths = list(FILE_CONTROLS[code][0])
+    for name in DROP_IN_DIRECTORIES.get(code, ()):
+        directory = Path(name)
+        try:
+            info = directory.lstat()
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISDIR(info.st_mode):
+            raise OSError(f"일반 디렉터리를 확인할 수 없습니다: {directory}")
+
+        def on_error(error):
+            raise error
+
+        for root, directories, files in os.walk(directory, onerror=on_error, followlinks=False):
+            directories.sort()
+            for entry in sorted(files):
+                path = Path(root, entry)
+                if stat.S_ISREG(path.lstat().st_mode):
+                    paths.append(str(path))
+    return tuple(paths)
+
+
+def journald_only():
+    try:
+        def active(unit):
+            result = subprocess.run(["systemctl", "is-active", "--quiet", unit],
+                                    capture_output=True, timeout=5)
+            return result.returncode
+        return active("systemd-journald.service") == 0 and all(
+            active(unit) in {3, 4} for unit in
+            ("syslog.service", "rsyslog.service", "syslog-ng.service", "sysklogd.service")
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def file_metadata(code, inspect_paths=None):
     paths, limit, owners, optional = FILE_CONTROLS[code]
     items, uncertain, failed, present = [], False, False, 0
-    for path in inspect_paths or paths:
+    if inspect_paths is None:
+        try:
+            inspect_paths = file_paths(code)
+        except OSError as exc:
+            return "unknown", f"점검 대상 경로를 읽지 못했습니다: {exc}"
+    for path in inspect_paths:
         file = Path(path)
         try:
             info = file.lstat()
@@ -111,22 +161,27 @@ def file_metadata(code, inspect_paths=None):
         mode = stat.S_IMODE(info.st_mode)
         failed |= not uid_allowed(info.st_uid, owners) or bool(mode & ~limit)
         items.append(f"{file.name} UID={info.st_uid}, {mode:04o}")
-    if not present and code in {"U-20", "U-21"}:
+    if code == "U-20":
+        items.insert(0, U20_GUIDE)
+    if not present and not uncertain and code in {"U-20", "U-21"}:
+        if code == "U-20" or journald_only():
+            items.append("적용 대상 설정 파일이 없습니다." if code == "U-20" else "journald만 가동 중입니다.")
+            return "not_applicable", " · ".join(items)
         uncertain = True
     status = "fail" if failed else "unknown" if uncertain else "pass"
     return status, " · ".join(items) or "파일 메타데이터를 읽지 못했습니다."
 
 
-def local_accounts():
-    records = [line.split(":") for line in Path("/etc/passwd").read_text().splitlines() if line]
+def local_accounts(passwd_path="/etc/passwd"):
+    records = [line.split(":") for line in Path(passwd_path).read_text().splitlines() if line]
     if any(len(parts) != 7 or not parts[2].isdecimal() for parts in records) or not records:
         raise ValueError("Invalid passwd entries")
     return records
 
 
-def account_observations():
+def account_observations(passwd_path="/etc/passwd", shadow_path="/etc/shadow"):
     try:
-        records = local_accounts()
+        records = local_accounts(passwd_path)
     except (OSError, ValueError):
         return {}
     uids = Counter(int(row[2]) for row in records)
@@ -137,10 +192,22 @@ def account_observations():
         "U-10": ("fail" if duplicate_uids else "pass", f"로컬 중복 UID {duplicate_uids}개"),
     }
     try:
-        shadow = {line.partition(":")[0] for line in Path("/etc/shadow").read_text().splitlines() if ":" in line}
+        shadow = {fields[0]: fields[1] for line in Path(shadow_path).read_text().splitlines()
+                  if len(fields := line.split(":", 2)) == 3}
     except (OSError, UnicodeError):
         return results
-    unprotected = sum(row[1] not in ("!", "!!", "*") and (row[1] != "x" or row[0] not in shadow) for row in records)
+    def locked(value):
+        return value.startswith(("!", "*")) or value in {"NP", "UP"}
+
+    def protected(row):
+        if locked(row[1]):
+            return True
+        value = shadow.get(row[0], "")
+        return row[1] == "x" and (locked(value) or bool(re.fullmatch(
+            r"\$[0-9A-Za-z_-]+\$.+|[./0-9A-Za-z]{13}(?:[./0-9A-Za-z]{11})*", value
+        )))
+
+    unprotected = sum(not protected(row) for row in records)
     results["U-04"] = (
         "fail" if unprotected else "pass",
         f"shadow 참조 또는 잠금 확인이 필요한 로컬 계정 {unprotected}개",
@@ -322,7 +389,7 @@ def controls_for(family, label, platform, service_available, command, nginx_resp
     unavailable = "설정과 운영 정책을 검토해 판정할 항목입니다."
     if not service_available:
         unavailable = "선택한 서비스의 가동 유닛을 확인하지 못했습니다."
-    elif not supported_linux(platform):
+    elif family != "linux" and not supported_linux(platform):
         unavailable = "자동 수집 대상 OS는 Ubuntu 24.04, Rocky Linux 9, Amazon Linux 2023입니다."
     elif family == "linux":
         observed = account_observations()
@@ -337,7 +404,9 @@ def controls_for(family, label, platform, service_available, command, nginx_resp
         if entry["scope"] != family or not entry.get("page") or (codes is not None and code not in codes):
             continue
         status, evidence = observed.get(code, ("unknown", unavailable))
-        if status != "unknown":
+        if status == "not_applicable":
+            status, assessment = "unknown", "not_applicable"
+        elif status != "unknown":
             assessment = "automatic"
         elif entry["method"] == "manual" or not supported_linux(platform):
             assessment = "manual"
