@@ -62,8 +62,8 @@ run "default_ubuntu_stack_boots_within_limits" {
     condition = (
       alltrue([for node in values(var.instances) : node.ssh_user == "ubuntu"]) &&
       var.target_architecture.ssh_user == "ubuntu" &&
-      var.telegram_ssm_prefix == "/albatross-ubuntu/telegram"
+      var.telegram_ssm_prefix == "/albatross-amazon/telegram"
     )
-    error_message = "SSH 사용자는 ubuntu, Telegram 경로는 /albatross-ubuntu/telegram 이어야 합니다."
+    error_message = "SSH 사용자는 ubuntu, Telegram 경로는 Amazon 구성과 같은 /albatross-amazon/telegram 이어야 합니다."
   }
 }

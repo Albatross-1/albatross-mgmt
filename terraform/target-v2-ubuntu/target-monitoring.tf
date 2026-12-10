@@ -2,6 +2,7 @@
 #  1) setup.sh에 데이터 EBS의 볼륨 ID(volume_serial)를 넘깁니다. Ubuntu에는 /dev/sdf 링크가 없어
 #     /dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_<볼륨ID>로 디스크를 찾습니다.
 #  2) cloud-init runcmd 맨 앞에서 APT 저장소를 https로 바꿉니다(telegraf.tf의 ubuntu_apt_https_commands).
+#  3) user data 16KB 한도 때문에 recovery.py 사본에서 줄 끝 주석과 빈 줄도 뺍니다(아래 python_trailing_comments).
 #
 # [모니터링] 모니터링 EC2 최대 3대(AZ a, c + 제3 AZ b). 각 서버에 Prometheus + Grafana + Loki + 복구 프로그램, 별도 EBS.
 # 서버가 만들어지면 cloud-init(user_data)이 서비스를 자동으로 실행합니다.
@@ -16,6 +17,12 @@ locals {
   # 서버에 넣는 설정 파일에서 주석만 있는 줄을 뺍니다. EC2 user data 한도(16KB, 압축 후)가 있어서 주석이 많은 파일의 크기를 줄입니다.
   # 저장소의 원본 파일은 그대로이고, 서버에 들어가는 사본에서만 빠집니다. 줄 중간의 주석은 남습니다.
   comment_lines = "/(?m)^[ \\t]*#[^\\n]*\\n/"
+  # [Ubuntu 전용] recovery.py는 줄 끝 주석(공백 뒤 #, 뒤에 따옴표가 없는 경우)과 빈 줄도 뺍니다.
+  # Ubuntu는 AWS CLI 설치·APT 설정으로 setup.sh가 커서 user data 16KB 한도에 맞추기 위함입니다.
+  # 문자열 안의 #은 지우지 않으며, 바뀌는 것은 모듈 docstring의 빈 줄뿐입니다(실행 동작 동일).
+  # 큰따옴표는 웹 콘솔의 HCL 파서 때문에 \x22로 적습니다.
+  python_trailing_comments = "/(?m)[ \\t]+#[^\\n'\\x22]*$/"
+  blank_lines              = "/(?m)^[ \\t]*\\n/"
 
   monitoring_files = {
     for zone, ip in local.monitoring_ips : zone => {
@@ -24,7 +31,7 @@ locals {
         project          = var.project, region = var.aws_region, telegram_prefix = var.telegram_ssm_prefix
         volume_serial    = replace(aws_ebs_volume.monitoring[zone].id, "-", "")
       }), local.comment_lines, "")
-      "/opt/albatross/recovery.py" = replace(file("${path.module}/monitoring/recovery.py"), local.comment_lines, "")
+      "/opt/albatross/recovery.py" = replace(replace(replace(file("${path.module}/monitoring/recovery.py"), local.comment_lines, ""), local.python_trailing_comments, ""), local.blank_lines, "")
       "/etc/albatross-mon/prometheus.yml" = templatefile("${path.module}/monitoring/prometheus.yml.tftpl", {
         prometheus_targets = jsonencode([for i in values(local.monitoring_ips) : "${i}:9090"])
         grafana_targets    = jsonencode([for i in values(local.monitoring_ips) : "${i}:3000"])
