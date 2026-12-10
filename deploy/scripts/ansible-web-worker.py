@@ -1017,7 +1017,7 @@ class Worker:
             state = "partial"
         return state, installed, first_start
 
-    def start(self, run, stack, root, targets, db, record, *, installed):
+    def start(self, run, stack, root, targets, db, record, *, installed, rolling_update=False):
         vpc = run["vpc_id"]
         ident = run["run_id"]
         patroni = any(role == "db_standby" for _, role in targets.values())
@@ -1046,7 +1046,10 @@ class Worker:
             if patroni:
                 self.bootstrap_patroni(run, stack, root, targets, record)
                 self.service(run, stack, root, "postgresql", "start", db, patroni=True)
-            if self.exec_playbook(run, stack, root, "deploy.yml", on_tick=follow_checkpoints) != 0:
+            if self.exec_playbook(
+                run, stack, root, "deploy.yml", on_tick=follow_checkpoints,
+                variables={"albatross_rolling_update": True} if rolling_update else None,
+            ) != 0:
                 raise Blocked("playbook_failed", failed_step or "deployment")
 
         self.verify_services(run, stack, root, db, record, start=installed, patroni=patroni)
@@ -1128,7 +1131,10 @@ class Worker:
                                 checkpoint("deployment", "running", "vault_generated")
                             checkpoint("deployment", "running", "playbook_started")
                             with self.prepare_release(root):
-                                self.start(run, stack, root, targets, db, checkpoint, installed=installed and not worktree)
+                                self.start(
+                                    run, stack, root, targets, db, checkpoint,
+                                    installed=installed and not worktree, rolling_update=not first_start,
+                                )
                         service_state = "running"
                     if stack.state() != state:
                         raise Blocked("terraform_state_changed")
