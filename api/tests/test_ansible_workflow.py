@@ -132,7 +132,7 @@ class DeploymentStoreTests(unittest.TestCase):
     def test_release_accepts_monitoring_installed_by_terraform(self):
         names = set((*PLAYBOOKS, *SUPPORT_FILES, *(f"roles/{role}/tasks/main.yml" for role in ROLE_NAMES)))
         names.difference_update(LEGACY_MONITORING_FILES)
-        names.update(("deploy-monitoring-access.yml", "tasks/prepare-postgresql-uuid.yml"))
+        names.add("tasks/prepare-debian-repositories.yml")
         files = dict.fromkeys(names, "# release content\n")
         for name, content in files.items():
             path = self.path / name
@@ -142,7 +142,7 @@ class DeploymentStoreTests(unittest.TestCase):
         revision = digest(files)
         self.assertEqual(pinned_source(self.path, revision), files)
 
-        (self.path / "deploy-monitoring-access.yml").write_text("# edited access playbook\n", encoding="utf-8")
+        (self.path / "tasks/prepare-debian-repositories.yml").write_text("# edited repositories\n", encoding="utf-8")
         with self.assertRaisesRegex(WorkflowError, "source_changed"):
             pinned_source(self.path, revision)
 

@@ -1,0 +1,37 @@
+---
+# 관리 노드에서 대상 그룹과 배포 파일을 확인해 원격 설치 전에 누락을 발견한다.
+- name: 배포 인벤토리와 애플리케이션 파일 사전 확인
+  hosts: localhost
+  gather_facts: false
+  any_errors_fatal: true
+  vars:
+    albatross_progress_step: preflight
+  tasks:
+    - name: 필수 Web 및 API와 기본 DB 인벤토리 그룹 확인
+      ansible.builtin.assert:
+        that:
+          - groups.get('web', []) | length > 0
+          - groups.get('api', []) | length > 0
+          - groups.get('db', []) | length == 1
+          - groups.get('db_standby', []) | length in [0, 1]
+          - >-
+            not groups.get('db_standby') or
+            (groups['web'] | length == 2 and groups['api'] | length == 2 and
+             hostvars[groups['db'][0]].db_hostname is match('^db-writer\.[a-zA-Z0-9.-]+$'))
+        fail_msg: Web·API·DB 그룹을 확인하세요. Patroni 구성은 Web 2대, API 2대, DB 2대와 Writer DNS가 필요합니다.
+
+    - name: 관리 노드의 빌드 결과와 Linux 실행 파일 확인
+      vars:
+        albatross_progress_checkpoint: true
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: >-
+        {{
+          [api_uv_binary]
+          + ([] if web_github_release is defined or github_release_socket is defined
+            else [(web_build_dir | default(playbook_dir ~ '/../../../example-fe/dist')) ~ '/index.html'])
+          + ([] if api_github_release is defined or github_release_socket is defined
+            else [(api_source_dir | default(playbook_dir ~ '/../../../example-be')) ~ '/uv.lock'])
+        }}
+      register: artifact
+      failed_when: not (artifact.stat.isreg | default(false))

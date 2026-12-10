@@ -1,0 +1,18 @@
+---
+- name: Nginx 설치와 정적 웹 파일 준비
+  ansible.builtin.import_tasks: install.yml
+
+- name: Nginx 자동 복구 정책 적용
+  ansible.builtin.import_tasks: restart-policy.yml
+
+# Nginx가 새 설정을 검사한 뒤에만 다시 로드를 예약한다.
+- name: 사이트와 Nginx 상태 응답 설정
+  ansible.builtin.template:
+    src: nginx-web.conf.j2
+    dest: "{{ nginx_config_path }}"
+    owner: root
+    group: root
+    mode: "0644"
+    backup: true
+    validate: "/usr/sbin/nginx -t -c %s"
+  notify: Nginx 설정 다시 로드

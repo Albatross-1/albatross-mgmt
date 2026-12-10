@@ -1,57 +1,27 @@
 ---
-# 관리 노드에서 대상 그룹과 배포 파일을 확인해 원격 설치 전에 누락을 발견한다.
 - name: 배포 인벤토리와 애플리케이션 파일 사전 확인
-  hosts: localhost
-  gather_facts: false
-  any_errors_fatal: true
-  vars:
-    albatross_progress_step: preflight
-  tasks:
-    - name: 필수 Web 및 API와 기본 DB 인벤토리 그룹 확인
-      ansible.builtin.assert:
-        that:
-          - groups.get('web', []) | length > 0
-          - groups.get('api', []) | length > 0
-          - groups.get('db', []) | length == 1
-          - groups.get('db_standby', []) | length in [0, 1]
-          - >-
-            not groups.get('db_standby') or
-            (groups['web'] | length == 2 and groups['api'] | length == 2 and
-             hostvars[groups['db'][0]].db_hostname is match('^db-writer\.[a-zA-Z0-9.-]+$'))
-        fail_msg: Web·API·DB 그룹을 확인하세요. Patroni 구성은 Web 2대, API 2대, DB 2대와 Writer DNS가 필요합니다.
-
-    - name: 관리 노드의 빌드 결과와 Linux 실행 파일 확인
-      vars:
-        albatross_progress_checkpoint: true
-      ansible.builtin.stat:
-        path: "{{ item }}"
-      loop: >-
-        {{
-          [api_uv_binary]
-          + ([] if web_github_release is defined or github_release_socket is defined
-            else [(web_build_dir | default(playbook_dir ~ '/../../../example-fe/dist')) ~ '/index.html'])
-          + ([] if api_github_release is defined or github_release_socket is defined
-            else [(api_source_dir | default(playbook_dir ~ '/../../../example-be')) ~ '/uv.lock'])
-        }}
-      register: artifact
-      failed_when: not (artifact.stat.isreg | default(false))
+  ansible.builtin.import_playbook: verify-deployment-inputs.yml
 
 # 최초 부팅이 끝난 뒤에야 저장소 설정과 소프트웨어 설치를 시작한다.
 - name: 인스턴스 연결을 기다리고 패키지 저장소 준비
   ansible.builtin.import_playbook: prepare-hosts.yml
   vars:
-    albatross_prepare_hosts: web:api:db:db_standby:db_restore
+    albatross_prepare_hosts: >-
+      {{ 'web:!web' if albatross_workloads_prepared | default(false) | bool else 'web:api:db:db_standby:db_restore' }}
 
 # 인프라에서 준비한 수집기의 응답을 확인하고 기존 Albatross 수집기의 설정을 맞춘다.
 - name: 기존 Telegraf 설정과 지표 응답 확인
   ansible.builtin.import_playbook: deploy-observability.yml
+  vars:
+    telegraf_discover_legacy_loki_web: true
+    telegraf_hosts: >-
+      {{ 'web:!web' if albatross_workloads_prepared | default(false) | bool else 'web:api:db:db_standby:db_restore:vmware' }}
 
 # 단일 DB는 PostgreSQL을 설치한다. Patroni 구성은 기존 클러스터의 현재 쓰기 노드에 앱 DB를 준비한다.
 - name: 단일 DB 구성의 PostgreSQL 먼저 배포
   ansible.builtin.import_playbook: deploy-db.yml
   vars:
-    db_deploy_hosts: db
-  when: not groups.get('db_standby')
+    db_deploy_hosts: "{{ 'db:!db' if groups.get('db_standby') else 'db' }}"
 
 - name: Patroni 쓰기 노드에서 애플리케이션 DB 준비
   ansible.builtin.import_playbook: deploy-patroni-app-db.yml
@@ -72,8 +42,9 @@
 - name: 기존 수집기에 생성된 Nginx 로그 경로 등록
   ansible.builtin.import_playbook: deploy-observability.yml
   vars:
-    telegraf_hosts: web
-  when: albatross_loki is defined
+    telegraf_hosts: >-
+      {{ 'albatross_legacy_loki_web' if groups.get('albatross_legacy_loki_web')
+         and not albatross_workloads_prepared | default(false) | bool else 'web:!web' }}
 
 # 등록된 AZ A 프록시는 웹과 API 양쪽의 준비 상태를 확인한 뒤 설치한다.
 - name: 웹과 API 준비 후 선택된 AZ A 프록시 배포
@@ -82,4 +53,7 @@
 # S3가 설정되면 현재 쓰기 노드에서 초기 백업을 만들고 Patroni 두 노드에 일정을 등록한다.
 - name: API의 스키마 조회 확인 후 초기 백업 저장
   ansible.builtin.import_playbook: backup-db.yml
+  vars:
+    albatross_backup_hosts: >-
+      {{ 'db:!db' if albatross_run_initial_backup_separately | default(false) | bool else 'db:db_standby' }}
   when: backup_bucket | default('') | length > 0

@@ -1,6 +1,6 @@
 ---
 - name: 현재 Primary의 논리 백업과 일일 일정 준비
-  hosts: db:db_standby
+  hosts: "{{ albatross_backup_hosts | default('db:db_standby') }}"
   gather_facts: false
   become: true
   any_errors_fatal: true

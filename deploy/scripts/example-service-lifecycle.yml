@@ -4,56 +4,82 @@
   gather_facts: false
   become: true
   any_errors_fatal: true
+  vars:
+    lifecycle_target: >-
+      {{ lifecycle_targets[inventory_hostname] if lifecycle_targets is defined
+         else {'unit': lifecycle_unit, 'port': lifecycle_port} }}
   tasks:
-    - name: systemd 유닛 설치 상태 확인
-      ansible.builtin.command:
-        argv: [systemctl, show, --value, --property=LoadState, "{{ lifecycle_unit }}.service"]
-      register: unit_load
-      changed_when: false
-      failed_when: unit_load.stdout not in ['loaded', 'not-found']
+    - name: 가동 대상의 SSH 연결과 운영체제 확인
+      when: lifecycle_verify_identity | default(false) | bool
+      block:
+        - name: 등록한 SSH 연결이 준비될 때까지 대기
+          ansible.builtin.wait_for_connection:
+            connect_timeout: 5
+            sleep: 2
+            timeout: 35
 
-    # 상태 조회에서는 유닛을 변경하는 태스크를 건너뛴다.
-    - name: 설치된 유닛에 시작 또는 중지 적용
-      ansible.builtin.systemd_service:
-        name: "{{ lifecycle_unit }}"
-        state: "{{ 'started' if lifecycle_action == 'start' else 'stopped' }}"
-      when: lifecycle_action != 'observe' and unit_load.stdout == 'loaded'
+        - name: 등록된 배포판 정보 수집
+          ansible.builtin.setup:
+            gather_subset: ['!all', '!min', distribution]
 
-    - name: systemd 유닛의 현재 가동 상태 조회
-      ansible.builtin.command:
-        argv: [systemctl, show, --value, --property=ActiveState, "{{ lifecycle_unit }}.service"]
-      register: unit_state
-      changed_when: false
-      failed_when: unit_state.stdout | length == 0
+        - name: 배포판과 버전이 등록한 스택과 일치하는지 확인
+          ansible.builtin.assert:
+            that:
+              - ansible_facts.distribution == albatross_expected_distribution
+              - ansible_facts.distribution_version == albatross_expected_release
 
-    - name: 서비스 포트 수신 상태 확인
-      ansible.builtin.wait_for:
-        host: "{{ ansible_host if lifecycle_unit == 'patroni' else '127.0.0.1' }}"
-        port: "{{ lifecycle_port }}"
-        state: "{{ 'stopped' if lifecycle_action == 'stop' else 'started' }}"
-        timeout: "{{ 2 if lifecycle_action == 'observe' else 30 }}"
-      register: listener
-      failed_when: >-
-        lifecycle_action != 'observe' and (listener.state | default('unknown')
-        != ('stopped' if lifecycle_action == 'stop' else 'started'))
+    - name: 등록된 서비스 역할의 상태 조회와 변경 처리
+      when: lifecycle_targets is not defined or inventory_hostname in lifecycle_targets
+      block:
+        - name: systemd 유닛 설치 상태 확인
+          ansible.builtin.command:
+            argv: [systemctl, show, --value, --property=LoadState, "{{ lifecycle_target.unit }}.service"]
+          register: unit_load
+          changed_when: false
+          failed_when: unit_load.stdout not in ['loaded', 'not-found']
 
-    - name: 유닛 상태가 요청한 시작 또는 중지와 일치하는지 확인
-      ansible.builtin.assert:
-        that:
-          - >-
-            (lifecycle_action == 'start' and unit_state.stdout == 'active') or
-            (lifecycle_action == 'stop' and unit_state.stdout in ['inactive', 'failed'])
-      when: lifecycle_action != 'observe'
+        # 상태 조회에서는 유닛을 변경하는 태스크를 건너뛴다.
+        - name: 설치된 유닛에 시작 또는 중지 적용
+          ansible.builtin.systemd_service:
+            name: "{{ lifecycle_target.unit }}"
+            state: "{{ 'started' if lifecycle_action == 'start' else 'stopped' }}"
+          when: lifecycle_action != 'observe' and unit_load.stdout == 'loaded'
 
-    # 유닛 설치 여부와 포트 수신 상태를 함께 관리 노드에 기록한다.
-    - name: 관리 노드에 확인한 서비스 상태 기록
-      vars:
-        ansible_remote_tmp: /tmp/ansible-local-task
-      ansible.builtin.copy:
-        dest: "/runtime/progress/{{ lifecycle_unit }}-{{ inventory_hostname }}.json"
-        mode: "0600"
-        content: "{{ {'installed': unit_load.stdout == 'loaded', 'unit': unit_state.stdout,
-                      'listening': listener.state | default('') == 'started'} | to_json }}"
-      delegate_to: localhost
-      become: false
-      when: lifecycle_action == 'observe'
+        - name: systemd 유닛의 현재 가동 상태 조회
+          ansible.builtin.command:
+            argv: [systemctl, show, --value, --property=ActiveState, "{{ lifecycle_target.unit }}.service"]
+          register: unit_state
+          changed_when: false
+          failed_when: unit_state.stdout | length == 0
+
+        - name: 서비스 포트 수신 상태 확인
+          ansible.builtin.wait_for:
+            host: "{{ ansible_host if lifecycle_target.unit == 'patroni' else '127.0.0.1' }}"
+            port: "{{ lifecycle_target.port }}"
+            state: "{{ 'stopped' if lifecycle_action == 'stop' else 'started' }}"
+            timeout: "{{ 2 if lifecycle_action == 'observe' else 30 }}"
+          register: listener
+          failed_when: >-
+            lifecycle_action != 'observe' and (listener.state | default('unknown')
+            != ('stopped' if lifecycle_action == 'stop' else 'started'))
+
+        - name: 유닛 상태가 요청한 시작 또는 중지와 일치하는지 확인
+          ansible.builtin.assert:
+            that:
+              - >-
+                (lifecycle_action == 'start' and unit_state.stdout == 'active') or
+                (lifecycle_action == 'stop' and unit_state.stdout in ['inactive', 'failed'])
+          when: lifecycle_action != 'observe'
+
+        # 유닛 설치 여부와 포트 수신 상태를 함께 관리 노드에 기록한다.
+        - name: 관리 노드에 확인한 서비스 상태 기록
+          vars:
+            ansible_remote_tmp: /tmp/ansible-local-task
+          ansible.builtin.copy:
+            dest: "/runtime/progress/{{ lifecycle_target.unit }}-{{ inventory_hostname }}.json"
+            mode: "0600"
+            content: "{{ {'installed': unit_load.stdout == 'loaded', 'unit': unit_state.stdout,
+                          'listening': listener.state | default('') == 'started'} | to_json }}"
+          delegate_to: localhost
+          become: false
+          when: lifecycle_action == 'observe'
