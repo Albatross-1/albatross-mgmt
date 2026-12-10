@@ -10,6 +10,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { MouseEvent } from 'react'
 import { formatMetric } from './metricFormat'
 import type { MetricsSnapshot, MetricSeries } from './metricsData'
+import { networkChartLimit } from './networkChartScale'
 import { formatTime } from './time'
 
 use([LineChart, BarChart, GridComponent, SVGRenderer])
@@ -58,8 +59,11 @@ export default function ServerMetricsChart({ snapshot, onReloadIssue }: { snapsh
   const ids = shown[view]
   const last = frames.at(-1)
   const measuredCapacity = snapshot.network_capacity_bytes_per_second
-  const networkPeak = Math.max(1, ...frames.map(({ network }) => network ?? 0))
-  const networkScale = measuredCapacity && measuredCapacity > 0 ? measuredCapacity : networkPeak
+  const hasLinkCapacity = typeof measuredCapacity === 'number' && Number.isFinite(measuredCapacity) && measuredCapacity > 0
+  const networkPeak = Math.max(0, ...frames.map(({ network, rx, tx }) =>
+    view === 'network' ? Math.max(rx ?? 0, tx ?? 0) : network ?? 0))
+  const networkLimit = networkChartLimit(networkPeak)
+  const networkScale = hasLinkCapacity ? measuredCapacity : networkLimit
   const values = useMemo(() => Object.fromEntries(ids.map((id) => [id, frames.map((frame) =>
     [frame.at, id === 'network' && frame[id] !== null ? frame[id] * 100 / networkScale : frame[id]])])) as Record<SeriesId, [number, number | null][]>,
   [frames, ids, networkScale])
@@ -82,13 +86,14 @@ export default function ServerMetricsChart({ snapshot, onReloadIssue }: { snapsh
     const muted = color.getPropertyValue('--muted').trim()
     const label = { color: muted, fontSize: 10 }
     const percent = view !== 'network'
+    const yMax = percent ? Math.max(100, ...ids.flatMap((id) => values[id].map(([, value]) => value ?? 0))) : networkLimit
     const options: ChartOptions = {
       animation: false,
       grid: { left: 44, right: 14, top: 12, bottom: 24 },
       xAxis: { type: 'time', min: frames[0].at === last.at ? last.at - 30_000 : frames[0].at, max: last.at,
         axisLabel: { ...label, hideOverlap: true, formatter: (at: number) => formatTime(at).slice(0, 5) },
         splitNumber: 4, axisTick: { show: false }, splitLine: { show: false } },
-      yAxis: { type: 'value', min: 0, max: percent ? Math.max(100, ...ids.flatMap((id) => values[id].map(([, value]) => value ?? 0))) : undefined,
+      yAxis: { type: 'value', min: 0, max: yMax,
         splitNumber: 4, axisLabel: { ...label, formatter: (value: number) => percent ? formatMetric(value, '%') : decimal.format(value / 1000) },
         splitLine: { lineStyle: { color: line } } },
       series: ids.map((id): LineSeriesOption | BarSeriesOption => {
@@ -102,7 +107,7 @@ export default function ServerMetricsChart({ snapshot, onReloadIssue }: { snapsh
       }),
     }
     chart.current.setOption(options, { replaceMerge: ['series'] })
-  }, [frames, hasSamples, hover?.id, ids, last, style, values, view])
+  }, [frames, hasSamples, hover?.id, ids, last, networkLimit, style, values, view])
 
   function choose(next: View) {
     if (view === next) return
@@ -173,7 +178,9 @@ export default function ServerMetricsChart({ snapshot, onReloadIssue }: { snapsh
         </div>}
       </div>
       {view === 'all' && values.network.some(([, value]) => value !== null) &&
-        <p className="console-metric-note">네트워크는 {measuredCapacity && measuredCapacity > 0 ? '확인된 링크 용량' : '표시 구간 최고값'} 대비 비율</p>}
+        <p className="console-metric-note">{hasLinkCapacity
+          ? `네트워크 100% = 링크 용량 ${valueLabel('network', networkScale)}`
+          : `네트워크 100% = 그래프 기준 ${valueLabel('network', networkScale)}`}</p>}
       <details className="detail-disclosure"><summary>최근 샘플 보기</summary>
         <dl className="console-resource-facts">
           {frames.slice(-8).reverse().map((frame) => <div key={frame.at}><dt>{formatTime(frame.at)} KST</dt>
