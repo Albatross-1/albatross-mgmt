@@ -4,6 +4,15 @@
   gather_facts: false
   become: true
   tasks:
+    - name: Require the controller-generated audit archive and report path
+      ansible.builtin.assert:
+        that:
+          - albatross_cce_archive is defined
+          - albatross_report_path is defined
+        fail_msg: >-
+          audit.yml needs albatross_cce_archive and albatross_report_path. The CCE worker
+          supplies both; for a standalone run, build the CCE archive and pass both variables.
+
     - name: Collect configuration evidence
       block:
         - name: Begin staging the audit archive
