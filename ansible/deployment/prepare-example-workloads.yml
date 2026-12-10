@@ -1,0 +1,51 @@
+---
+- name: 배포 자산과 인벤토리 사전 검증
+  ansible.builtin.import_playbook: verify-deployment-inputs.yml
+  tags: [api, web]
+
+- name: 설치할 서버의 최초 부팅과 패키지 저장소 준비
+  ansible.builtin.import_playbook: prepare-hosts.yml
+  vars:
+    albatross_prepare_hosts: "{{ albatross_prepare_role | default('web:!web') }}"
+  tags: [api, web]
+
+- name: 데이터베이스를 기다리는 동안 FastAPI 설치와 설정 준비
+  hosts: api
+  become: true
+  any_errors_fatal: true
+  vars:
+    api_prepare_database: true
+  tasks:
+    - name: 검증한 앱 소스와 잠금 의존성 설치
+      ansible.builtin.import_role:
+        name: example_api
+        tasks_from: install
+
+    - name: DB 스키마 초기화와 앱 기동에 사용할 설정 저장
+      ansible.builtin.import_role:
+        name: example_api
+        tasks_from: prepare
+  tags: [api]
+
+- name: FastAPI가 준비될 때까지 Nginx 파일과 관측 설정 준비
+  hosts: web
+  strategy: linear
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Nginx 실행을 대기시키고 웹 자산과 설정 설치
+      ansible.builtin.import_role:
+        name: example_web
+        tasks_from: prepare
+
+    - name: Nginx 지표 수집과 로그 접근 권한 준비
+      ansible.builtin.import_role:
+        name: example_web
+        tasks_from: telemetry
+  tags: [web]
+
+- name: 웹 로그 경로와 각 노드의 기존 수집기 응답 확인
+  ansible.builtin.import_playbook: deploy-observability.yml
+  vars:
+    telegraf_serial: "100%"
+  tags: [metrics]

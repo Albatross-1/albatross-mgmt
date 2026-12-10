@@ -54,7 +54,7 @@
 ### 0-5. 아직 자동이 아닌 것 (솔직한 현재 상태)
 - **SSH 공개 키는 자동입니다.** 팀 설치 프로그램이 관리 서버마다 키 한 쌍을 만들고, 그 공개 키를 웹 콘솔 컨테이너에 연결해 두어서 Terraform이 알아서 찾습니다. (3장)
 - **접속 허용 IP는 `terraform.tfvars`에 한 줄을 적어야 합니다.** 인터넷에서 IP를 자동 조회하는 방식은 "인프라 삭제"를 막아 제거했습니다. 적지 않으면 인프라는 만들어지지만 ALB 접속이 모두 닫혀 있고, 나중에 추가할 수 있습니다. (3장)
-- Ansible은 Nginx, API, PostgreSQL, etcd를 설치합니다. Telegraf는 EC2가 처음 부팅될 때 Terraform이 넣은 설정으로 설치됩니다.
+- Ansible은 Nginx, API, PostgreSQL, etcd를 설치합니다. Telegraf는 EC2가 처음 부팅될 때 `/etc/os-release`의 OS를 확인하고, Amazon Linux에서는 `dnf`로 설치합니다.
 - **Grafana 화면 열기**는 보안상 인터넷에 열지 않고 SSM 통로로만 접속합니다.
 
 ## 1. 이 폴더가 하는 일

@@ -3,6 +3,7 @@
   ansible.builtin.systemd_service:
     name: "{{ nginx_service }}"
     state: reloaded
+  when: not albatross_workload_staging | default(false) | bool
 
 - name: Web Telegraf의 Nginx 관측 설정 반영
   ansible.builtin.systemd_service:

@@ -6,9 +6,31 @@ exec >>/var/log/albatross-telegraf.log 2>&1
 FPR=24C975CBA61A024EE1B631787C3D57159FC2F927
 KEYURL=https://repos.influxdata.com/influxdata-archive.key
 
-echo "[$(date -u +%FT%TZ)] telegraf 설치 시작"
+os_release=/etc/os-release
+[ -r "$os_release" ] || os_release=/usr/lib/os-release
+if [ ! -r "$os_release" ]; then
+  echo "Telegraf 설치에 필요한 OS 정보를 읽을 수 없습니다."
+  exit 1
+fi
+. "$os_release"
+case "${ID:-}" in
+  amzn)
+    package_manager=dnf
+    install_package=install_telegraf_dnf
+    ;;
+  ubuntu)
+    package_manager=apt-get
+    install_package=install_telegraf_apt
+    ;;
+  *)
+    echo "Telegraf 설치를 지원하지 않는 OS입니다 (${ID:-unknown})."
+    exit 1
+    ;;
+esac
 
-add_repo() {
+echo "[$(date -u +%FT%TZ)] Telegraf 설치 및 설정 시작 (${PRETTY_NAME:-$ID}, $package_manager)"
+
+add_influxdata_dnf_repo() {
   if command -v gpg >/dev/null; then
     tmp=$(mktemp) || return 1
     curl --fail --silent --show-error --location --max-time 30 -o "$tmp" "$KEYURL" || { rm -f "$tmp"; return 1; }
@@ -29,21 +51,57 @@ gpgkey = https://repos.influxdata.com/influxdata-archive.key
 REPO
 }
 
-install_telegraf() {
-  command -v telegraf >/dev/null && return 0
-  add_repo || return $?
+install_telegraf_dnf() {
+  add_influxdata_dnf_repo || return $?
   dnf install -y telegraf || return 1
 }
 
-if [ "${1:-}" != "--configure-only" ]; then
-  for i in $(seq 1 30); do
-    install_telegraf; rc=$?
-    [ "$rc" -eq 0 ] && break
-    [ "$rc" -eq 2 ] && { echo "설치를 포기합니다(보안 검사 실패)"; exit 2; }
-    echo "시도 $i 실패, 20초 뒤 다시 시도합니다"; sleep 20
+install_telegraf_apt() (
+  export DEBIAN_FRONTEND=noninteractive
+  # Ubuntu EC2의 사설 서브넷에서는 TCP 443으로 패키지 미러에 연결합니다.
+  ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+  if [ -f "$ubuntu_sources" ] && grep -q '^URIs:.*http://' "$ubuntu_sources"; then
+    sed -i '/^URIs:/s|http://|https://|g' "$ubuntu_sources" || exit 1
+  fi
+  apt-get -o APT::Update::Error-Mode=any update || exit 1
+  apt-get install -y ca-certificates curl gnupg || exit 1
+
+  tmp=$(mktemp -d) || exit 1
+  trap 'rm -rf "$tmp"' EXIT
+  chmod 0700 "$tmp"
+  curl --fail --silent --show-error --location --max-time 30 -o "$tmp/influx.key" "$KEYURL" || exit 1
+  gpg --homedir "$tmp" --batch --import "$tmp/influx.key" || exit 1
+  gpg --homedir "$tmp" --batch --export "$FPR" >"$tmp/influx.gpg" || exit 1
+  [ -s "$tmp/influx.gpg" ] || { echo "InfluxData 서명 키 지문을 확인하지 못했습니다."; exit 2; }
+  install -D -m 0644 "$tmp/influx.gpg" /etc/apt/keyrings/influxdata.gpg || exit 1
+  printf '%s\n' 'deb [signed-by=/etc/apt/keyrings/influxdata.gpg] https://repos.influxdata.com/debian stable main' \
+    >/etc/apt/sources.list.d/influxdata.list || exit 1
+  apt-get -o APT::Update::Error-Mode=any update || exit 1
+  apt-get install -y telegraf
+)
+
+if [ "${1:-}" != "--configure-only" ] && ! command -v telegraf >/dev/null; then
+  if ! command -v "$package_manager" >/dev/null; then
+    echo "Telegraf 설치에 필요한 $package_manager 명령을 찾을 수 없습니다."
+    exit 1
+  fi
+  for attempt in {1..30}; do
+    if "$install_package"; then
+      break
+    else
+      rc=$?
+    fi
+    if [ "$rc" -eq 2 ]; then
+      echo "InfluxData 키 검증에 실패해 Telegraf 설치를 중단합니다."
+      exit 2
+    fi
+    if [ "$attempt" -lt 30 ]; then
+      echo "설치 시도 $attempt 실패, 20초 뒤 다시 시도합니다."
+      sleep 20
+    fi
   done
 fi
-command -v telegraf >/dev/null || { echo "telegraf 설치 실패"; exit 1; }
+command -v telegraf >/dev/null || { echo "Telegraf 설치 실패"; exit 1; }
 set -e
 
 config=/etc/telegraf/telegraf.d
@@ -76,6 +134,8 @@ if [ -f /opt/albatross/telegraf-loki.conf ]; then
       printf '[Service]\nEnvironmentFile=%s\n' "$loki_env"
       if grep -Fqx '[[inputs.execd]]' /opt/albatross/telegraf-loki.conf; then
         printf 'SupplementaryGroups=systemd-journal\n'
+      elif [ "$ID" = ubuntu ]; then
+        printf 'SupplementaryGroups=adm\n'
       fi
     } >"$dropins/albatross-loki.conf"
     install -m 0644 /opt/albatross/telegraf-loki.conf "$config/albatross-loki.conf"

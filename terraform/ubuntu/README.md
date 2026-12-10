@@ -26,7 +26,7 @@ Terraform 계획을 확인하고 적용하면 ACM 인증서 발급과 DNS 검증
 
 ## 모니터링
 
-기본 구성에서 모니터링 EC2는 첫 부팅에 Docker 이미지를 내려받아 Prometheus, Grafana, Loki를 실행합니다. Alertmanager와 EC2 복구 서비스도 함께 시작합니다. Grafana에는 Prometheus와 Loki 데이터 소스가 등록됩니다. Web·API·DB와 모니터링 EC2는 Telegraf를 설치하며, 서비스 로그는 같은 AZ의 Loki로 보냅니다. etcd witness의 부팅 설정에는 Telegraf 설치가 없습니다.
+기본 구성에서 모니터링 EC2는 첫 부팅에 Docker 이미지를 내려받아 Prometheus, Grafana, Loki를 실행합니다. Alertmanager와 EC2 복구 서비스도 함께 시작합니다. Grafana에는 Prometheus와 Loki 데이터 소스가 등록됩니다. Web·API·DB와 모니터링 EC2는 부팅 시 OS를 확인해 Ubuntu에서 `apt-get`으로 Telegraf를 설치합니다. 서비스 로그는 같은 AZ의 Loki로 보냅니다. etcd witness의 부팅 설정에는 Telegraf 설치가 없습니다.
 
 모니터링 서버는 같은 AZ의 프라이빗 라우팅 테이블과 NAT를 사용합니다. 사용자 지정 서브넷이 기본 모니터링 대역과 겹치면 `monitoring_cidrs`에 AZ별 대역을 지정하세요. 모니터링 서버를 만들지 않으려면 빈 맵을 사용합니다.
 

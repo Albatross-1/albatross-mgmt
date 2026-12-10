@@ -1,6 +1,11 @@
 ---
 - name: FastAPI 계정과 애플리케이션 설치
   ansible.builtin.import_tasks: install.yml
+  when: not albatross_workloads_prepared | default(false) | bool
+
+- name: FastAPI 환경 설정과 systemd 유닛 준비
+  ansible.builtin.import_tasks: prepare.yml
+  when: not albatross_workloads_prepared | default(false) | bool
 
 - name: FastAPI 환경 설정과 서비스 시작
   ansible.builtin.import_tasks: configure.yml

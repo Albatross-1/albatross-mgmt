@@ -1,0 +1,20 @@
+---
+- name: Terraform Telegraf의 Loki 설정 확인
+  ansible.builtin.stat:
+    path: /etc/telegraf/telegraf.d/albatross-loki.conf
+    follow: false
+    get_checksum: false
+    get_mime: false
+    get_attributes: false
+  register: infrastructure_nginx_loki
+
+- name: Web Nginx 런타임 관측 설정
+  ansible.builtin.import_tasks: observe-nginx.yml
+  when: not albatross_workload_staging | default(false) | bool
+
+- name: Terraform Telegraf에 Nginx 로그 읽기 권한 설정
+  ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/telegraf-nginx-log-access.yml"
+  vars:
+    telegraf_nginx_log_dir: /var/log/nginx
+    telegraf_log_user: telegraf
+  when: infrastructure_nginx_loki.stat.isreg | default(false)

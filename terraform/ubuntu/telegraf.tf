@@ -46,7 +46,7 @@ locals {
           })
           permissions = "0644"
       }] : [])
-      runcmd = concat(local.ubuntu_apt_https_commands, local.telegraf_start)
+      runcmd = local.telegraf_start
     })}") if local.enable_nat
   }
 }

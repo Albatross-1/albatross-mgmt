@@ -4,3 +4,4 @@
     name: fastapi.service
     daemon_reload: true
     state: restarted
+  when: not (albatross_workload_staging | default(false) | bool or albatross_workloads_prepared | default(false) | bool)

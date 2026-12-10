@@ -73,8 +73,8 @@ dns_zone_id     = "Z0123456789ABCDEFGHIJ"
 | 기본 프로젝트 이름 | `albatross-amazon` | `albatross-ubuntu` | `variables.tf` |
 | VPC·서브넷 기본 대역 | `10.40.0.0/16` | `10.92.0.0/16` (기존 Ubuntu V2 값 유지) | `variables.tf`, `target-variables.tf`, `team.auto.tfvars` |
 | 사설 DNS 도메인 | `amazon.albatross.test` | `ubuntu-v2.albatross.test` | `team.auto.tfvars` |
-| 첫 부팅 APT 설정 | 해당 없음 | cloud-init이 APT 저장소 주소를 `http`에서 `https`로 바꿈 | `telegraf.tf`, `target-monitoring.tf` |
-| Telegraf 설치 | dnf + InfluxData yum 저장소 | apt + InfluxData 서명 키링 | `telegraf/setup.sh` |
+| 첫 부팅 APT 설정 | 해당 없음 | Telegraf와 모니터링 설치 전에 Ubuntu 미러를 HTTPS로 전환 | `telegraf/setup.sh`, `target-monitoring.tf` |
+| Telegraf 설치 | OS 감지 후 dnf로 설치 | OS 감지 후 apt-get과 InfluxData 서명 키링으로 설치 | `telegraf/setup.sh` |
 | 모니터링 서버 패키지 | `dnf install docker` | `apt-get install docker.io xfsprogs` | `monitoring/setup.sh.tftpl` |
 | 모니터링 서버 AWS CLI | AMI에 기본 포함 | AWS 공식 설치 파일(x86_64/aarch64)로 `/usr/local/aws-cli`에 설치하고 `/usr/local/bin/aws` 링크 생성 | `monitoring/setup.sh.tftpl` |
 | 모니터링 데이터 디스크 | `/dev/sdf` | `/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_<볼륨ID>` | `monitoring/setup.sh.tftpl`, `target-monitoring.tf` |
