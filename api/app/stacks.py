@@ -91,6 +91,7 @@ class StackSummary(BaseModel):
     region: str
     vpc_id: str | None = None
     vpc_status: Literal["not_checked", "observed", "not_created", "unavailable"] = "not_checked"
+    alb_probes_configured: bool | None = None
     vpc_mode: VpcMode | None = None
     terraform_available: bool | None = None
     configuration_id: str | None = None

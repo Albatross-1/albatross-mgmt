@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { AwsInstance } from './awsInventory'
+import type { AwsInstance } from './observations/awsInventory'
 
 type VmwareNode = { id: string; name: string; address: string }
 type VmwareState = { nodes: AwsInstance[]; error?: string }

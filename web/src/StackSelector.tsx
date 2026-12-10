@@ -1,5 +1,5 @@
 import { Cloud, Pencil } from 'lucide-react'
-import type { AwsInventory } from './awsInventory'
+import type { AwsInventory } from './observations/awsInventory'
 import type { ManagedStack } from './stackScope'
 
 export function StackSelector({ stacks, active, inventory, onSelect, onSettings }: {

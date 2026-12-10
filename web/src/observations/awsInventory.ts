@@ -1,4 +1,4 @@
-import { scopedApi } from './stackScope'
+import { scopedApi } from '../stackScope'
 export type AwsRoute = {
   destination: string
   target_id: string | null
@@ -51,8 +51,8 @@ export type AwsInventory = {
   database_route?: { endpoint: string; port: number; target_id: string | null } | null
 }
 
-export async function fetchAwsInventory(signal: AbortSignal): Promise<AwsInventory> {
-  const response = await fetch(scopedApi('/api/inventory/aws'), { signal, cache: 'no-store' }).catch(() => {
+export async function fetchAwsInventory(signal: AbortSignal, stackId?: string): Promise<AwsInventory> {
+  const response = await fetch(scopedApi('/api/inventory/aws', stackId), { signal, cache: 'no-store' }).catch(() => {
     throw new Error('관리 API에 연결하지 못했습니다.')
   })
   const payload = await response.json().catch(() => null)

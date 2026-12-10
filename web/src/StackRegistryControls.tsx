@@ -1,7 +1,7 @@
 import { Plus, X } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
-import type { AwsInventory } from './awsInventory'
+import type { AwsInventory } from './observations/awsInventory'
 import type { ManagedStack } from './stackScope'
 import { StackSelector } from './StackSelector'
 import { discoverVpcs, readVpcRegions, readVpcTemplates, registerStack, setStackHidden, updateStack } from './stackRegistryApi'

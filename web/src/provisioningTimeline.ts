@@ -1,5 +1,5 @@
-import type { AwsInventory } from './awsInventory'
-import type { ServiceObservation } from './serviceHealth'
+import type { AwsInventory } from './observations/awsInventory'
+import type { ServiceObservation } from './observations/serviceHealth'
 
 type ObservedResource = {
   kind: 'vpc' | 'subnet' | 'instance' | 'service'

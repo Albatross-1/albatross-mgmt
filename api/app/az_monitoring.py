@@ -44,7 +44,8 @@ class AzMonitoring:
             return MonitoringStatus(status="not_monitored", reason="not_running")
         return None
 
-    def node(self, node: Instance, display: tuple[MetricDisplay, ...], interface_pattern: str) -> MetricsSnapshot:
+    def node(self, node: Instance, display: tuple[MetricDisplay, ...], interface_pattern: str, *,
+             overview_only: bool = False) -> MetricsSnapshot:
         az = node.availability_zone
         status = self.outside_scope(node)
         if status is None and az is not None:
@@ -58,7 +59,8 @@ class AzMonitoring:
                         snapshot.monitoring = with_zone(az, MonitoringStatus(status="not_monitored", reason="no_host_exporter"))
                         return snapshot.for_stack(self.routes.stack_id)
                     snapshot = node_metrics(endpoint, self.node_label, node.id, self.project_label, self.project, display,
-                                            interface_pattern=interface_pattern, availability_zone=az)
+                                            interface_pattern=interface_pattern, availability_zone=az,
+                                            overview_only=overview_only)
                     if any(metric.latest is not None for metric in snapshot.overview.values()):
                         snapshot.monitoring = with_zone(az, OBSERVED)
                         return snapshot.for_stack(self.routes.stack_id)

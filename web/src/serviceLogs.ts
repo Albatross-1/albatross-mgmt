@@ -41,17 +41,22 @@ export function mergeServiceLogHistory(history: ServiceLogHistory, sources: Serv
   for (const { node, node_id, stream, lines } of sources) {
     const source = node_id || node
     for (const line of lines) {
-      const signature = JSON.stringify(line.id ? [source, stream, 'id', line.id] : [source, stream, line.timestamp, line.message])
-      const occurrence = line.id ? 0 : (occurrences.get(signature) ?? 0) + 1
-      occurrences.set(signature, occurrence)
-      const key = JSON.stringify([signature, occurrence])
+      let key: string
+      if (line.id) {
+        key = JSON.stringify([source, stream, 'id', line.id])
+      } else {
+        const signature = JSON.stringify([source, stream, line.timestamp, line.message])
+        const occurrence = (occurrences.get(signature) ?? 0) + 1
+        occurrences.set(signature, occurrence)
+        key = JSON.stringify([signature, occurrence])
+      }
       snapshotKeys.add(key)
       if (known.has(key)) continue
       known.add(key)
       rows.push({ ...line, key, position: ++position, node, stream })
     }
   }
-  return { rows: rows.slice(-historyLimit), snapshotKeys }
+  return { rows: rows.length === history.rows.length ? history.rows : rows.slice(-historyLimit), snapshotKeys }
 }
 
 export function serviceLogExpiry(collectedAt: string) {
@@ -67,14 +72,15 @@ function isLine(value: unknown): value is ServiceLogLine {
     && (value.timestamp === null || typeof value.timestamp === 'string') && typeof value.message === 'string'
 }
 
-function isSource(value: unknown): value is ServiceLogSource {
+function isSource(value: unknown, requireLineId = false): value is ServiceLogSource {
   return isRecord(value) && typeof value.node === 'string' && (value.node_id == null || typeof value.node_id === 'string') && typeof value.stream === 'string'
-    && (value.status === 'ok' || value.status === 'unavailable') && Array.isArray(value.lines) && value.lines.every(isLine)
+    && (value.status === 'ok' || value.status === 'unavailable') && Array.isArray(value.lines)
+    && value.lines.every((line) => isLine(line) && (!requireLineId || typeof line.id === 'string' && line.id.length > 0))
 }
 
 export function parseServiceLogs(value: unknown, stackId: string, service: ServiceLogKind): ServiceLogs | undefined {
   if (!isRecord(value) || value.stack_id !== stackId || value.service !== service || typeof value.collected_at !== 'string'
-    || !Number.isFinite(Date.parse(value.collected_at)) || !Array.isArray(value.sources) || !value.sources.every(isSource)) return
+    || !Number.isFinite(Date.parse(value.collected_at)) || !Array.isArray(value.sources) || !value.sources.every((source) => isSource(source))) return
   return { stack_id: stackId, service, collected_at: value.collected_at, sources: value.sources }
 }
 
@@ -84,7 +90,7 @@ export function parseNodeLogs(value: unknown, stackId: string, nodeId: string, a
     || (value.reason !== null && typeof value.reason !== 'string')
     || typeof value.collected_at !== 'string' || !Number.isFinite(Date.parse(value.collected_at))
     || !Array.isArray(value.sources) || !value.sources.every((entry) =>
-      isSource(entry) && entry.node_id === nodeId && entry.lines.every(({ id }) => typeof id === 'string' && id.length > 0))) return
+      isSource(entry, true) && entry.node_id === nodeId)) return
   return { stack_id: stackId, node_id: nodeId, availability_zone: availabilityZone, source: 'loki',
     status: value.status as NodeLogStatus, reason: value.reason, collected_at: value.collected_at, sources: value.sources }
 }

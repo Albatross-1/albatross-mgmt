@@ -1,5 +1,5 @@
 import { albHealthState } from './availabilityTimeline'
-import type { AlbTarget } from './trafficData'
+import type { AlbTarget } from './observations/trafficData'
 import type { ResourceStatus } from './visuals'
 
 const targetLabels: Record<string, ResourceStatus> = {

@@ -1,11 +1,13 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
-import type { MetricsLoader, MetricsSnapshot, ProcessMetric } from './metricsData'
+import type { MetricsLoader, MetricsSnapshot, ProcessMetric } from './observations/metricsData'
 import { formatMetric } from './metricFormat'
+import { startPolling } from './observations/polling'
 import { ResourceMark } from './visuals'
 import { monitoringStatus } from './monitoringStatus'
 import type { ResourceStatus } from './visuals'
 
-const ServerMetricsChart = lazy(() => import('./ServerMetricsChart'))
+const loadChart = () => import('./ServerMetricsChart')
+const ServerMetricsChart = lazy(loadChart)
 
 function MetricsLoading() {
   return <p className="console-inline-empty" role="status"><ResourceMark status={{ label: '불러오는 중', tone: 'blue' }} />서버 지표를 불러오는 중</p>
@@ -28,23 +30,20 @@ export function ServerMetrics({ nodeId, load, refreshMs, paused, availabilityZon
   const [result, setResult] = useState<{ snapshot?: MetricsSnapshot; error?: string }>({})
   useEffect(() => {
     if (paused) return
-    const controller = new AbortController()
-    let timer: number | undefined
-    async function update() {
+    if (!monitoringNode) void loadChart().catch(() => {})
+    return startPolling(async (signal) => {
       try {
-        const snapshot = await load(nodeId, controller.signal)
+        const snapshot = await load(nodeId, AbortSignal.any([signal, AbortSignal.timeout(15_000)]))
         if (availabilityZone && snapshot.monitoring && snapshot.monitoring.availability_zone !== availabilityZone) {
           throw new Error('선택한 서버와 응답의 가용 영역이 일치하지 않습니다.')
         }
-        if (!controller.signal.aborted) setResult({ snapshot })
+        if (!signal.aborted) setResult({ snapshot })
       } catch (error) {
-        if (!controller.signal.aborted) setResult((current) => ({ ...current, error: error instanceof Error ? error.message : '지표를 불러오지 못했습니다.' }))
+        if (!signal.aborted) setResult((current) => ({ ...current, error: error instanceof Error ? error.message : '지표를 불러오지 못했습니다.' }))
       }
-      if (refreshMs && !controller.signal.aborted) timer = window.setTimeout(update, refreshMs)
-    }
-    void update()
-    return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [availabilityZone, load, nodeId, paused, refreshMs])
+      return refreshMs || undefined
+    }).stop
+  }, [availabilityZone, load, monitoringNode, nodeId, paused, refreshMs])
 
   const snapshot = result.snapshot
   const state = snapshot?.monitoring?.status

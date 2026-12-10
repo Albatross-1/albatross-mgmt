@@ -1,5 +1,5 @@
 import { Activity, ArrowRight, Database } from 'lucide-react'
-import type { AwsInstance } from './awsInventory'
+import type { AwsInstance } from './observations/awsInventory'
 import type { DatabaseEvidence } from './databaseEvidence'
 import { OperationRunFeed, OperationRunList } from './OperationRunsPanel'
 import { recoveryOperationRuns } from './operationRuns'

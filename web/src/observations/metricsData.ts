@@ -1,6 +1,6 @@
-import { scopedApi } from './stackScope'
-import { parseNodeMonitoring } from './monitoringStatus'
-import type { NodeMonitoring } from './monitoringStatus'
+import { scopedApi } from '../stackScope'
+import { parseNodeMonitoring } from '../monitoringStatus'
+import type { NodeMonitoring } from '../monitoringStatus'
 export type MetricPoint = { at: number; value: number | null }
 
 export type MetricSeries = {
@@ -27,8 +27,8 @@ export type MetricsSnapshot = {
 
 export type MetricsLoader = (nodeId: string, signal: AbortSignal) => Promise<MetricsSnapshot>
 
-export async function fetchNodeMetrics(nodeId: string, signal: AbortSignal): Promise<MetricsSnapshot> {
-  const path = scopedApi(`/api/metrics/nodes/${encodeURIComponent(nodeId)}`)
+export async function fetchNodeOverview(nodeId: string, signal: AbortSignal, stackId?: string): Promise<MetricsSnapshot> {
+  const path = scopedApi(`/api/metrics/nodes/${encodeURIComponent(nodeId)}${stackId ? '?view=overview' : ''}`, stackId)
   const stack = new URL(path, window.location.origin).searchParams.get('stack_id')
   const response = await fetch(path, { signal, cache: 'no-store' })
   const payload = await response.json().catch(() => null)

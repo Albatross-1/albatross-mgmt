@@ -10,6 +10,7 @@ export type ManagedStack = {
   vpc_mode?: 'new' | 'existing' | null
   terraform_available?: boolean | null
   configuration_id?: string | null
+  alb_probes_configured?: boolean | null
 }
 
 const selectionEvent = 'albatross:stack'

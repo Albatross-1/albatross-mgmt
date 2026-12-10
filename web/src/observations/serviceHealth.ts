@@ -1,7 +1,8 @@
-import { scopedApi } from './stackScope'
+import { scopedApi } from '../stackScope'
+import { startPolling } from './polling'
 import { useEffect, useState } from 'react'
-import { parseMonitoring, parseNodeMonitoring } from './monitoringStatus'
-import type { MonitoringObservation, NodeMonitoring } from './monitoringStatus'
+import { parseMonitoring, parseNodeMonitoring } from '../monitoringStatus'
+import type { MonitoringObservation, NodeMonitoring } from '../monitoringStatus'
 
 export type ServiceObservation = {
   node_id: string
@@ -11,6 +12,7 @@ export type ServiceObservation = {
 }
 
 type HealthState = {
+  vpcId?: string
   servicesByNode: Map<string, ServiceObservation[]>
   collectedAt?: number
   error?: string
@@ -55,36 +57,36 @@ async function fetchServiceHealth(signal: AbortSignal, stackId?: string): Promis
     servicesByNode.set(entry.node_id, services)
   }
   const collectedAt = Date.parse(payload.collected_at)
-  return { servicesByNode, collectedAt: Number.isFinite(collectedAt) ? collectedAt : undefined,
+  return { servicesByNode, vpcId: typeof payload.vpc_id === 'string' ? payload.vpc_id : undefined, collectedAt: Number.isFinite(collectedAt) ? collectedAt : undefined,
     byZone: observations(payload.az_status, parseMonitoring), byNode: observations(payload.node_status, parseNodeMonitoring) }
 }
 
-export function useServiceHealth(active: boolean, stackId?: string): HealthState {
-  const [state, setState] = useState<HealthState>(emptyHealth)
+export function useServiceHealth(active: boolean, stackId?: string, version = 0): HealthState {
+  const scope = JSON.stringify([stackId, version])
+  const [state, setState] = useState<{ scope: string; value: HealthState }>()
 
   useEffect(() => {
     if (!active) {
-      setState(emptyHealth)
+      setState(undefined)
       return
     }
-
-    const controller = new AbortController()
-    let timer: number | undefined
-    async function load() {
+    return startPolling(async (signal) => {
       try {
-        const next = await fetchServiceHealth(controller.signal, stackId)
-        if (!controller.signal.aborted) setState(next)
+        const next = await fetchServiceHealth(AbortSignal.any([signal, AbortSignal.timeout(15_000)]), stackId)
+        if (!signal.aborted) setState({ scope, value: next })
       } catch (error) {
-        if (!controller.signal.aborted) {
+        if (!signal.aborted) {
           const message = error instanceof Error ? error.message : '서비스 상태를 조회하지 못했습니다.'
-          setState({ ...emptyHealth, error: message })
+          setState({ scope, value: { ...emptyHealth, error: message } })
         }
       }
-      if (!controller.signal.aborted) timer = window.setTimeout(load, healthPollInterval)
-    }
-    void load()
-    return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [active, stackId])
+      return healthPollInterval
+    }).stop
+  }, [active, scope, stackId])
 
-  return state
+  return active && state?.scope === scope ? state.value : emptyHealth
+}
+
+export function healthForVpc(health: HealthState, vpcId?: string): HealthState {
+  return health.vpcId && health.vpcId !== vpcId ? emptyHealth : health
 }

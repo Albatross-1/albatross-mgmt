@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -272,19 +274,44 @@ def collect_instance_status(ec2: BaseClient, instances: list[Instance]) -> None:
             )
 
 
+@dataclass(frozen=True)
+class VpcInventory:
+    vpc: Vpc | None
+    instances: tuple[Instance, ...]
+
+
+network_reads = ThreadPoolExecutor(max_workers=16, thread_name_prefix="aws-inventory")
+
+
+def vpc_pages(ec2: BaseClient, operation: str, key: str, vpc_filter: dict) -> list[dict]:
+    return [item for page in ec2.get_paginator(operation).paginate(Filters=[vpc_filter]) for item in page[key]]
+
+
 def query_inventory(ec2: BaseClient, project: str, *, include_gateways: bool = False,
-                    include_status_checks: bool = False, vpc_id: str | None = None) -> AwsInventory:
+                    include_status_checks: bool = False, vpc_id: str | None = None,
+                    observed: VpcInventory | None = None) -> AwsInventory:
     region = ec2.meta.region_name
-    vpc = find_vpc(ec2, project, vpc_id)
+    vpc = observed.vpc if observed is not None else find_vpc(ec2, project, vpc_id)
     gateway_status = dict.fromkeys(("internet_gateways", "nat_gateways"), "not_collected")
     if not vpc:
         return AwsInventory(region=region, project=project, collected_at=datetime.now(UTC), vpc=None, subnets=[],
                             instances=[], gateway_status=gateway_status)
     vpc_filter = {"Name": "vpc-id", "Values": [vpc.id]}
-    route_tables = [
-        table for page in ec2.get_paginator("describe_route_tables").paginate(Filters=[vpc_filter])
-        for table in page["RouteTables"]
-    ]
+    # Registered views share a VPC observation. Independent network lookups can
+    # start together without modifying the shared compute snapshot.
+    if observed is not None:
+        routes = network_reads.submit(vpc_pages, ec2, "describe_route_tables", "RouteTables", vpc_filter)
+        subnets_read = network_reads.submit(vpc_pages, ec2, "describe_subnets", "Subnets", vpc_filter)
+        instances = [node.model_copy() for node in observed.instances]
+        checks = network_reads.submit(collect_instance_status, ec2, instances) if include_status_checks else None
+        igws = network_reads.submit(optional_gateways, ec2, "describe_internet_gateways", "InternetGateways",
+                                    "attachment.vpc-id", vpc.id) if include_gateways else None
+        nats = network_reads.submit(optional_gateways, ec2, "describe_nat_gateways", "NatGateways",
+                                    "vpc-id", vpc.id) if include_gateways else None
+        route_tables, raw_subnets = routes.result(), subnets_read.result()
+    else:
+        route_tables = vpc_pages(ec2, "describe_route_tables", "RouteTables", vpc_filter)
+        raw_subnets = vpc_pages(ec2, "describe_subnets", "Subnets", vpc_filter)
     tables, subnet_tables, main_table = route_topology(route_tables)
     subnets = [
         Subnet(
@@ -293,24 +320,26 @@ def query_inventory(ec2: BaseClient, project: str, *, include_gateways: bool = F
             route_table_id=table.id if table else None,
             default_routes=table.default_routes if table else [], map_public_ip_on_launch=item.get("MapPublicIpOnLaunch"),
         )
-        for page in ec2.get_paginator("describe_subnets").paginate(Filters=[vpc_filter])
-        for item in page["Subnets"]
+        for item in raw_subnets
         for table in [subnet_tables.get(item["SubnetId"], main_table)]
     ]
-    instances = instances_in_vpc(ec2, vpc.id)
-    if include_status_checks:
-        collect_instance_status(ec2, instances)
+    if observed is None:
+        instances = instances_in_vpc(ec2, vpc.id)
+        if include_status_checks:
+            collect_instance_status(ec2, instances)
+    elif checks is not None:
+        checks.result()
 
     internet_gateways, nat_gateways = [], []
     if include_gateways:
-        gateways, gateway_status["internet_gateways"] = optional_gateways(
+        gateways, gateway_status["internet_gateways"] = igws.result() if observed is not None else optional_gateways(
             ec2, "describe_internet_gateways", "InternetGateways", "attachment.vpc-id", vpc.id,
         )
         internet_gateways = [InternetGateway(id=item["InternetGatewayId"], name=tag(item, "Name"),
                                             vpc_id=vpc.id, state=attachment.get("State"))
                              for item in gateways for attachment in item.get("Attachments", [])
                              if attachment.get("VpcId") == vpc.id]
-        gateways, gateway_status["nat_gateways"] = optional_gateways(
+        gateways, gateway_status["nat_gateways"] = nats.result() if observed is not None else optional_gateways(
             ec2, "describe_nat_gateways", "NatGateways", "vpc-id", vpc.id,
         )
         nat_gateways = [NatGateway(id=item["NatGatewayId"], name=tag(item, "Name"), vpc_id=vpc.id,

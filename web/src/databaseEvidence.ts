@@ -1,6 +1,6 @@
-import type { AwsInstance } from './awsInventory'
+import type { AwsInstance } from './observations/awsInventory'
 import type { RecoveryStatus } from './recoveryStatus'
-import type { TrafficSnapshot } from './trafficData'
+import type { TrafficSnapshot } from './observations/trafficData'
 
 type Connection = { app: AwsInstance; database: AwsInstance; at: string; state: 'connected' }
 type Check = Connection | { app: AwsInstance; at: string; state: 'unavailable' | 'unidentified' }

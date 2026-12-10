@@ -48,3 +48,9 @@ curl -fsS http://127.0.0.1:8001/api/health
 V2 Amazon·Ubuntu에서 같은 스택을 다시 구성하면 Plan이 삭제 이력에 기록된 DB 백업 버킷을 확인합니다. 현재 AWS 계정과 스택 리전에 버킷이 있으면 재사용합니다. 조회 권한이나 리전을 확인해야 할 때는 실행 콘솔에서 사유를 볼 수 있습니다.
 
 Terraform 통합 테스트는 Linux에서 Terraform과 Bubblewrap이 PATH에 있으면 임시 디렉터리에 격리 실행기를 띄웁니다. PostgreSQL이 필요한 테스트를 함께 실행하려면 운영과 분리된 DB의 DSN을 `ALBATROSS_TERRAFORM_TEST_DSN`으로 지정하세요.
+
+## 운영 현황과 관측 API
+
+운영 현황의 인벤토리, 서비스 상태, 서버 지표와 Loki 로그는 선택한 VPC의 EC2 확인 결과를 최대 4초 동안 함께 씁니다. AZ별 모니터링 연결과 노드 일치는 각 조회에서 확인합니다. 상세 차트는 `GET /api/metrics/nodes/{node_id}?view=overview`로 요약 시계열을 읽습니다. 기존 요청에서 `view`를 생략하면 전체 시계열을 반환합니다.
+
+장애 시연 진행은 `GET /api/stacks/{stack_id}/failover-demo/runs/{run_id}`에서 조회합니다. `vpc_id`, `node_id`, `workload`가 실행 기록과 일치해야 합니다. 가동과 중지의 모의 측정 방법은 [운영 현황 성능 측정](../docs/development/console-benchmark.md)에 있습니다.

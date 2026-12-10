@@ -15,7 +15,7 @@ from .ansible_workflow import REVISION, WorkflowError, checkout_source, digest
 from .failover_demo_state import demo_active
 from .service_lifecycle import READY, current_observation, service_store, terraform_state
 from .stack_state import deployment_binding
-from .stacks import selected_stack
+from .stacks import StackConfig, selected_stack
 from .terraform_api import no_cache
 from .terraform_execution import ExecutionError, configured_origin, load_runner
 
@@ -100,8 +100,7 @@ def same_origin(request: Request):
         raise failure("origin_denied")
 
 
-def workflow(stack_id: str):
-    stack = selected_stack(stack_id)
+def workflow(stack: StackConfig | None):
     revision = os.getenv("MGMT_ANSIBLE_DEPLOY_REVISION", "")
     directory = os.getenv("MGMT_ANSIBLE_WORKTREE_DIR")
     binding = active_binding(stack)
@@ -113,7 +112,7 @@ def workflow(stack_id: str):
     if (not directory and not REVISION.fullmatch(revision)) or not stack or stack.legacy or os.getenv("MGMT_ENV") != "prod":
         raise failure("workflow_disabled")
     try:
-        store = service_store(stack_id)
+        store = service_store(stack.stack_id)
         if store:
             return store, revision, directory
     except ExecutionError:
@@ -149,7 +148,8 @@ class Deployment(BaseModel):
 
 @router.post("/deployments", status_code=202, dependencies=[Depends(same_origin)])
 def deploy(stack_id: str, body: Deployment, request_id: Annotated[UUID, Header(alias="Idempotency-Key")]):
-    store, revision, directory = workflow(stack_id)
+    stack = selected_stack(stack_id)
+    store, revision, directory = workflow(stack)
     request_key = str(request_id)
     retry_of = str(body.retry_of) if body.retry_of else None
     try:
@@ -190,7 +190,8 @@ def deploy(stack_id: str, body: Deployment, request_id: Annotated[UUID, Header(a
 
 @router.get("/deployments")
 def deployments(stack_id: str):
-    store, revision, directory = workflow(stack_id)
+    stack = selected_stack(stack_id)
+    store, revision, directory = workflow(stack)
     try:
         revision, _ = current_source(directory, revision)
     except HTTPException:
@@ -199,21 +200,21 @@ def deployments(stack_id: str):
     work = store.active(stack_id)
     observation = None
     execution_block = None
-    stack = selected_stack(stack_id)
-    binding = active_binding(stack)
-    try:
-        runner = load_runner(stack)
-        with runner.reserve():
-            if demo_active(stack_id):
-                raise ExecutionError("failover_demo_busy")
-            state = terraform_state(runner)
-            observation = current_observation(
-                store, stack_id, state.digest, binding.get("vpc_id") if binding else runner.target.bound_vpc_id,
-            )
-    except ExecutionError as exc:
-        execution_block = exc.code
-    except (OSError, ValueError, sqlite3.Error, psycopg.Error):
-        execution_block = "observation_failed"
+    if not work:
+        binding = active_binding(stack)
+        try:
+            runner = load_runner(stack)
+            with runner.reserve():
+                if demo_active(stack_id):
+                    raise ExecutionError("failover_demo_busy")
+                state = terraform_state(runner)
+                observation = current_observation(
+                    store, stack_id, state.digest, binding.get("vpc_id") if binding else runner.target.bound_vpc_id,
+                )
+        except ExecutionError as exc:
+            execution_block = exc.code
+        except (OSError, ValueError, sqlite3.Error, psycopg.Error):
+            execution_block = "observation_failed"
     state = observation["state"] if observation else "unknown"
     common_block = "deployment_busy" if work else execution_block
     start_block = common_block or observation_block_code(observation, "start")
@@ -242,7 +243,7 @@ def deployments(stack_id: str):
 
 @router.get("/deployments/{run_id}")
 def deployment(stack_id: str, run_id: UUID):
-    store, _, _ = workflow(stack_id)
+    store, _, _ = workflow(selected_stack(stack_id))
     try:
         return store.deployments(stack_id, str(run_id))
     except WorkflowError as exc:
