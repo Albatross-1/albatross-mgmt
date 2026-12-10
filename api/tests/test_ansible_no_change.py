@@ -12,6 +12,32 @@ from uuid import uuid4
 
 @skipUnless(sys.platform == "linux", "The Ansible host worker uses Linux file locking")
 class AnsibleNoChangeTest(TestCase):
+    def test_ssm_stack_does_not_require_vpn_configuration_or_output(self):
+        scripts = Path(__file__).resolve().parents[2] / "deploy/scripts"
+        spec = importlib.util.spec_from_file_location("ansible_web_worker", scripts / "ansible-web-worker.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        example = json.loads((scripts / "ansible-web-config.example.json").read_text())
+        settings = example["stacks"]["amazon"]
+        worker = Mock(config=example)
+        stack = module.Stack(worker, "amazon")
+        state = b"fixture-state"
+        stack.state = Mock(return_value=state)
+        vpc = "vpc-0123456789abcdef0"
+        outputs = {
+            "management_env": {"value": {"AWS_REGION": stack.region, "MGMT_AWS_PROJECT": stack.project}},
+            "vpc_id": {"value": vpc},
+        }
+        stack.aws = Mock(return_value={"Vpcs": [{
+            "VpcId": vpc, "CidrBlock": str(stack.network), "Tags": [{"Key": "Project", "Value": stack.project}],
+        }]})
+
+        with patch.object(module, "read_json", return_value=outputs):
+            self.assertEqual(stack.outputs(), (state, outputs, vpc, None))
+        stack.aws.assert_called_once_with("ec2", "describe-vpcs", "--vpc-ids", vpc)
+        with self.assertRaisesRegex(ValueError, "requires SSM"):
+            module.Stack(worker, "amazon", {**settings, "management_transport": "vpn"})
+
     def test_inventory_excludes_verified_stopped_nodes_from_service_connections(self):
         path = Path(__file__).resolve().parents[2] / "deploy" / "scripts" / "ansible-web-worker.py"
         spec = importlib.util.spec_from_file_location("ansible_web_worker", path)
@@ -72,7 +98,6 @@ class AnsibleNoChangeTest(TestCase):
             worker.uid = f"{os.getuid()}:{os.getgid()}"
             worker.exec_playbook = Mock(return_value=0)
             stack = Mock()
-            stack.transport = "ssm"
             stack.config = {"ssh_key": key, "vault": root / "unavailable-vault", "vault_password": root / "unavailable-password"}
             stack.outputs.return_value = (b"state", {}, "vpc-fixture", None)
             stack.state.return_value = b"state"
@@ -89,9 +114,15 @@ class AnsibleNoChangeTest(TestCase):
             stack.inventory.side_effect = inventory
             stack.stopped_targets.return_value = {"api"}
             run = {"action": "stop", "source_files": {}}
-            with worker.prepare(run, stack, root, Mock()) as (state, targets, db, stopped):
+            record = Mock()
+            with worker.prepare(run, stack, root, record) as (state, targets, db, stopped):
                 self.assertEqual((state, db, stopped), (b"state", "db", {"api"}))
                 self.assertEqual(set(targets), {"db", "api"})
+                host = json.loads((root / "deployment.json").read_text())["all"]["children"]["db"]["hosts"]["db"]
+                self.assertEqual(host["ansible_port"], 50422)
+                self.assertIn("-o HostName=127.0.0.1", host["ansible_ssh_common_args"])
+            record.assert_any_call("transport", "succeeded", "ssm_transport_verified")
+            record.assert_any_call("inventory", "succeeded", "ssm_ssh_verified")
             stack.connections.assert_called_once_with("vpc-fixture", {"db": ("10.0.0.5", "db")}, root)
             worker.exec_playbook.assert_called_once_with(run, stack, root, "/trusted/verify.yml", tag="identity")
             stack.active_database.assert_not_called()

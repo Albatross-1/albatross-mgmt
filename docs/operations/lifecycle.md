@@ -43,6 +43,8 @@ Terraform 출력의 VPC ID·리전·프로젝트와 state에 기록된 VPC 소�
 
 ## 호스트 워커와 SSM 연결
 
+호스트 워커는 AWS Systems Manager로만 대상에 연결합니다. 수동 등록 스택에는 `"management_transport": "ssm"`을 설정합니다.
+
 1. VM에 AWS Session Manager 플러그인과 Python 3.12용 [관리 API 소스 및 의존성](../../api/)을 준비합니다. `/etc/albatross/ansible-web.env`에 그 소스·패키지를 찾을 `PYTHONPATH`, 현재 저장소 워커의 절대 경로인 `ALBATROSS_ANSIBLE_WORKER`, 워커 JSON의 절대 경로인 `ALBATROSS_ANSIBLE_CONFIG`를 설정합니다.
 2. [워커 JSON 예시](../../deploy/scripts/ansible-web-config.example.json)를 참고해 스택별 Terraform 경로·실행 잠금, 공유 디렉터리, SSH 키와 Vault 경로를 입력합니다. `ansible_source`는 이 저장소의 `ansible/deployment/`에 대한 절대 경로이고, 지문은 관리 API의 `digest(deployment_source(Path(...)))`으로 계산합니다. 워커는 이미지에 포함된 `uv`를 사용합니다. 대상 아키텍처에 맞춘 `artifacts/uv`가 있으면 그 파일을 우선합니다. `artifacts/telegraf`는 인프라 수집기가 없는 서버에 이전 방식을 적용할 때 x86_64 EC2 공식 설치 경로를 쓸 수 없는 대상에만 필요합니다.
    VM에서 사용 중인 [팀 릴리스 파일](../../deploy/releases/README.md)의 `MGMT_ANSIBLE_IMAGE` 값을 워커 JSON의 `ansible_image`에 사용합니다.

@@ -11,7 +11,6 @@ import os
 import re
 import secrets
 import signal
-import socket
 import subprocess
 import sys
 import time
@@ -79,18 +78,6 @@ def materialize(root, files):
         folder.chmod(0o755 if folder.is_dir() else 0o644)
 
 
-def replace_profile(path, content):
-    with NamedTemporaryFile(dir=path.parent, delete=False) as file:
-        temporary = Path(file.name)
-        try:
-            file.write(content.encode())
-            file.flush()
-            os.fsync(file.fileno())
-            temporary.replace(path)
-        finally:
-            temporary.unlink(missing_ok=True)
-
-
 def load_source(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
@@ -109,10 +96,8 @@ class Stack:
         self.id = stack_id
         self.config = configuration if configuration is not None else worker.config["stacks"][stack_id]
         self.terraform = Path(self.config["terraform_root"])
-        self.device = self.config["vpn_device"]
-        self.transport = self.config.get("management_transport", "vpn")
-        if self.transport not in {"ssm", "vpn"}:
-            raise ValueError("Unsupported management transport")
+        if self.config.get("management_transport") != "ssm":
+            raise ValueError("Ansible requires SSM management transport")
         self.project = self.config["project"]
         self.region = self.config["region"]
         self.network = ipaddress.IPv4Network(self.config["vpc_cidr"])
@@ -190,23 +175,20 @@ class Stack:
             raise Blocked("terraform_outputs_missing")
         values = {name: item["value"] for name, item in outputs.items()}
         scope = values.get("management_env", {})
-        vpc, endpoint = values.get("vpc_id"), values.get("client_vpn_id")
+        vpc = values.get("vpc_id")
         if scope.get("AWS_REGION") != self.region or scope.get("MGMT_AWS_PROJECT") != self.project:
             raise Blocked("terraform_scope")
         if not isinstance(vpc, str) or not re.fullmatch(r"vpc-[a-f0-9]{8,17}", vpc):
             raise Blocked("terraform_outputs_missing")
         if self.config.get("vpc_id") and vpc != self.config["vpc_id"]:
             raise Blocked("terraform_scope")
-        if self.transport == "vpn" and (
-            not isinstance(endpoint, str) or not re.fullmatch(r"cvpn-endpoint-[a-f0-9]{8,17}", endpoint)
-        ):
-            raise Blocked("vpn_output_missing")
         vpcs = self.aws("ec2", "describe-vpcs", "--vpc-ids", vpc).get("Vpcs", [])
         if (len(vpcs) != 1 or vpcs[0].get("VpcId") != vpc or vpcs[0].get("CidrBlock") != str(self.network)
                 or not self.tagged(vpcs[0]) or (self.config.get("vpc_owner") and
                                                self.config["vpc_owner"] != vpcs[0].get("OwnerId"))):
             raise Blocked("terraform_scope")
-        return state, outputs, vpc, endpoint
+        # Keep the output shape for independently installed SSM and release helpers.
+        return state, outputs, vpc, None
 
     def tagged(self, resource):
         return any(tag["Key"] == "Project" and tag["Value"] == self.project for tag in resource.get("Tags", []))
@@ -263,60 +245,6 @@ class Stack:
                 return active[0]
         raise Blocked("database_target_unavailable")
 
-    def refresh_profile(self, vpc, endpoint):
-        endpoints = self.aws("ec2", "describe-client-vpn-endpoints", "--client-vpn-endpoint-ids", endpoint)
-        listed = endpoints.get("ClientVpnEndpoints", [])
-        if len(listed) != 1:
-            raise Blocked("vpn_scope")
-        item = listed[0]
-        hostname = f"{endpoint}.prod.clientvpn.{self.region}.amazonaws.com"
-        if (
-            item.get("VpcId") != vpc or item.get("ClientVpnEndpointId") != endpoint or not self.tagged(item)
-            or item.get("TransportProtocol") != "tcp" or item.get("VpnPort") != 443 or item.get("SplitTunnel") is not True
-            or item.get("DnsName", "").removeprefix("*.") != hostname
-        ):
-            raise Blocked("vpn_scope")
-        if item.get("Status", {}).get("Code") != "available":
-            raise Blocked("vpn_pending")
-        routes = self.aws("ec2", "describe-client-vpn-routes", "--client-vpn-endpoint-id", endpoint).get("Routes", [])
-        rules = self.aws("ec2", "describe-client-vpn-authorization-rules", "--client-vpn-endpoint-id",
-                         endpoint).get("AuthorizationRules", [])
-        if not any(route.get("DestinationCidr") == str(self.network) and route.get("Status", {}).get("Code") == "active"
-                   for route in routes) or not any(
-            rule.get("DestinationCidr") == str(self.network) and rule.get("Status", {}).get("Code") == "active"
-            for rule in rules
-        ):
-            raise Blocked("vpn_pending")
-        profile = Path(self.config["vpn_profile"])
-        old = profile.read_text(encoding="utf-8")
-        remote = re.findall(r"^remote\s+(\S+)\s+(\d+)\s*$", old, re.M)
-        if (
-            len(remote) != 1 or remote[0][1] != "443"
-            or not re.search(rf"^dev\s+{re.escape(self.device)}\s*$", old, re.M)
-            or not re.search(r"^proto\s+tcp(?:-client)?\s*$", old, re.M)
-            or not re.search(r"^remote-cert-tls\s+server\s*$", old, re.M)
-        ):
-            raise Blocked("vpn_profile_invalid")
-        updated = re.sub(r"^remote[ \t]+[^\n]+", f"remote {hostname} 443", old, flags=re.M)
-        managed = ('pull-filter ignore "route "', 'pull-filter ignore "redirect-gateway"')
-        updated = "\n".join(line for line in updated.splitlines() if
-                            line not in (*managed, "route-nopull") and not line.startswith("route "))
-        updated += "\n" + "\n".join((*managed, f"route {self.network.network_address} {self.network.netmask}")) + "\n"
-        service = f"openvpn-client@albatross-{self.id}.service"
-        if updated != old:
-            backup = profile.with_suffix(".conf.previous")
-            replace_profile(backup, old)
-            replace_profile(profile, updated)
-            try:
-                command(["systemctl", "restart", service], capture=False)
-            except subprocess.SubprocessError:
-                replace_profile(profile, old)
-                command(["systemctl", "restart", service], capture=False)
-                raise Blocked("vpn_start_failed") from None
-        elif subprocess.run(["systemctl", "is-active", "--quiet", service]).returncode:
-            command(["systemctl", "start", service], capture=False)
-        return hostname, remote[0][0] != hostname
-
     def inventory(self, outputs, vpc, root, *, action="observe"):
         try:
             files = self.worker.sync.deployment_files(outputs, self.worker.ops, include_loki=action == "start")
@@ -370,55 +298,8 @@ class Stack:
             raise Blocked("ec2_state_changing")
         return {node_id for node_id, state in states.items() if state == "stopped"}
 
-    def enroll(self, vpc, targets, root):
-        location = root / "known-hosts"
-        try:
-            if self.known_hosts:
-                location.write_text(self.known_hosts, encoding="utf-8")
-            keys, _ = self.worker.enrollment.enroll_host_keys(
-                location, region=self.region, project=self.project, vpc_id=vpc,
-                targets=targets, environment=self.environment,
-            )
-            # Keep keys for the current EC2 identities across observation cycles.
-            keys = keys or self.known_hosts
-            self.known_hosts = "".join(line + "\n" for line in keys.splitlines() if line.split()[0] in targets)
-            location.write_text(self.known_hosts, encoding="utf-8")
-            location.chmod(0o644)
-        except (OSError, ValueError) as exc:
-            raise Blocked("ssh_keys_unavailable") from exc
-
-    def verify_routes(self, targets):
-        deadline = time.monotonic() + 90
-        addresses = [address for address, _ in targets.values()]
-        while time.monotonic() < deadline:
-            ready = True
-            for address in addresses:
-                try:
-                    route = read_json(["ip", "-j", "route", "get", address])
-                    ready = ready and bool(route) and route[0].get("dev") == self.device
-                except (subprocess.SubprocessError, OSError, ValueError):
-                    ready = False
-            if ready:
-                for address in addresses:
-                    try:
-                        with socket.create_connection((address, 22), timeout=2):
-                            pass
-                    except OSError:
-                        ready = False
-                        break
-            if ready:
-                return
-            time.sleep(3)
-        raise Blocked("vpn_private_ssh_unreachable")
-
     @contextmanager
-    def connections(self, vpc, targets, root):
-        if self.transport == "vpn":
-            self.verify_routes(targets)
-            self.enroll(vpc, targets, root)
-            yield {}
-            return
-
+    def connections(self, _vpc, targets, root):
         transport = self.worker.ssm
         try:
             with transport.Forwarding(self, root) as forwards:
@@ -459,7 +340,6 @@ class Worker:
                              "tasks/read-patroni-db-role.yml")
             }
         self.sync = load_source("terraform_sync", SCRIPTS.parent / "sync-terraform.py")
-        self.enrollment = load_source("ssh_enrollment", SCRIPTS.parent / "ssh_enrollment.py")
         self.ssm = load_source("ssm_transport", SCRIPTS / "ssm-transport.py")
         self.releases = load_source("github_release_assets", SCRIPTS / "github-release-assets.py")
         self.uid = config["container_uid"]
@@ -476,8 +356,8 @@ class Worker:
         scopes = list(self.stacks.values())
         for index, stack in enumerate(scopes):
             for other in scopes[index + 1:]:
-                if stack.network.overlaps(other.network) or stack.device == other.device or stack.project == other.project:
-                    raise ValueError("Ansible stack VPN scopes overlap")
+                if stack.network.overlaps(other.network) or stack.project == other.project:
+                    raise ValueError("Ansible stack scopes overlap")
 
     def web_configuration(self, row):
         scope = web_state_scope(row, self.roots)
@@ -514,7 +394,7 @@ class Worker:
         return {
             "web_binding": row, "project": scope.project, "region": scope.region, "vpc_id": scope.vpc_id,
             "vpc_owner": scope.account, "vpc_cidr": scope.cidr, "lineage": scope.lineage, "terraform_root": str(root),
-            "execution_lock": str(run_dir / "execution.lock"), "vpn_device": "", "management_transport": "ssm",
+            "execution_lock": str(run_dir / "execution.lock"), "management_transport": "ssm",
             "distribution": distribution, "release": release, "ssh_key": str(self.ops / "ssh/team-terraform"),
             "vault": str(credentials / vault_name), "vault_password": str(credentials / password_name),
             "vault_generate": generate,
@@ -904,34 +784,24 @@ class Worker:
         record("source", "succeeded", "source_verified")
 
         record("terraform", "running", "terraform_check")
-        state, outputs, vpc, endpoint = stack.outputs()
+        state, outputs, vpc, _ = stack.outputs()
         run["vpc_id"] = vpc
         if run.get("state_digest") and hashlib.sha256(state).hexdigest() != run["state_digest"]:
             raise Blocked("terraform_state_changed")
-        record("terraform", "succeeded", "terraform_verified", vpc=vpc, vpn=endpoint)
-
-        if stack.transport == "vpn":
-            record("vpn", "running", "vpn_check")
-            hostname, changed = stack.refresh_profile(vpc, endpoint)
-            try:
-                with socket.create_connection((f"mgmt-{uuid4().hex}.{hostname}", 443), timeout=8):
-                    pass
-            except OSError:
-                raise Blocked("vpn_public_443_unreachable") from None
-            record("vpn", "succeeded", "vpn_profile_refreshed" if changed else "vpn_tcp_443_verified")
+        record("terraform", "succeeded", "terraform_verified", vpc=vpc)
 
         record("inventory", "running", "inventory_check")
         action = run.get("action", "observe")
         targets, stopped = stack.inventory(outputs, vpc, root, action=action)
         running = {node: target for node, target in targets.items() if node not in stopped}
-        if stack.transport == "ssm" and running:
+        if running:
             record("transport", "running", "ssm_check")
         connections = stack.connections(vpc, running, root) if running else nullcontext({})
         with connections as ports:
             inventory_file = root / "deployment.json"
             inventory = json.loads(inventory_file.read_bytes())
             groups = inventory["all"]["children"]
-            if ports:
+            if running:
                 for group in groups.values():
                     for ident, host in group["hosts"].items():
                         host["ansible_port"] = ports[ident]
@@ -941,7 +811,7 @@ class Worker:
             if stack.state() != state:
                 raise Blocked("terraform_state_changed")
             if running:
-                record("inventory", "succeeded", "ssm_ssh_verified" if ports else "vpn_private_22_verified")
+                record("inventory", "succeeded", "ssm_ssh_verified")
                 record("ssh", "running", "ssh_check")
                 if not Path(stack.config["ssh_key"]).is_file():
                     raise Blocked("credentials_missing")

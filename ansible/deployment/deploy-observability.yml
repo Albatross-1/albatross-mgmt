@@ -73,6 +73,15 @@
           - ansible_facts.get('services', {}).get('albatross-telegraf.service', {}).get('status') not in [none, 'not-found']
         fail_msg: 이 호스트에서 Telegraf를 찾을 수 없습니다. 인프라 구성에서 Telegraf가 준비됐는지 확인하세요.
 
+    - name: 로그 경로를 다시 확인할 기존 Web 수집기 등록
+      ansible.builtin.group_by:
+        key: albatross_legacy_loki_web
+      changed_when: false
+      when:
+        - telegraf_discover_legacy_loki_web | default(false) | bool
+        - "'web' in group_names"
+        - albatross_loki is defined
+
   tasks:
     - name: 지표 수집 설정 디렉터리 생성
       ansible.builtin.file:
