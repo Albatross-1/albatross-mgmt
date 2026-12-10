@@ -1,13 +1,13 @@
 [Unit]
 Description=Grafana (대시보드와 알림)
 Requires=docker.service
-After=docker.service prometheus.service loki.service
+After=docker.service prometheus.service
 RequiresMountsFor=/data
 
 [Service]
 ExecStartPre=-/usr/bin/docker rm -f grafana
 # 관리자 비밀번호는 서버 첫 부팅 때 setup.sh가 만든 grafana.env에서 읽습니다(Terraform 상태에 남지 않음).
-ExecStart=/usr/bin/docker run --rm --name grafana --network host --user 472:472 --env-file /etc/albatross-mon/grafana.env -v /etc/albatross-mon/grafana/provisioning:/etc/grafana/provisioning:ro -v /data/grafana:/var/lib/grafana ${image}
+ExecStart=/usr/bin/docker run --rm --name grafana --network host --user 472:472 --env-file /etc/albatross-mon/grafana.env -v /etc/albatross-mon/grafana/grafana.ini:/etc/grafana/grafana.ini:ro -v /etc/albatross-mon/grafana/provisioning:/etc/grafana/provisioning:ro -v /data/grafana:/var/lib/grafana ${image}
 ExecStop=/usr/bin/docker stop grafana
 Restart=always
 RestartSec=10

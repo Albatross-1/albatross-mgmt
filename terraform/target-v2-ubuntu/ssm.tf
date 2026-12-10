@@ -1,3 +1,5 @@
+# [Ubuntu 전용] SSM 에이전트: Canonical의 Ubuntu 24.04 AMI에는 amazon-ssm-agent가 snap으로 미리 설치되어 있어
+# (Amazon Linux 2023처럼) 따로 설치하지 않고 IAM 권한만 붙입니다. 코드는 target-v2-amazon과 같습니다.
 resource "aws_iam_role" "ssm_workload" {
   count       = var.enable_ssm_management ? 1 : 0
   name_prefix = "${var.project}-node-"

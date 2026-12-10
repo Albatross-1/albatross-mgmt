@@ -1,0 +1,14 @@
+apiVersion: 1
+
+# 알림이 firing 되면 같은 서버의 복구 프로그램(recovery.py)을 호출합니다.
+# 알림을 보내는 길(알림 정책)은 policies.yml 에 있습니다. Telegram을 쓰면 telegram.yml 이 그 자리를 대신합니다.
+contactPoints:
+  - orgId: 1
+    name: albatross-recovery
+    receivers:
+      - uid: albatross-recovery-webhook
+        type: webhook
+        disableResolveMessage: false
+        settings:
+          url: http://127.0.0.1:9100/webhook
+          httpMethod: POST

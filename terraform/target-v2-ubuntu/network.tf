@@ -6,38 +6,6 @@ resource "aws_vpc" "project" {
   enable_dns_hostnames = true
 
   tags = { Name = "${var.project}-vpc" }
-
-  lifecycle {
-    precondition {
-      condition     = var.zones != null || length(local.app_zones) == 2
-      error_message = "Team defaults require two available standard availability zones in aws_region."
-    }
-
-    precondition {
-      condition     = !local.use_team_architecture || length(local.witness_zones) > 0
-      error_message = "Team V2 defaults require a third available standard availability zone for the etcd witness."
-    }
-
-    precondition {
-      condition = !local.use_team_architecture || (
-        local.enable_nat && local.nat_availability_mode == "regional" && var.enable_ssm_management &&
-        !var.enable_az_priority && !var.enable_dedicated_ingress
-      )
-      error_message = "Team V2 defaults require regional NAT and SSM management with the legacy AZ priority and dedicated ingress turned off."
-    }
-
-    precondition {
-      condition = !local.use_team_architecture || (
-        length([for node in values(local.instances) : node if node.role == "db_standby"]) == 1 &&
-        alltrue(flatten([
-          for standby in values(local.instances) : [
-            for primary in values(local.instances) : standby.zone != primary.zone if primary.role == "db"
-          ] if standby.role == "db_standby"
-        ]))
-      )
-      error_message = "Team V2 defaults require a db_standby instance in the zone other than the db instance."
-    }
-  }
 }
 
 resource "aws_internet_gateway" "project" {
@@ -48,7 +16,7 @@ resource "aws_internet_gateway" "project" {
 locals {
   # AZ마다 ALB용 public, 서비스용 app, DB용 db를 같은 키 규칙으로 만든다.
   subnets = merge([
-    for name, zone in local.zones : {
+    for name, zone in var.zones : {
       "${name}-public" = { zone = zone.availability_zone, zone_key = name, cidr = zone.public_cidr, public = true }
       "${name}-app"    = { zone = zone.availability_zone, zone_key = name, cidr = zone.app_cidr, public = false }
       "${name}-db"     = { zone = zone.availability_zone, zone_key = name, cidr = zone.db_cidr, public = false }
@@ -79,7 +47,7 @@ resource "aws_route" "internet" {
 }
 
 resource "aws_route_table" "private" {
-  for_each = local.zones
+  for_each = var.zones
   vpc_id   = aws_vpc.project.id
   tags     = { Name = "${var.project}-${each.key}-private" }
 }
@@ -92,7 +60,7 @@ resource "aws_route_table_association" "tier" {
 }
 
 resource "aws_eip" "nat" {
-  for_each = local.enable_nat && local.nat_availability_mode == "zonal" ? local.zones : {}
+  for_each = var.enable_nat && var.nat_availability_mode == "zonal" ? var.zones : {}
   domain   = "vpc"
   tags     = { Name = "${var.project}-${each.key}-nat" }
 }
@@ -108,7 +76,7 @@ resource "aws_nat_gateway" "zone" {
 
 # Regional NAT는 VPC 단위이며 ALB용 서브넷을 차지하지 않는다.
 resource "aws_nat_gateway" "regional" {
-  count             = local.enable_nat && local.nat_availability_mode == "regional" ? 1 : 0
+  count             = var.enable_nat && var.nat_availability_mode == "regional" ? 1 : 0
   vpc_id            = aws_vpc.project.id
   availability_mode = "regional"
   connectivity_type = "public"
@@ -117,11 +85,11 @@ resource "aws_nat_gateway" "regional" {
 }
 
 resource "aws_route" "private_egress" {
-  for_each = local.enable_nat ? local.zones : {}
+  for_each = var.enable_nat ? var.zones : {}
 
   route_table_id         = aws_route_table.private[each.key].id
   destination_cidr_block = "0.0.0.0/0"
-  nat_gateway_id         = local.nat_availability_mode == "regional" ? aws_nat_gateway.regional[0].id : aws_nat_gateway.zone[each.key].id
+  nat_gateway_id         = var.nat_availability_mode == "regional" ? aws_nat_gateway.regional[0].id : aws_nat_gateway.zone[each.key].id
 }
 
 resource "aws_security_group" "vpn" {
@@ -160,7 +128,7 @@ resource "aws_ec2_client_vpn_endpoint" "project" {
 }
 
 resource "aws_ec2_client_vpn_network_association" "zone" {
-  for_each = var.client_vpn == null ? {} : local.zones
+  for_each = var.client_vpn == null ? {} : var.zones
 
   client_vpn_endpoint_id = aws_ec2_client_vpn_endpoint.project[0].id
   subnet_id              = aws_subnet.tier["${each.key}-app"].id
@@ -175,14 +143,45 @@ resource "aws_ec2_client_vpn_authorization_rule" "project" {
   depends_on             = [aws_ec2_client_vpn_network_association.zone] # 서브넷 연결 후 VPC 접근을 허용한다.
 }
 
-# 실습 CA 인증서는 ACM에 올린다. 개인키는 상태 파일에 저장하지 않는다.
-resource "aws_acm_certificate" "lab" {
-  for_each = var.lab_certificate_directory == null ? toset([]) : toset(var.client_vpn == null ? ["alb"] : ["alb", "vpn"])
+# 자체 서명 인증서를 Terraform이 만들어 ACM에 올립니다. 브라우저는 "신뢰할 수 없음" 경고를 보여 줍니다.
+# 개인키는 Terraform 상태 파일(관리 서버 안)에 저장되므로 상태 파일을 Git에 올리지 않습니다.
+locals {
+  lab_certificates = toset(concat(
+    var.alb_certificate_arn == null && !local.public_certificate_requested ? ["alb"] : [],
+    var.client_vpn == null ? [] : ["vpn"],
+  ))
+}
 
-  certificate_body       = file("${path.root}/${var.lab_certificate_directory}/${each.key}.crt")
-  certificate_chain      = file("${path.root}/${var.lab_certificate_directory}/${each.key}-ca.crt")
-  private_key_wo         = file("${path.root}/${var.lab_certificate_directory}/${each.key}.key")
-  private_key_wo_version = 1
+resource "tls_private_key" "lab" {
+  for_each = local.lab_certificates
+
+  algorithm = "RSA"
+  rsa_bits  = 2048
+}
+
+resource "tls_self_signed_cert" "lab" {
+  for_each = local.lab_certificates
+
+  private_key_pem       = tls_private_key.lab[each.key].private_key_pem
+  validity_period_hours = 19800 # 825일
+  allowed_uses          = ["key_encipherment", "digital_signature", "server_auth"]
+  dns_names             = each.key == "alb" ? ["albatross.lab", "*.${var.aws_region}.elb.amazonaws.com"] : ["vpn.albatross.lab"]
+
+  subject {
+    common_name  = "${each.key}.albatross.lab"
+    organization = "Albatross Lab"
+  }
+}
+
+resource "aws_acm_certificate" "lab" {
+  for_each = local.lab_certificates
+
+  certificate_body = tls_self_signed_cert.lab[each.key].cert_pem
+  private_key      = tls_private_key.lab[each.key].private_key_pem
 
   tags = { Name = "${var.project}-${each.key}-lab-certificate" }
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }

@@ -1,0 +1,27 @@
+; Grafana 설정. 비밀번호는 여기에 쓰지 않고 grafana.env(GF_SECURITY_ADMIN_PASSWORD)로 받습니다.
+[server]
+http_addr = 0.0.0.0
+http_port = 3000
+
+[security]
+admin_user = admin
+
+; 프라이빗 서브넷 + SSM 터널로만 접근하므로 로그인 없이 읽기만 가능하게 둡니다. 수정은 admin 로그인 필요.
+[auth.anonymous]
+enabled = true
+org_role = Viewer
+
+[analytics]
+reporting_enabled = false
+check_for_updates = false
+check_for_plugin_updates = false
+
+[dashboards]
+default_home_dashboard_path = /etc/grafana/provisioning/dashboard-files/albatross.json
+
+; 모니터링 서버끼리 알림 상태를 공유해 같은 알림이 여러 번 전달되는 것을 줄입니다(최선형, 완전하지 않음).
+; 서버마다 직접 평가하므로 한 대가 죽어도 나머지가 계속 판단합니다.
+[unified_alerting]
+ha_listen_address = ${self_ip}:9094
+ha_advertise_address = ${self_ip}:9094
+ha_peers = ${peers}
