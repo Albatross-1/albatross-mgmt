@@ -4,6 +4,14 @@
 
 - 변경 전에 팀원이 Git의 소스와 공통 설치·업데이트 명령으로 같은 동작을 재현할 수 있는지 확인한다. 공통 설정과 생성 절차는 Git에 반영하고, VM별 설정은 해당 VM에서 생성한다.
 
+## Git 브랜치와 병합
+
+1. 팀원과 에이전트는 작업마다 최신 `origin/main`에서 작업 브랜치를 만든다.
+2. 작업 브랜치에서 변경하고 테스트한다.
+3. 게시 직전에 `git fetch origin main`과 `git merge origin/main`을 실행해 최신 `main`을 작업 브랜치에 병합한다.
+4. 병합 충돌을 해결하고 관련 테스트를 다시 실행한다.
+5. 검증한 작업 브랜치를 푸시하고 GitHub PR로 `main`에 병합한다. `main` 직접 푸시는 금지한다.
+
 - VMware `261201-mgmt`의 관리 코드와 Compose 설정 작업은 `/home/user1/albatross-mgmt`에서 진행한다. 시작할 때 `git rev-parse --show-toplevel`로 경로를 확인한다.
 - 관련 계약을 확인하고 해당 서비스의 기존 테스트를 실행한다. [화면](docs/development/web-requirements.md) · [API](docs/development/api-requirements.md) · [관리 DB](docs/development/db-requirements.md)
 - 실행 경로와 팀 설치가 함께 바뀌면 통합 Compose 구성과 [팀 설치 가이드](docs/operations/team-install.md)를 대조한다.
