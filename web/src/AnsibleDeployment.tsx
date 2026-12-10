@@ -207,6 +207,6 @@ export function AnsibleDeployment({ stackId, active, prerequisite, observationOn
       {lifecycle?.observed_at && <> · <time dateTime={lifecycle.observed_at}>{formatTime(Date.parse(lifecycle.observed_at))} KST</time></>}
       {reason && !prerequisite && <p>{reason}</p>}
     </div>
-    {release && <DeploymentRuns key={run?.run_id} runs={runs} registeredRevision={release} />}
+    {release && <DeploymentRuns key={run?.run_id} runs={runs} registeredRevision={release} currentVpcId={lifecycle?.vpc_id} />}
   </section>
 }

@@ -161,7 +161,9 @@ function RunPhases({ run, stages }: { run: Deployment; stages: Stage[] }) {
   </ol>
 }
 
-export function DeploymentRuns({ runs, registeredRevision }: { runs: Deployment[]; registeredRevision: string }) {
+export function DeploymentRuns({ runs, registeredRevision, currentVpcId }: {
+  runs: Deployment[]; registeredRevision: string; currentVpcId?: string | null
+}) {
   const [latest, ...previous] = runs
   if (!latest) return <div className="deployment-summary">
     <p className="subtle">서비스 실행 이력이 없습니다.</p>
@@ -177,13 +179,15 @@ export function DeploymentRuns({ runs, registeredRevision }: { runs: Deployment[
   const failures = stages.filter(({ status }) => status === 'failed')
   const failedStage = failures.find(({ code }) => code === 'ansible_failed')
     ?? failures.filter(({ step }) => step !== 'deployment').at(-1) ?? failures.at(-1)
+  const previousVpc = currentVpcId && latest.vpc_id && latest.vpc_id !== currentVpcId ? latest.vpc_id : undefined
 
   return <div className="deployment-summary">
     <div className="deployment-latest" data-run-id={latest.run_id}>
       <div className="deployment-run-line">
-        <span><ResourceMark status={runMarks[latest.status]} /><strong>최근 {actionLabel[latest.action] ?? '가동'}</strong></span>
+        <span><ResourceMark status={runMarks[latest.status]} /><strong>{previousVpc ? '이전 VPC의 ' : '최근 '}{actionLabel[latest.action] ?? '가동'}</strong></span>
         <RunTime at={latest.created_at} />
       </div>
+      {previousVpc && <p className="subtle">실행 대상 VPC <code>{previousVpc}</code></p>}
       {noChange ? <p role="status">{stageDetails[noChangeCode]}</p> : <RunPhases run={latest} stages={stages} />}
       {latest.status === 'failed' && <div className="deployment-failure">
         <strong>{failedStage ? `${stageLabels[failedStage.step] ?? '배포'} 단계에서 멈췄습니다.` : '서비스 작업을 완료하지 못했습니다.'}</strong>
