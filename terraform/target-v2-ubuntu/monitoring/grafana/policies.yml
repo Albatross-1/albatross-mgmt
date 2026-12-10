@@ -1,0 +1,12 @@
+apiVersion: 1
+
+# 기본 알림 정책(Telegram 없음): 모든 알림을 복구 프로그램에 보냅니다.
+# 서버 첫 부팅 때 Telegram 설정(AWS Parameter Store)이 있으면 setup.sh 가 이 파일을 policies.off 로 바꾸고 telegram.yml 을 켭니다.
+policies:
+  - orgId: 1
+    receiver: albatross-recovery
+    group_by: ['alertname', 'instance_id']
+    group_wait: 10s
+    group_interval: 30s
+    # 아직 해결되지 않으면 5분 뒤 다시 보내 재시도합니다.
+    repeat_interval: 5m

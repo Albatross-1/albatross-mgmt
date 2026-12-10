@@ -6,19 +6,12 @@ locals {
     api = { port = 8000, health_path = "/api/v1/utils/db-readiness/" }
   }
   api_paths = ["/api", "/api/*"]
-  app_origins = {
-    for zone in keys(local.zones) : zone => {
-      for role in keys(local.app_services) : role => [
-        for name, node in local.instances : aws_instance.node[name].private_ip
-        if node.zone == zone && node.role == role
-      ]
-    }
-  }
-  roles                       = toset(concat(keys(local.app_services), ["db"]))
-  edge_certificate_configured = var.alb_certificate_arn != null || var.lab_certificate_directory != null || local.public_certificate_requested
-  edge_certificate_arn        = var.alb_certificate_arn != null ? var.alb_certificate_arn : try(aws_acm_certificate_validation.public[0].certificate_arn, aws_acm_certificate.lab["alb"].arn, null)
-  edge_protocol               = local.edge_certificate_configured ? "HTTPS" : "HTTP"
-  edge_port                   = local.edge_certificate_configured ? 443 : 80
+  roles     = toset(concat(keys(local.app_services), ["db"]))
+  # 인증서 우선순위: 직접 넣은 ARN > public-dns.tf가 발급한 도메인 인증서 > network.tf의 자체 서명 인증서.
+  edge_certificate_arn = var.alb_certificate_arn != null ? var.alb_certificate_arn : try(aws_acm_certificate_validation.public[0].certificate_arn, aws_acm_certificate.lab["alb"].arn, null)
+  edge_protocol        = "HTTPS"
+  edge_port            = 443
+  edge_target_arns     = { for role, group in aws_lb_target_group.app : role => group.arn }
   # 집 밖에서는 VPN TCP 443, 터널 안에서는 SSH 22와 Telegraf 9273을 사용한다.
   vpn_rules = var.client_vpn == null ? {} : merge([
     for role in local.roles : {
@@ -57,7 +50,7 @@ resource "aws_vpc_security_group_ingress_rule" "listener" {
 }
 
 resource "aws_vpc_security_group_egress_rule" "edge_to_app" {
-  for_each = local.direct_services
+  for_each = local.app_services
 
   security_group_id            = aws_security_group.edge.id
   referenced_security_group_id = aws_security_group.service[each.key].id
@@ -67,7 +60,7 @@ resource "aws_vpc_security_group_egress_rule" "edge_to_app" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "app_from_edge" {
-  for_each = local.direct_services
+  for_each = local.app_services
 
   security_group_id            = aws_security_group.service[each.key].id
   referenced_security_group_id = aws_security_group.edge.id
@@ -94,7 +87,7 @@ resource "aws_vpc_security_group_ingress_rule" "db_from_api" {
 }
 
 resource "aws_vpc_security_group_egress_rule" "packages" {
-  for_each = local.enable_nat ? local.roles : toset([])
+  for_each = var.enable_nat ? local.roles : toset([])
 
   security_group_id = aws_security_group.service[each.key].id
   cidr_ipv4         = "0.0.0.0/0"
@@ -126,22 +119,22 @@ resource "aws_vpc_security_group_ingress_rule" "node_from_vpn" {
 resource "aws_key_pair" "management" {
   key_name_prefix = "${var.project}-mgmt-"
   public_key      = local.ssh_public_key
-  tags            = { Name = "${var.project}-mgmt" }
+  tags            = { Name = "${var.project}-mgmt", Component = "ssh-access" }
 
   lifecycle {
     precondition {
-      condition     = try(length(trimspace(local.ssh_public_key)) > 0, false)
-      error_message = "Set ssh_public_key or install the management VM's team-terraform.pub public key."
+      condition     = local.ssh_public_key != null && startswith(coalesce(local.ssh_public_key, "x"), "ssh-")
+      error_message = "SSH 공개 키가 없거나 공개 키 형식(ssh-ed25519 AAAA...)이 아닙니다. 팀 설치 프로그램이 만든 deploy/ops/ssh/team-terraform.pub 파일이 있는지 확인하세요. 직접 정하려면 terraform.tfvars에 ssh_public_key를 적습니다."
     }
   }
 }
 
 # AMI와 계정은 스택별 입력으로 받고 서비스 EC2에는 공인 IP를 할당하지 않는다.
 resource "aws_instance" "node" {
-  for_each = local.instances
+  for_each = var.instances
 
-  ami                         = each.value.ami_id
-  user_data_base64            = local.workload_user_data[each.key]
+  ami                         = coalesce(each.value.ami_id, local.default_ami_id)
+  user_data_base64            = base64gzip(local.workload_user_data[each.key])
   instance_type               = each.value.instance_type
   key_name                    = aws_key_pair.management.key_name
   associate_public_ip_address = false
@@ -155,21 +148,11 @@ resource "aws_instance" "node" {
     http_tokens = "required"
   }
 
-  depends_on = [
-    aws_iam_role_policy_attachment.ssm_database,
-    aws_route.private_egress, aws_route_table_association.tier,
-    aws_vpc_security_group_egress_rule.packages,
-    aws_vpc_security_group_egress_rule.flow, aws_vpc_security_group_ingress_rule.flow,
-  ]
+  depends_on = [aws_iam_role_policy_attachment.ssm_database]
 
+  # AMI와 최초 부팅 설정을 바꿔도 기존 서비스 EC2를 재시작하지 않습니다.
   lifecycle {
-    # cloud-init is first-boot only. Keep existing service hosts running on upgrades.
-    ignore_changes = [user_data, user_data_base64]
-
-    precondition {
-      condition     = length(local.workload_user_data[each.key]) <= 21800
-      error_message = "Telegraf cloud-init exceeds the EC2 user data limit."
-    }
+    ignore_changes = [ami, user_data, user_data_base64]
   }
 
   root_block_device {
@@ -188,13 +171,13 @@ resource "aws_lb" "edge" {
   name               = "${var.project}-alb"
   internal           = false
   load_balancer_type = "application"
-  subnets            = [for zone in keys(local.zones) : aws_subnet.tier["${zone}-public"].id]
+  subnets            = [for zone in keys(var.zones) : aws_subnet.tier["${zone}-public"].id]
   security_groups    = [aws_security_group.edge.id]
   depends_on         = [aws_route.internet, aws_route_table_association.tier]
 }
 
 resource "aws_lb_target_group" "app" {
-  for_each = local.direct_services
+  for_each = local.app_services
 
   name                 = "${var.project}-${each.key}"
   vpc_id               = aws_vpc.project.id
@@ -206,8 +189,8 @@ resource "aws_lb_target_group" "app" {
   health_check {
     path                = each.value.health_path
     matcher             = "200"
-    interval            = local.use_az_priority ? 5 : 10
-    timeout             = local.use_az_priority ? 4 : 5
+    interval            = 10
+    timeout             = 5
     healthy_threshold   = 2
     unhealthy_threshold = 2
   }
@@ -215,10 +198,8 @@ resource "aws_lb_target_group" "app" {
 
 resource "aws_lb_target_group_attachment" "node" {
   for_each = {
-    for name, node in local.instances : name => node
-    if contains(keys(local.direct_services), node.role) && (
-      !local.use_az_priority || var.az_priority_migration || node.zone == local.az_primary
-    ) && (!contains(keys(local.priority_proxies), name) || var.priority_proxy_migration)
+    for name, node in var.instances : name => node
+    if contains(keys(local.app_services), node.role)
   }
 
   target_group_arn = aws_lb_target_group.app[each.value.role].arn
@@ -231,7 +212,7 @@ resource "aws_lb_listener" "edge" {
   protocol          = local.edge_protocol
   port              = local.edge_port
   certificate_arn   = local.edge_certificate_arn
-  ssl_policy        = local.edge_certificate_configured ? "ELBSecurityPolicy-TLS13-1-2-2021-06" : null
+  ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
 
   default_action {
     type             = "forward"
@@ -240,7 +221,7 @@ resource "aws_lb_listener" "edge" {
 }
 
 resource "aws_lb_listener_rule" "api" {
-  # 기존 스택의 aws_lb_listener_rule.api[0] 주소를 유지한다.
+  # 공개 ALB가 경로로 나눕니다. /api/* 는 API EC2로, 그 외(/)는 Web EC2로 직접 보냅니다.
   count = 1
 
   listener_arn = aws_lb_listener.edge.arn

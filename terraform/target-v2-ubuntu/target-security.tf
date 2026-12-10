@@ -29,17 +29,20 @@ locals {
     db-to-db-etcd      = { from = "db", to = "db", port = 2379, end = 2380 }
     db-to-witness-etcd = { from = "db", to = "etcd", port = 2379, end = 2380 }
     witness-to-db-etcd = { from = "etcd", to = "db", port = 2379, end = 2380 }
-    # 모니터링 이중화: 서로 수집하고, 두 Alertmanager로 알림을 보내며, 상태를 공유합니다.
-    mon-prometheus     = { from = "monitoring", to = "monitoring", port = 9090, end = 9090 }
-    mon-alertmanager   = { from = "monitoring", to = "monitoring", port = 9093, end = 9093 }
-    mon-cluster        = { from = "monitoring", to = "monitoring", port = 9094, end = 9094 }
-    metrics-web        = { from = "monitoring", to = "web", port = 9273, end = 9273 }
-    metrics-api        = { from = "monitoring", to = "api", port = 9273, end = 9273 }
-    metrics-db         = { from = "monitoring", to = "db", port = 9273, end = 9273 }
-    metrics-monitoring = { from = "monitoring", to = "monitoring", port = 9273, end = 9273 }
-    logs-web           = { from = "web", to = "monitoring", port = 3100, end = 3100 }
-    logs-api           = { from = "api", to = "monitoring", port = 3100, end = 3100 }
-    logs-db            = { from = "db", to = "monitoring", port = 3100, end = 3100 }
+    # 모니터링 이중화(a·b·c): 서로 수집하고(Prometheus 9090, Grafana 3000), Grafana 알림 상태를 공유합니다(9094).
+    mon-prometheus = { from = "monitoring", to = "monitoring", port = 9090, end = 9090 }
+    mon-grafana    = { from = "monitoring", to = "monitoring", port = 3000, end = 3000 }
+    mon-cluster    = { from = "monitoring", to = "monitoring", port = 9094, end = 9094 }
+    # Loki(3100): 모니터링 서버끼리 Loki 지표를 수집하고, 서비스 EC2의 Telegraf가 같은 AZ의 Loki로 로그를 보냅니다.
+    mon-loki     = { from = "monitoring", to = "monitoring", port = 3100, end = 3100 }
+    logs-web     = { from = "web", to = "monitoring", port = 3100, end = 3100 }
+    logs-api     = { from = "api", to = "monitoring", port = 3100, end = 3100 }
+    logs-db      = { from = "db", to = "monitoring", port = 3100, end = 3100 }
+    logs-etcd    = { from = "etcd", to = "monitoring", port = 3100, end = 3100 }
+    metrics-web  = { from = "monitoring", to = "web", port = 9273, end = 9273 }
+    metrics-api  = { from = "monitoring", to = "api", port = 9273, end = 9273 }
+    metrics-db   = { from = "monitoring", to = "db", port = 9273, end = 9273 }
+    metrics-etcd = { from = "monitoring", to = "etcd", port = 9273, end = 9273 }
   }
   flows = { for name, f in local.flow_list : name => f if local.target_enabled }
 
@@ -76,7 +79,7 @@ resource "aws_vpc_security_group_egress_rule" "target_https" {
   to_port           = 443
 }
 
-# Alertmanager 클러스터는 UDP 9094도 사용합니다.
+# Grafana 알림 클러스터(gossip)는 TCP와 UDP 9094를 모두 사용합니다.
 resource "aws_vpc_security_group_egress_rule" "mon_gossip" {
   count                        = local.target_count
   security_group_id            = local.sg["monitoring"]

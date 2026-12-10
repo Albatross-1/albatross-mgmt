@@ -1,54 +1,81 @@
 #!/bin/bash
 # 서버를 처음 만들 때 한 번 실행됩니다. 기록: /var/log/albatross-monitoring-setup.log
+# [Ubuntu 전용] target-v2-amazon과 다른 부분은 세 곳입니다.
+#  1) dnf 대신 apt로 Docker(docker.io)와 도구를 설치합니다.
+#  2) Ubuntu AMI에는 AWS CLI가 없어서 AWS가 Snap Store에 올린 aws-cli(v2, 스토어 서명 검증)를 설치합니다.
+#     recovery.py(EC2 조회·시작)와 아래 Telegram 설정 읽기가 aws 명령을 씁니다.
+#     systemd 서비스의 PATH에는 /snap/bin이 없어서 /usr/local/bin/aws 링크를 만듭니다.
+#     (설치 파일을 직접 받는 방식은 user data 16KB 한도를 넘어서 쓰지 않습니다.)
+#  3) 데이터 디스크를 /dev/sdf 대신 EBS 볼륨 ID로 찾습니다(Ubuntu에는 /dev/sdf 링크가 없음).
 set -euo pipefail
 exec > >(tee -a /var/log/albatross-monitoring-setup.log) 2>&1
 retry() { for i in $(seq 1 30); do "$@" && return 0; echo "재시도 $i: $*"; sleep 10; done; echo "[실패] $*"; return 1; }
 
 export DEBIAN_FRONTEND=noninteractive
 retry apt-get -o APT::Update::Error-Mode=any update
-retry apt-get install -y docker.io ca-certificates curl unzip python3 xfsprogs
+retry apt-get install -y docker.io xfsprogs
+command -v aws >/dev/null || retry snap install aws-cli --classic
+[ -x /usr/local/bin/aws ] || ln -s /snap/bin/aws /usr/local/bin/aws
 
-install_aws_cli() (
-  command -v aws >/dev/null && exit 0
-  tmp=$(mktemp -d) || exit 1
-  trap 'rm -rf "$tmp"' EXIT
-  cd "$tmp" || exit 1
-  curl -fsSL --connect-timeout 10 --max-time 180 \
-    https://awscli.amazonaws.com/awscli-exe-linux-x86_64-2.42.1.zip -o awscli.zip || exit 1
-  echo "ff2631c32c5db291b099600f404bc493454ec66c125ff4604625da90480c1f47  awscli.zip" | sha256sum -c - || exit 1
-  unzip -q awscli.zip || exit 1
-  ./aws/install --update
-)
-retry install_aws_cli
-
-# Nitro EC2에서 NVMe 번호는 달라질 수 있으므로 Terraform이 만든 EBS ID로 찾습니다.
+# 별도 EBS를 /data에 연결합니다. 이미 파일 시스템이 있으면 포맷하지 않습니다.
+# Nitro EC2의 NVMe 번호는 바뀔 수 있어 Terraform이 넘긴 EBS 볼륨 ID로 디스크를 찾습니다.
 disk="/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${volume_serial}"
 for i in $(seq 1 60); do [ -b "$disk" ] && break; sleep 5; done
 [ -b "$disk" ] || { echo "[실패] 데이터 디스크($disk)가 없어요"; exit 1; }
-# 기존 서명(파일 시스템이나 파티션 테이블 등)이 없는 디스크만 포맷합니다.
-signatures=$(wipefs --noheadings --output TYPE "$disk")
-if [ -z "$signatures" ]; then
-  mkfs.xfs "$disk"
-fi
-filesystem=$(blkid -s TYPE -o value "$disk")
-UUID=$(blkid -s UUID -o value "$disk")
+blkid "$disk" >/dev/null || mkfs.xfs "$disk"
 mkdir -p /data
-grep -qF "UUID=$UUID " /etc/fstab || echo "UUID=$UUID /data $filesystem defaults,nofail 0 2" >> /etc/fstab
+UUID=$(blkid -s UUID -o value "$disk")
+grep -q "$UUID" /etc/fstab || echo "UUID=$UUID /data xfs defaults,nofail 0 2" >> /etc/fstab
 mountpoint -q /data || mount /data
-install -d -o 472 -g 472 /data/grafana
-install -d -o 10001 -g 10001 /data/loki
-if [ ! -s /etc/albatross-mon/grafana.env ]; then
-  ( umask 077; printf 'GF_SECURITY_ADMIN_PASSWORD=%s\nGF_SERVER_HTTP_ADDR=127.0.0.1\n' "$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')" > /etc/albatross-mon/grafana.env )
-fi
-mkdir -p /data/prometheus /data/alertmanager
-chown 65534:65534 /data/prometheus /data/alertmanager
+mkdir -p /data/prometheus /data/grafana /data/loki
+# 컨테이너 사용자: Prometheus 65534, Grafana 472, Loki 10001
+# (줄 끝 주석은 서버 사본에서 빠지지 않아 user data 16KB 한도 때문에 윗줄로 옮겼습니다.)
+chown 65534:65534 /data/prometheus
+chown 472:472 /data/grafana
+chown 10001:10001 /data/loki
 chmod 0755 /etc/albatross-mon
+
+# Grafana 관리자 비밀번호: 서버 안에서 한 번만 만들고 root만 읽게 합니다. (조회: bash mon.sh password b)
+if [ ! -s /etc/albatross-mon/grafana.env ]; then
+  ( umask 077; echo "GF_SECURITY_ADMIN_PASSWORD=$(head -c 64 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 20)" > /etc/albatross-mon/grafana.env )
+fi
+
+# Telegram 알림(선택): 봇 토큰·채팅 ID를 AWS Parameter Store(${telegram_prefix}/...)에서 읽습니다.
+# 없으면 알림 없이 그대로 시작하고, 서버를 다시 켜는 복구 기능은 영향이 없습니다. 토큰은 화면·로그에 쓰지 않습니다.
+tg() { aws ssm get-parameter --region ${region} --name "${telegram_prefix}/$1" --with-decryption --query Parameter.Value --output text 2>/dev/null; }
+TG_TOKEN=""; TG_CHAT=""
+# 서버 권한(IAM)이 막 만들어졌을 때를 위해 잠시 재시도
+for i in 1 2 3 4 5 6; do
+  TG_TOKEN=$(tg bot-token) && TG_CHAT=$(tg chat-id) && break
+  TG_TOKEN=""; TG_CHAT=""; sleep 10
+done
+TG_LIST=$(printf '%s\n' "$TG_CHAT" | tr -d ' ' | tr ',' '\n' | sed -nE '/^-?[0-9]{5,20}$/p' | sort -u)
+if [ -n "$TG_TOKEN" ] && [ -n "$TG_LIST" ]; then
+  # 채팅 ID는 쉼표로 여러 개를 쓸 수 있습니다(예: 111,222,-100333). 첫 번째는 환경변수로, 나머지는 받는 사람(receiver)을 더해 보냅니다.
+  # 채팅 ID는 숫자만 받아들이고(비밀이 아닙니다), 토큰은 끝까지 환경변수로만 씁니다.
+  TG_FIRST=$(echo "$TG_LIST" | head -n 1)
+  ( umask 077; printf 'TELEGRAM_BOT_TOKEN=%s\nTELEGRAM_CHAT_ID=%s\n' "$TG_TOKEN" "$TG_FIRST" >> /etc/albatross-mon/grafana.env )
+  A=/etc/albatross-mon/grafana/provisioning/alerting
+  # 기본 정책 대신 telegram.yml 의 정책을 씁니다.
+  mv $A/policies.yml $A/policies.off
+  cp /opt/albatross/telegram.yml $A/telegram.yml
+  N=1; : > /tmp/tg-extra.yml
+  for C in $(echo "$TG_LIST" | tail -n +2); do
+    N=$((N + 1))
+    printf '      - uid: albatross-telegram-%s\n        type: telegram\n        disableResolveMessage: true\n        settings:\n          bottoken: "$TELEGRAM_BOT_TOKEN"\n          chatid: "%s"\n          message: '"'"'{{ template "albatross_telegram" . }}'"'"'\n' "$N" "$C" >> /tmp/tg-extra.yml
+  done
+  sed -i '/^          message:/r /tmp/tg-extra.yml' $A/telegram.yml
+  rm -f /tmp/tg-extra.yml
+  echo "[완료] Telegram 알림 켜짐 (받는 채팅 $N곳)"
+else
+  echo "[안내] Telegram 설정(${telegram_prefix}/bot-token, chat-id)이 없어 알림 없이 시작합니다."
+fi
+unset TG_TOKEN TG_CHAT TG_LIST TG_FIRST
 
 systemctl enable --now docker
 retry docker pull ${prometheus_image}
-retry docker pull ${alertmanager_image}
 retry docker pull ${grafana_image}
 retry docker pull ${loki_image}
 systemctl daemon-reload
-systemctl enable --now albatross-recovery alertmanager prometheus loki grafana
+systemctl enable --now albatross-recovery prometheus grafana loki
 echo "[완료] 모니터링 서비스 시작"

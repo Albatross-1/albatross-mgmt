@@ -5,7 +5,7 @@ locals {
     for n in concat(aws_instance.etcd_witness, values(aws_instance.monitoring)) : n.id => {
       name                = n.tags["Name"]
       address             = n.private_ip
-      ssh_user            = local.target_architecture.ssh_user
+      ssh_user            = var.target_architecture.ssh_user
       ssh_port            = 22
       allow_auditd_repair = false
       scap                = null
@@ -16,6 +16,7 @@ locals {
 output "target_architecture" {
   description = "새 구성의 접속 주소와 서버 정보입니다."
   value = local.target_enabled ? {
+    # 연동 도구용 Loki 주소 목록입니다. EC2의 Telegraf는 같은 AZ 주소 한 곳을 사용합니다.
     loki_push_urls = [for zone in sort(keys(local.monitoring_ips)) : "http://${local.monitoring_ips[zone]}:3100/loki/api/v1/push"]
     db_writer_host = aws_route53_record.db_writer[0].fqdn
     etcd_members = merge(

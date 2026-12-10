@@ -1,12 +1,12 @@
 # PostgreSQL의 사설 이름과 S3 백업. 수업 DB 배치는 terraform_test/test03_postgre/main.tf,
 # 서비스 설치는 ansible_test/test07_postgre_role/postgre_setup.yml 참고. Route 53·S3는 추가 구성.
 locals {
-  primary_db_name         = one([for name, node in local.instances : name if node.role == "db"])
-  db_app_networks         = [for zone in local.zones : zone.app_cidr]
-  create_db_backup_bucket = local.enable_db_backups && var.albatross_retained_db_backup_bucket == null
+  primary_db_name         = one([for name, node in var.instances : name if node.role == "db"])
+  db_app_networks         = [for zone in var.zones : zone.app_cidr]
+  create_db_backup_bucket = var.enable_db_backups && var.albatross_retained_db_backup_bucket == null
   db_backup_bucket_name   = local.create_db_backup_bucket ? aws_s3_bucket.database[0].id : var.albatross_retained_db_backup_bucket
   db_backup_bucket_arn = local.create_db_backup_bucket ? aws_s3_bucket.database[0].arn : (
-    local.enable_db_backups ? "arn:${data.aws_partition.database_backup[0].partition}:s3:::${local.db_backup_bucket_name}" : null
+    var.enable_db_backups ? "arn:${data.aws_partition.database_backup[0].partition}:s3:::${local.db_backup_bucket_name}" : null
   )
 }
 
@@ -32,7 +32,7 @@ resource "aws_route53_record" "db" {
 variable "enable_db_backups" {
   description = "켜면 PostgreSQL 백업·복구에 사용할 비공개 S3 버킷과 DB 인스턴스의 접근 권한을 만듭니다."
   type        = bool
-  default     = null
+  default     = true
 }
 
 variable "force_destroy_db_backup_bucket" {
@@ -58,7 +58,7 @@ data "aws_caller_identity" "database_backup" {
 }
 
 data "aws_partition" "database_backup" {
-  count = local.enable_db_backups && !local.create_db_backup_bucket ? 1 : 0
+  count = var.enable_db_backups && !local.create_db_backup_bucket ? 1 : 0
 }
 
 resource "aws_s3_bucket" "database" {
@@ -120,7 +120,7 @@ resource "aws_s3_bucket_policy" "database" {
 
 # 백업은 S3 게이트웨이 엔드포인트를 통과한다.
 resource "aws_vpc_endpoint" "database_s3" {
-  count             = local.enable_db_backups ? 1 : 0
+  count             = var.enable_db_backups ? 1 : 0
   vpc_id            = aws_vpc.project.id
   service_name      = "com.amazonaws.${var.aws_region}.s3"
   vpc_endpoint_type = "Gateway"
@@ -129,7 +129,7 @@ resource "aws_vpc_endpoint" "database_s3" {
 }
 
 resource "aws_vpc_security_group_egress_rule" "database_s3" {
-  count             = local.enable_db_backups ? 1 : 0
+  count             = var.enable_db_backups ? 1 : 0
   security_group_id = aws_security_group.service["db"].id
   prefix_list_id    = aws_vpc_endpoint.database_s3[0].prefix_list_id
   ip_protocol       = "tcp"
@@ -138,7 +138,7 @@ resource "aws_vpc_security_group_egress_rule" "database_s3" {
 }
 
 resource "aws_iam_role" "database" {
-  for_each    = local.enable_db_backups ? toset(["db", "db_restore"]) : toset([])
+  for_each    = var.enable_db_backups ? toset(["db", "db_restore"]) : toset([])
   name_prefix = "${var.project}-${each.key}-"
   assume_role_policy = jsonencode({
     Version = "2012-10-17"

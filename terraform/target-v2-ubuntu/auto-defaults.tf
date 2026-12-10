@@ -1,48 +1,25 @@
-variable "team_defaults" {
-  description = "VM별 입력이 준비되지 않은 새 팀 스택의 기본 인프라 설정입니다."
-  type = object({
-    vpc_cidr                = optional(string, "10.92.0.0/16")
-    internal_domain         = optional(string, "ubuntu-v2.albatross.test")
-    instance_type           = optional(string, "t3.small")
-    witness_instance_type   = optional(string, "t3.small")
-    db_backup_bucket_prefix = optional(string, "albatross-db")
-  })
-  default = {}
+# [Ubuntu 전용] AMI 조회: target-v2-amazon은 Amazon Linux 2023 SSM 공개 파라미터를 읽고,
+# 이 구성은 Canonical(소유자 계정)이 올린 Ubuntu 24.04 LTS AMI 중 가장 최신을 aws_ami로 찾습니다.
+# (웹 콘솔 실행기는 aws_ssm_parameter를 /aws/service/ami-amazon-linux-latest/ 경로로만 허용하므로
+#  Canonical SSM 파라미터 대신 허용 목록의 aws_ami·aws_partition을 씁니다.)
+# 그 밖의 내용은 target-v2-amazon과 같습니다.
+#
+# 사람이 입력하던 값을 Terraform이 스스로 채웁니다.
+#  - AMI: 최신 Ubuntu 24.04 LTS(Noble)를 AWS에서 조회
+#  - ALB 접속 허용 IP: terraform.tfvars의 edge_ipv4_cidrs (자동 조회는 "인프라 삭제"를 막아 제거함)
+#  - SSH 공개 키(Ansible이 쓰는 개인 키와 한 쌍이어야 함). 찾는 순서:
+#      1) terraform.tfvars의 ssh_public_key
+#      2) /opt/albatross/team-terraform.pub (기본·자동. 팀 설치 프로그램이 컴퓨터마다 만들어 콘솔 컨테이너에 연결해 둔 키)
+#      3) 이 폴더의 team-ssh.pub (Git으로 배포됨. 공개 키라 비밀 아님)
+#      4) 관리 서버의 ~/.ssh (터미널 실행 때만 가능. 웹 콘솔은 컨테이너 안에서 돌아 ~/.ssh 를 볼 수 없음)
+#  - 인증서: network.tf가 자체 서명 인증서를 생성
+# 값을 직접 정하고 싶으면 terraform.tfvars에 같은 이름의 변수를 적으면 그 값이 우선합니다.
 
-  validation {
-    condition     = can(regex("^[a-z][a-z0-9-]{0,10}[a-z0-9]$", var.team_defaults.db_backup_bucket_prefix))
-    error_message = "Use a 2 to 12 character S3 prefix with lowercase letters, numbers, or hyphens."
-  }
-}
+data "aws_partition" "ubuntu" {}
 
-data "aws_availability_zones" "team_app" {
-  count = var.zones == null ? 1 : 0
-  state = "available"
-
-  filter {
-    name   = "zone-type"
-    values = ["availability-zone"]
-  }
-}
-
-data "aws_availability_zones" "team_witness" {
-  count = local.use_team_architecture && var.zones != null ? 1 : 0
-  state = "available"
-
-  filter {
-    name   = "zone-type"
-    values = ["availability-zone"]
-  }
-}
-
-data "aws_partition" "team" {
-  count = var.instances == null ? 1 : 0
-}
-
-data "aws_ami" "team" {
-  count       = var.instances == null ? 1 : 0
+data "aws_ami" "ubuntu" {
   most_recent = true
-  owners      = [local.canonical_ami_owners[data.aws_partition.team[0].partition]]
+  owners      = [local.canonical_ami_owners[data.aws_partition.ubuntu.partition]]
 
   filter {
     name   = "name"
@@ -61,85 +38,22 @@ data "aws_ami" "team" {
 }
 
 locals {
-  # 기존 실행 대상을 준비하면서 쓴 전체 VM 입력은 그때의 기본값까지 유지합니다.
-  legacy_vm_inputs      = var.zones != null && var.instances != null
-  vpc_cidr              = var.vpc_cidr == null ? var.team_defaults.vpc_cidr : var.vpc_cidr
-  internal_domain       = var.internal_domain == null ? var.team_defaults.internal_domain : var.internal_domain
-  enable_nat            = coalesce(var.enable_nat, !local.legacy_vm_inputs)
-  nat_availability_mode = coalesce(var.nat_availability_mode, local.legacy_vm_inputs ? "zonal" : "regional")
-  enable_db_backups     = coalesce(var.enable_db_backups, !local.legacy_vm_inputs)
+  vpc_cidr        = var.vpc_cidr != null ? var.vpc_cidr : var.team_defaults.vpc_cidr
+  internal_domain = var.internal_domain != null ? var.internal_domain : var.team_defaults.internal_domain
+  default_ami_id  = data.aws_ami.ubuntu.id
 
-  app_zone_candidates = var.zones == null ? sort(data.aws_availability_zones.team_app[0].names) : []
-  preferred_app_zones = ["${var.aws_region}a", "${var.aws_region}c"]
-  app_zones = alltrue([for zone in local.preferred_app_zones : contains(local.app_zone_candidates, zone)]) ? (
-    local.preferred_app_zones
-  ) : slice(local.app_zone_candidates, 0, min(2, length(local.app_zone_candidates)))
-  team_zones = {
-    for index, key in ["a", "c"] : key => {
-      availability_zone = try(local.app_zones[index], null)
-      public_cidr       = cidrsubnet(local.vpc_cidr, 8, index)
-      app_cidr          = cidrsubnet(local.vpc_cidr, 8, 10 + index)
-      db_cidr           = cidrsubnet(local.vpc_cidr, 8, 20 + index)
-    }
-  }
-  zones     = var.zones == null ? local.team_zones : var.zones
-  zone_keys = sort(keys(local.zones))
-
+  # Canonical이 Ubuntu 공식 AMI를 올리는 계정입니다(파티션별).
   canonical_ami_owners = {
     aws        = "099720109477"
     aws-cn     = "837727238323"
     aws-us-gov = "513442679011"
   }
-  team_ami_id = var.instances == null ? data.aws_ami.team[0].id : null
-  team_instances = {
-    for node in flatten([
-      for index, zone in local.zone_keys : [
-        { name = "web-${zone}", role = "web", zone = zone },
-        { name = "api-${zone}", role = "api", zone = zone },
-        { name = "db-${zone}", role = index == 0 ? "db" : "db_standby", zone = zone },
-      ]
-      ]) : node.name => {
-      role                = node.role
-      zone                = node.zone
-      ami_id              = local.team_ami_id
-      instance_type       = var.team_defaults.instance_type
-      ssh_user            = "ubuntu"
-      allow_auditd_repair = false
-      scap                = null
-    }
-  }
-  instances = var.instances == null ? local.team_instances : var.instances
 
-  use_team_architecture = var.target_architecture == null ? false : (
-    var.target_architecture.witness_availability_zone == "__team_default__" && !local.legacy_vm_inputs
-  )
-  witness_zone_candidates = !local.use_team_architecture ? [] : (
-    var.zones == null ? local.app_zone_candidates : data.aws_availability_zones.team_witness[0].names
-  )
-  witness_zones = sort(tolist(setsubtract(
-    toset(local.witness_zone_candidates),
-    toset(compact([for zone in values(local.zones) : zone.availability_zone])),
-  )))
-  team_architecture = {
-    witness_availability_zone = try(local.witness_zones[0], null)
-    witness_db_cidr           = cidrsubnet(local.vpc_cidr, 8, 22)
-    monitoring_cidrs          = { for index, zone in local.zone_keys : zone => cidrsubnet(local.vpc_cidr, 8, 30 + index) }
-    ami_id                    = one([for node in values(local.instances) : node.ami_id if node.role == "db"])
-    ssh_user                  = "ubuntu"
-    witness_instance_type     = var.team_defaults.witness_instance_type
-    monitoring_instance_type  = "t3.small"
-    monitoring_volume_gib     = 20
-  }
-  target_architecture = var.target_architecture == null ? null : (
-    var.target_architecture.witness_availability_zone == "__team_default__" ? (
-      local.use_team_architecture ? local.team_architecture : null
-    ) : var.target_architecture
-  )
+  # 접속 허용 IP는 자동 조회하지 않고 terraform.tfvars에서 받습니다. 인터넷 조회 결과(HTTP 응답 시각 등)는 읽을 때마다 달라져
+  # 웹 콘솔의 "인프라 삭제" 검증(삭제 전후 계획 비교)이 stale_plan으로 실패하기 때문입니다. 비우면 ALB 접속이 모두 닫힙니다.
+  edge_ipv4_cidrs = var.edge_ipv4_cidrs
 
-  ssh_public_key = var.ssh_public_key == null ? try(
-    trimspace(file("/opt/albatross/team-terraform.pub")),
-    trimspace(file("${path.module}/../../deploy/ops/ssh/team-terraform.pub")),
-    null,
-  ) : var.ssh_public_key
-  edge_ipv4_cidrs = coalesce(var.edge_ipv4_cidrs, toset([]))
+  ssh_key_candidates = compact([var.ssh_public_key_file, "/opt/albatross/team-terraform.pub", "${path.module}/team-ssh.pub", "~/.ssh/albatross-ubuntu.pub", "~/.ssh/id_ed25519.pub", "~/.ssh/id_rsa.pub"])
+  ssh_key_found      = [for path in local.ssh_key_candidates : path if fileexists(pathexpand(path))]
+  ssh_public_key     = var.ssh_public_key != null ? var.ssh_public_key : (length(local.ssh_key_found) > 0 ? trimspace(file(pathexpand(local.ssh_key_found[0]))) : null)
 }
