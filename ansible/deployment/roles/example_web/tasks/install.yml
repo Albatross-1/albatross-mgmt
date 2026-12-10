@@ -15,11 +15,27 @@
   failed_when: not web_build.stat.exists
   when: web_github_release is not defined and github_release_socket is not defined
 
-# package 모듈이 대상 배포판의 패키지 관리자를 선택한다.
+# 처음 가동할 때 Ubuntu의 deb 설치 스크립트가 Nginx를 먼저 시작하지 않게 한다.
+- name: 가동을 보류하고 Debian 계열 Nginx 패키지 설치
+  ansible.builtin.apt:
+    name: "{{ nginx_package }}"
+    state: present
+    policy_rc_d: 101
+  when: albatross_workload_staging | default(false) | bool and ansible_facts.os_family == 'Debian'
+
 - name: 배포판 패키지로 Nginx 설치
   ansible.builtin.package:
     name: "{{ nginx_package }}"
     state: present
+  when: not (albatross_workload_staging | default(false) | bool and ansible_facts.os_family == 'Debian')
+
+- name: 첫 가동 준비 중 Nginx가 포트를 열지 않았는지 확인
+  ansible.builtin.wait_for:
+    host: 127.0.0.1
+    port: 80
+    state: stopped
+    timeout: 2
+  when: albatross_workload_staging | default(false) | bool and not ansible_check_mode
 
 # 어느 AZ에서 응답해도 새 HTML이 참조하는 파일을 받을 수 있도록 정적 파일을 두 노드에 먼저 둔다.
 - name: 모든 웹 서버에 정적 파일을 준비한 뒤 새 HTML 게시

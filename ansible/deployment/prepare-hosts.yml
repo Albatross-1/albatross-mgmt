@@ -11,6 +11,7 @@
         albatross_progress_checkpoint: true
       ansible.builtin.wait_for_connection:
         timeout: 90
+      when: not albatross_ssh_verified | default(false) | bool
 
     - name: 인스턴스의 cloud-init 실행 파일 확인
       ansible.builtin.stat:

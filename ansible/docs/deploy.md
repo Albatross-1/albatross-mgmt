@@ -33,6 +33,8 @@ Vault에는 `db_app_name`, `db_app_role`, `db_app_password`, `api_secret_key`, `
 
 `deploy.yml`은 쓰기 가능한 DB 한 대와 스트리밍 중인 대기 DB 한 대를 확인합니다. 확인된 쓰기 노드에만 앱 계정과 DB를 준비하고 A/C의 API 두 대와 Nginx 두 대를 배포합니다. API의 DB 연결은 쓰기 가능한 PostgreSQL 세션을 요구합니다. 관리 콘솔의 **서비스 가동**은 갱신된 호스트 워커에서 이 경로를 사용하고, 두 API의 DB 응답 식별값을 점검 시점의 Writer와 대조합니다. S3 버킷이 등록된 Patroni 구성은 현재 Primary에서 초기 백업을 만들고 두 DB에 매일 오전 3시(KST) 일정을 등록합니다.
 
+관리 화면에서 빈 Patroni 스택을 처음 가동할 때는 DB 초기화 중에 API 의존성, 웹 파일, 수집기 설정을 준비합니다. Ubuntu에서는 Nginx 패키지를 설치할 때 자동 시작을 막습니다. 앱 스키마와 API의 DB 조회를 확인한 뒤 웹을 열며, 그동안 S3 초기 백업을 진행합니다. 서비스 검사와 등록된 백업이 모두 끝나면 가동 완료로 표시합니다. 이미 설치된 스택의 재가동과 단일 DB 구성은 기존 순서를 따릅니다.
+
 공개 ALB가 `/api`와 `/api/*`를 FastAPI로 라우팅하는 구성에서는 Nginx가 이 경로에 404로 응답합니다. Web 배포는 두 AZ에 새 정적 파일을 모두 준비한 뒤 `index.html`을 게시합니다. HTML은 다시 확인하고, Vite 해시가 붙은 `/assets/` 파일은 장기 캐시를 사용합니다.
 
 Terraform의 `deployment_inventory` 출력을 Ansible 인벤토리로 사용합니다. 대상 ID를 별칭으로 확인된 SSH 호스트 키를 등록합니다. [deploy-web.yml](../deployment/deploy-web.yml)은 빌드된 React 파일과 Nginx 구성을 Web 그룹에 하나씩 배포합니다. [deploy-api.yml](../deployment/deploy-api.yml)은 잠금 파일이 포함된 예시 API를 API 그룹에 하나씩 배포합니다. 각 서비스는 자기 인스턴스의 응답 식별값을 헬스체크 헤더로 제공합니다.

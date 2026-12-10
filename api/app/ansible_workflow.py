@@ -21,6 +21,7 @@ SUPPORT_FILES = (
 PATRONI_DEPLOYMENT_FILES = ("deploy-patroni-app-db.yml", "tasks/read-patroni-db-role.yml")
 OPTIONAL_DEPLOYMENT_FILES = (
     "deploy-patroni-bootstrap.yml", "templates/etcd-bootstrap.yml.j2",
+    "prepare-example-workloads.yml", "verify-deployment-inputs.yml",
     "templates/patroni-bootstrap.yml.j2", "templates/etcd-bootstrap.service.j2",
     "templates/patroni-bootstrap.service.j2",
     "tasks/prepare-debian-repositories.yml",

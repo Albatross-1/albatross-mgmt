@@ -1,7 +1,7 @@
 ---
 - name: 등록된 노드에 서비스 상태와 지표 및 로그 수집 설정
   hosts: "{{ telegraf_hosts | default('web:api:db:db_standby:db_restore:vmware') }}"
-  serial: 2
+  serial: "{{ telegraf_serial | default(2) }}"
   become: true
   gather_facts: false
   any_errors_fatal: true

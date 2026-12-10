@@ -14,7 +14,7 @@ import signal
 import subprocess
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
@@ -29,6 +29,9 @@ SCRIPTS = Path(__file__).resolve().parent
 SERVICE_STEPS = ("postgresql", "fastapi", "nginx")
 SERVICE_TARGETS = {"postgresql": ("db:db_restore", 5432), "fastapi": ("api", 8000), "nginx": ("web", 80)}
 CALLBACK_STEPS = ("preflight", "prepare_hosts", "telegraf", "scap", *SERVICE_STEPS, "initial_backup")
+SERVICE_OPERATION_TIMEOUT = 8 * 60
+WORKLOAD_PREPARATION = "prepare-example-workloads.yml"
+OBSERVATION_PLAYBOOK_TIMEOUT = 150
 
 
 def service_hosts(unit, patroni):
@@ -39,6 +42,13 @@ class Blocked(RuntimeError):
     def __init__(self, code, step=None):
         super().__init__(code)
         self.step = step
+
+
+def remaining_playbook_time(deadline):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise Blocked("ansible_timeout")
+    return remaining
 
 
 VAULT_APP_NAME = "albatross_app"
@@ -610,7 +620,7 @@ class Worker:
         database = {node: address for node, (address, role) in targets.items() if role in {"db", "db_standby"}}
         observations = [json.loads((root / "progress" / f"patroni-{node}.json").read_bytes()) for node in database]
         if all(item["installed"] for item in observations):
-            return
+            return False
         if not (root / "source" / "deploy-patroni-bootstrap.yml").is_file():
             raise Blocked("database_bootstrap_source", "postgresql")
         directory = root / "db-ha"
@@ -650,16 +660,21 @@ class Worker:
         finally:
             stack.known_hosts = original_keys
         record("postgresql", "succeeded", "database_bootstrap_ready")
+        return True
 
     def exec_playbook(self, run, stack, root, dispatch, tag=None, on_tick=None, variables=None, cluster_bundle=None):
         snapshot = root / "source"
         probes = root / "probes" if (root / "probes").is_dir() else snapshot
         deployment = dispatch == "deploy.yml"
         bootstrap = dispatch == "deploy-patroni-bootstrap.yml"
-        needs_vault = deployment or bootstrap or (dispatch == "/trusted/verify.yml" and tag != "identity")
+        preparation = dispatch == WORKLOAD_PREPARATION
+        backup = dispatch == "backup-db.yml"
+        needs_assets = deployment or preparation
+        verification = dispatch == "/trusted/verify.yml"
+        needs_vault = needs_assets or backup or bootstrap or (verification and tag != "identity")
         inventory = root / "db-ha" / "inventory.json" if bootstrap else root / "deployment.json"
         known_hosts = root / "db-ha" / "known-hosts" if bootstrap else root / "known-hosts"
-        if dispatch == "/trusted/verify.yml" and tag != "identity" and (root / "active-db.json").exists():
+        if verification and tag != "identity" and (root / "active-db.json").exists():
             inventory = root / "active-db.json"
         mounts = [
             (inventory, "/runtime/deployment.json"), (known_hosts, "/runtime/known-hosts"),
@@ -683,7 +698,7 @@ class Worker:
             mounts.append((cluster_bundle, "/credentials/cluster.yml"))
             vault_args.extend(("-e", "@/credentials/cluster.yml"))
         uv_binary = "/usr/local/bin/uv"
-        if deployment:
+        if needs_assets:
             artifacts = Path(self.config["artifacts"])
             if (override_uv := artifacts / "uv").is_file():
                 uv_binary = "/assets/uv"
@@ -694,15 +709,20 @@ class Worker:
                     raise Blocked("artifacts_missing")
                 mounts.extend(((web, "/assets/web"), (api, "/assets/api")))
         release_socket = root / "github.sock"
-        if deployment and release_socket.is_socket():
+        if needs_assets and release_socket.is_socket():
             mounts.append((release_socket, "/runtime/github.sock"))
         publish = run.get("publish_console")
+        if publish and (preparation or backup or verification and tag):
+            # Concurrent playbooks must redact each process's output independently.
+            spool = ConsoleSpool(spool_path(self.console, stack.id))
+            publish = DashboardConsole(spool, run["run_id"], tool="ansible").publish
         env = {"PYTHONUNBUFFERED": "1"} if publish else {}
         if deployment:
             env.update({
                 "ANSIBLE_CALLBACK_PLUGINS": "/trusted/callback_plugins", "ANSIBLE_CALLBACKS_ENABLED": "albatross_progress",
                 "ALBATROSS_PROGRESS_DIR": "/runtime/progress", "ALBATROSS_PROGRESS_RUN_ID": run["run_id"],
                 "ALBATROSS_PROGRESS_VPC_ID": run["vpc_id"], "ALBATROSS_PROGRESS_INVENTORY_SET": stack.project,
+                "ALBATROSS_PROGRESS_WORKLOADS_PREPARED": "1" if (variables or {}).get("albatross_workloads_prepared") else "0",
             })
         extra = {
             "api_source_dir": "/assets/api", "web_build_dir": "/assets/web",
@@ -711,13 +731,13 @@ class Worker:
             "albatross_expected_release": stack.config["release"],
             **(variables or {}),
         }
-        if deployment and release_socket.is_socket():
+        if needs_assets and release_socket.is_socket():
             extra["github_release_socket"] = "/runtime/github.sock"
         arguments = [
             "-i", "/runtime/deployment.json", dispatch, *vault_args, "-e", json.dumps(extra),
         ]
-        if deployment:
-            local_inventory = root / "controller-inventory.json"
+        if needs_assets:
+            local_inventory = root / (f"controller-inventory-{tag}.json" if preparation else "controller-inventory.json")
             local_inventory.write_text(json.dumps({"all": {"hosts": {"localhost": {
                 "ansible_connection": "local", "ansible_remote_tmp": "/tmp/ansible-local-task",
                 "ansible_python_interpreter": "{{ ansible_playbook_python }}",
@@ -730,19 +750,25 @@ class Worker:
         if publish:
             arguments.insert(0, "-v")
         name = f"albatross-ansible-deploy-{run['run_id']}"
+        if preparation:
+            name += f"-prepare-{tag}"
+        elif backup:
+            name += "-initial-backup"
+        elif verification and tag:
+            name += f"-{tag}"
         launch = self.container(name, "host", snapshot, env, mounts, "ansible-playbook", arguments)
         log_dir = Path(self.config["workspace_state"]) / "playbook-logs"
         log_dir.mkdir(mode=0o700, exist_ok=True)
-        timeout = self.releases.DOWNLOAD_WINDOW if deployment or bootstrap else 150
+        deadline = run.get("deadline")
+        if deadline is None:
+            deadline = time.monotonic() + OBSERVATION_PLAYBOOK_TIMEOUT
+        remaining_playbook_time(deadline)
 
         def wait_for_playbook(process):
-            deadline = time.monotonic() + timeout
             while process.poll() is None:
                 if on_tick:
                     on_tick()
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise Blocked("ansible_timeout")
+                remaining = remaining_playbook_time(deadline)
                 try:
                     process.wait(timeout=min(1, remaining))
                 except subprocess.TimeoutExpired:
@@ -815,7 +841,11 @@ class Worker:
                 record("ssh", "running", "ssh_check")
                 if not Path(stack.config["ssh_key"]).is_file():
                     raise Blocked("credentials_missing")
-                if self.exec_playbook(run, stack, root, "/trusted/verify.yml", tag="identity") != 0:
+                if action == "start":
+                    hosts = self.inspection_targets(targets, stopped)
+                    self.observe_lifecycle(run, stack, root, hosts, verify_identity=True)
+                    run["lifecycle_observed"] = True
+                elif self.exec_playbook(run, stack, root, "/trusted/verify.yml", tag="identity") != 0:
                     raise Blocked("ssh_or_os_unverified")
                 record("ssh", "succeeded", "ssh_and_os_verified")
             else:
@@ -865,25 +895,46 @@ class Worker:
         }) != 0:
             raise Blocked(f"{action}_verification_failed")
 
+    @staticmethod
+    def inspection_targets(targets, stopped):
+        patroni = any(role == "db_standby" for _, role in targets.values())
+        hosts = {}
+        for unit in SERVICE_STEPS:
+            roles = set(service_hosts(unit, patroni).split(":"))
+            observed_unit = "patroni" if patroni and unit == "postgresql" else unit
+            hosts.update({
+                node: {"unit": observed_unit, "port": SERVICE_TARGETS[unit][1]}
+                for node, (_, role) in targets.items() if role in roles and node not in stopped
+            })
+        return hosts
+
+    def observe_lifecycle(self, run, stack, root, hosts, *, verify_identity=False):
+        if self.exec_playbook(
+            run, stack, root, "/trusted/lifecycle.yml", variables={
+                "lifecycle_hosts": "all" if verify_identity else list(hosts),
+                "lifecycle_targets": hosts,
+                "lifecycle_action": "observe",
+                **({"lifecycle_verify_identity": True} if verify_identity else {}),
+            },
+        ) != 0:
+            raise Blocked("ssh_or_os_unverified" if verify_identity else "observe_verification_failed")
+
     def inspect_services(self, run, stack, root, targets, db, stopped):
+        hosts = self.inspection_targets(targets, stopped)
+        if hosts and not run.get("lifecycle_observed"):
+            self.observe_lifecycle(run, stack, root, hosts)
+
         required = []
         observed = []
         workload_units = []
-        patroni = any(role == "db_standby" for _, role in targets.values())
-        for unit in SERVICE_STEPS:
-            roles = set(service_hosts(unit, patroni).split(":"))
-            nodes = [node for node, (_, role) in targets.items() if role in roles and node not in stopped]
-            if not nodes:
-                continue
-            observed_unit = "patroni" if patroni and unit == "postgresql" else unit
-            self.service(run, stack, root, unit, "observe", db, patroni=patroni)
-            for node in nodes:
-                snapshot = json.loads((root / "progress" / f"{observed_unit}-{node}.json").read_bytes())
-                observed.append(snapshot)
-                if observed_unit != "patroni":
-                    workload_units.append(snapshot)
-                if patroni or unit != "postgresql" or node == db:
-                    required.append(snapshot)
+        for node, host in hosts.items():
+            unit = host["unit"]
+            snapshot = json.loads((root / "progress" / f"{unit}-{node}.json").read_bytes())
+            observed.append(snapshot)
+            if unit != "patroni":
+                workload_units.append(snapshot)
+            if unit != "postgresql" or node == db:
+                required.append(snapshot)
         # The v2 database cluster can already be running before the application is first deployed.
         first_start = not stopped and bool(workload_units) and all(
             not service["installed"] and service["unit"] in {"inactive", "failed"} and not service["listening"]
@@ -898,18 +949,94 @@ class Worker:
             state = "partial"
         return state, installed, first_start
 
+    def prepare_first_start(self, run, stack, root, targets, record):
+        def prepare(role, step):
+            if self.exec_playbook(
+                run, stack, root, WORKLOAD_PREPARATION, tag=role,
+                variables={"albatross_prepare_role": role, "albatross_workload_staging": True,
+                           "albatross_ssh_verified": True},
+            ) != 0:
+                raise Blocked("playbook_failed", step)
+
+        record("prepare_hosts", "running", "ansible_running")
+        with ThreadPoolExecutor(max_workers=3) as workers:
+            api = workers.submit(prepare, "api", "fastapi")
+            web = workers.submit(prepare, "web", "nginx")
+
+            def check_monitoring():
+                web.result()
+                prepare("metrics", "telegraf")
+
+            monitoring = workers.submit(check_monitoring)
+            bootstrapped = self.bootstrap_patroni(run, stack, root, targets, record)
+            api.result()
+            monitoring.result()
+        record("prepare_hosts", "succeeded", "ansible_succeeded")
+        record("telegraf", "succeeded", "ansible_succeeded")
+        return bootstrapped
+
+    def backup_deployment(self, run, stack, root):
+        try:
+            if self.exec_playbook(run, stack, root, "backup-db.yml") != 0:
+                raise Blocked("playbook_failed")
+        except Blocked as exc:
+            raise Blocked(str(exc), "initial_backup") from exc
+        except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
+            raise Blocked("initial_backup_unavailable", "initial_backup") from exc
+
+    def retry_initial_backup(self, run, stack, root, record):
+        retry_of = run.get("retry_of")
+        if not retry_of:
+            return
+        previous = self.workspace.deployments(stack.id, retry_of)
+        if previous["vpc_id"] != run["vpc_id"]:
+            return
+        backups = [event["status"] for event in previous["events"] if event["step"] == "initial_backup"]
+        if backups and backups[-1] in {"running", "failed"}:
+            record("initial_backup", "running", "ansible_running")
+            self.backup_deployment(run, stack, root)
+            record("initial_backup", "succeeded", "ansible_succeeded")
+
     def start(self, run, stack, root, targets, db, record, *, installed, rolling_update=False):
+        patroni = any(role == "db_standby" for _, role in targets.values())
+        if installed:
+            self.verify_services(run, stack, root, db, record, start=True, patroni=patroni)
+            return
+        if targets[db][1] != "db":
+            raise Blocked("database_target_unavailable")
+
+        cold_start = patroni and not rolling_update and (root / "source" / WORKLOAD_PREPARATION).is_file()
+        if patroni:
+            if cold_start:
+                bootstrapped = self.prepare_first_start(run, stack, root, targets, record)
+            else:
+                bootstrapped = self.bootstrap_patroni(run, stack, root, targets, record)
+            if not bootstrapped:
+                self.service(run, stack, root, "postgresql", "start", db, patroni=True)
+
+        variables = {"albatross_rolling_update": True} if rolling_update else {}
+        if cold_start:
+            variables["albatross_workloads_prepared"] = True
+        inventory = json.loads((root / "deployment.json").read_bytes()) if cold_start else {}
+        separate_backup = bool(inventory.get("all", {}).get("vars", {}).get("backup_bucket"))
+        if separate_backup:
+            variables["albatross_run_initial_backup_separately"] = True
+
         vpc = run["vpc_id"]
         ident = run["run_id"]
-        patroni = any(role == "db_standby" for _, role in targets.values())
-        if not installed:
-            if targets[db][1] != "db":
-                raise Blocked("database_target_unavailable")
-            consumed = 0
-            failed_step = None
+        consumed = 0
+        failed_step = None
+        backup_job = None
+
+        def deploy_and_verify(workers):
+            nonlocal backup_job
+
+            def begin_backup():
+                record("initial_backup", "running", "ansible_running")
+                return workers.submit(self.backup_deployment, run, stack, root)
 
             def follow_checkpoints():
-                nonlocal consumed, failed_step
+                nonlocal consumed, failed_step, backup_job
                 try:
                     callback = json.loads((root / "progress" / f"{ident}.json").read_bytes())
                 except (OSError, ValueError):
@@ -918,32 +1045,91 @@ class Worker:
                     return
                 for event in callback.get("events", [])[consumed:]:
                     phase, status = event.get("step"), event.get("status")
+                    if cold_start and phase in ("prepare_hosts", "telegraf"):
+                        continue
+                    if separate_backup and phase == "initial_backup":
+                        continue
                     if phase in CALLBACK_STEPS and status in ("running", "succeeded", "failed", "skipped"):
                         if status == "failed" and failed_step is None:
                             failed_step = phase
                         record(phase, status, "ansible_" + status)
+                    if separate_backup and backup_job is None and phase == "fastapi" and status == "succeeded":
+                        backup_job = begin_backup()
                 consumed = len(callback.get("events", []))
 
-            if patroni:
-                self.bootstrap_patroni(run, stack, root, targets, record)
-                self.service(run, stack, root, "postgresql", "start", db, patroni=True)
             if self.exec_playbook(
-                run, stack, root, "deploy.yml", on_tick=follow_checkpoints,
-                variables={"albatross_rolling_update": True} if rolling_update else None,
+                run, stack, root, "deploy.yml", on_tick=follow_checkpoints, variables=variables or None,
             ) != 0:
                 raise Blocked("playbook_failed", failed_step or "deployment")
+            if separate_backup and backup_job is None:
+                # Preserve the backup when Ansible succeeded without publishing live checkpoints.
+                backup_job = begin_backup()
+            self.verify_services(run, stack, root, db, record, patroni=patroni)
 
-        self.verify_services(run, stack, root, db, record, start=installed, patroni=patroni)
+        if not separate_backup:
+            deploy_and_verify(None)
+            return
+
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            failure = None
+            try:
+                deploy_and_verify(workers)
+            except (Blocked, OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
+                failure = exc
+            if backup_job is not None:
+                try:
+                    backup_job.result()
+                except Blocked as exc:
+                    record("initial_backup", "failed", str(exc))
+                    if failure is None:
+                        failure = exc
+                else:
+                    record("initial_backup", "succeeded", "ansible_succeeded")
+            if failure is not None:
+                raise failure
 
     def verify_services(self, run, stack, root, db, record, *, start=False, patroni=False):
-        for unit in SERVICE_STEPS:
+        def verify(unit):
+            step = unit + "_verify"
+            try:
+                if self.exec_playbook(run, stack, root, "/trusted/verify.yml", tag=unit) != 0:
+                    raise Blocked("service_verification_failed")
+            except Blocked as exc:
+                raise Blocked(str(exc), exc.step or step) from exc
+            except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
+                raise Blocked(f"{step}_unavailable", step) from exc
+
+        # 기존 서비스의 기동과 DB 검증에는 순서가 필요하다.
+        for unit in SERVICE_STEPS if start else SERVICE_STEPS[:1]:
             step = unit + "_verify"
             record(step, "running", "service_check")
             if start:
                 self.service(run, stack, root, unit, "start", db, patroni=patroni)
-            if self.exec_playbook(run, stack, root, "/trusted/verify.yml", tag=unit) != 0:
-                raise Blocked("service_verification_failed")
+            verify(unit)
             record(step, "succeeded", unit + "_verified")
+        if start:
+            return
+
+        # FastAPI와 Nginx가 확인하는 노드가 달라 DB 확인 후 두 검증을 함께 실행한다.
+        failures = []
+        checks = SERVICE_STEPS[1:]
+        with ThreadPoolExecutor(max_workers=len(checks)) as workers:
+            jobs = {}
+            for unit in checks:
+                record(unit + "_verify", "running", "service_check")
+                jobs[workers.submit(verify, unit)] = unit
+            for job in as_completed(jobs):
+                unit = jobs[job]
+                step = unit + "_verify"
+                try:
+                    job.result()
+                except Blocked as exc:
+                    record(step, "failed", str(exc))
+                    failures.append(exc)
+                else:
+                    record(step, "succeeded", unit + "_verified")
+        if failures:
+            raise failures[0]
 
     def stop(self, run, stack, root, db, record, *, patroni, running_roles):
         for unit in reversed(SERVICE_STEPS):
@@ -956,6 +1142,7 @@ class Worker:
             record(step, "succeeded", "stop_verified")
 
     def deploy(self, run):
+        deadline = time.monotonic() + SERVICE_OPERATION_TIMEOUT
         ident = run["run_id"]
         stack = self.stacks[run["stack_id"]]
         spool = ConsoleSpool(spool_path(self.console, stack.id))
@@ -965,7 +1152,7 @@ class Worker:
             os.chown(spool.path, *(int(part) for part in self.uid.split(":")))
         console = DashboardConsole(spool, ident, tool="ansible")
         console.append("run", status="running", exit_code=None)
-        run = {**run, "publish_console": console.publish}
+        run = {**run, "deadline": deadline, "publish_console": console.publish}
 
         def record(event_step, status, code, **scope):
             self.workspace.record(ident, event_step, status, code, **scope)
@@ -979,6 +1166,8 @@ class Worker:
         def checkpoint(event_step, status, code, **scope):
             nonlocal step
             step = event_step
+            if status == "running":
+                remaining_playbook_time(deadline)
             record(event_step, status, code, **scope)
 
         try:
@@ -1008,6 +1197,7 @@ class Worker:
                     else:
                         if observed == "running":
                             self.verify_services(run, stack, root, db, checkpoint, patroni=patroni)
+                            self.retry_initial_backup(run, stack, root, checkpoint)
                             outcome = "already_running"
                         else:
                             if self.ensure_vault(run, stack, first_start=first_start):
@@ -1021,6 +1211,7 @@ class Worker:
                         service_state = "running"
                     if stack.state() != state:
                         raise Blocked("terraform_state_changed")
+                    remaining_playbook_time(deadline)
                 self.workspace.observe(stack.id, hashlib.sha256(state).hexdigest(), run["vpc_id"],
                                        service_state, "ec2_stopped" if stopped else "services_observed")
                 record("deployment", "succeeded", outcome, finished="succeeded")
