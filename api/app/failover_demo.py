@@ -21,9 +21,10 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from .auth import require_same_origin, require_session
 from .failover_demo_checks import database_ready, database_role, observe_proxy, proxy_ready, writer_result
-from .failover_demo_routes import DOCUMENTS, PROXY_DOCUMENT, AppRoute, DatabaseRoute, DemoConfig, DemoUnavailable, NodeId, app_route, database_route, demo_node
+from .failover_demo_policy import DOCUMENTS, FIS_APPROVAL_TAG, PROXY_DOCUMENT, DemoUnavailable, approved_fis_template, verify_fis_template
+from .failover_demo_routes import AppRoute, DatabaseRoute, DemoConfig, NodeId, app_route, database_route, demo_node
 from .failover_demo_selection import (
-    FIS_APPROVAL_TAG, DemoSelection, automatic_config, automatic_probe, managed_inventory, managed_vpc, verify_document,
+    DemoSelection, automatic_config, automatic_probe, managed_inventory, managed_vpc, verify_document,
 )
 from .failover_demo_state import ACTIVE, CONFIG, WORKLOADS, DemoEvent, DemoKind, DemoNode, DemoRun, DemoStore, DemoWorkload, recent_events
 from .inventory import tag
@@ -108,30 +109,7 @@ def verify_ssm(ssm, node_id: str, *, automatic: bool = False):
             raise DemoUnavailable("자동 복구에 필요한 SSM Agent 3.3.2746.0 이상을 준비하세요.")
 
 
-def verify_fis_template(template: dict, target_arn: str):
-    targets, actions = template.get("targets", {}), template.get("actions", {})
-    if len(targets) == 1 and len(actions) == 1:
-        target_name, target = next(iter(targets.items()))
-        (action,) = actions.values()
-        parameters = action.get("parameters", {})
-        duration = parameters.get("startInstancesAfterDuration")
-        if (target.get("resourceType") == "aws:ec2:instance" and target.get("selectionMode") == "ALL"
-                and target.get("resourceArns") == [target_arn]
-                and not any(target.get(key) for key in ("resourceTags", "filters", "parameters"))
-                and action.get("actionId") == "aws:ec2:stop-instances"
-                and action.get("targets") == {"Instances": target_name} and not action.get("startAfter")
-                and duration in {"PT1M", "PT2M"}
-                and set(parameters) <= {"startInstancesAfterDuration", "skipOsShutdown", "completeIfInstancesTerminated"}
-                and parameters.get("skipOsShutdown", "false") == "false"
-                and parameters.get("completeIfInstancesTerminated", "false") == "false"
-                and template.get("experimentOptions", {}).get("accountTargeting", "single-account") == "single-account"):
-            return
-    raise DemoUnavailable("FIS 템플릿은 이 EC2 한 대의 중지와 1~2분 뒤 재기동만 실행하도록 등록하세요.")
-
-
 def selected_fis_template(fis, target_arn: str) -> str:
-    _, partition, _, _, account, _ = target_arn.split(":", 5)
-    role_prefix = f"arn:{partition}:iam::{account}:role/"
     matches = []
     try:
         for page in fis.get_paginator("list_experiment_templates").paginate():
@@ -144,13 +122,7 @@ def selected_fis_template(fis, target_arn: str) -> str:
                     if exc.response.get("Error", {}).get("Code") != "ResourceNotFoundException":
                         raise
                     continue
-                if (template.get("tags", {}).get(FIS_APPROVAL_TAG) != "true"
-                        or not (template.get("roleArn") or "").startswith(role_prefix)
-                        or template.get("experimentOptions", {}).get("actionsMode", "run-all") != "run-all"):
-                    continue
-                try:
-                    verify_fis_template(template, target_arn)
-                except DemoUnavailable:
+                if not approved_fis_template(template, target_arn):
                     continue
                 matches.append(item["id"])
                 if len(matches) > 1:

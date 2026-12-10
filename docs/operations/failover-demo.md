@@ -6,16 +6,29 @@
 
 Team V2의 예시 서비스와 PostgreSQL 복제를 먼저 가동합니다. Web과 FastAPI는 서로 다른 AZ에서 응답해야 합니다. 웹에서 구성한 VPC나 해당 로컬 Terraform state를 연결한 기존 VPC를 선택하세요. 관리 API는 스택의 state와 AWS 인벤토리를 대조해 선택한 EC2를 찾습니다. Web과 FastAPI를 확인할 때는 state의 공개 HTTPS 주소와 실제 ALB를 사용합니다.
 
+### 스택 준비 명령
+
+관리 VM의 저장소 루트에서 AWS CLI와 Python 3.12로 준비할 수 있습니다. 웹의 VPC 카드에 표시된 스택 ID를 지정하세요. 첫 명령은 AWS 준비 상태를 조회하고, 둘째 명령은 같은 스택에서 빠진 리소스를 준비합니다.
+
+```sh
+python3.12 deploy/scripts/prepare-failover-demo.py STACK_ID
+python3.12 deploy/scripts/prepare-failover-demo.py STACK_ID --apply
+```
+
+별도 관리자 CLI 프로필은 `--profile`로 지정합니다. 명령은 기존 Terraform state에서 VPC와 EC2를 읽고 AWS의 소유 계정, 리전, 역할과 대조합니다. 팀 공용 문서와 일치하는 기존 SSM 문서는 재사용합니다. 전용 FIS 역할은 상응하는 VPC의 시연 EC2만 중지하고 다시 시작할 수 있습니다. 준비에 필요한 IAM 생성·전달 권한은 이 명령을 실행하는 관리자에게 부여합니다. 운영 웹은 기존 SSM·FIS 조회·실행 권한을 사용합니다.
+
+서버 상세에서 실행할 수 없는 작업에는 빠진 문서나 템플릿이 표시됩니다. EC2를 교체한 뒤에는 같은 스택 준비 명령을 다시 실행하세요.
+
+### 필요한 AWS 리소스
+
 | 시연 | 관측 경로 | SSM Command 문서 이름 |
 | --- | --- | --- |
 | Web | 공개 ALB의 기본 경로와 `/healthz` 응답 | [`Albatross-WebFailoverDemo`](../../deploy/failover-demo/ssm-document.json) |
 | FastAPI | 공개 ALB의 `/api/*` 또는 Ubuntu V2의 내부 ALB와 HAProxy에서 실제 FastAPI의 응답 | [`Albatross-ApiFailoverDemo`](../../deploy/failover-demo/api-ssm-document.json). 내부 ALB는 지정한 Web에서 [`Albatross-ApiProxyObservation`](../../deploy/failover-demo/api-proxy-ssm-document.json)도 실행 |
 | PostgreSQL | 내부 Writer NLB, Patroni, etcd 3개 투표 노드, 예시 FastAPI가 쓰는 Writer 연결 | [`Albatross-DatabaseFailoverDemoTls`](../../deploy/failover-demo/db-ssm-document.json). 예시 API에서 Writer를 확인하므로 FastAPI 문서도 등록 |
 
-1. 실습 계정과 스택의 리전에 필요한 SSM 문서를 표의 이름과 Command 유형으로 등록합니다. API는 버전 `1`을 사용합니다. DB 문서의 이름은 TLS 방식에 맞춰 새로 지정했습니다. 대상 Linux EC2에는 문서의 환경변수 보간을 지원하는 SSM Agent 3.3.2746.0 이상이 필요합니다. 서비스 시연은 Web·FastAPI 1분, PostgreSQL 2분 뒤에 자동 시작을 먼저 예약합니다. [SSM 문서 스키마](https://docs.aws.amazon.com/systems-manager/latest/userguide/documents-schemas-features.html) · [SSM Agent 환경변수 지원](https://docs.aws.amazon.com/systems-manager/latest/userguide/parameter-troubleshooting.html)
-2. EC2 시연을 쓰려면 [FIS 템플릿 예시](../../deploy/failover-demo/fis-template.example.json)로 실습 EC2마다 템플릿을 만듭니다. 예시의 ARN을 해당 EC2와 같은 계정의 실험 역할로 바꾸고, 템플릿에 `AlbatrossFailoverDemo=true` 태그를 지정하세요. API는 태그가 있는 템플릿에서 선택한 EC2 한 대를 1~2분 뒤 자동 재기동하는 구성을 찾습니다. 실험 역할의 EC2 중지·시작 권한은 해당 EC2로 제한하고, 암호화된 EBS에 맞는 KMS 권한도 부여합니다. DB는 현재 Primary가 바뀔 수 있으므로 두 대에 각각 템플릿을 준비합니다. [FIS EC2 동작](https://docs.aws.amazon.com/fis/latest/userguide/fis-actions-reference.html#ec2-stop-instances)
-
-서버 상세에서 실행할 수 없는 작업에는 빠진 문서나 템플릿이 표시됩니다. EC2를 교체한 뒤에는 새 EC2의 ARN으로 FIS 템플릿을 준비하세요.
+1. SSM 문서는 실습 계정과 스택 리전에 표의 이름과 Command 유형으로 등록합니다. API는 버전 `1`을 사용합니다. DB 문서의 이름은 TLS 방식에 맞춰 새로 지정했습니다. 대상 Linux EC2에는 문서의 환경변수 보간을 지원하는 SSM Agent 3.3.2746.0 이상이 필요합니다. 서비스 시연은 Web·FastAPI 1분, PostgreSQL 2분 뒤에 자동 시작을 먼저 예약합니다. [SSM 문서 스키마](https://docs.aws.amazon.com/systems-manager/latest/userguide/documents-schemas-features.html) · [SSM Agent 환경변수 지원](https://docs.aws.amazon.com/systems-manager/latest/userguide/parameter-troubleshooting.html)
+2. EC2 시연에는 [FIS 예시와 같은 템플릿](../../deploy/failover-demo/fis-template.example.json)이 EC2마다 필요합니다. 준비 명령은 실제 EC2와 같은 계정의 실험 역할 ARN을 채우고 템플릿에 `AlbatrossFailoverDemo=true` 태그를 붙입니다. API는 태그가 있는 템플릿에서 선택한 EC2 한 대를 1~2분 뒤 자동 재기동하는 구성을 찾습니다. 실험 역할의 EC2 중지·시작 권한은 해당 EC2로 제한하고, 암호화된 EBS에 맞는 KMS 권한도 부여합니다. DB는 현재 Primary가 바뀔 수 있으므로 두 대에 각각 템플릿을 준비합니다. [FIS EC2 동작](https://docs.aws.amazon.com/fis/latest/userguide/fis-actions-reference.html#ec2-stop-instances)
 
 ## 기존 수동 등록
 

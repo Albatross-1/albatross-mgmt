@@ -1,7 +1,5 @@
 """Derive a single demo target from the selected stack's live, managed resources."""
 
-import hashlib
-import json
 import re
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -9,22 +7,13 @@ from urllib.parse import urlsplit
 from botocore.exceptions import BotoCoreError, ClientError
 from pydantic import BaseModel
 
-from .failover_demo_routes import APP_PATHS, DB_ROLES, DOCUMENTS, PROXY_DOCUMENT, ApiTarget, AppTarget, DbTarget, DemoConfig, DemoUnavailable, NodeId
+from .failover_demo_policy import DB_ROLES, DemoUnavailable, managed_instance_ids, matches_document
+from .failover_demo_routes import APP_PATHS, ApiTarget, AppTarget, DbTarget, DemoConfig, NodeId
 from .failover_demo_state import DemoWorkload
 from .inventory import AwsInventory, describe_vpc
 from .stack_state import StateScope, api_roots, matches_vpc, owned_scope, read_state, state_root
 from .stacks import AlbProbeSettings, StackConfig, VpcId, web_registry_path
 from .traffic import Edge
-
-FIS_APPROVAL_TAG = "AlbatrossFailoverDemo"
-# These signatures pin the shared version-1 Command bodies in deploy/failover-demo.
-# A document with the same name alone does not establish that restart is scheduled.
-DOCUMENT_SIGNATURES = {
-    DOCUMENTS["web"]: "811c713d984f829754ae642b20dc865385cfaf3897a5a15e61ad35310ad3fdb5",
-    DOCUMENTS["api"]: "ebaa06e4030b0e6ae2cf405a398d0d83cc06b8ced5b930d77a9cf0059c46f494",
-    DOCUMENTS["db"]: "2908064520e006914b6372b1fa78dc32927e14d6fbc13b84d145d895c6b4531f",
-    PROXY_DOCUMENT: "1126b5b649f175f23ad5ca0870f919bde04d5c70de8eb55c152983714164bfbc",
-}
 
 
 class DemoSelection(BaseModel):
@@ -49,11 +38,7 @@ def managed_vpc(stack: StackConfig, vpc_id: str, ec2, sts) -> ManagedVpc:
         root = state_root(api_roots(registry), stack.state_source or f"workspace:{stack.stack_id}")
         state = read_state(root)
         ownership = owned_scope(state)
-        instance_ids = frozenset(
-            item["attributes"]["id"] for resource in state["resources"]
-            if resource["mode"] == "managed" and resource["type"] == "aws_instance"
-            for item in resource["instances"] if not item.get("deposed")
-        )
+        instance_ids = managed_instance_ids(state)
     except (OSError, KeyError, TypeError, ValueError, AttributeError):
         raise DemoUnavailable("이 스택에서 VPC와 EC2를 관리하는 Terraform state를 확인할 수 없습니다.") from None
     if (ownership.lineage, ownership.region, ownership.project, ownership.vpc_id) != (
@@ -119,12 +104,7 @@ def automatic_probe(stack: StackConfig, managed: ManagedVpc, edges: list[Edge]) 
 def verify_document(ssm, name: str):
     try:
         data = ssm.get_document(Name=name, DocumentVersion="1", DocumentFormat="JSON")
-        body = json.dumps(json.loads(data["Content"]), sort_keys=True, separators=(",", ":"))
-        verified = (
-            data.get("DocumentType") == "Command" and data.get("Status") == "Active"
-            and data.get("DocumentVersion") == "1" and not data.get("AttachmentsContent")
-            and hashlib.sha256(body.encode()).hexdigest() == DOCUMENT_SIGNATURES[name]
-        )
+        verified = matches_document(name, data)
     except ClientError as exc:
         code = exc.response.get("Error", {}).get("Code")
         if code in {"InvalidDocument", "InvalidDocumentVersion"}:
@@ -132,7 +112,5 @@ def verify_document(ssm, name: str):
         raise DemoUnavailable(f"SSM 문서 {name}을 읽지 못했습니다. SSM 문서 조회 권한과 AWS 연결을 확인하세요.") from None
     except BotoCoreError:
         raise DemoUnavailable("AWS Systems Manager에 연결해 자동 복구 문서를 확인할 수 없습니다.") from None
-    except (KeyError, TypeError, ValueError):
-        verified = False
     if not verified:
         raise DemoUnavailable(f"SSM 문서 {name} 버전 1이 팀 공용 문서와 일치하는지 확인하세요.")

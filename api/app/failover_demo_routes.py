@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from .failover_demo_policy import DB_ROLES, DOCUMENTS, PROXY_DOCUMENT, DemoUnavailable
 from .failover_demo_state import DemoNode, DemoResponse, DemoRun
 from .inventory import AwsInventory, Instance
 from .stacks import StackConfig, VpcId
@@ -19,15 +20,8 @@ WEB_PATH = "/healthz"
 API_PATH = "/api/v1/utils/db-readiness/"
 APP_PATHS = {"web": WEB_PATH, "api": API_PATH}
 APP_PORTS = {"web": 80, "api": 8000}
-DOCUMENTS = {"web": "Albatross-WebFailoverDemo", "api": "Albatross-ApiFailoverDemo", "db": "Albatross-DatabaseFailoverDemoTls"}
-PROXY_DOCUMENT = "Albatross-ApiProxyObservation"
-DB_ROLES = {"db", "db_standby"}
 NodeId = Annotated[str, StringConstraints(pattern=r"^i-[0-9a-f]{8}([0-9a-f]{9})?$")]
 TemplateId = Annotated[str, StringConstraints(pattern=r"^EXT[a-zA-Z0-9]+$", max_length=64)]
-
-
-class DemoUnavailable(ValueError):
-    pass
 
 
 class AppTarget(BaseModel):
