@@ -42,11 +42,11 @@ const filters: { id: ReportFilter; label: string }[] = [
   { id: 'not_applicable', label: assessmentLabels.not_applicable },
 ]
 
-function ReportDetail({ row, assetName, web16Action }: { row: ReportRow; assetName?: string; web16Action?: ReactNode }) {
+function ReportDetail({ row, assetName, fixAction }: { row: ReportRow; assetName?: string; fixAction?: ReactNode }) {
   const [copied, setCopied] = useState<'plan' | 'apply'>()
   const [copyFailed, setCopyFailed] = useState(false)
-  const plan = row.status === 'fail' && !web16Action ? remedyCommand(row) : undefined
-  const apply = row.status === 'fail' && !web16Action ? remedyCommand(row, true) : undefined
+  const plan = row.status === 'fail' && !fixAction ? remedyCommand(row) : undefined
+  const apply = row.status === 'fail' && !fixAction ? remedyCommand(row, true) : undefined
 
   async function copy(command: string, kind: 'plan' | 'apply') {
     setCopyFailed(false)
@@ -76,11 +76,11 @@ function ReportDetail({ row, assetName, web16Action }: { row: ReportRow; assetNa
       <dl className="report-evidence">
         <div><dt>현황 · 근거</dt><dd className="report-observation">{row.evidence || '저장된 근거 없음'}</dd></div>
       </dl>
-      {web16Action}
+      {fixAction}
       <dl className="report-evidence">
         {row.guide && <div><dt>점검 방법</dt><dd>{row.guide.check}</dd></div>}
         {row.guide && <div className="report-remedy">
-          <dt>조치 방법 <small>{web16Action ? '계획 확인 후 적용' : itemAction(row)}</small></dt>
+          <dt>조치 방법 <small>{itemAction(row)}</small></dt>
           <dd>{row.guide.remediation}</dd>
         </div>}
         {row.guide && <div>
@@ -108,8 +108,9 @@ function ReportDetail({ row, assetName, web16Action }: { row: ReportRow; assetNa
   )
 }
 
-export function AuditReportSheet({ report, highlightWeb16, renderWeb16 }: {
+export function AuditReportSheet({ report, highlightWeb16, renderWeb16, renderFix }: {
   report: ReportDocument; highlightWeb16?: boolean; renderWeb16?: (row: ReportRow) => ReactNode
+  renderFix?: (row: ReportRow) => ReactNode
 }) {
   const [sheet, setSheet] = useState<Sheet>('details')
   const [filter, setFilter] = useState<ReportFilter>('all')
@@ -226,7 +227,7 @@ export function AuditReportSheet({ report, highlightWeb16, renderWeb16 }: {
             </ul>
           </div>
           {active ? <ReportDetail key={active.id} row={active} assetName={report.assets.length > 1 ? names.get(active.assetId) : undefined}
-            web16Action={isWeb16(active) && active.status === 'fail' ? renderWeb16?.(active) : undefined} /> :
+            fixAction={isWeb16(active) && active.status === 'fail' ? renderWeb16?.(active) : renderFix?.(active)} /> :
             <p className="report-empty" role="status">조건에 맞는 점검 항목이 없습니다.</p>}
         </div>
       )}

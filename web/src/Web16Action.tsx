@@ -1,5 +1,6 @@
 import { FileSearch, Wrench } from 'lucide-react'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
+import { FixConfirm } from './FixConfirm'
 import { applyWeb16Plan, getWeb16Plan, pendingRun, requestWeb16Plan } from './auditApi'
 import type { AuditRun, Web16Change, Web16Plan } from './auditApi'
 
@@ -13,8 +14,6 @@ export function Web16Action({ nodeName, evidence, change, progress, error, busy,
   onPlan: () => void
   onApply: () => void
 }) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  const titleId = useId()
   const actionable = change && change.before.status === 'fail' && change.edits > 0
 
   return (
@@ -34,20 +33,12 @@ export function Web16Action({ nodeName, evidence, change, progress, error, busy,
         <button className={`btn ${change ? 'btn-outline' : 'btn-solid'} ops-button`} type="button" disabled={busy || Boolean(progress)} onClick={onPlan}>
           <FileSearch size={16} aria-hidden="true" />{change ? '계획 다시 확인' : '변경 계획 확인'}
         </button>
-        {actionable && <button className="btn btn-solid ops-button" type="button" disabled={busy || Boolean(progress)} onClick={() => dialog.current?.showModal()}>
-          <Wrench size={16} aria-hidden="true" />적용 및 재점검
-        </button>}
+        {actionable && <FixConfirm title="WEB-16 적용 및 재점검" disabled={busy || Boolean(progress)}
+          trigger={<><Wrench size={16} aria-hidden="true" />적용 및 재점검</>} onConfirm={onApply}>
+          <p><strong>{nodeName}</strong>의 Nginx 설정을 변경합니다. 구문 검사와 reload 후 WEB-16을 재점검합니다.</p>
+          <p><code>{change.file}</code><br /><code>{change.directive}</code></p>
+        </FixConfirm>}
       </div>
-      <dialog ref={dialog} aria-labelledby={titleId}>
-        <h2 id={titleId}>WEB-16 적용 및 재점검</h2>
-        <p><strong>{nodeName}</strong>의 Nginx 설정을 변경합니다. 구문 검사와 reload 후 WEB-16을 재점검합니다.</p>
-        {change && <p><code>{change.file}</code><br /><code>{change.directive}</code></p>}
-        <form method="dialog" className="button-group">
-          <button className="btn btn-outline ops-button" autoFocus>취소</button>
-          <button className="btn btn-solid ops-button" type="button" disabled={busy || !actionable || Boolean(progress)}
-            onClick={() => { dialog.current?.close(); onApply() }}>변경 적용</button>
-        </form>
-      </dialog>
     </section>
   )
 }

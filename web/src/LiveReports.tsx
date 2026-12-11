@@ -6,6 +6,7 @@ import { auditScopeLabel, catalogHasChecks, getAuditReport, pendingRun, requestR
 import type { AuditDetail, AuditScope } from './auditApi'
 import { ReportDownloadButtons } from './ReportDownloadButtons'
 import { savedReport } from './reportDocument'
+import { LiveUnixFixAction, ManualFixAction } from './UnixFixAction'
 import { LiveWeb16Action } from './Web16Action'
 
 export function LiveReports({ preferredNodeId, onSelect, onAuditRequested }: {
@@ -36,15 +37,15 @@ export function LiveReports({ preferredNodeId, onSelect, onAuditRequested }: {
     return () => controller.abort()
   }, [selectedId])
 
-  const selected = detail?.id === selectedId && detail?.node_id === selection?.node_id ? detail : undefined
+  const selected = detail?.node_id === selection?.node_id ? detail : undefined
   const report = selected && savedReport(selected, auditScopeLabel(catalog, selected.audit_scope))
   const latestAttempt = runs.find((run) => run.node_id === selection?.node_id)
   const hasPendingRun = latestAttempt && pendingRun(latestAttempt)
   const target = catalog?.targets.find(({ id }) => id === selected?.node_id)
-  const currentCatalog = selected && target && catalog?.ready && catalog.revision === selected.revision && !hasPendingRun
+  const currentCatalog = selected && selected.id === selectedId && target && catalog?.ready && catalog.revision === selected.revision && !hasPendingRun
   const canRecheck = currentCatalog && catalogHasChecks(catalog, selected.audit_scope)
   const canRepair = currentCatalog && target.allow_auditd_repair &&
-    selected.report?.findings.some(({ status, remedy }) => status === 'fail' && remedy === 'enable_auditd')
+    selected.report?.findings.some(({ status, remedy, guide }) => status === 'fail' && remedy === 'enable_auditd' && !guide?.fix)
   const canPlanWeb16 = target && catalog?.web16_ready && catalog.revision === selected?.revision
 
   async function submit(kind: 'repair' | 'recheck') {
@@ -84,7 +85,15 @@ export function LiveReports({ preferredNodeId, onSelect, onAuditRequested }: {
         실행 오류 · {latestAttempt.error ?? '마지막으로 완료한 결과를 표시합니다.'}
       </p>}
       {report && selected?.web16_plan_id && <p className="subtle" role="status">WEB-16 재점검 완료 · 현재 보고서 갱신</p>}
-      {report && selected ? <AuditReportSheet key={report.id} report={report} highlightWeb16={selected.audit_scope === 'nginx'}
+      {report && selected ? <AuditReportSheet key={selected.node_id} report={report} highlightWeb16={selected.audit_scope === 'nginx'}
+        renderFix={(row) => {
+          const fix = row.guide?.fix
+          if (!fix || !row.guide?.fix_revision) return undefined
+          if (fix.mode === 'manual') return row.status === 'fail' ? <ManualFixAction fix={fix} candidates={row.fix_candidates} /> : undefined
+          if (catalog?.revision !== selected.revision || !target || (row.code === 'linux.auditd.service' && !target.allow_auditd_repair)) return undefined
+          return <LiveUnixFixAction row={row} fix={fix} reportId={report.id} nodeName={selected.node_name}
+            busy={Boolean(hasPendingRun || action || selected.id !== selectedId)} reloadRuns={jobs.reload} />
+        }}
         renderWeb16={(row) => row.guide?.remediable && canPlanWeb16 ? <LiveWeb16Action reportId={report.id}
           nodeName={selected.node_name} evidence={row.evidence} busy={Boolean(hasPendingRun || action)} latestAttempt={latestAttempt} reloadRuns={jobs.reload} /> : undefined} /> : !loadError && (
         <section className="card panel"><p className="panel-body subtle" role="status">

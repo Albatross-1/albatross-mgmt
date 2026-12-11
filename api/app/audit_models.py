@@ -4,7 +4,7 @@ from ipaddress import IPv4Address
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints
 
 NodeId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
 Revision = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}$")]
@@ -66,6 +66,61 @@ class CceCheck(BaseModel):
     script: str | None = None
 
 
+FixCode = Annotated[str, StringConstraints(pattern=r"^(U-[0-9]{2}|linux\.auditd\.service)$")]
+BackupId = Annotated[str, StringConstraints(pattern=r"^[0-9]{8}T[0-9]{6}Z\.[A-Za-z0-9]{8}$")]
+
+
+class FixInput(BaseModel):
+    name: str
+    format: str
+    description: str
+    example: JsonValue
+    required: bool
+
+
+class FixDescription(BaseModel):
+    mode: Literal["auto", "manual"]
+    description: str
+    impact: str
+    requires_consent: bool
+    consent_flag: Literal["--accept-access-impact", "--accept-shadow-group-impact"] | None
+    command_template: list[str]
+    rollback_command: list[str]
+    inputs: list[FixInput]
+
+
+class ChangeEvidence(BaseModel):
+    status: Verdict
+    evidence: str = Field(max_length=1024)
+
+
+class FixResult(BaseModel):
+    code: FixCode
+    contract_version: Literal[2]
+    operation: Literal["dry-run", "apply", "rollback"]
+    outcome: str
+    changed: bool
+    backup_id: BackupId | None
+    rollback: str
+    plan: list[str]
+    message: str
+    before: ChangeEvidence | None
+    after: ChangeEvidence | None
+
+
+class FixJob(BaseModel):
+    id: UUID
+    source_id: UUID
+    node_id: NodeId
+    code: FixCode
+    operation: Literal["preview", "apply", "rollback"]
+    state: Literal["queued", "running", "ready", "failed", "succeeded"]
+    preview: FixResult | None
+    result: FixResult | None
+    backup_id: BackupId | None
+    error: str | None
+
+
 class FindingGuide(BaseModel):
     edition: int | None = Field(default=None, ge=2000, le=2100)
     page: int | None = Field(default=None, ge=1, le=2000)
@@ -77,6 +132,7 @@ class FindingGuide(BaseModel):
     script: bool = False
     remediable: bool = False
     fix_revision: Revision | None = None
+    fix: FixDescription | None = None
 
 
 class Finding(BaseModel):
@@ -86,6 +142,7 @@ class Finding(BaseModel):
     status: Verdict
     assessment: Assessment | None = None
     evidence: str = Field(max_length=1024)
+    fix_candidates: list[str] = Field(default_factory=list, max_length=100)
     remedy: Literal["enable_auditd"] | None = None
     cce: Annotated[str, StringConstraints(pattern=r"^CCE-[0-9]+-[0-9]$")] | None = None
     guide: FindingGuide | None = None
@@ -141,11 +198,6 @@ class AuditRun(BaseModel):
 
 class AuditDetail(AuditRun):
     report: CurrentObservation | None
-
-
-class ChangeEvidence(BaseModel):
-    status: Verdict
-    evidence: str = Field(max_length=1024)
 
 
 class Web16Change(BaseModel):

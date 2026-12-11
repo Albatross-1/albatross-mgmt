@@ -5,6 +5,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
+from .audit_fixes import FIX_SCHEMA, FixStore, pending_fix
 from .audit_models import AuditDetail, AuditProgress, AuditRun, AuditScope, CurrentObservation, NodeSettings, Observation, Web16Change, Web16Plan
 
 SCHEMA = """
@@ -149,6 +150,7 @@ def migrate_history(connection):
 class AuditStore:
     def __init__(self, dsn: str):
         self.dsn = dsn
+        self.fixes = FixStore(self.connect)
 
     def connect(self):
         return psycopg.connect(self.dsn, connect_timeout=4, row_factory=dict_row)
@@ -157,6 +159,7 @@ class AuditStore:
         with self.connect() as connection:
             connection.execute("SELECT pg_advisory_xact_lock(42, 1)")
             connection.execute(SCHEMA)
+            connection.execute(FIX_SCHEMA)
             migrate_history(connection)
             connection.execute("""
                 CREATE UNIQUE INDEX IF NOT EXISTS albatross_audit_one_current
@@ -171,6 +174,8 @@ class AuditStore:
                     SELECT 1 FROM albatross_audit_run WHERE state IN ('queued', 'running')
                     UNION ALL
                     SELECT 1 FROM albatross_web16_plan WHERE state IN ('queued', 'running')
+                    UNION ALL
+                    SELECT 1 FROM albatross_audit_fix WHERE state IN ('queued', 'running')
                 ) AS pending
             """).fetchone()["pending"]
 
@@ -184,6 +189,8 @@ class AuditStore:
         with self.connect() as connection:
             for node_id, node in sorted(targets.items()):
                 connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 42))", (node_id,))
+                if pending_fix(connection, node_id):
+                    raise PendingRun
                 fingerprint = node.fingerprint()
                 scope = audit_scope
                 if repair_of or recheck_of or web16_plan_id:
@@ -245,7 +252,7 @@ class AuditStore:
             pending = connection.execute("""
                 SELECT 1 FROM albatross_audit_run WHERE node_id = %s AND state IN ('queued', 'running')
             """, (source.node_id,)).fetchone()
-            if pending:
+            if pending or pending_fix(connection, source.node_id):
                 raise PendingRun
             plan = connection.execute(f"""
                 INSERT INTO albatross_web16_plan (id, source_id, state)

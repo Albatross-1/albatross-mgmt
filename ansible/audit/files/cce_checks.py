@@ -138,6 +138,31 @@ def script_result(result, code, returncode):
     return status, evidence, "automatic"
 
 
+ACCOUNT_NAME = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*[$]?")
+
+
+def fix_candidates(code, result):
+    accounts = {}
+    for item in result.get("evidence_items", []):
+        if not isinstance(item, dict) or item.get("result") != "fail":
+            continue
+        observed = item.get("observed")
+        if not isinstance(observed, str):
+            continue
+        key = item.get("key")
+        if code == "U-05" and key in {"passwd.extra_uid_zero", "nss.extra_uid_zero"}:
+            groups = [("0", observed.partition(": ")[2])]
+        elif code == "U-10" and key == "passwd.duplicate_uid":
+            groups = re.findall(r"UID ([0-9]+): ([^/]+)", observed)
+        else:
+            continue
+        for uid, names in groups:
+            for name in map(str.strip, names.split(",")):
+                if name != "root" and ACCOUNT_NAME.fullmatch(name):
+                    accounts.setdefault(name, f"{name} · UID {uid}")
+    return list(accounts.values())[:100]
+
+
 def script_finding(code, scope, directory, platform, deadline, baseline=None):
     baseline = baseline or {}
     try:
@@ -169,7 +194,10 @@ def script_finding(code, scope, directory, platform, deadline, baseline=None):
         return kisa_controls.describe(code, scope, "unknown", "점검 스크립트의 실행 시간이 초과되었습니다.", "error")
     except (OSError, TypeError, ValueError, KeyError):
         return kisa_controls.describe(code, scope, "unknown", "점검 스크립트의 종료 코드 또는 JSON 결과를 확인하세요.", "error")
+    candidates = fix_candidates(code, result) if status == "fail" else []
     result = kisa_controls.describe(code, scope, status, evidence, assessment)
+    if candidates:
+        result["fix_candidates"] = candidates
     if code == "linux.auditd.service" and status == "fail" and result["guide"].get("fix_revision"):
         result["remedy"] = "enable_auditd"
     return result

@@ -79,6 +79,20 @@ class UnixScriptTests(TestCase):
                 self.assertEqual((finding["status"], finding["assessment"]), (verdict, assessment))
                 self.assertEqual(finding["evidence"], "Summary | Settings: Detail")
 
+    def test_fix_candidates_come_from_failed_account_evidence(self):
+        root_uid = {"evidence_items": [
+            {"key": "passwd.extra_uid_zero", "observed": "root 외 UID 0 계정: review,root", "result": "fail"},
+            {"key": "nss.extra_uid_zero", "observed": "passwd 파일 외 UID 0 계정: review, directory", "result": "fail"},
+            {"key": "passwd.invalid_uid", "observed": "UID 형식 오류 계정: ignore", "result": "fail"},
+        ]}
+        duplicate = {"evidence_items": [
+            {"key": "passwd.duplicate_uid", "observed": "UID 1001: service_a,service_b / UID 42: daemon_a,daemon_b", "result": "fail"},
+        ]}
+        self.assertEqual(cce_checks.fix_candidates("U-05", root_uid), ["review · UID 0", "directory · UID 0"])
+        self.assertEqual(cce_checks.fix_candidates("U-10", duplicate),
+                         ["service_a · UID 1001", "service_b · UID 1001", "daemon_a · UID 42", "daemon_b · UID 42"])
+        self.assertEqual(cce_checks.fix_candidates("U-16", duplicate), [])
+
     def test_script_errors(self):
         for result, exit_code in (
             ("not JSON", 0),

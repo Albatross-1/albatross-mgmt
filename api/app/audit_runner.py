@@ -16,7 +16,7 @@ from tempfile import TemporaryDirectory
 
 from pydantic import TypeAdapter
 
-from .audit_models import AuditProgress, AuditRun, CceCheck, NodeId, NodeSettings, Observation, Revision, Web16Change
+from .audit_models import AuditProgress, AuditRun, CceCheck, FixDescription, FixResult, NodeId, NodeSettings, Observation, Revision, Web16Change
 from .audit_source import (
     AuditUnavailable, BranchSource, CceRepository, REPOSITORIES, RepositoryId,
     RepositorySelection, active_source, audit_base_revision, audit_git,
@@ -508,7 +508,7 @@ def build_cce_archive(root: Path, scripts: list[dict], unix_support: tuple[str, 
 def run_playbook(
     run: AuditRun, node: NodeSettings, settings: AuditSettings, playbook: str, timeout: int,
     *, expected_plan: str | None = None, on_progress: Callable[[AuditProgress], None] | None = None,
-    unix_fix: dict | None = None,
+    unix_fix: dict | None = None, capture_fix_failure: bool = False,
 ) -> bytes:
     if os.name != "posix":
         raise AuditUnavailable("Ansible 점검 워커는 Linux MGMT에서 실행하세요.")
@@ -589,6 +589,8 @@ def run_playbook(
                     raise AuditUnavailable("Ansible 작업 시간이 초과되었습니다. 대상 상태를 확인하세요.") from None
             if status:
                 if unix_fix is not None and result_file.is_file():
+                    if capture_fix_failure:
+                        return result_file.read_bytes()
                     result = json.loads(result_file.read_bytes())
                     message = result.get("message") or result["reason_code"]
                     raise AuditUnavailable(f"CCE 조치 {result['outcome']}: {message}"[:1024])
@@ -664,3 +666,34 @@ def collect_web16_change(
     if expected_plan == change.plan_hash and change.changed and change.after and change.after.status == "pass":
         return change
     raise AuditUnavailable("WEB-16 변경과 서비스 검증 결과를 확인하지 못했습니다.")
+
+
+def unix_fix_description(settings: AuditSettings, code: str) -> tuple[str, FixDescription]:
+    try:
+        index = json.loads(settings.git("show", f"{settings.audit_tree}:{FIX_INDEX}"))
+        revision = index["revision"]
+        if revision != settings.fix_pin():
+            raise ValueError
+        return revision, FixDescription.model_validate(index["controls"][code])
+    except (AuditUnavailable, KeyError, TypeError, ValueError):
+        raise AuditUnavailable("승인된 CCE-UNIX 조치 스냅샷을 동기화하세요.") from None
+
+
+def collect_unix_fix(run, node, settings, code, operation, *, consent=False, backup_id=None):
+    revision, description = unix_fix_description(settings, code)
+    if description.mode != "auto":
+        raise AuditUnavailable("이 항목은 운영자가 직접 검토해야 합니다.")
+    variables = {"kisa_control": code, "kisa_cce_sha": revision, "kisa_cce_repository": str(settings.repo)}
+    if operation == "apply":
+        if description.requires_consent and not consent:
+            raise AuditUnavailable("조치 영향에 대한 명시적 동의가 필요합니다.")
+        variables["kisa_apply"] = True
+        if description.consent_flag and consent:
+            variables["kisa_" + description.consent_flag[2:].replace("-", "_")] = True
+    elif operation == "rollback":
+        variables.update(kisa_rollback=True, kisa_backup_id=backup_id)
+    evidence = run_playbook(run, node, settings, WEB16_PLAYBOOK, 420, unix_fix=variables, capture_fix_failure=True)
+    try:
+        return FixResult.model_validate_json(evidence)
+    except ValueError:
+        raise AuditUnavailable("CCE 조치 결과를 읽지 못했습니다.") from None

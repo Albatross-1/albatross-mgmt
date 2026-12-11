@@ -1,5 +1,5 @@
 import { scopedApi } from './stackScope'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 export type AuditTarget = { id: string; name: string; allow_auditd_repair: boolean }
 export type CceScope = 'linux' | 'nginx' | 'postgresql'
@@ -24,6 +24,33 @@ export type Catalog = {
 }
 export type Verdict = 'pass' | 'fail' | 'unknown'
 export type Assessment = 'automatic' | 'manual' | 'not_applicable' | 'error'
+export type FixDescription = {
+  mode: 'auto' | 'manual'
+  description: string
+  impact: string
+  requires_consent: boolean
+  command_template: string[]
+  rollback_command: string[]
+  inputs: { name: string; format: string; description: string; example: unknown; required: boolean }[]
+}
+export type FixResult = {
+  outcome: string
+  plan: string[]
+  changed: boolean
+  message: string
+  before: { status: Verdict; evidence: string } | null
+  after: { status: Verdict; evidence: string } | null
+}
+export type FixJob = {
+  id: string
+  source_id: string
+  operation: 'preview' | 'apply' | 'rollback'
+  state: 'queued' | 'running' | 'ready' | 'failed' | 'succeeded'
+  preview: FixResult | null
+  result: FixResult | null
+  backup_id: string | null
+  error: string | null
+}
 export type FindingGuide = {
   edition?: number | null
   page?: number | null
@@ -35,6 +62,7 @@ export type FindingGuide = {
   script?: boolean
   remediable?: boolean
   fix_revision?: string | null
+  fix?: FixDescription | null
 }
 export type Finding = {
   code: string
@@ -47,6 +75,7 @@ export type Finding = {
   remedy?: 'enable_auditd' | null
   guide?: FindingGuide | null
   checked_at?: string | null
+  fix_candidates?: string[]
 }
 export type AuditRun = {
   id: string
@@ -133,6 +162,12 @@ export const getWeb16Plan = (id: string, signal: AbortSignal) => auditRequest<We
 export const requestWeb16Plan = (id: string) => post<Web16Plan>(web16Path(id))
 export const applyWeb16Plan = (id: string, planId: string) => post<AuditRun>(`${web16Path(id)}/${encodeURIComponent(planId)}/apply`)
 
+const fixPath = (node: string, code: string) => `/fixes/${encodeURIComponent(node)}/${encodeURIComponent(code)}`
+export const getFixJob = (node: string, code: string, signal: AbortSignal) =>
+  auditRequest<FixJob | null>(fixPath(node, code), { signal })
+export const requestFixJob = (node: string, code: string, operation: FixJob['operation'], body: object) =>
+  post<FixJob>(`${fixPath(node, code)}/${operation}`, body)
+
 export function useAuditCatalog(active: boolean, syncOnEntry = false) {
   const [state, setState] = useState<{ catalog?: Catalog; error?: string }>({})
   const [request, setRequest] = useState(0)
@@ -218,5 +253,6 @@ export function useAuditRuns() {
     void load()
     return () => { controller.abort(); window.clearTimeout(timer) }
   }, [refresh])
-  return { ...state, reload: () => setRefresh((value) => value + 1) }
+  const reload = useCallback(() => setRefresh((value) => value + 1), [])
+  return { ...state, reload }
 }
