@@ -32,6 +32,7 @@ class DeploymentSourceTests(unittest.TestCase):
             path.relative_to(DEPLOYMENT).as_posix()
             for path in DEPLOYMENT.rglob("*")
             if path.is_file()
+            and path != DEPLOYMENT / "README.md"
             and not any(part.startswith(".") or part == "__pycache__"
                         for part in path.relative_to(DEPLOYMENT).parts)
         }

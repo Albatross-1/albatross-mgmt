@@ -1,0 +1,11 @@
+# 배포 플레이북
+
+전체 배포는 [deploy.yml](deploy.yml)에서 시작합니다. Telegraf 지표 수집만 확인하려면 [deploy-observability.yml](deploy-observability.yml)을 실행합니다. 인벤토리와 배포 절차는 [배포 가이드](../docs/deploy.md)를 참고하세요.
+
+## Telegraf 지표 확인이 실패할 때
+
+호스트에 `/opt/albatross/telegraf-setup.sh`가 있고 재시도 후에도 `:9273/metrics`에서 `cpu_usage` 지표를 확인하지 못하면 플레이북이 아래 메시지를 출력하고 실패합니다.
+
+> Terraform 첫 부팅 Telegraf 설치가 끝나지 않았거나 실패했습니다. /var/log/albatross-telegraf.log 확인
+
+실패 메시지에는 Telegraf 서비스 상태(`systemctl is-active telegraf`), `cloud-init status --long` 결과(`cloud-init`이 있을 때), `/var/log/albatross-telegraf.log`의 마지막 30줄이 담깁니다. Terraform이 구성한 첫 부팅 절차에서 Telegraf를 설치합니다.
