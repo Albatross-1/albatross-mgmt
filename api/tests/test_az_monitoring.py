@@ -15,9 +15,10 @@ from botocore.stub import Stubber
 from fastapi.testclient import TestClient
 
 from app.auth import require_management_access
-from app.inventory import Instance, collect_instance_status
-from app.main import app
+from app.inventory import Instance, Vpc, collect_instance_status
+from app.main import app, monitoring_inventory
 from app.management_host import ManagementHostSampler
+from app.observations.cache import ObservationCache
 from tests import isolate_management_endpoint
 
 REGION = "ap-northeast-2"
@@ -188,6 +189,42 @@ class AzMonitoringTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["Cache-Control"], "no-store")
         return response.json()
+
+    def test_same_stack_monitoring_follows_replacement_after_shared_cache_expires(self):
+        self.inventory.side_effect = monitoring_inventory
+        replacement = "vpc-456"
+        old_vpc = Vpc(id=VPC, name=None, state="available", cidrs=[])
+        new_vpc = old_vpc.model_copy(update={"id": replacement})
+        log_server = self.server(ZONE_A, loki=True)
+        with (patch("app.observations.aws_inventory.vpc_observations", ObservationCache(capacity=32, ttl=4)),
+              patch("app.observations.cache.monotonic", return_value=10) as clock,
+              patch("app.observations.aws_inventory.find_vpc", return_value=old_vpc) as find,
+              patch("app.observations.aws_inventory.instances_in_vpc",
+                    side_effect=([instance("i-old", ZONE_A)],
+                                 [instance("i-a", ZONE_A), instance("i-monitor-a", ZONE_A, role="monitoring")]))):
+            self.assertEqual(self.health()["vpc_id"], VPC)
+            find.return_value = new_vpc
+            self.publish(vpc=replacement, loki=True)
+            clock.return_value = 13.9
+            self.assertEqual(self.health()["vpc_id"], VPC)
+            self.assertEqual(find.call_count, 1)
+
+            clock.return_value = 14
+            self.a.overview = True
+            self.a.vectors = [vector("up", "i-a", ZONE_A, 1), vector("service_health", "i-a", ZONE_A, 1, service="FastAPI")]
+            stamp = str(int(datetime.now(UTC).timestamp() * 1_000_000_000) - 1_000_000)
+            log_server.streams = [{
+                "stream": {"instance_id": "i-a", "az": ZONE_A, "unit": "api.service"},
+                "values": [[stamp, "new VPC"]],
+            }]
+            health = self.health()
+            self.assertEqual(health["vpc_id"], replacement)
+            self.assertTrue(any(row["node_id"] == "i-a" and row["name"] == "FastAPI" and row["state"] == "healthy"
+                                for row in health["services"]))
+            self.assertEqual(self.chart("i-a")["overview"]["cpu"]["latest"], 23)
+            self.assertEqual(self.logs("i-a")["sources"][0]["lines"][0]["message"], "new VPC")
+            self.assertEqual(self.client.get("/api/stacks/amazon/nodes/i-old/logs").status_code, 404)
+            self.assertEqual(find.call_count, 2)
 
     def test_web_vpc_checks_monitors_against_selected_vpc_inventory(self):
         registry = Path(os.environ["MGMT_STACKS_FILE"])

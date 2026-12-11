@@ -88,8 +88,27 @@ export function computeStatus(node: AwsInstance): ResourceStatus {
   return { label: '실행 중 · 검사 확인 대기', tone: 'muted' }
 }
 
+function workloadStopStatus(node: AwsInstance, lifecycle?: DeploymentObservation): ResourceStatus | undefined {
+  if (!['web', 'api', 'db', 'db_standby'].includes(node.role ?? '')) return
+  if (lifecycle?.state === 'stopping') return { label: '중지 실행 중', tone: 'blue' }
+  if (lifecycle?.state === 'stopped' && lifecycle.observed_at) return { label: '중지 확인', tone: 'muted' }
+}
+
+export function serviceObservationsForDisplay(node: AwsInstance, observations: ServiceObservation[],
+  monitoring?: MonitoringObservation, lifecycle?: DeploymentObservation): ServiceObservation[] {
+  if (isMonitoringWitness(node)) return []
+  const unavailable = monitoringUnavailable(monitoring)
+  if (unavailable && monitoring.reason !== 'scrape_failed') return []
+  if (unavailable || workloadStopStatus(node, lifecycle)) {
+    return observations.filter(({ kind }) => kind === 'collector')
+  }
+  return observations
+}
+
 export function serviceStatus(node: AwsInstance, observations: ServiceObservation[], monitoring?: MonitoringObservation, lifecycle?: DeploymentObservation): ResourceStatus | undefined {
   if (isMonitoringWitness(node)) return
+  const stop = workloadStopStatus(node, lifecycle)
+  if (stop) return stop
   const checks = observations.filter(({ kind }) => kind === 'service')
   if (!monitoringUnavailable(monitoring) && (node.state === 'running' || node.state === 'registered')) {
     if (checks.some(({ state }) => state === 'unhealthy')) return { label: '응답 실패', tone: 'bad' }
@@ -97,7 +116,6 @@ export function serviceStatus(node: AwsInstance, observations: ServiceObservatio
   }
   if (['web', 'api', 'db'].includes(node.role ?? '')) {
     if (lifecycle?.state === 'not_deployed') return { label: '미배포', tone: 'muted' }
-    if (lifecycle?.state === 'stopped') return { label: '중지 확인', tone: 'muted' }
   }
   if (monitoring && monitoring.status !== 'observed') return monitoringStatus[monitoring.status]
   return { label: '확인 대기', tone: 'muted' }

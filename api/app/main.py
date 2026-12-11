@@ -529,7 +529,6 @@ def prometheus_scope(stack: StackConfig | None = None) -> tuple[str, str, str, s
     return url, *prometheus_labels(stack)
 
 
-@lru_cache(maxsize=16)
 def monitoring_inventory(client, project: str, vpc_id: str | None = None) -> tuple[str | None, list[Instance]]:
     observed = observe_vpc_inventory(client, project, vpc_id)
     return (observed.vpc.id, list(observed.instances)) if observed.vpc else (None, [])
