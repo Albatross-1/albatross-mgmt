@@ -89,6 +89,8 @@ MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh deploy
 
 ## 기존 VM 업데이트
 
+CCE-UNIX 항목별 조치는 점검과 같은 승인 SHA의 스크립트를 실행합니다. 관리 화면에서 승인한 스냅샷을 동기화하면 지원 항목의 명령을 보고서에서 확인할 수 있습니다. [CCE 항목별 조치와 백업 복구](ansible/docs/cce-remediation.md)
+
 Terraform·Ansible·CCE 작업이 끝난 뒤 필요한 업데이트를 실행합니다.
 
 | 필요한 작업 | 명령과 반영 범위 |

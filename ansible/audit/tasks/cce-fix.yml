@@ -1,0 +1,126 @@
+---
+- name: Stage an approved CCE-UNIX fix from the controller
+  block:
+    - name: Make a private controller staging directory
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: albatross-cce-fix-
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      register: kisa_controller_stage
+      changed_when: false
+
+    - name: Load contract v2 and describe the selected fix
+      ansible.builtin.command:
+        argv: >-
+          {{ [ansible_playbook_python, playbook_dir ~ '/files/cce_fix_snapshot.py',
+              'stage', kisa_cce_sha | default(''), kisa_control, kisa_controller_stage.path]
+             + (['--repo', kisa_cce_repository] if kisa_cce_repository is defined else []) }}
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      changed_when: false
+      register: kisa_description
+
+    - name: Validate operation, inputs and explicit consent
+      ansible.builtin.command:
+        argv: ["{{ ansible_playbook_python }}", "{{ playbook_dir }}/files/cce_fix_snapshot.py", arguments]
+        stdin: >-
+          {{ {'metadata': kisa_description.stdout | from_json, 'code': kisa_control,
+              'operation': kisa_operation, 'manual_confirm': kisa_manual_confirm | default(false) | bool,
+              'backup_root': kisa_backup_root | default((kisa_defaults | default({})).kisa_backup_root | default('/var/backups/kisa')),
+              'backup_id': '' if ansible_check_mode else kisa_backup_id | default(''),
+              'policy': kisa_policy | default({'shadow_policy': kisa_shadow_policy} if kisa_control == 'U-18' and kisa_shadow_policy is defined else {}),
+              'inputs': kisa_inputs | default({'account': kisa_accounts} if kisa_accounts is defined else {}),
+              'consent': {'--accept-access-impact': kisa_accept_access_impact | default(false) | bool,
+                          '--accept-shadow-group-impact': kisa_accept_shadow_group_impact | default(false) | bool}} | to_json }}
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      changed_when: false
+      register: kisa_arguments
+
+    - name: Make a private target staging directory
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: albatross-cce-fix-
+      check_mode: false
+      register: kisa_fix_stage
+      changed_when: false
+
+    - name: Transfer the selected fix and check with their shared dependencies
+      ansible.builtin.copy:
+        src: "{{ kisa_controller_stage.path }}/{{ item }}/"
+        dest: "{{ kisa_fix_stage.path }}/{{ item }}/"
+        mode: '0600'
+        directory_mode: '0700'
+      loop: [check, fix]
+      check_mode: false
+      changed_when: false
+
+    - name: Execute one CCE fix operation
+      ansible.builtin.command:
+        argv: >-
+          {{ ['/bin/bash', kisa_fix_stage.path ~ '/fix/' ~
+              ('auditd' if kisa_control == 'linux.auditd.service' else kisa_control) ~ '-fix.sh']
+             + (kisa_arguments.stdout | from_json) }}
+        expand_argument_vars: false
+      check_mode: false
+      register: kisa_fix_result
+      failed_when: false
+      changed_when: false
+      no_log: "{{ albatross_change_path is defined }}"
+
+    - name: Validate the result and exit code on the controller
+      ansible.builtin.command:
+        argv: ["{{ ansible_playbook_python }}", "{{ playbook_dir }}/files/cce_fix_snapshot.py", result,
+               "{{ kisa_control }}", "{{ kisa_operation }}", "{{ kisa_fix_result.rc }}"]
+        stdin: "{{ kisa_fix_result.stdout }}"
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      changed_when: false
+      register: kisa_checked_result
+      no_log: "{{ albatross_change_path is defined }}"
+
+    - name: Save the verified result for the management worker
+      ansible.builtin.copy:
+        dest: "{{ albatross_change_path }}"
+        content: "{{ kisa_checked_result.stdout | trim }}
+"
+        mode: '0600'
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      no_log: true
+      when: albatross_change_path is defined
+
+    - name: Show the verified result
+      ansible.builtin.debug:
+        msg: "{{ kisa_checked_result.stdout | from_json }}"
+      when: albatross_change_path is not defined
+
+    - name: Report the CCE fix status
+      ansible.builtin.debug:
+        msg: "CCE fix {{ kisa_control }} exit={{ kisa_fix_result.rc }}"
+      changed_when: (kisa_checked_result.stdout | from_json).changed
+      failed_when: kisa_fix_result.rc != 0
+  always:
+    - name: Remove the target staging directory
+      ansible.builtin.file:
+        path: "{{ kisa_fix_stage.path }}"
+        state: absent
+      check_mode: false
+      changed_when: false
+      when: kisa_fix_stage.path is defined
+
+    - name: Remove the controller staging directory
+      ansible.builtin.file:
+        path: "{{ kisa_controller_stage.path }}"
+        state: absent
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      changed_when: false
+      when: kisa_controller_stage.path is defined

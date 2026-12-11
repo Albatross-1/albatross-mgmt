@@ -1,0 +1,261 @@
+"""Materialize reviewed CCE-UNIX fixes on the controller."""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+PIN = Path(__file__).with_name("cce_unix_revision.txt")
+REMOTE = "https://github.com/Albatross-1/CCE-UNIX.git"
+CODE = re.compile(r"U-[0-9]{2}|linux\.auditd\.service")
+SHA = re.compile(r"[0-9a-f]{40}")
+BACKUP_ID = re.compile(r"[0-9]{8}T[0-9]{6}Z\.[A-Za-z0-9]{8}")
+CONSENT = {"--accept-access-impact", "--accept-shadow-group-impact"}
+LIBRARY = re.compile(r"check/(?:cce_result\.sh|lib/[a-z]+\.sh)")
+SUPPORT = ("fix_common.sh", "fix_state.py")
+DEPENDENCIES = {
+    "fix_pam.sh": {"U-02", "U-03"},
+    "fix_uid_options.sh": {"U-05", "U-10"},
+    "fix_metadata.sh": {"U-16", "U-18", "U-19", "U-20", "U-21", "U-22", "U-29", "U-37"},
+    "fix_auditd_state.py": {"linux.auditd.service"},
+}
+
+
+def run(argv, *, cwd=None):
+    return subprocess.run(argv, cwd=cwd, check=True, timeout=45,
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE).stdout
+
+
+def git(root, *args):
+    return run(["git", "--no-replace-objects", "-c", f"safe.directory={root.resolve()}", "-C", str(root), *args])
+
+
+def check_name(code):
+    return "auditd" if code == "linux.auditd.service" else code
+
+
+def bundle_paths(code, libraries):
+    name = check_name(code)
+    return (f"check/{name}.sh", *libraries, f"fix/{name}-fix.sh",
+            *(f"fix/{file}" for file in SUPPORT),
+            *(f"fix/{file}" for file, codes in DEPENDENCIES.items() if code in codes))
+
+
+def describe(document, code):
+    if (not isinstance(document, dict) or document.get("schema_version") != 1
+            or document.get("contract_version") != 2 or document.get("code") != code
+            or document.get("mode") not in ("auto", "manual")
+            or not all(isinstance(document.get(key), str) and document[key].strip()
+                       for key in ("description", "impact", "title"))
+            or type(document.get("requires_consent")) is not bool
+            or not isinstance(document.get("inputs"), list)):
+        raise ValueError("유효한 CCE fix 설명이 없습니다.")
+    flag = document.get("consent_flag")
+    if (document["requires_consent"] and flag not in CONSENT) or (not document["requires_consent"] and flag is not None):
+        raise ValueError("CCE 동의 메타데이터가 올바르지 않습니다.")
+    for item in document["inputs"]:
+        if (not isinstance(item, dict) or type(item.get("required")) is not bool
+                or not all(isinstance(item.get(key), str) and item[key] for key in ("name", "format", "description"))
+                or "example" not in item):
+            raise ValueError("CCE 입력 메타데이터가 올바르지 않습니다.")
+    script = f"fix/{check_name(code)}-fix.sh"
+    command = ["sudo", script, "--apply", *([flag] if flag else [])]
+    for item in document["inputs"]:
+        if item["required"]:
+            command.extend([f"--{item['name']}", f"<{item['name']}>"])
+    if (document.get("command_template") != command
+            or document.get("rollback_command") != ["sudo", script, "--rollback", "--backup-id", "<backup_id>"]):
+        raise ValueError("CCE 명령 템플릿이 올바르지 않습니다.")
+    return document
+
+
+def blobs(repo, sha):
+    files = {}
+    for record in git(repo, "ls-tree", "-rz", sha, "--", "check/", "fix/").split(b"\0"):
+        metadata, _, relative = record.partition(b"\t")
+        if metadata.startswith((b"100644 blob ", b"100755 blob ")):
+            files[relative.decode("utf-8")] = metadata.split()[-1].decode("ascii")
+    return files
+
+
+def materialize(repo, files, paths, destination):
+    for path in paths:
+        target = destination / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(git(repo, "cat-file", "blob", files[path]))
+
+
+def inspect(root, code):
+    fix = f"fix/{check_name(code)}-fix.sh"
+    if run(["/bin/bash", fix, "--contract-version"], cwd=root).strip() != b"2":
+        raise ValueError("CCE fix 계약 v2가 필요합니다.")
+    return describe(json.loads(run(["/bin/bash", fix, "--describe"], cwd=root)), code)
+
+
+def approved(sha):
+    if not SHA.fullmatch(sha) or sha != PIN.read_text().splitlines()[0]:
+        raise ValueError("승인된 CCE-UNIX SHA를 지정하세요.")
+
+
+def index(repo, sha):
+    approved(sha)
+    files = blobs(repo, sha)
+    libraries = tuple(path for path in files if LIBRARY.fullmatch(path))
+    entries = {}
+    with TemporaryDirectory(prefix="cce-fix-index-") as scratch:
+        root = Path(scratch)
+        for path in files:
+            name = re.fullmatch(r"fix/(U-[0-9]{2}|auditd)-fix\.sh", path)
+            if not name:
+                continue
+            code = "linux.auditd.service" if name[1] == "auditd" else name[1]
+            paths = bundle_paths(code, libraries)
+            if not all(file in files for file in paths):
+                continue
+            try:
+                materialize(repo, files, paths, root)
+                entries[code] = inspect(root, code)
+            except (TypeError, ValueError, OSError, subprocess.SubprocessError):
+                continue
+    return {"revision": sha, "controls": entries,
+            "fix_files": sorted({path for code in entries for path in bundle_paths(code, libraries)
+                                 if path.startswith("fix/")})}
+
+
+def stage(repo, sha, code, destination):
+    approved(sha)
+    if not CODE.fullmatch(code):
+        raise ValueError("CCE-UNIX 항목 코드를 확인하세요.")
+    with TemporaryDirectory(prefix="cce-fix-source-") as scratch:
+        if repo is None:
+            repo = Path(scratch)
+            git(repo, "init", "--quiet")
+            git(repo, "-c", "credential.helper=", "-c", "http.extraHeader=", "fetch", "--quiet",
+                "--no-tags", "--no-recurse-submodules", "--", REMOTE, sha)
+        files = blobs(repo, sha)
+        libraries = tuple(path for path in files if LIBRARY.fullmatch(path))
+        materialize(repo, files, bundle_paths(code, libraries), destination)
+    return inspect(destination, code)
+
+
+def arguments(request):
+    metadata = describe(request["metadata"], request["code"])
+    operation = request["operation"]
+    if operation not in ("dry-run", "apply", "rollback"):
+        raise ValueError("CCE fix 작업 모드를 확인하세요.")
+    if metadata["mode"] == "manual" and operation == "apply" and request["manual_confirm"] is not True:
+        raise ValueError("수동 항목을 적용하려면 kisa_manual_confirm=true가 필요합니다.")
+    options = ["--" + operation]
+    backup_root = request["backup_root"]
+    if not isinstance(backup_root, str) or not Path(backup_root).is_absolute() or backup_root == "/":
+        raise ValueError("절대 백업 경로를 지정하세요.")
+    options.extend(["--backup-root", backup_root])
+    backup_id = request["backup_id"]
+    if operation == "rollback":
+        if not isinstance(backup_id, str) or not BACKUP_ID.fullmatch(backup_id):
+            raise ValueError("롤백에는 kisa_backup_id가 필요합니다.")
+        return [*options, "--backup-id", backup_id]
+    if backup_id:
+        raise ValueError("kisa_backup_id는 롤백에만 사용합니다.")
+    policy = request["policy"]
+    if not isinstance(policy, dict):
+        raise ValueError("kisa_policy는 JSON 객체여야 합니다.")
+    fields = {field["name"]: field for field in metadata["inputs"]}
+    if policy:
+        if "policy-json" not in fields:
+            raise ValueError("이 항목은 정책 JSON을 받지 않습니다.")
+        options.extend(["--policy-json", json.dumps(policy, ensure_ascii=False)])
+    flag = metadata["consent_flag"]
+    if operation == "apply" and flag and request["consent"].get(flag) is not True:
+        raise ValueError(f"{flag} 동의가 필요합니다.")
+    if operation == "apply" and flag:
+        options.append(flag)
+    inputs = request["inputs"]
+    if not isinstance(inputs, dict) or inputs.keys() - (fields.keys() - {"policy-json"}):
+        raise ValueError("CCE fix 설명에 있는 입력만 지정하세요.")
+    for name, value in inputs.items():
+        format_name = fields[name]["format"]
+        if format_name == "flag":
+            if value is not True:
+                raise ValueError(f"{name} 플래그는 true로 지정하세요.")
+            options.append("--" + name)
+            continue
+        pattern = {"account-name": r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*[$]?",
+                   "group-name": r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*[$]?",
+                   "name:uid": r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*[$]?:[0-9]+"}[format_name]
+        values = value if isinstance(value, list) else [value]
+        for item in values:
+            if not isinstance(item, str) or not re.fullmatch(pattern, item):
+                raise ValueError(f"{name} 입력 형식을 확인하세요.")
+            options.extend(["--" + name, item])
+    return options
+
+
+def validate_result(data, code, operation, rc):
+    if (not isinstance(data, dict) or data.get("schema_version") != 1
+            or data.get("contract_version") != 2 or data.get("code") != code
+            or type(data.get("changed")) is not bool or rc not in range(4)
+            or not all(isinstance(data.get(key), str) and data[key] for key in ("outcome", "reason_code", "rollback"))
+            or not isinstance(data.get("plan"), list) or not all(isinstance(item, str) for item in data["plan"])):
+        raise ValueError("CCE fix 결과 JSON을 확인하세요.")
+    actual = data.get("operation")
+    if actual != operation and not (actual == "dry-run" and (rc == 2 or (code == "U-18" and operation == "apply" and not data["changed"]))):
+        raise ValueError("CCE fix 결과의 작업 모드가 요청과 다릅니다.")
+    backup = data.get("backup_id")
+    if backup is not None and (not isinstance(backup, str) or not BACKUP_ID.fullmatch(backup)):
+        raise ValueError("CCE fix 백업 ID가 올바르지 않습니다.")
+    success = {"dry-run": {("planned", False, False)},
+               "apply": {("no_change", False, False), ("applied", True, True)},
+               "rollback": {("rolled_back", True, True)}}
+    outcome = (data["outcome"], data["changed"], backup is not None)
+    if ((rc == 0 and outcome not in success.get(actual, set()))
+            or (rc != 0 and data["outcome"] in {"planned", "no_change", "applied"})):
+        raise ValueError("CCE fix 종료 코드와 결과가 일치하지 않습니다.")
+    for phase in ("before", "after"):
+        observation = data.get(phase)
+        if observation is not None and (
+            not isinstance(observation, dict) or observation.get("code") != code
+            or observation.get("status") not in {"pass", "fail", "unknown"}
+        ):
+            raise ValueError(f"CCE fix {phase} 판정이 올바르지 않습니다.")
+    return data
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    tasks = parser.add_subparsers(dest="action", required=True)
+    gather = tasks.add_parser("index")
+    gather.add_argument("sha")
+    gather.add_argument("repo", type=Path)
+    select = tasks.add_parser("stage")
+    select.add_argument("sha")
+    select.add_argument("code")
+    select.add_argument("destination", type=Path)
+    select.add_argument("--repo", type=Path)
+    tasks.add_parser("arguments")
+    result = tasks.add_parser("result")
+    result.add_argument("code")
+    result.add_argument("operation")
+    result.add_argument("rc", type=int)
+    args = parser.parse_args()
+    try:
+        if args.action == "index":
+            value = index(args.repo, args.sha)
+        elif args.action == "stage":
+            value = stage(args.repo, args.sha, args.code, args.destination)
+        elif args.action == "arguments":
+            value = arguments(json.load(sys.stdin))
+        else:
+            value = validate_result(json.load(sys.stdin), args.code, args.operation, args.rc)
+    except (IndexError, KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError) as exc:
+        parser.exit(2, f"{exc}\n")
+    print(json.dumps(value, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    os.environ["GIT_TERMINAL_PROMPT"] = "0"
+    main()
