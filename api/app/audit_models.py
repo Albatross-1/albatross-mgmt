@@ -76,6 +76,7 @@ class FindingGuide(BaseModel):
     method: Literal["automatic", "manual"]
     script: bool = False
     remediable: bool = False
+    fix_revision: Revision | None = None
 
 
 class Finding(BaseModel):

@@ -3,8 +3,3 @@
 # playbook-directory group variable precedence.
 kisa_defaults:
   kisa_backup_root: /var/backups/kisa
-  kisa_shadow_policy: >-
-    {{ 'enforce-0400'
-       if (ansible_facts.os_family | default(ansible_os_family | default(''))) == 'RedHat'
-       else 'inspect' }}
-  kisa_u05_chown_home: false

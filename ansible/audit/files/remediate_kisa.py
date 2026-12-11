@@ -7,19 +7,15 @@ import os
 import shutil
 import stat
 import time
-from contextlib import ExitStack
 from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from audit_node import nginx_finding, os_release, properties, read_command
+from audit_node import nginx_finding, os_release, read_command
 from kisa_controls import (
-    FILE_CONTROLS,
-    FILE_REMEDIATIONS,
+    LEGACY_SERVICE_CONTROLS,
     NGINX_CONTROLS,
     NGINX_MAIN,
-    REMEDIABLE,
-    file_metadata,
     nginx_config_dump,
     nginx_configuration,
     nginx_directives,
@@ -28,11 +24,10 @@ from kisa_controls import (
     postgres_passwords,
     postgres_query,
     supported_linux,
-    uid_allowed,
     web_observations,
 )
 
-ACTIONABLE = REMEDIABLE
+ACTIONABLE = LEGACY_SERVICE_CONTROLS
 
 
 def outcome(control, changed, before, after, message):
@@ -46,56 +41,6 @@ def outcome(control, changed, before, after, message):
         "after": observation(after) if after else None,
         "message": message,
     }
-
-
-def change_metadata(control, apply):
-    before = file_metadata(control)
-    if before[0] == "unknown":
-        raise ValueError("기본 경로 또는 파일 종류를 확인하세요. 판정이 미확인입니다.")
-    if before[0] == "pass":
-        return outcome(control, False, before, before, "파일이 기준을 충족합니다.")
-
-    paths, limit, owners, optional = FILE_CONTROLS[control]
-    if control == "U-21":
-        for unit in ("rsyslog.service", "syslog.service"):
-            if properties(unit, "User").get("User") not in {None, "", "root"}:
-                raise ValueError("별도 사용자로 실행되는 syslog 권한은 운영 정책에 따라 검토하세요.")
-    with ExitStack() as opened:
-        pending = []
-        for path in paths:
-            try:
-                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-            except FileNotFoundError:
-                if optional:
-                    continue
-                raise ValueError("대상 파일이 존재해야 합니다.") from None
-            opened.callback(os.close, fd)
-            info = os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                raise ValueError("일반 파일이 아닌 경로나 하드 링크는 직접 검토하세요.")
-            mode = stat.S_IMODE(info.st_mode)
-            uid = info.st_uid if uid_allowed(info.st_uid, owners) else 0
-            if (uid, mode & limit) != (info.st_uid, mode):
-                pending.append((fd, info, uid, mode & limit))
-        if not apply:
-            return outcome(control, False, before, None, f"소유자·권한 수정 대상 {len(pending)}개")
-
-        modified = []
-        try:
-            for fd, info, uid, mode in pending:
-                modified.append((fd, info))
-                if uid != info.st_uid:
-                    os.fchown(fd, uid, -1)
-                os.fchmod(fd, mode)
-            after = file_metadata(control)
-            if after[0] != "pass":
-                raise ValueError("변경 후 권한 검증에 실패했습니다.")
-        except (OSError, ValueError):
-            for fd, info in reversed(modified):
-                os.fchown(fd, info.st_uid, info.st_gid)
-                os.fchmod(fd, stat.S_IMODE(info.st_mode))
-            raise
-    return outcome(control, bool(modified), before, after, "변경 후 파일 메타데이터를 검증했습니다.")
 
 
 def ensure_command(*args):
@@ -232,8 +177,6 @@ def postgres_change(apply):
 
 
 def remediate(control, apply, expected_plan=None):
-    if control in FILE_REMEDIATIONS:
-        return change_metadata(control, apply)
     if control in NGINX_CONTROLS:
         return nginx_change(control, apply, expected_plan)
     if control == "D-08":

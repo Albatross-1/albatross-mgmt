@@ -1,5 +1,7 @@
 # CCE 미준수 항목 일괄 조치
 
+관리 화면의 **항목별 Ansible 명령**은 승인된 CCE-UNIX 스냅샷에서 fix를 실행합니다. 단일 항목 명령과 새·기존 백업의 복구 절차는 [CCE 항목별 조치](../../ansible/docs/cce-remediation.md)를 참고하세요.
+
 `ansible/audit/remediate-cce.yml`은 한 대상 서버의 Unix, Nginx, PostgreSQL 미준수 항목을 한 번에 받아 조치합니다. 각 코드는 적용 직전에 같은 CCE 저장소의 점검 스크립트로 다시 확인합니다. 변경 뒤에도 같은 스크립트를 실행해 `pass`인지 판정합니다. 미리 `pass`로 바뀐 항목은 건너뜁니다.
 
 현재 `ansible/audit/files/kisa_controls.json`에는 Unix 67개, Nginx 20개, PostgreSQL 12개 코드가 등록돼 있습니다. 99개 모두 코드별 조치 안내, 필요한 서버별 입력값, 허용된 작업 형식이 연결돼 있습니다. 전체 조치 정의를 확인하려면 다음 명령을 실행합니다.

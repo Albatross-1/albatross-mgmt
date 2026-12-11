@@ -43,3 +43,12 @@ test('journald-only U-21 is counted separately from unknown findings', () => {
   assert.equal(report.rows[0].assessment, 'not_applicable')
   assert.deepEqual(counts(report.rows), { pass: 0, fail: 0, unknown: 0, not_applicable: 1, total: 1 })
 })
+
+test('UNIX remediation commands carry only a validated snapshot SHA', () => {
+  const sha = 'a'.repeat(40)
+  const row = { code: 'U-01', assetId: 'web-a', guide: { remediable: true, fix_revision: sha } }
+  assert.equal(remedyCommand(row), `ansible-playbook -i deployment.json remediate-kisa.yml --limit 'web-a' -e kisa_control=U-01 -e kisa_cce_sha=${sha}`)
+  assert.equal(remedyCommand({ ...row, guide: { remediable: true } }), undefined)
+  assert.equal(remedyCommand({ ...row, guide: { remediable: true, fix_revision: 'bad; argument' } }), undefined)
+  assert.match(remedyCommand({ ...row, code: 'linux.auditd.service' }, true), /kisa_control=linux\.auditd\.service .* -e kisa_apply=true$/)
+})

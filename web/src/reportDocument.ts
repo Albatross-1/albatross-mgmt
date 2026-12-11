@@ -99,7 +99,10 @@ export function reportGroups(rows: ReportRow[]) {
 }
 
 export function remedyCommand(row: ReportRow, apply = false) {
-  if (!row.guide?.remediable || !/^(U|WEB|D)-\d{2}$/.test(row.code) || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(row.assetId)) return
-  const command = `ansible-playbook -i deployment.json remediate-kisa.yml --limit '${row.assetId}' -e kisa_control=${row.code}`
+  if (!row.guide?.remediable || !/^(?:(?:U|WEB|D)-\d{2}|linux\.auditd\.service)$/.test(row.code) || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(row.assetId)) return
+  const unix = row.code.startsWith('U-') || row.code === 'linux.auditd.service'
+  const revision = row.guide.fix_revision
+  if (unix && (!revision || !/^[0-9a-f]{40}$/.test(revision))) return
+  const command = `ansible-playbook -i deployment.json remediate-kisa.yml --limit '${row.assetId}' -e kisa_control=${row.code}${unix ? ` -e kisa_cce_sha=${revision}` : ''}`
   return apply ? `${command} -e kisa_apply=true` : command
 }

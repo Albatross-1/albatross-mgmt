@@ -137,6 +137,15 @@ def catalog(request: Request, settings: Settings) -> Catalog:
 
 def fetch_selection(settings: AuditSettings, repo_id: RepositoryId, branch: str, tip: str,
                     *, timeout: int) -> RepositorySelection:
+    approval = settings.fix_approval() if repo_id == "unix" else None
+    if approval and branch == approval.branch:
+        pin = approval.revision
+        try:
+            settings.git("cat-file", "-e", f"{pin}^{{commit}}")
+        except AuditUnavailable:
+            settings.git(*PUBLIC_GIT_OPTIONS, "fetch", "--no-tags", "--no-recurse-submodules",
+                         "--no-write-fetch-head", "--", REPOSITORIES[repo_id].remote, pin, timeout=timeout)
+        return RepositorySelection(branch=branch, revision=pin)
     # The advertised object may already be present from an earlier sync, including a main with no checks.
     try:
         settings.git("cat-file", "-e", f"{tip}^{{commit}}")
@@ -228,6 +237,9 @@ def sync_catalog(request: Request, settings: Settings, body: SyncCatalog | None 
             request.app.state.audit_branch_index = indexes
             if automatic:
                 branches = dict.fromkeys(indexes, "main")
+                approval = replace(settings, revision=settings.base_revision, source=None).fix_approval()
+                if approval and "unix" in indexes:
+                    branches["unix"] = approval.branch
             elif body.repository is not None and body.repository in indexes:
                 branches = {body.repository: body.branch}
             else:

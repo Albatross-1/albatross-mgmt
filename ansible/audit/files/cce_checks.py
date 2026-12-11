@@ -169,7 +169,10 @@ def script_finding(code, scope, directory, platform, deadline, baseline=None):
         return kisa_controls.describe(code, scope, "unknown", "점검 스크립트의 실행 시간이 초과되었습니다.", "error")
     except (OSError, TypeError, ValueError, KeyError):
         return kisa_controls.describe(code, scope, "unknown", "점검 스크립트의 종료 코드 또는 JSON 결과를 확인하세요.", "error")
-    return kisa_controls.describe(code, scope, status, evidence, assessment)
+    result = kisa_controls.describe(code, scope, status, evidence, assessment)
+    if code == "linux.auditd.service" and status == "fail" and result["guide"].get("fix_revision"):
+        result["remedy"] = "enable_auditd"
+    return result
 
 
 def scan(plan, directory):
@@ -182,7 +185,13 @@ def scan(plan, directory):
     for family in plan["scopes"]:
         label = SERVICE_NAMES.get(family, platform["label"])
         selected = [code for code in plan["codes"] if CATALOG[code]["scope"] == family]
-        scripts = {code for code in selected if code not in kisa_controls.UNIX_CONTROLS and CONTROL_CODE.fullmatch(code) and (directory / f"{code}.sh").is_file()}
+        pinned_unix = family == "linux" and "revision" in kisa_controls.FIX_INDEX
+        scripts = {
+            code for code in selected
+            if (pinned_unix or code not in kisa_controls.UNIX_CONTROLS)
+            and (CONTROL_CODE.fullmatch(code) or code == "linux.auditd.service")
+            and (directory / f"{code}.sh").is_file()
+        }
         built_in = set(selected) - scripts - {"linux.auditd.service"}
         if built_in:
             results.extend(kisa_controls.controls_for(family, label, platform, family == "linux" or label in active,
@@ -190,7 +199,7 @@ def scan(plan, directory):
         results.extend(script_finding(code, label, directory, platform, deadline, baseline)
                        for code in selected if code in scripts)
         if family == "linux":
-            if "linux.auditd.service" in selected:
+            if "linux.auditd.service" in selected and "linux.auditd.service" not in scripts:
                 results.append({**audit_node.auditd_finding(platform), "guide": kisa_controls.guide_for("linux.auditd.service")})
             datastream = os.getenv("ALBATROSS_SCAP_DATASTREAM")
             if datastream or kisa_controls.amazon_linux_2023(platform):

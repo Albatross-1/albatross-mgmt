@@ -18,19 +18,9 @@ Linux 기본 점검은 설치된 systemd 유닛을 확인해 Unix·Nginx·Postgr
 
 ## UNIX 항목 조치
 
-`remediate-kisa.yml`은 자동 판정 UNIX 항목 U-04, U-05, U-10, U-16, U-18, U-19, U-20, U-21, U-22, U-29와 `linux.auditd.service`를 처리합니다. U-16·18·19·20·21·22·29는 점검 코드와 같은 소유자·권한 상한을 적용합니다. U-04는 배포판의 `pwconv`를 실행하고, U-05·10은 운영자가 `계정명:새UID` 매핑을 지정해야 합니다.
+관리 앱은 승인한 CCE-UNIX SHA에서 점검과 조치 스크립트를 함께 동기화합니다. UNIX 보고서는 계약 v2와 유효한 `--describe`를 확인한 항목에 Ansible 명령을 표시합니다. `remediate-kisa.yml`은 대상 한 대에 선택한 fix와 같은 SHA의 점검 파일을 임시로 복사합니다.
 
-파일 권한과 계정 조치에는 Python 3.9 이상이 필요합니다. 대상 호스트의 Python 경로를 고정하려면 인벤토리에 `ansible_python_interpreter`를 지정하세요. 독립 실행용 `U-*.sh`는 POSIX 셸과 `python3`를 쓰며, `KISA_PYTHON`으로 Python 경로를 지정할 수 있습니다.
-
-`kisa_apply=true`로 적용합니다. `kisa_rollback=true`로 해당 항목의 마지막 백업을 복구합니다. 명령에서 적용과 롤백을 모두 생략하면 미리보기입니다. 기본 백업 경로는 `/var/backups/kisa/`입니다. 경로를 바꾸더라도 백업 디렉터리는 root가 소유하고 권한은 0700 이하로 유지하세요.
-
-U-05는 기본적으로 passwd의 UID 필드만 원자적으로 교체합니다. 홈 소유권 변경은 `kisa_u05_chown_home=true`로 선택할 수 있습니다. 시스템 경로, 심볼릭 링크를 거치는 홈, 다른 계정과 공유하는 홈은 변경할 수 없습니다.
-
-U-18은 호스트의 OS 계열에 따라 정책을 정합니다. Rocky와 Amazon Linux가 속한 RedHat 계열은 적용 요청 시 `/etc/shadow`를 0400 이하로 조치하고 Ubuntu·Debian 등은 점검만 합니다. `vmware` 같은 외부 서버 그룹도 같은 기준을 따릅니다. 그룹에서 조치를 끄려면 인벤토리의 `group_vars/<그룹명>.yml`에 `kisa_shadow_policy: inspect`를 지정합니다.
-
-U-20은 (x)inetd 설정과 `/etc/xinetd.d/`, `/etc/systemd/` 아래 일반 파일에 0600 상한을 적용합니다. U-21은 rsyslog 드롭인도 검사합니다. syslog 설정이 없고 journald만 가동 중이면 관리 화면과 보고서에 해당 없음으로 표시합니다. 이 UNIX 조치 항목들은 CCE 점검과 같은 판정 함수를 사용합니다. [KISA 2026 상세가이드](https://www.krcert.or.kr/kr/bbs/view.do?bbsId=B0000127&menuNo=205021&nttId=71928)
-
-auditd는 systemd로 시작합니다. 패키지가 없으면 `ID`와 `ID_LIKE`를 확인해 Debian 계열에서는 `apt-get`, RPM 계열에서는 `dnf` 또는 `yum`으로 설치합니다. 중지는 `service auditd stop`을 먼저 시도하고 필요하면 `auditctl --signal stop`을 사용합니다. 롤백 뒤 실제 상태가 백업과 다르면 JSON의 `detail`에 차이를 기록합니다. [CCE 조치 안내](../docs/cce-remediation.md)
+기본은 미리보기입니다. `kisa_apply=true`로 적용하고 `kisa_rollback=true`와 `kisa_backup_id`로 백업을 복구합니다. SSH·인증·shadow에 영향을 주는 항목에는 운영자 동의가 필요합니다. [UNIX 명령과 기존 백업 복구](../docs/cce-remediation.md)
 
 ## 팀 점검 스크립트 등록
 
@@ -85,7 +75,7 @@ KISA 가이드가 "승인 목록", "지정된 IP", "기관 정책"으로 남긴 
 
 ## 점검 실행
 
-관리 화면의 **CCE 점검**에서 승인한 스크립트를 동기화한 뒤 등록 노드와 범위를 선택해 **점검 실행**을 누릅니다. 관리 워커는 승인된 Git 리비전의 [audit.yml](audit.yml)을 노드별로 실행합니다. 워커가 `target` 인벤토리, 검증된 SSH 설정, `albatross_cce_archive` 및 `albatross_report_path`를 준비하고 결과를 저장합니다. `recheck.yml`을 단독으로 실행하려면 `target` 그룹이 있는 인벤토리와 CCE 아카이브, 보고서 경로를 준비하세요. 두 경로는 Ansible 컨트롤러 기준으로 `--extra-vars`에 넘깁니다. 수집을 요청한 상태에서 값이 빠지면 호스트에 접속하기 전에 오류가 납니다. auditd 활성화만 하려면 `kisa_recheck_collect=false`를, 보고서만 수집하려면 `kisa_recheck_enable_auditd=false`를 지정하세요. [워커 설정](../../docs/operations/api.md#cce-점검-및-보고서)
+관리 화면의 **CCE 점검**에서 승인한 스크립트를 동기화한 뒤 등록 노드와 범위를 선택해 **점검 실행**을 누릅니다. 관리 워커는 승인된 Git 리비전의 [audit.yml](audit.yml)을 노드별로 실행합니다. 워커가 `target` 인벤토리, 검증된 SSH 설정, `albatross_cce_archive` 및 `albatross_report_path`를 준비하고 결과를 저장합니다. `recheck.yml`을 단독으로 실행하려면 `target` 그룹이 있는 인벤토리와 CCE 아카이브, 보고서 경로를 준비하세요. 두 경로는 Ansible 컨트롤러 기준으로 `--extra-vars`에 넘깁니다. 경로가 빠지면 호스트에 접속하기 전에 오류가 납니다. 재점검은 근거만 수집합니다. 감사 서비스 조치는 `remediate-kisa.yml`의 `linux.auditd.service`로 실행합니다. [워커 설정](../../docs/operations/api.md#cce-점검-및-보고서)
 
 ## CCE 일괄 조치
 
