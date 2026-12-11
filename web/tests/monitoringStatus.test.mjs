@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { compareAvailabilityZones, computeStatus, monitoringForNode, parseNodeMonitoring, serviceStatus } from '../src/monitoringStatus.ts'
+import { compareAvailabilityZones, computeStatus, monitoringForNode, parseNodeMonitoring, serviceObservationsForDisplay, serviceStatus } from '../src/monitoringStatus.ts'
 
 const a = { id: 'i-a', role: 'api', state: 'running', availability_zone: 'ap-northeast-2a' }
 const c = { ...a, id: 'i-c', availability_zone: 'ap-northeast-2c' }
@@ -32,4 +32,23 @@ test('isolates the failed AZ, rejects a mismatching node AZ, and preserves deplo
   assert.equal(serviceStatus(c, [], failedZone, { state: 'not_deployed' }).label, '미배포')
   assert.deepEqual(monitoringForNode(a, new Map([[a.id, records.get(c.id)]]), zones), { status: 'unavailable' })
   assert.equal(parseNodeMonitoring({ status: 'observed', availability_zone: 9 }), undefined)
+})
+
+test('shows a verified service stop even when an earlier Prometheus check is healthy', () => {
+  const stopped = { state: 'stopped', vpc_id: 'vpc-test', observed_at: '2026-12-11T07:05:40Z' }
+  for (const role of ['web', 'api', 'db', 'db_standby']) {
+    assert.equal(serviceStatus({ ...a, role }, [collector, healthy], { status: 'observed' }, stopped).label, '중지 확인')
+  }
+  const monitoring = { status: 'observed' }
+  const monitor = { ...a, role: 'monitoring' }
+  const stopping = { ...stopped, state: 'stopping', observed_at: null }
+  assert.equal(serviceStatus(a, [healthy], monitoring, stopping).label, '중지 실행 중')
+  assert.equal(serviceStatus(a, [healthy], monitoring, { ...stopped, observed_at: null }).label, '응답 확인')
+  assert.equal(serviceStatus(monitor, [healthy], monitoring, stopped).label, '응답 확인')
+  assert.deepEqual(serviceObservationsForDisplay(a, [collector, healthy], monitoring, stopping), [collector])
+  assert.deepEqual(serviceObservationsForDisplay(a, [collector, healthy], monitoring, stopped), [collector])
+  assert.deepEqual(serviceObservationsForDisplay(monitor, [healthy], monitoring, stopped), [healthy])
+  assert.deepEqual(serviceObservationsForDisplay(a, [healthy], monitoring, { ...stopped, state: 'running' }), [healthy])
+  assert.deepEqual(serviceObservationsForDisplay(a, [collector, healthy], { status: 'unavailable', reason: 'scrape_failed' }), [collector])
+  assert.deepEqual(serviceObservationsForDisplay(a, [collector, healthy], { status: 'unavailable' }), [])
 })

@@ -102,9 +102,16 @@ export function AnsibleDeployment({ stackId, active, prerequisite, observationOn
     return () => onBusyChange(false)
   }, [active, ownBusy, onBusyChange])
 
+  const stoppingVpc = working && run?.action === 'stop' ? run.vpc_id : undefined
   useEffect(() => {
-    onObservation(enabledScope && !loadError && !ownBusy ? lifecycle : undefined)
-  }, [enabledScope, lifecycle, loadError, onObservation, ownBusy])
+    if (!enabledScope) {
+      onObservation(undefined)
+    } else if (stoppingVpc) {
+      onObservation({ state: 'stopping', vpc_id: stoppingVpc, observed_at: null })
+    } else {
+      onObservation(!loadError && (!ownBusy || lifecycle?.state === 'stopped') ? lifecycle : undefined)
+    }
+  }, [enabledScope, lifecycle, loadError, onObservation, ownBusy, stoppingVpc])
 
   useEffect(() => {
     if (!enabledScope || !base) {

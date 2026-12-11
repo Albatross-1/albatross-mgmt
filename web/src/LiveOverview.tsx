@@ -22,7 +22,7 @@ import { TerraformSourceControl } from './TerraformSourceControl'
 import type { ManagedStack } from './stackScope'
 import { fetchNodeOverview } from './observations/metricsData'
 import { startPolling } from './observations/polling'
-import { compareAvailabilityZones, computeStatus, isMonitoringWitness, monitoringConnectionStatus, monitoringForNode, monitoringStatus, monitoringUnavailable, serviceStatus } from './monitoringStatus'
+import { compareAvailabilityZones, computeStatus, isMonitoringWitness, monitoringConnectionStatus, monitoringForNode, monitoringStatus, serviceObservationsForDisplay, serviceStatus } from './monitoringStatus'
 import type { DeploymentObservation, MonitoringObservation, NodeStatuses } from './monitoringStatus'
 import { NodeStatusList } from './TopologyNodeCard'
 import { useOperationRuns } from './OperationRunsPanel'
@@ -364,19 +364,19 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
     fetchNodeOverview(nodeId, signal, stackId), [stackId])
   const nodeMonitoring = useMemo(() => new Map(inventory?.instances.map((node) =>
     [node.id, monitoringForNode(node, serviceHealth.byNode, serviceHealth.byZone)])), [inventory, serviceHealth.byNode, serviceHealth.byZone])
+  const lifecycle = vpcId && deployment?.vpc_id === vpcId
+    && (deployment.observed_at || deployment.state === 'stopping') ? deployment : undefined
   const observedServices = useMemo(() => {
     const result = new Map(serviceHealth.servicesByNode)
     for (const node of inventory?.instances ?? []) {
-      const monitoring = nodeMonitoring.get(node.id)
-      if (isMonitoringWitness(node)) result.delete(node.id)
-      else if (monitoringUnavailable(monitoring)) {
-        if (monitoring.reason === 'scrape_failed') {
-          result.set(node.id, (result.get(node.id) ?? []).filter(({ kind }) => kind === 'collector'))
-        } else result.delete(node.id)
-      }
+      const observations = result.get(node.id)
+      if (!observations) continue
+      const visible = serviceObservationsForDisplay(node, observations, nodeMonitoring.get(node.id), lifecycle)
+      if (visible.length > 0) result.set(node.id, visible)
+      else result.delete(node.id)
     }
     return result
-  }, [inventory, nodeMonitoring, serviceHealth.servicesByNode])
+  }, [inventory, lifecycle, nodeMonitoring, serviceHealth.servicesByNode])
   const serviceNamesByNode = useMemo(() => new Map([...(inventory?.instances ?? []), ...vmware.nodes].map((node) =>
     [node.id, runningServiceNames(node, observedServices.get(node.id))] as const)),
   [inventory?.instances, vmware.nodes, observedServices])
@@ -423,7 +423,6 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
   const example = instance && !vm && inventory?.vpc && trafficSnapshot?.vpc_id === inventory.vpc.id && workloads.includes('NGINX')
     ? nginxAccess(trafficSnapshot, stackId, instance.id) : undefined
 
-  const lifecycle = deployment?.vpc_id === inventory?.vpc?.id && deployment?.observed_at ? deployment : undefined
   const healthFailure: MonitoringObservation | undefined = serviceHealth.error ? { status: 'unavailable' } : undefined
   function statusFor(node: AwsInstance): NodeStatuses {
     return { compute: computeStatus(node), service: serviceStatus(node, observedServices.get(node.id) ?? [],
