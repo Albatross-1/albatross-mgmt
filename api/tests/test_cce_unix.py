@@ -3,6 +3,7 @@ import json
 import os
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -329,6 +330,71 @@ class UnixScriptTests(TestCase):
             output = json.loads(result_path.read_text())
             self.assertEqual(output["code"], "U-18")
             self.assertFalse(output["changed"])
+
+    @skipUnless(shutil.which("ansible-playbook"), "Ansible Core is required for the shadow policy test")
+    def test_shadow_policy_defaults_and_inventory_overrides(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            playbooks = root / "audit"
+            for relative in (
+                "remediate-kisa.yml", "group_vars/all/kisa.yml", "tasks/kisa-stage.yml",
+                "files/audit_node.py", "files/kisa_controls.py", "files/kisa_controls.json",
+                "files/remediate_unix.py",
+            ):
+                target = playbooks / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(AUDIT / relative, target)
+            shadow = root / "shadow"
+            shadow.touch()
+            controls = playbooks / "files/kisa_controls.py"
+            controls.write_text(controls.read_text().replace('"/etc/shadow"', repr(str(shadow))) +
+                                "\n\ndef uid_allowed(uid, owners):\n    return uid == os.getuid()\n")
+            script = playbooks / "files/remediate_unix.py"
+            # Use an unprivileged fixture while exercising the real mode change and backup.
+            script.write_text(script.read_text().replace('"/etc/shadow"', repr(str(shadow)))
+                              .replace('"/run/lock/kisa-remediation.lock"', repr(str(root / "lock")))
+                              .replace("os.geteuid() != 0", "False")
+                              .replace("info.st_uid != 0 or info.st_mode & 0o077",
+                                       "info.st_uid != os.getuid() or info.st_mode & 0o077"))
+            inventory = root / "inventory.json"
+            group_vars = root / "group_vars"
+            group_vars.mkdir()
+            result_path = root / "result.json"
+            python_facts = {"executable": sys.executable,
+                            "version": {"major": sys.version_info.major, "minor": sys.version_info.minor}}
+            for distro, family, group, override, expected in (
+                ("Ubuntu", "Debian", None, None, 0o640),
+                ("Rocky", "RedHat", None, None, 0o400),
+                ("Amazon", "RedHat", None, None, 0o400),
+                ("Rocky", "RedHat", "vmware", "inspect", 0o640),
+                ("Ubuntu", "Debian", "all", "enforce-0400", 0o400),
+            ):
+                with self.subTest(distribution=distro, group=group, override=override):
+                    shadow.chmod(0o640)
+                    for name in ("all", "vmware"):
+                        (group_vars / f"{name}.yml").write_text(
+                            json.dumps({"kisa_shadow_policy": override} if name == group else {})
+                        )
+                    inventory.write_text(json.dumps({"vmware": {"hosts": {"localhost": {
+                        "ansible_connection": "local", "ansible_become": False,
+                        "ansible_python_interpreter": sys.executable,
+                        "kisa_backup_root": str(root / "backup"),
+                    }}}}))
+                    process = subprocess.run(
+                        ["ansible-playbook", "-i", str(inventory), str(playbooks / "remediate-kisa.yml"),
+                         "-e", json.dumps({"kisa_control": "U-18", "kisa_apply": True,
+                                           "albatross_change_path": str(result_path),
+                                           "ansible_facts": {"os_family": family, "distribution": distro,
+                                                             "python": python_facts}})],
+                        capture_output=True, text=True, timeout=45,
+                        env={**os.environ, "ANSIBLE_LOCAL_TEMP": str(root / "ansible-tmp"),
+                             "ANSIBLE_REMOTE_TEMP": str(root / "remote-tmp")},
+                    )
+                    self.assertEqual(process.returncode, 0, process.stdout + process.stderr)
+                    result = json.loads(result_path.read_text())
+                    self.assertEqual(result["reason_code"], "remediation_result", result)
+                    self.assertEqual(stat.S_IMODE(shadow.stat().st_mode), expected, result)
+                    self.assertEqual(result["changed"], expected == 0o400)
 
     @skipUnless(shutil.which("ansible-playbook"), "Ansible Core is required for the standalone guard test")
     def test_recheck_without_worker_archive_fails_with_actionable_message(self):

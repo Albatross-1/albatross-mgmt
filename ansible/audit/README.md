@@ -24,7 +24,9 @@ Linux 기본 점검은 설치된 systemd 유닛을 확인해 Unix·Nginx·Postgr
 
 `kisa_apply=true`로 적용합니다. `kisa_rollback=true`로 해당 항목의 마지막 백업을 복구합니다. 명령에서 적용과 롤백을 모두 생략하면 미리보기입니다. 기본 백업 경로는 `/var/backups/kisa/`입니다. 경로를 바꾸더라도 백업 디렉터리는 root가 소유하고 권한은 0700 이하로 유지하세요.
 
-U-05는 기본적으로 passwd의 UID 필드만 원자적으로 교체합니다. 홈 소유권 변경은 `kisa_u05_chown_home=true`로 선택할 수 있습니다. 시스템 경로, 심볼릭 링크를 거치는 홈, 다른 계정과 공유하는 홈은 변경할 수 없습니다. U-18은 기본적으로 점검만 합니다. PAM과 shadow 그룹의 영향을 확인한 뒤 `kisa_shadow_policy=enforce-0400`을 지정하면 0400 상한을 적용합니다.
+U-05는 기본적으로 passwd의 UID 필드만 원자적으로 교체합니다. 홈 소유권 변경은 `kisa_u05_chown_home=true`로 선택할 수 있습니다. 시스템 경로, 심볼릭 링크를 거치는 홈, 다른 계정과 공유하는 홈은 변경할 수 없습니다.
+
+U-18은 호스트의 OS 계열에 따라 정책을 정합니다. Rocky와 Amazon Linux가 속한 RedHat 계열은 적용 요청 시 `/etc/shadow`를 0400 이하로 조치하고 Ubuntu·Debian 등은 점검만 합니다. `vmware` 같은 외부 서버 그룹도 같은 기준을 따릅니다. 그룹에서 조치를 끄려면 인벤토리의 `group_vars/<그룹명>.yml`에 `kisa_shadow_policy: inspect`를 지정합니다.
 
 U-20은 (x)inetd 설정과 `/etc/xinetd.d/`, `/etc/systemd/` 아래 일반 파일에 0600 상한을 적용합니다. U-21은 rsyslog 드롭인도 검사합니다. syslog 설정이 없고 journald만 가동 중이면 관리 화면과 보고서에 해당 없음으로 표시합니다. 이 UNIX 조치 항목들은 CCE 점검과 같은 판정 함수를 사용합니다. [KISA 2026 상세가이드](https://www.krcert.or.kr/kr/bbs/view.do?bbsId=B0000127&menuNo=205021&nttId=71928)
 
