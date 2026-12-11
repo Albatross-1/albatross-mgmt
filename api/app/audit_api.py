@@ -5,13 +5,14 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from .audit_models import AuditDetail, AuditRun, AuditTarget, CceCheck, ScanScope, ScopeOption, StartScans, Web16Plan
-from .audit_runner import AuditSettings, AuditUnavailable, load_settings
+from .audit_models import AuditDetail, AuditRun, AuditTarget, CceCheck, FixCode, FixJob, NodeId, ScanScope, ScopeOption, StartScans, Web16Plan
+from .audit_runner import AuditSettings, AuditUnavailable, load_settings, unix_fix_description
 from .audit_source import (
     BRANCH_PREFIX, PUBLIC_GIT_OPTIONS, REPOSITORIES, AuditSourceBusy, BranchIndex, BranchSource,
     RepositoryId, RepositorySelection, active_source, discover_branches, external_repositories_enabled, publish_source,
     source_lock,
 )
+from .audit_fixes import StaleFix
 from .audit_store import AuditStore, PendingRun, StaleRecheck, StaleRepair, StaleWeb16Plan
 from .database_settings import database_dsn
 from .stacks import StackSelection
@@ -364,3 +365,57 @@ def apply_web16_plan(run_id: UUID, plan_id: UUID, settings: QueueSettings) -> Au
         raise HTTPException(status_code=409, detail="대상 노드의 실행 중인 작업이 끝나면 다시 시도하세요.") from None
     except StaleWeb16Plan:
         raise HTTPException(status_code=409, detail="이 결과에서 적용할 수 있는 WEB-16 계획을 다시 확인하세요.") from None
+
+
+class StartFixPreview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_id: UUID
+
+
+class ConfirmFix(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    job_id: UUID
+    source_id: UUID | None = None
+    consent: bool = Field(default=False, strict=True)
+
+
+def fix_target(settings: AuditSettings, node_id: NodeId):
+    if (node := settings.nodes.get(node_id)) is None:
+        raise HTTPException(404, "등록된 점검 대상을 찾지 못했습니다.")
+    return node
+
+
+@router.get("/fixes/{node_id}/{code}")
+def read_fix(node_id: NodeId, code: FixCode, settings: Settings) -> FixJob | None:
+    node = fix_target(settings, node_id)
+    return store().fixes.get(node_id, node.fingerprint(), settings.revision, code)
+
+
+def queue_unix_fix(settings, node_id, code, operation, **options):
+    node = fix_target(settings, node_id)
+    _, description = unix_fix_description(settings, code)
+    if description.mode != "auto":
+        raise HTTPException(409, "이 항목은 안내 패널에서 확인한 뒤 운영자가 직접 조치해야 합니다.")
+    if code == "linux.auditd.service" and not node.allow_auditd_repair:
+        raise HTTPException(409, "이 노드에는 감사 서비스 조치가 승인되어 있지 않습니다.")
+    if operation == "apply" and description.requires_consent and not options.get("consent"):
+        raise HTTPException(422, "조치 영향에 대한 명시적 동의가 필요합니다.")
+    try:
+        return store().fixes.queue(node_id, node, settings.revision, code, operation, **options)
+    except StaleFix as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
+@router.post("/fixes/{node_id}/{code}/preview", status_code=202, dependencies=[Depends(json_request)])
+def preview_fix(node_id: NodeId, code: FixCode, body: StartFixPreview, settings: QueueSettings) -> FixJob:
+    return queue_unix_fix(settings, node_id, code, "preview", source_id=body.source_id)
+
+
+@router.post("/fixes/{node_id}/{code}/apply", status_code=202, dependencies=[Depends(json_request)])
+def apply_fix(node_id: NodeId, code: FixCode, body: ConfirmFix, settings: QueueSettings) -> FixJob:
+    return queue_unix_fix(settings, node_id, code, "apply", **body.model_dump())
+
+
+@router.post("/fixes/{node_id}/{code}/rollback", status_code=202, dependencies=[Depends(json_request)])
+def rollback_fix(node_id: NodeId, code: FixCode, body: ConfirmFix, settings: QueueSettings) -> FixJob:
+    return queue_unix_fix(settings, node_id, code, "rollback", job_id=body.job_id)

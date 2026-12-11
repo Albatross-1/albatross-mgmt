@@ -5,8 +5,10 @@ from pathlib import Path
 
 import psycopg
 
-from .audit_runner import AuditUnavailable, collect_report, collect_web16_change, load_settings
-from .audit_store import AuditStore
+from .audit_runner import AuditUnavailable, collect_report, collect_unix_fix, collect_web16_change, load_settings
+from .audit_fixes import actionable
+from .audit_models import FixResult
+from .audit_store import AuditStore, PendingRun
 from .database_settings import database_dsn
 from .incidents import IncidentStore
 
@@ -40,10 +42,49 @@ def process_web16_plan(store: AuditStore) -> bool:
     return True
 
 
+def process_unix_fix(store: AuditStore) -> bool:
+    job = store.fixes.claim()
+    if not job:
+        return False
+    run = store.fixes.audit_run(job)
+    fingerprint = job["enrollment_hash"]
+    operation = job["operation"]
+    result = None
+    try:
+        settings, node = registered_target(run, fingerprint)
+        if job["code"] == "linux.auditd.service" and not node.allow_auditd_repair:
+            raise AuditUnavailable("이 노드에는 감사 서비스 조치가 승인되어 있지 않습니다.")
+        if operation == "apply":
+            approved = FixResult.model_validate(job["preview"])
+            fresh = collect_unix_fix(run, node, settings, job["code"], "preview")
+            if not actionable(fresh.model_dump()) or (approved.plan, approved.before) != (fresh.plan, fresh.before):
+                raise AuditUnavailable("현재 설정이 미리보기와 다릅니다. 변경 계획을 다시 확인하세요.")
+            settings, node = registered_target(run, fingerprint)
+        result = collect_unix_fix(run, node, settings, job["code"], operation,
+                                  consent=job["consent"], backup_id=job["backup_id"])
+        expected = {"preview": {"planned"}, "apply": {"applied", "no_change", "planned"}, "rollback": {"rolled_back"}}
+        if result.outcome not in expected[operation]:
+            raise AuditUnavailable(result.message or f"CCE 조치 결과 {result.outcome}")
+        registered_target(run, fingerprint)
+    except AuditUnavailable as exc:
+        store.fixes.finish(job, result, str(exc))
+    except Exception as exc:
+        logger.error("CCE fix %s failed with %s", job["id"], type(exc).__name__)
+        store.fixes.finish(job, result, "CCE 조치 워커 오류가 발생했습니다. 현재 상태를 확인하세요.")
+    else:
+        store.fixes.finish(job, result)
+        if operation != "preview":
+            try:
+                store.enqueue({run.node_id: node}, run.revision, audit_scope="linux")
+            except PendingRun:
+                pass
+    return True
+
+
 def process_one(store: AuditStore) -> bool:
     assignment = store.claim()
     if assignment is None:
-        return process_web16_plan(store)
+        return process_unix_fix(store) or process_web16_plan(store)
     run, fingerprint = assignment
 
     def publish(progress):

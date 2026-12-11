@@ -79,7 +79,7 @@ def guide_for(code):
     return {
         "edition": 2026 if entry.get("page") else None,
         "remediable": fix is not None or code in LEGACY_SERVICE_CONTROLS,
-        **({"fix_revision": FIX_INDEX["revision"]} if fix is not None else {}),
+        **({"fix_revision": FIX_INDEX["revision"], "fix": fix} if fix is not None else {}),
         **{key: entry[key] for key in ("category", "check", "remediation", "method")},
         **{key: entry[key] for key in ("page", "severity", "script") if key in entry},
     }

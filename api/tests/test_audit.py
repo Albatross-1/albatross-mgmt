@@ -14,7 +14,7 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
 
-from app.audit_models import AuditProgress, FindingGuide, NodeSettings, Observation, Web16Change
+from app.audit_models import AuditProgress, FindingGuide, FixDescription, FixResult, NodeSettings, Observation, Web16Change
 from app.audit_runner import CCE_FILES, KISA_FILES, WEB16_PLAYBOOK, WEB16_SCRIPT, AuditUnavailable
 from app.audit_store import AuditStore, web16_fails
 from app.audit_worker import process_one
@@ -184,6 +184,59 @@ class AuditIntegrationTests(TestCase):
         result = self.report(run_id)
         self.assertEqual(result["state"], "succeeded")
         self.assertEqual(result["progress"]["codes"], ["WEB-16"])
+
+    def test_unix_fix_consent_recheck_and_backup_survive_report_replacement(self):
+        self.ready_catalog()
+        run_id = self.queue_scan(scope="linux")
+        report = observation("linux").model_copy(update={"findings": [
+            observation("linux").findings[0].model_copy(update={"code": "U-01", "remedy": None})
+        ]})
+        self.finish_scan(report)
+        description = FixDescription(
+            mode="auto", description="SSH root 제한", impact="root SSH를 차단합니다.",
+            requires_consent=True, consent_flag="--accept-access-impact",
+            command_template=["sudo", "fix/U-01-fix.sh", "--apply", "--accept-access-impact"],
+            rollback_command=["sudo", "fix/U-01-fix.sh", "--rollback", "--backup-id", "<backup_id>"], inputs=[],
+        )
+        failure = {"status": "fail", "evidence": "root login"}
+        success = {"status": "pass", "evidence": "root restricted"}
+        backup = "20261211T000000Z.aA012345"
+        preview = FixResult(code="U-01", contract_version=2, operation="dry-run", outcome="planned",
+                            changed=False, backup_id=None, rollback="not_requested", plan=["set no"],
+                            message="", before=failure, after=None)
+        applied = preview.model_copy(update={
+            "operation": "apply", "outcome": "applied", "changed": True, "backup_id": backup,
+            "after": preview.before.model_copy(update=success),
+        })
+        rolled = applied.model_copy(update={
+            "operation": "rollback", "outcome": "rolled_back", "rollback": "restored", "after": preview.before,
+        })
+        path = f"{API}/fixes/{NODE}/U-01"
+        with patch("app.audit_api.unix_fix_description", return_value=(self.revision, description)) as lookup, \
+                patch("app.audit_worker.collect_unix_fix", side_effect=[preview, preview, applied, rolled]) as execute:
+            request = self.client.post(path + "/preview", json={"source_id": run_id})
+            self.assertEqual(request.status_code, 202, request.text)
+            self.assertTrue(process_one(self.store))
+            job = self.client.get(path).json()
+            self.assertEqual(job["state"], "ready")
+            confirm = {"job_id": job["id"], "source_id": run_id}
+            self.assertEqual(self.client.post(path + "/apply", json=confirm).status_code, 422)
+            self.assertEqual(execute.call_count, 1)
+            lookup.return_value = (self.revision, description.model_copy(update={"mode": "manual"}))
+            self.assertEqual(self.client.post(path + "/apply", json={**confirm, "consent": True}).status_code, 409)
+            lookup.return_value = (self.revision, description)
+            request = self.client.post(path + "/apply", json={**confirm, "consent": True})
+            self.assertEqual(request.status_code, 202, request.text)
+            self.assertTrue(process_one(self.store))
+            self.assertEqual(self.client.get(path).json()["backup_id"], backup)
+            self.finish_scan(report)
+            self.assertEqual(self.client.get(f"{API}/runs/{run_id}").status_code, 404)
+            request = self.client.post(path + "/rollback", json={"job_id": job["id"]})
+            self.assertEqual(request.status_code, 202, request.text)
+            self.assertTrue(process_one(self.store))
+            self.assertEqual(self.client.get(path).json()["result"]["rollback"], "restored")
+            self.assertIsNone(self.client.get(path).json()["backup_id"])
+            self.assertEqual(execute.call_args.kwargs["backup_id"], backup)
 
     def test_rechecks_replace_the_current_result_and_keep_other_scopes(self):
         self.assertFalse(self.client.get(f"{API}/catalog").json()["ready"])
