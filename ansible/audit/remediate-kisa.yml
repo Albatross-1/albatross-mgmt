@@ -9,22 +9,54 @@
       ansible.builtin.assert:
         that:
           - ansible_play_hosts_all | length == 1
-          - kisa_control | default('') is match('^(U|WEB|D)-[0-9]{2}$')
+          - kisa_control | default('') is match('^(U-(04|05|10|16|18|19|20|21|22|29)|WEB-(04|16|18|19)|D-08|linux\.auditd\.service)$')
+          - not (kisa_rollback | default(false) | bool) or (kisa_control | default('')).startswith('U-') or kisa_control == 'linux.auditd.service'
+          - not (kisa_rollback | default(false) | bool) or not (kisa_apply | default(false) | bool)
         fail_msg: "인벤토리에서 --limit으로 호스트 한 대를 선택하고 kisa_control을 지정하세요."
+
+    - name: Discover the target Python interpreter
+      ansible.builtin.setup:
+        gather_subset: ['!all', '!min', python]
+      when: kisa_control.startswith('U-') or kisa_control == 'linux.auditd.service'
+
+    - name: Require Python 3.9 for UNIX remediation
+      ansible.builtin.assert:
+        that: ansible_facts.python.version.major == 3 and ansible_facts.python.version.minor >= 9
+      when: kisa_control.startswith('U-') or kisa_control == 'linux.auditd.service'
+
+    - name: Discover the OS family before applying the shadow policy
+      ansible.builtin.setup:
+        gather_subset: ['!all', '!min', distribution]
+      when: kisa_control == 'U-18'
+
+    - name: Validate the shadow policy against the gathered host facts
+      ansible.builtin.assert:
+        that: kisa_shadow_policy | default((kisa_defaults | default({})).kisa_shadow_policy | default('inspect')) in ['inspect', 'enforce-0400']
+      when: kisa_control == 'U-18'
 
     - name: Run the selected control
       block:
         - name: Stage the assessment and corrective scripts in private
           ansible.builtin.include_tasks: tasks/kisa-stage.yml
           vars:
-            kisa_files: [audit_node.py, kisa_controls.py, kisa_controls.json, remediate_kisa.py]
+            kisa_files: >-
+              {{ ['audit_node.py', 'kisa_controls.py', 'kisa_controls.json']
+                 + (['remediate_unix.py'] if kisa_control.startswith('U-') or kisa_control == 'linux.auditd.service'
+                    else ['remediate_kisa.py']) }}
 
         - name: Inspect or correct the selected configuration and read the result
           ansible.builtin.command:
             argv: >-
-              {{ ['/usr/bin/python3', kisa_stage.path ~ '/remediate_kisa.py', kisa_control]
-                 + (['--apply'] if (kisa_apply | default(false) | bool) and not ansible_check_mode else [])
-                 + (['--expected-plan', kisa_expected_plan] if kisa_expected_plan is defined else []) }}
+              {{ ([ansible_facts.python.executable, kisa_stage.path ~ '/remediate_unix.py', kisa_control,
+                    '--backup-root', kisa_backup_root | default((kisa_defaults | default({})).kisa_backup_root | default('/var/backups/kisa'))]
+                  if kisa_control.startswith('U-') or kisa_control == 'linux.auditd.service'
+                  else ['/usr/bin/python3', kisa_stage.path ~ '/remediate_kisa.py', kisa_control])
+                 + (['--rollback'] if (kisa_rollback | default(false) | bool) and not ansible_check_mode else
+                    (['--apply'] if (kisa_apply | default(false) | bool) and not ansible_check_mode else []))
+                 + (kisa_accounts | default([]) | map('regex_replace', '^', '--account=') | list if kisa_control in ['U-05', 'U-10'] else [])
+                 + (['--chown-home'] if kisa_control == 'U-05' and (kisa_u05_chown_home | default((kisa_defaults | default({})).kisa_u05_chown_home | default(false)) | bool) else [])
+                 + (['--accept-shadow-group-impact'] if kisa_control == 'U-18' and kisa_shadow_policy | default((kisa_defaults | default({})).kisa_shadow_policy | default('inspect')) == 'enforce-0400' else [])
+                 + (['--expected-plan', kisa_expected_plan] if kisa_control == 'WEB-16' and kisa_expected_plan is defined else []) }}
           check_mode: false
           register: kisa_result
           no_log: "{{ albatross_change_path is defined }}"

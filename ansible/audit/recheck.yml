@@ -1,74 +1,71 @@
 ---
-- name: Prepare and enable the audit daemon on an enrolled lab node
+- name: Validate the requested CCE collection before any service change
   hosts: target
-  gather_facts: true
-  become: true
-  vars:
-    auditd_rhel_family: >-
-      {{ (ansible_facts.distribution, ansible_facts.distribution_major_version)
-         in [('Rocky', '9'), ('Amazon', '2023')] }}
+  gather_facts: false
+  any_errors_fatal: true
   tasks:
-    - name: Confirm the host uses an approved auditd platform
+    - name: Require CCE archive and report paths when collecting evidence
       ansible.builtin.assert:
         that:
-          - >
-            (ansible_facts.distribution == "Ubuntu" and ansible_facts.distribution_version.startswith("24.04"))
-            or auditd_rhel_family | bool
+          - albatross_cce_archive | default('', true) | trim | length > 0
+          - albatross_report_path | default('', true) | trim | length > 0
+        fail_msg: >-
+          recheck.yml needs albatross_cce_archive and albatross_report_path.
+          Pass controller paths using --extra-vars or set kisa_recheck_collect=false
+          to activate auditd without collecting a CCE report.
+      when: kisa_recheck_collect | default(true) | bool
 
-    - name: Read whether auditd is installed or absent
-      ansible.builtin.command:
-        argv: ["systemctl", "show", "--no-pager", "-p", "LoadState", "--value", "auditd.service"]
-      register: auditd_load
-      changed_when: false
-      failed_when: >
-        (auditd_load.stdout | trim) not in ["loaded", "not-found"]
-        or (auditd_load.rc != 0 and (auditd_load.stdout | trim) != "not-found")
-
-    - name: Install auditd on Ubuntu if the unit is absent
-      ansible.builtin.apt:
-        name: auditd
-        state: present
-        update_cache: true
-        cache_valid_time: 3600
-      when: ansible_facts.distribution == "Ubuntu" and (auditd_load.stdout | trim) == "not-found"
-
-    - name: Install the audit package on Rocky and Amazon Linux if the unit is absent
-      ansible.builtin.dnf:
-        name: audit
-        state: present
-      when: auditd_rhel_family | bool and (auditd_load.stdout | trim) == "not-found"
-
-    - name: Enable auditd at boot
-      ansible.builtin.systemd_service:
-        name: auditd.service
-        enabled: true
-        daemon_reload: "{{ (auditd_load.stdout | trim) == 'not-found' }}"
-
-    - name: Start auditd on Ubuntu and Amazon Linux
-      ansible.builtin.systemd_service:
-        name: auditd.service
-        state: started
-      when: ansible_facts.distribution in ["Ubuntu", "Amazon"]
-
-    - name: Start auditd on Rocky with the audit service wrapper
-      when: ansible_facts.distribution == "Rocky"
+- name: Activate auditd independently of report collection
+  hosts: target
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Read and activate the audit service
+      when: kisa_recheck_enable_auditd | default(true) | bool
       block:
-        - name: Read the running state of auditd on Rocky
+        - name: Inspect the auditd unit
           ansible.builtin.command:
-            argv: ["systemctl", "show", "--no-pager", "-p", "ActiveState", "--value", "auditd.service"]
-          register: auditd_active
+            argv: [systemctl, show, --no-pager, -p, LoadState, --value, auditd.service]
+          register: kisa_auditd_unit
           changed_when: false
+          failed_when: >-
+            kisa_auditd_unit.stdout | trim not in ['loaded', 'not-found']
+            or (kisa_auditd_unit.rc != 0 and kisa_auditd_unit.stdout | trim != 'not-found')
+          check_mode: false
 
-        - name: Ensure the audit service wrapper is available
-          ansible.builtin.dnf:
-            name: initscripts-service
-            state: present
-          when: (auditd_active.stdout | trim) != "active"
+        - name: Install the audit package only when its unit is absent
+          when: kisa_auditd_unit.stdout | trim == 'not-found'
+          block:
+            - name: Detect the package manager
+              ansible.builtin.setup:
+                gather_subset: ['!all', '!min', pkg_mgr]
 
-        - name: Start the inactive audit service
-          ansible.builtin.command:
-            argv: ["service", "auditd", "start"]
-          when: (auditd_active.stdout | trim) != "active"
+            - name: Require a supported package manager for installation
+              ansible.builtin.assert:
+                that: ansible_facts.pkg_mgr in ['apt', 'dnf', 'dnf5', 'yum']
+                fail_msg: Install auditd with the distribution package manager before activating it.
 
-- name: Collect the new configuration evidence
+            - name: Install auditd on APT distributions
+              ansible.builtin.apt:
+                name: auditd
+                update_cache: true
+                cache_valid_time: 3600
+              when: ansible_facts.pkg_mgr == 'apt'
+
+            - name: Install audit on RPM distributions
+              ansible.builtin.package:
+                name: audit
+                state: present
+              when: ansible_facts.pkg_mgr in ['dnf', 'dnf5', 'yum']
+
+        - name: Enable and start auditd with systemd
+          ansible.builtin.systemd_service:
+            name: auditd.service
+            enabled: true
+            state: started
+            daemon_reload: "{{ kisa_auditd_unit.stdout | trim == 'not-found' }}"
+
+- name: Collect CCE evidence when requested
   ansible.builtin.import_playbook: audit.yml
+  when: kisa_recheck_collect | default(true) | bool

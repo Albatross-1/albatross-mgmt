@@ -32,3 +32,14 @@ test('an inventory selector with pattern syntax cannot become a copied command',
   assert.equal(remedyCommand(row, true), undefined)
   assert.match(remedyCommand({ ...row, assetId: 'web-01' }, true), /--limit 'web-01' -e kisa_control=WEB-16 -e kisa_apply=true$/)
 })
+
+test('journald-only U-21 is counted separately from unknown findings', () => {
+  const finding = { code: 'U-21', scope: 'Linux', title: 'syslog 설정 권한', status: 'unknown',
+    assessment: 'not_applicable', evidence: 'journald만 가동 중입니다.' }
+  const report = savedReport({
+    id: 'journald', node_id: 'node-01', requested_at: '2026-12-10T00:00:00Z',
+    revision: 'pinned', report: { platform: { label: 'Linux' }, services: [], findings: [finding] },
+  }, 'UNIX')
+  assert.equal(report.rows[0].assessment, 'not_applicable')
+  assert.deepEqual(counts(report.rows), { pass: 0, fail: 0, unknown: 0, not_applicable: 1, total: 1 })
+})
