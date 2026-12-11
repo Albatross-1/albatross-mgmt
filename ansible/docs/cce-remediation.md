@@ -1,6 +1,6 @@
 # CCE 항목별 조치
 
-관리 화면에서 CCE-UNIX의 `feat/fix-contract-and-file-metadata` 브랜치를 동기화합니다. 관리 앱은 [고정 SHA 파일](../audit/files/cce_unix_revision.txt)의 커밋에서 `check/`와 `fix/`를 함께 가져옵니다. CCE-UNIX [PR #2](https://github.com/Albatross-1/CCE-UNIX/pull/2)가 병합되면 고정 파일의 SHA를 검증한 main 커밋으로 바꾸고 두 번째 줄을 `main`으로 지정한 뒤 다시 동기화합니다. UNIX 보고서는 점검에 사용한 스냅샷에 계약 v2와 유효한 `--describe`가 있는 경우에만 항목별 Ansible 명령을 표시합니다.
+관리 화면에서 CCE-UNIX의 `main`을 동기화합니다. 관리 앱은 [고정 SHA 파일](../audit/files/cce_unix_revision.txt)에 적힌 승인 커밋에서 `check/`와 `fix/`를 함께 가져옵니다. 현재 고정값에는 조치 계약 v2와 U-43 NIS 판정 수정이 모두 포함됩니다. UNIX 보고서는 점검에 사용한 스냅샷에 계약 v2와 유효한 `--describe`가 있는 경우에만 항목별 Ansible 명령을 표시합니다.
 
 ## 미리보기, 적용, 롤백
 
