@@ -40,19 +40,60 @@
       ansible.builtin.service_facts:
       when: not infrastructure_telegraf.stat.exists
 
-    - name: 기존 Telegraf가 지표를 제공하는지 확인
-      vars:
-        albatross_progress_checkpoint: true
-      ansible.builtin.uri:
-        url: "http://{{ telegraf_bind_ip | default(ansible_host) }}:9273/metrics"
-        use_proxy: false
-        status_code: 200
-        return_content: true
-      register: existing_telegraf_metrics
-      until: existing_telegraf_metrics.status | default(-1) == 200 and 'cpu_usage' in existing_telegraf_metrics.content | default('')
-      retries: 20
-      delay: 3
-      when: package_telegraf | bool
+    - block:
+        - name: 기존 Telegraf가 지표를 제공하는지 확인
+          vars:
+            albatross_progress_checkpoint: true
+          ansible.builtin.uri:
+            url: "http://{{ telegraf_bind_ip | default(ansible_host) }}:9273/metrics"
+            use_proxy: false
+            status_code: 200
+            return_content: true
+          register: existing_telegraf_metrics
+          until: existing_telegraf_metrics.status | default(-1) == 200 and 'cpu_usage' in existing_telegraf_metrics.content | default('')
+          retries: 20
+          delay: 3
+          when: package_telegraf | bool
+      rescue:
+        - name: 기존 Telegraf 지표 확인 오류 보고
+          ansible.builtin.fail:
+            msg: "{{ ansible_failed_result.msg | default('Telegraf 지표 확인 실패') }}"
+          when: not infrastructure_telegraf.stat.exists
+
+        - name: Telegraf 서비스 상태 확인
+          ansible.builtin.command: systemctl is-active telegraf
+          register: telegraf_service_status
+          changed_when: false
+          failed_when: false
+
+        - name: cloud-init 상태 확인
+          ansible.builtin.shell: |
+            if command -v cloud-init >/dev/null 2>&1; then
+              cloud-init status --long
+            fi
+          register: telegraf_cloud_init_status
+          changed_when: false
+          failed_when: false
+
+        - name: Telegraf 첫 부팅 로그 확인
+          ansible.builtin.command: tail -n 30 /var/log/albatross-telegraf.log
+          register: telegraf_setup_log
+          changed_when: false
+          failed_when: false
+
+        - name: Terraform 첫 부팅 Telegraf 설치 상태 보고
+          ansible.builtin.fail:
+            msg: |
+              Terraform 첫 부팅 Telegraf 설치가 끝나지 않았거나 실패했습니다. /var/log/albatross-telegraf.log 확인
+              systemctl is-active telegraf:
+              {{ telegraf_service_status.stdout | default('', true) or telegraf_service_status.stderr | default('', true) or telegraf_service_status.msg | default('출력 없음', true) }}
+              {% if telegraf_cloud_init_status.stdout | default('') or telegraf_cloud_init_status.stderr | default('') %}
+              cloud-init status --long:
+              {{ telegraf_cloud_init_status.stdout | default('') }}
+              {{ telegraf_cloud_init_status.stderr | default('') }}
+              {% endif %}
+              tail -n 30 /var/log/albatross-telegraf.log:
+              {{ telegraf_setup_log.stdout | default('', true) or telegraf_setup_log.stderr | default('', true) or telegraf_setup_log.msg | default('출력 없음', true) }}
 
     - name: 지표를 제공하는 기존 Telegraf 유지
       ansible.builtin.meta: end_host
