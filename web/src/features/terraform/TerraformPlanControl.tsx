@@ -1,3 +1,4 @@
+import { usePageVisible } from '../../observations/visibility'
 import { Dialog } from '../../components/Dialog'
 import { Clock3, LoaderCircle } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -27,12 +28,13 @@ function requestMessage(error: unknown) {
   return 'Terraform 응답을 불러오지 못했습니다. 다시 시도하세요.'
 }
 
-export function TerraformPlanControl({ root, stack, active, block, variableEditing, onRun, onApplyPending, onPlanningChange, onBusyChange, onViewConsole, onExecutionBlocked, onTrigger }: {
+export function TerraformPlanControl({ root, stack, active, block, variableEditing, onRun, onApplyPending, onPlanningChange, onBusyChange, onViewConsole, onExecutionBlocked, onTrigger, onReviewChange }: {
   root: string; stack: ManagedStack; active: boolean; block?: OperationGuidance; variableEditing: boolean
   onRun: (run: TerraformRun) => void; onApplyPending: (pending: boolean) => void; onPlanningChange: (pending: boolean) => void
   onBusyChange: (busy: boolean) => void; onViewConsole: () => void; onExecutionBlocked: () => void
-  onTrigger: (blocked: boolean) => void
+  onTrigger: (open: () => void) => void; onReviewChange: (open: boolean) => void
 }) {
+  const visible = usePageVisible()
   const enabled = !block
   const dialog = useRef<HTMLDialogElement>(null)
   const request = useRef<AbortController | null>(null)
@@ -105,7 +107,7 @@ export function TerraformPlanControl({ root, stack, active, block, variableEditi
   }, [active, attempt, open, root, useCatalog, variableEditing])
 
   useEffect(() => {
-    if (!open || !active || !pendingPlan) return
+    if (!visible || !open || !active || !pendingPlan) return
     const controller = new AbortController()
     const requestedId = pendingPlan
     const version = planVersion.current
@@ -140,7 +142,7 @@ export function TerraformPlanControl({ root, stack, active, block, variableEditi
     }
     timer = window.setTimeout(poll, 500)
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [active, open, pendingPlan, planRoute, selected, useCatalog])
+  }, [visible, active, open, pendingPlan, planRoute, selected, useCatalog])
 
   useEffect(() => {
     if (!Number.isFinite(deadline)) return
@@ -240,19 +242,18 @@ export function TerraformPlanControl({ root, stack, active, block, variableEditi
   const dismissBlocked = Boolean(running || pendingPlan && !planError)
 
   return <>
-    <button type="button" className="btn btn-solid ops-button" aria-haspopup={enabled && !busy ? 'dialog' : undefined} onClick={() => {
-      const blocked = !enabled || busy || Boolean(request.current)
-      onTrigger(blocked)
-      if (blocked || dialog.current?.open) return
+    <button type="button" className="btn btn-solid ops-button" aria-haspopup="dialog" onClick={() => onTrigger(() => {
+      if (request.current || !dialog.current || dialog.current.open) return
       setMode('configuration')
       setLegacyOnly(false)
       resetConfiguration()
       setOpen(true)
-      dialog.current?.showModal()
-    }}>인프라 구성</button>
+      onReviewChange(true)
+      dialog.current.showModal()
+    })}>인프라 구성</button>
     <Dialog ref={dialog} className="console-terraform-dialog" aria-labelledby="terraform-plan-title"
       dismissBlocked={dismissBlocked}
-      onClose={() => { setOpen(false); discard() }}>
+      onClose={() => { onReviewChange(false); setOpen(false); discard() }}>
       <h3 id="terraform-plan-title">인프라 구성 계획</h3>
       <p><strong>{stack.display_name}</strong> · {stack.project} · {stack.region}</p>
       {useCatalog && catalog && <TerraformConfigurationSelect configurations={catalog.configurations} value={selected}

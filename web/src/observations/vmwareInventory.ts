@@ -6,10 +6,11 @@ import type { AwsInstance } from './awsInventory'
 type VmwareNode = { id: string; name: string; address: string }
 type VmwareState = { nodes: AwsInstance[]; error?: string }
 
-export function useVmwareInventory(): VmwareState {
+export function useVmwareInventory(active: boolean): VmwareState {
   const [state, setState] = useState<VmwareState>({ nodes: [] })
 
   useEffect(() => {
+    if (!active) return
     return startPolling(async (signal) => {
       try {
         const result = await requestJson<{ source: string; nodes: VmwareNode[] }>(
@@ -25,7 +26,7 @@ export function useVmwareInventory(): VmwareState {
       }
       return 10_000
     }).stop
-  }, [])
+  }, [active])
 
   return state
 }

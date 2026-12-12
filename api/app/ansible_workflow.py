@@ -240,6 +240,20 @@ class DeploymentStore:
                                       (stack,)).fetchall()
             return [self.response(row) for row in rows]
 
+    def latest_deployment(self, stack):
+        # Count the same bounded history as deployments(), without reading older events
+        # or the worktree snapshots. A single statement keeps both values consistent.
+        with self.transaction() as connection:
+            row = connection.execute("""
+                WITH recent AS (
+                    SELECT rowid AS seq FROM deployments WHERE stack=? ORDER BY rowid DESC LIMIT 20
+                )
+                SELECT stack, id, revision, source_kind, retry_of, status, action, started, updated,
+                       vpc, vpn, events, (SELECT count(*) FROM recent) - 1 AS previous_count
+                FROM deployments WHERE rowid=(SELECT max(seq) FROM recent)
+            """, (stack,)).fetchone()
+        return ([self.response(row)], row["previous_count"]) if row else ([], 0)
+
     def claim_deployment(self, stack):
         with self.transaction(write=True) as connection:
             row = connection.execute("""SELECT * FROM deployments WHERE status='queued' AND stack=?

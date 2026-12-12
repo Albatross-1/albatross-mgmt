@@ -45,6 +45,14 @@ export type ExpectedTopology = {
 export type PhaseState = 'ready' | 'checking' | 'failed' | 'waiting' | 'skipped'
 export const terraformVerificationWindow = 45_000
 
+// A completed run is stable only within the same stack and revision.
+export function sameCompletedRun(summary: TerraformRun, detail?: TerraformRun) {
+  return Boolean(detail?.events && !terraformRunActive(summary)
+    && detail.stack_id === summary.stack_id && detail.run_id === summary.run_id
+    && detail.status === summary.status && detail.updated_at === summary.updated_at
+    && detail.revision === summary.revision && detail.result_revision === summary.result_revision)
+}
+
 export function terraformFinishedAt(run?: TerraformRun) {
   return Date.parse(run?.finished_at ?? run?.updated_at ?? '')
 }

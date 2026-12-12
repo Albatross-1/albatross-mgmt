@@ -1,3 +1,4 @@
+import { usePageVisible } from '../../observations/visibility'
 import { ArrowLeft, ArrowRight, ChevronDown, Database, FileText, ShieldCheck } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
@@ -16,7 +17,9 @@ type IncidentData = { requestedId?: string; list?: Incident[]; detail?: Incident
 
 function useIncidents(requestedId?: string) {
   const [data, setData] = useState<IncidentData>({})
+  const visible = usePageVisible()
   useEffect(() => {
+    if (!visible) return
     const controller = new AbortController()
     let timer: number | undefined
 
@@ -38,7 +41,7 @@ function useIncidents(requestedId?: string) {
 
     void refresh()
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [requestedId])
+  }, [visible, requestedId])
   return data.requestedId === requestedId ? data : { list: data.list }
 }
 

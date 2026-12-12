@@ -15,11 +15,11 @@ export function LiveReports({ preferredNodeId, onSelect, onAuditRequested }: {
   onAuditRequested: (nodeId: string, scope?: AuditScope) => void
 }) {
   const jobs = useAuditRuns()
-  const { catalog } = useAuditCatalog(true)
   const runs = jobs.runs ?? []
   const reports = runs.filter((run) => run.state === 'succeeded')
   const selection = reports.find(({ node_id }) => node_id === preferredNodeId) ?? reports[0]
   const selectedId = selection?.id
+  const { catalog } = useAuditCatalog(Boolean(selectedId), false, selectedId)
   const [detail, setDetail] = useState<AuditDetail>()
   const [loadError, setLoadError] = useState<string>()
   const [action, setAction] = useState<'repair' | 'recheck'>()

@@ -1,3 +1,4 @@
+import { usePageVisible } from '../../observations/visibility'
 import { managementFetch } from '../../api/client.ts'
 import { ArrowRight, ArrowRightLeft, Check, Clock3, TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
@@ -55,8 +56,10 @@ export function DemoObservation({ event, currentVpcId }: { event: DemoEvent; cur
 export function useDemoHistory(stackId?: string, vpcId?: string): History {
   const [data, setData] = useState<History & { scope: string }>()
   const scope = stackId ? `${stackId}:${vpcId ?? ''}` : undefined
+  const visible = usePageVisible()
   useEffect(() => {
     if (!stackId || !scope) return
+    if (!visible) return
     const requestScope = scope
     const path = `/api/stacks/${encodeURIComponent(stackId)}/failover-demo/timeline`
     let legacy = false
@@ -94,6 +97,6 @@ export function useDemoHistory(stackId?: string, vpcId?: string): History {
     }
     void poll()
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [scope, stackId, vpcId])
+  }, [visible, scope, stackId, vpcId])
   return data && data.scope === scope ? data : { events: [], loading: Boolean(stackId) }
 }

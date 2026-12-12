@@ -1,3 +1,6 @@
+import { useEffect, useState } from 'react'
+import { requestJson } from '../../api/client.ts'
+import { usePageVisible } from '../../observations/visibility'
 import { ChevronDown, CircleSlash, Clock3, ListChecks, Package, ShieldCheck } from 'lucide-react'
 import { formatDateTime } from '../../utils/time'
 import { ResourceMark } from '../../components/visuals'
@@ -162,7 +165,8 @@ function RunPhases({ run, stages }: { run: Deployment; stages: Stage[] }) {
   </ol>
 }
 
-export function DeploymentRuns({ runs, registeredRevision, currentVpcId }: {
+export function DeploymentRuns({ runs, registeredRevision, currentVpcId, endpoint, previousCount }: {
+  endpoint: string; previousCount: number
   runs: Deployment[]; registeredRevision: string; currentVpcId?: string | null
 }) {
   const [latest, ...previous] = runs
@@ -199,15 +203,43 @@ export function DeploymentRuns({ runs, registeredRevision, currentVpcId }: {
         <RunDetails run={latest} registeredRevision={registeredRevision} stages={stages} />
       </details>
     </div>
-    {previous.length > 0 && <details className="deployment-disclosure deployment-history">
-      <summary>이전 실행 {previous.length}건 <ChevronDown className="console-disclosure-chevron" size={15} aria-hidden="true" /></summary>
-      <div>
-        {previous.map((run) => <details className="deployment-disclosure" key={run.run_id} data-run-id={run.run_id}>
-          <summary><span className="deployment-history-run"><ResourceMark status={runMarks[run.status]} /><span>{actionLabel[run.action] ?? '가동'}</span><RunTime at={run.created_at} /></span>
-            <ChevronDown className="console-disclosure-chevron" size={15} aria-hidden="true" /></summary>
-          <RunDetails run={run} stages={latestStages(run.events)} />
-        </details>)}
-      </div>
-    </details>}
+    {previousCount > 0 && <DeploymentHistory latest={latest} provided={previous} count={previousCount} endpoint={endpoint} />}
   </div>
+}
+
+function DeploymentHistory({ latest, provided, count, endpoint }: {
+  latest: Deployment; provided: Deployment[]; count: number; endpoint: string
+}) {
+  const [open, setOpen] = useState(false)
+  const [history, setHistory] = useState<Deployment[]>()
+  const [failed, setFailed] = useState(false)
+  const visible = usePageVisible()
+  // Older API versions already return the full history on the first read.
+  const needsHistory = !provided.length && !history
+  useEffect(() => {
+    if (!open || !visible || !needsHistory) return
+    const controller = new AbortController()
+    setFailed(false)
+    void requestJson<{ stack_id: string; runs: Deployment[] }>(endpoint, '이전 실행 조회 실패', {
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
+    }).then((result) => {
+      if (controller.signal.aborted) return
+      if (result.stack_id !== latest.stack_id || result.runs[0]?.run_id !== latest.run_id
+        || result.runs.some((run) => run.stack_id !== latest.stack_id)) throw new Error('Deployment scope changed')
+      setHistory(result.runs.slice(1))
+    }).catch(() => { if (!controller.signal.aborted) setFailed(true) })
+    return () => controller.abort()
+  }, [endpoint, latest.stack_id, latest.run_id, open, visible, needsHistory])
+  const previous = history ?? provided
+  return <details className="deployment-disclosure deployment-history" onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary>이전 실행 {count}건 <ChevronDown className="console-disclosure-chevron" size={15} aria-hidden="true" /></summary>
+    {open && <div>
+      {needsHistory && <p className="subtle">{failed ? '이전 실행을 불러오지 못했습니다. 새로고침 후 다시 열어 주세요.' : '이전 실행 조회 중'}</p>}
+      {previous.map((run) => <details className="deployment-disclosure" key={run.run_id} data-run-id={run.run_id}>
+        <summary><span className="deployment-history-run"><ResourceMark status={runMarks[run.status]} /><span>{actionLabel[run.action] ?? '가동'}</span><RunTime at={run.created_at} /></span>
+          <ChevronDown className="console-disclosure-chevron" size={15} aria-hidden="true" /></summary>
+        <RunDetails run={run} stages={latestStages(run.events)} />
+      </details>)}
+    </div>}
+  </details>
 }

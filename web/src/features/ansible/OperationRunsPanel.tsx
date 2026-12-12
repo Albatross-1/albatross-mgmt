@@ -1,3 +1,4 @@
+import { usePageVisible } from '../../observations/visibility'
 import { Check, Clock3, SkipForward, Unplug, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { ResourceMark } from '../../components/visuals'
@@ -25,11 +26,12 @@ const markers = {
 } satisfies Record<OperationEvent['status'], unknown>
 
 export function useOperationRuns(vpcId?: string): OperationRunState {
+  const visible = usePageVisible()
   const [state, setState] = useState<{ vpcId: string; value: OperationRunState }>()
   useEffect(() => {
     setState(undefined)
-    if (vpcId) return pollOperationRuns(vpcId, (value) => setState({ vpcId, value }))
-  }, [vpcId])
+    if (visible && vpcId) return pollOperationRuns(vpcId, (value) => setState({ vpcId, value }))
+  }, [vpcId, visible])
   return state && state.vpcId === vpcId ? state.value : emptyOperationRunState
 }
 

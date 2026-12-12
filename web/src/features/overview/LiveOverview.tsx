@@ -253,6 +253,8 @@ type LiveOverviewProps = {
 
 export function LiveOverview({ active, stack, renderStackSelector, onAudit, awsAvailable, awsVersion, awsNotice, operationPrerequisite }: LiveOverviewProps) {
   const stackId = stack?.stack_id
+  // The management VM belongs to the console, independent of the selected AWS stack.
+  const vmware = useVmwareInventory(active)
   const [refreshRequest, setRefreshRequest] = useState(0)
   const [header, setHeader] = useState<OverviewHeaderState>()
   const current = awsAvailable && header?.stackId === stackId && header?.awsVersion === awsVersion ? header : undefined
@@ -284,7 +286,7 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit, awsA
       </header>
       {renderStackSelector(inventory, refresh)}
       {awsNotice}
-      <LiveOverviewContent key={stackId ?? ''} active={active} stack={stack} onAudit={onAudit} awsAvailable={awsAvailable} awsVersion={awsVersion}
+      <LiveOverviewContent key={stackId ?? ''} vmware={vmware} active={active} stack={stack} onAudit={onAudit} awsAvailable={awsAvailable} awsVersion={awsVersion}
         operationPrerequisite={operationPrerequisite} refreshRequest={refreshRequest} onHeaderChange={setHeader} />
     </div>
   )
@@ -292,7 +294,8 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit, awsA
 
 const emptyInventory: InventoryState = { loading: true }
 
-function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion, operationPrerequisite, refreshRequest, onHeaderChange }: Omit<LiveOverviewProps, 'renderStackSelector' | 'awsNotice'> & {
+function LiveOverviewContent({ vmware, active, stack, onAudit, awsAvailable, awsVersion, operationPrerequisite, refreshRequest, onHeaderChange }: Omit<LiveOverviewProps, 'renderStackSelector' | 'awsNotice'> & {
+  vmware: ReturnType<typeof useVmwareInventory>
   refreshRequest: number; onHeaderChange: (state: OverviewHeaderState) => void
 }) {
   const stackId = stack?.stack_id
@@ -313,7 +316,10 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
 
   const terraformAvailable = stack?.terraform_available !== false
   const terraform = useTerraformRun(stackId, active && awsAvailable && terraformAvailable, refreshRequest)
-  const expected = useExpectedTopology(stackId, active && awsAvailable && terraformAvailable, terraform.run, refreshRequest, vpcId)
+  // Resolve the inventory and first run summary before reading the same topology twice.
+  const knownScope = Boolean(state.inventory || state.error) && terraform.loaded
+  const expected = useExpectedTopology(stackId, active && awsAvailable && terraformAvailable && knownScope,
+    terraform.run, refreshRequest, vpcId)
   const terraformActive = terraformRunActive(terraform.run)
   useTerraformVerificationDeadline(terraform.run)
   const supportsAlbProbes = stack?.alb_probes_configured !== false
@@ -351,6 +357,9 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
   const { inventory, loading, error } = state
   const completedDestroy = progress.operation === 'destroy' && terraform.run?.status === 'succeeded' ? terraform.run.run_id : undefined
   const backup = useDatabaseBackup(active && awsAvailable ? stackId : undefined, vpcId, completedDestroy)
+  const deploymentPrerequisite = operationPrerequisite ?? (!inventory
+    ? operationGuidance(error ? 'aws_check_failed' : 'loading')
+    : !vpcId ? operationGuidance('no_workload_targets') : undefined)
   const selection = selectedResource?.kind === 's3' && selectedResource.id !== backup?.destination?.bucket_name ? undefined : selectedResource
   const backupDetailClosed = selectedResource?.kind === 's3' && !selection
   useLayoutEffect(() => {
@@ -367,7 +376,6 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
     onHeaderChange({ stackId, awsVersion, inventory, loading })
   }, [stackId, awsVersion, inventory, loading, onHeaderChange])
 
-  const vmware = useVmwareInventory()
   const queriedHealth = useServiceHealth(active && (
     (awsAvailable && Boolean(stackId || inventory?.instances.length)) || Boolean(vmware.nodes.length)), stackId, awsVersion)
   const serviceHealth = healthForVpc(queriedHealth, vpcId)
@@ -391,8 +399,9 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
   const serviceNamesByNode = useMemo(() => new Map([...(inventory?.instances ?? []), ...vmware.nodes].map((node) =>
     [node.id, runningServiceNames(node, observedServices.get(node.id))] as const)),
   [inventory?.instances, vmware.nodes, observedServices])
-  const operationRuns = useOperationRuns(inventory?.vpc?.id)
-  const recoveryQuery = useRecoveryStatus(inventory?.instances.some(({ role }) => role === 'db_restore') ? inventory.vpc?.id : undefined)
+  const recoveryVpc = active && inventory?.instances.some(({ role }) => role === 'db_restore') ? vpcId : undefined
+  const operationRuns = useOperationRuns(recoveryVpc)
+  const recoveryQuery = useRecoveryStatus(recoveryVpc)
   const recoveryStatus = recoveryQuery.status
   const recovery = recoveryStatus && inventory?.instances.some(({ id, role }) => id === recoveryStatus.target_id && role === 'db_restore') ? recoveryStatus : undefined
   const recoveryRecord = recoveryStatus === null ? null : recovery
@@ -423,7 +432,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
   const demoWorkload: Workload | undefined = role === 'web' || role === 'api' || role === 'db' ? role
     : role === 'db_standby' ? 'db' : undefined
   const nginxRecovery = useNginxRecovery(active && !vm && role === 'web' ? stackId : undefined, vpcId)
-  const audit = useAuditCatalog(active && Boolean(instance) && !witness)
+  const audit = useAuditCatalog(active && Boolean(instance) && !witness, false, JSON.stringify([vpcId, selectedId, refreshRequest]))
   const selectedSubnet = inventory?.subnets.find(({ id }) => id === instance?.subnet_id)
   const workloads = serviceNamesByNode.get(instance?.id ?? '') ?? []
   const nodeServices = observedServices.get(instance?.id ?? '') ?? []
@@ -479,7 +488,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
         working={working} albObservationError={Boolean(albStructure.error)}
         showStages={awsAvailable && terraformAvailable && Boolean(stack || inventory && (!inventory.vpc || provisioning))}
         controls={awsAvailable && terraformAvailable && stack && <TerraformSourceControl key={stack.stack_id} stack={stack} active={active} />}
-        actions={<TerraformActions key={stack?.stack_id} stack={stack} active={active} run={terraform.run} serviceBusy={serviceBusy}
+        actions={<TerraformActions key={stack?.stack_id} stack={stack} refresh={refreshRequest} active={active} run={terraform.run} serviceBusy={serviceBusy}
           prerequisite={operationPrerequisite ?? (terraformAvailable ? undefined : operationGuidance('stack_observation_only'))}
           onRun={terraform.track} onApplyPending={setApplyPending} onPlanningChange={setPlanPending} onBusyChange={setTerraformBusy}
           onViewConsole={() => setConsoleRequest((previous) => previous + 1)} />} />
@@ -528,7 +537,8 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
       <div className="console-observation-grid">
         {stackId && <InfrastructureConsole key={'infrastructure-console:' + stackId} stackId={stackId}
           active={active} openRequest={consoleRequest} />}
-        <AnsibleDeployment stackId={stackId} active={active} prerequisite={operationPrerequisite} observationOnly={!terraformAvailable}
+        <AnsibleDeployment key={vpcId ?? ''} stackId={stackId} active={active} prerequisite={deploymentPrerequisite}
+          refresh={refreshRequest} observationOnly={!terraformAvailable}
           terraformBusy={terraformBusy || terraformActive || applyPending} onBusyChange={setServiceBusy} onObservation={setDeployment} />
         {awsAvailable && !stackId && provisioning && <ProvisioningPanel key={inventory?.vpc?.id} inventory={inventory} services={observedServices} healthAt={serviceHealth.collectedAt} />}
         <RecoveryPanel status={recovery} watch={recoveryQuery.watch} error={recoveryQuery.error ?? recoveryQuery.watchError}

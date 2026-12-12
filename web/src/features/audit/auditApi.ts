@@ -1,3 +1,5 @@
+import { usePageVisible } from '../../observations/visibility'
+import { idleRefreshMs, startPolling } from '../../observations/polling'
 import { jsonPost, requestJson } from '../../api/client.ts'
 import { scopedApi } from '../stacks/stackScope'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -163,12 +165,14 @@ export const getFixJob = (node: string, code: string, signal: AbortSignal) =>
 export const requestFixJob = (node: string, code: string, operation: FixJob['operation'], body: object) =>
   post<FixJob>(`${fixPath(node, code)}/${operation}`, body)
 
-export function useAuditCatalog(active: boolean, syncOnEntry = false) {
+export function useAuditCatalog(active: boolean, syncOnEntry = false, scope?: string) {
+  const visible = usePageVisible()
   const [state, setState] = useState<{ catalog?: Catalog; error?: string }>({})
   const [request, setRequest] = useState(0)
   const [syncing, setSyncing] = useState(false)
   const [syncError, setSyncError] = useState<string>()
   const attemptedSync = useRef(false)
+  const catalogVersion = useRef(0)
 
   useEffect(() => {
     if (!active) {
@@ -179,39 +183,46 @@ export function useAuditCatalog(active: boolean, syncOnEntry = false) {
       return
     }
 
+    if (!visible) {
+      setSyncing(false)
+      return
+    }
+    const version = ++catalogVersion.current
     const controller = new AbortController()
+    const obsolete = () => controller.signal.aborted || version !== catalogVersion.current
     let timer: number | undefined
     async function load() {
+      if (obsolete()) return
       try {
         let catalog = await getCatalog(controller.signal)
-        if (controller.signal.aborted) return
+        if (obsolete()) return
         if (syncOnEntry && !attemptedSync.current && catalog.repositories?.length) {
           setState({ catalog })
+          attemptedSync.current = true
           setSyncing(true)
           try {
             catalog = await syncCatalog(undefined, controller.signal)
           } catch (error) {
-            if (!controller.signal.aborted) {
+            if (!obsolete()) {
               setSyncError(error instanceof Error ? error.message : 'CCE main 브랜치를 동기화하지 못했습니다.')
             }
           } finally {
-            if (!controller.signal.aborted) {
-              attemptedSync.current = true
+            if (!obsolete()) {
               setSyncing(false)
             }
           }
         }
-        if (!controller.signal.aborted) setState({ catalog })
+        if (!obsolete()) setState({ catalog })
       } catch (error) {
-        if (!controller.signal.aborted) {
+        if (!obsolete()) {
           setState({ error: error instanceof Error ? error.message : '점검 설정을 조회하지 못했습니다.' })
+          timer = window.setTimeout(load, idleRefreshMs)
         }
       }
-      if (!controller.signal.aborted) timer = window.setTimeout(load, 5_000)
     }
     void load()
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [active, request, syncOnEntry])
+  }, [active, visible, request, syncOnEntry, scope])
 
   return {
     ...state,
@@ -219,8 +230,11 @@ export function useAuditCatalog(active: boolean, syncOnEntry = false) {
     syncError,
     reload: (catalog?: Catalog) => {
       if (catalog) {
+        catalogVersion.current++
         setState({ catalog })
         setSyncError(undefined)
+        setSyncing(false)
+        return
       }
       setRequest((previous) => previous + 1)
     },
@@ -230,24 +244,17 @@ export function useAuditCatalog(active: boolean, syncOnEntry = false) {
 export function useAuditRuns() {
   const [state, setState] = useState<{ runs?: AuditRun[]; error?: string }>({})
   const [refresh, setRefresh] = useState(0)
-  useEffect(() => {
-    const controller = new AbortController()
-    let timer: number | undefined
-    async function load() {
-      let delay = 5_000
-      try {
-        const runs = await auditRequest<AuditRun[]>('/runs', { signal: controller.signal })
-        if (controller.signal.aborted) return
-        setState({ runs })
-        if (runs.some(pendingRun)) delay = 2_000
-      } catch (error) {
-        if (!controller.signal.aborted) setState({ error: error instanceof Error ? error.message : '점검 상태를 조회하지 못했습니다.' })
-      }
-      if (!controller.signal.aborted) timer = window.setTimeout(load, delay)
+  useEffect(() => startPolling(async (signal) => {
+    try {
+      const runs = await auditRequest<AuditRun[]>('/runs', { signal })
+      if (signal.aborted) return
+      setState({ runs })
+      return runs.some(pendingRun) ? 2_000 : idleRefreshMs
+    } catch (error) {
+      if (!signal.aborted) setState({ error: error instanceof Error ? error.message : '점검 상태를 조회하지 못했습니다.' })
+      return idleRefreshMs
     }
-    void load()
-    return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [refresh])
+  }).stop, [refresh])
   const reload = useCallback(() => setRefresh((value) => value + 1), [])
   return { ...state, reload }
 }

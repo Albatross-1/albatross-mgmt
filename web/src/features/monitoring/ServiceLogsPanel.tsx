@@ -1,3 +1,4 @@
+import { usePageVisible } from '../../observations/visibility'
 import { requestJson } from '../../api/client.ts'
 import { Dialog } from '../../components/Dialog'
 import { ArrowDownToLine, Maximize2, RefreshCw, X } from 'lucide-react'
@@ -143,7 +144,7 @@ function ServiceLogViewer({ stackId, node, service, availabilityZone }: LogViewe
     request.current?.controller.abort()
     const controller = new AbortController()
     request.current = { controller, refresh }
-    if (refresh) setRefreshing(true)
+    setRefreshing(refresh)
     try {
       const root = '/api/stacks/' + encodeURIComponent(stackId)
       const path = service
@@ -175,20 +176,30 @@ function ServiceLogViewer({ stackId, node, service, availabilityZone }: LogViewe
         request.current = undefined
         if (!controller.signal.aborted) {
           if (refresh) setRefreshing(false)
-          timer.current = window.setTimeout(load, 5000)
+          if (!document.hidden) timer.current = window.setTimeout(load, 5000)
         }
       }
     }
   }, [availabilityZone, filter, includeHealth, nodeId, nodeName, service, stackId, updateView])
 
-  useEffect(() => {
-    void load()
-    return () => {
-      request.current?.controller.abort()
-      request.current = undefined
-      window.clearTimeout(timer.current)
-    }
+  const visible = usePageVisible()
+  useEffect(() => () => {
+    request.current?.controller.abort()
+    request.current = undefined
+    window.clearTimeout(timer.current)
   }, [load])
+  useEffect(() => {
+    if (visible) {
+      void load()
+    } else {
+      window.clearTimeout(timer.current)
+      // A user-initiated refresh may be a POST. Pause only scheduled reads.
+      if (!request.current?.refresh) {
+        request.current?.controller.abort()
+        request.current = undefined
+      }
+    }
+  }, [visible, load])
 
   const collectedAt = snapshot?.collected_at
   useEffect(() => {

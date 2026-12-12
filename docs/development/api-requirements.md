@@ -127,6 +127,7 @@ Ansible 배포 목록은 요청마다 한 번 읽는다. 실행 직전에는 스
 
 ### 인프라와 서비스 수명 주기
 
+- `GET /ansible/deployments?latest_only=true`는 같은 스택에서 최근 실행을 최대 한 건만 `runs`에 담는다. `previous_count`는 최근 20건 중 나머지 건수(0~19)다. 실행이 없으면 빈 배열과 0을 반환한다. 매개변수를 생략하면 기존 응답 형식과 최대 20건을 유지한다.
 - `GET /ansible/deployments`는 기존 실행 이력과 함께 `lifecycle`의 상태, 확인 시각, VPC, 가동·중지 가능 여부와 근거를 반환한다. `start_block_code`와 `stop_block_code`는 작업별 차단 사유이며 실행할 수 있으면 null이다. `POST /ansible/deployments`는 `action=start|stop`을 받으며 이전 클라이언트의 기본값은 `start`다. 최신 관측 때문에 요청을 거절하면 기존 오류 외에 `detail.reason_code`를 제공한다. 멱등성은 스택, 요청 ID, 작업과 재시도 대상에 적용한다.
 - 인증된 서비스 요청은 Terraform과 같은 스택 잠금에서 현재 state와 배포 대상의 관측을 확인한 뒤 예약한다. 실행 중이거나 대기 중인 작업이 있으면 같은 스택의 다른 변경을 거부한다.
 - EC2 ID·프로젝트 태그·역할·사설 IP와 전원 상태를 따로 확인한다. 대조된 EC2 하나라도 중지돼 있으면 `ec2_stopped`로 가동을 막고 실행 중인 대상의 서비스 상태를 관측한다. 실제 대상이 다르면 `inventory_mismatch`로 가동·중지를 모두 막는다. EC2 상태가 전환 중이면 `ec2_state_changing`을 제공한다.

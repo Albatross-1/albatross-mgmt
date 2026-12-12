@@ -185,6 +185,10 @@ class StackRegistrationTests(TestCase):
         lifecycle = self.client.get(route).json()["lifecycle"]
         self.assertEqual(lifecycle["start_block_code"], "deployment_busy")
         self.assertEqual(lifecycle["stop_block_code"], "deployment_busy")
+        full = self.client.get(route).json()
+        self.assertNotIn("previous_count", full)
+        self.assertEqual(self.client.get(route + "?latest_only=true").json(),
+                         {**full, "previous_count": 0})
 
         entry["vpc_id"] = "vpc-00000000000000000"
         status_file.write_text(json.dumps(index))

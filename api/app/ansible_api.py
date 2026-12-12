@@ -175,7 +175,7 @@ def deploy(stack_id: str, body: Deployment, request_id: Annotated[UUID, Header(a
 
 
 @router.get("/deployments")
-def deployments(stack_id: str):
+def deployments(stack_id: str, latest_only: bool = False):
     stack = selected_stack(stack_id)
     context = workflow(stack)
     store, source = context.store, context.source
@@ -211,9 +211,13 @@ def deployments(stack_id: str):
         elif not source.can_start:
             start_block = "credentials_missing"
     code = start_block or stop_block or observation["code"]
-    runs = store.deployments(stack_id)
+    if latest_only:
+        runs, previous_count = store.latest_deployment(stack_id)
+    else:
+        runs = store.deployments(stack_id)
     return {
         "stack_id": stack_id, "source_revision": revision, "runs": runs,
+        **({"previous_count": previous_count} if latest_only else {}),
         "lifecycle": {
             "state": ("starting" if work["action"] == "start" else "stopping") if work else state,
             "code": code,

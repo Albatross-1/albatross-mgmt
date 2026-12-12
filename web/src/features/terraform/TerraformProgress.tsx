@@ -1,3 +1,4 @@
+import { usePageVisible } from '../../observations/visibility'
 import { managementFetch } from '../../api/client.ts'
 import { CircleSlash, Clock3, Cloud, Command, Layers, Network, Route, Server, Unplug } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -6,7 +7,7 @@ import { ResourceMark } from '../../components/visuals'
 import type { ResourceStatus } from '../../components/visuals'
 import type { AwsInventory } from '../../observations/awsInventory'
 import { executionErrors } from './TerraformActions'
-import { applyProgress, terraformFinishedAt, terraformOperation, terraformRunActive, terraformVerificationWindow, topologyForRun } from './terraformProgressState'
+import { applyProgress, sameCompletedRun, terraformFinishedAt, terraformOperation, terraformRunActive, terraformVerificationWindow, topologyForRun } from './terraformProgressState'
 import type { ExpectedTopology, PhaseState, TerraformProgressState, TerraformRun } from './terraformProgressState'
 import { formatTime } from '../../utils/time'
 
@@ -33,10 +34,11 @@ export function useExpectedTopology(stackId: string | undefined, active: boolean
   const pendingApply = run?.status === 'succeeded' && terraformOperation(run) === 'apply' ? run : undefined
   const observation = pendingApply?.run_id
   const appliedRevision = pendingApply?.result_revision ?? pendingApply?.revision
-  const retryOnMissing = !run || Boolean(observation)
+  const visible = usePageVisible()
+  const retryOnMissing = Boolean(observation || (!run && vpcId))
   const [record, setRecord] = useState<{ stackId: string; vpcId?: string; topology?: ExpectedTopology; observation?: string; error?: boolean }>()
   useEffect(() => {
-    if (!active || !stackId) return
+    if (!active || !visible || !stackId) return
     const scope = { stackId, vpcId, observation }
     const controller = new AbortController()
     let timer: number | undefined
@@ -60,17 +62,20 @@ export function useExpectedTopology(stackId: string | undefined, active: boolean
     void load()
     return () => { controller.abort(); window.clearTimeout(timer) }
     // A refresh of the same run does not restart an in-flight request.
-  }, [active, stackId, vpcId, observation, appliedRevision, retryOnMissing, refresh]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [active, visible, stackId, vpcId, observation, appliedRevision, retryOnMissing, refresh]) // eslint-disable-line react-hooks/exhaustive-deps
   return record?.stackId === stackId && record?.vpcId === vpcId && record?.observation === observation
     ? { topology: record?.topology, error: record?.error } : {}
 }
 
 export function useTerraformRun(stackId: string | undefined, active: boolean, refresh = 0) {
+  const visible = usePageVisible()
+  const [loadedStack, setLoadedStack] = useState<string>()
   const [result, setResult] = useState<{ run?: TerraformRun; error?: boolean }>({})
   const [requestedRun, setRequestedRun] = useState<string>()
   const trackedRun = useRef<string | undefined>(undefined)
   useEffect(() => {
-    if (!stackId || !active) return
+    if (!stackId || !active || !visible) return
+    let completed: TerraformRun | undefined
     const controller = new AbortController()
     const root = '/api/stacks/' + encodeURIComponent(stackId) + '/terraform/runs'
     const preferredRun = requestedRun ?? new URLSearchParams(window.location.search).get('run_id')
@@ -79,7 +84,8 @@ export function useTerraformRun(stackId: string | undefined, active: boolean, re
       let summary: TerraformRun | undefined
       try {
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])
-        const path = await managementFetch(root, { signal })
+        // The API puts queued/running work first. Keep full lookup for explicit run links.
+        const path = await managementFetch(preferredRun ? root : root + '?limit=1', { signal })
         if (path.status === 404 || path.status === 405) {
           if (!controller.signal.aborted && trackedRun.current === requestedRun) setResult({})
           return
@@ -93,7 +99,9 @@ export function useTerraformRun(stackId: string | undefined, active: boolean, re
         summary = scoped.find(terraformRunActive)
           ?? (preferred && latest && Date.parse(preferred.updated_at) >= Date.parse(latest.updated_at) ? preferred : latest)
         let run = summary
-        if (summary && !summary.events) {
+        if (completed && summary && !summary.events && sameCompletedRun(summary, completed)) {
+          run = completed
+        } else if (summary && !summary.events) {
           const detail = await managementFetch(root + '/' + encodeURIComponent(summary.run_id), { signal })
           if (!detail.ok) throw new Error('Terraform 단계 조회 실패')
           const body = await detail.json()
@@ -101,18 +109,21 @@ export function useTerraformRun(stackId: string | undefined, active: boolean, re
           if (next?.run_id !== summary.run_id || next?.stack_id !== stackId || !Array.isArray(next?.events)) throw new Error('Terraform 단계 응답 오류')
           run = next
         }
+        completed = run && !terraformRunActive(run) ? run : undefined
         if (!controller.signal.aborted && trackedRun.current === requestedRun) setResult({ run })
       } catch {
         if (!controller.signal.aborted && trackedRun.current === requestedRun) {
           setResult((previous) => ({ run: summary ?? previous.run, error: true }))
         }
+      } finally {
+        if (!controller.signal.aborted && trackedRun.current === requestedRun) setLoadedStack(stackId)
       }
       if (!controller.signal.aborted) timer = window.setTimeout(load, 5000)
     }
     void load()
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [active, requestedRun, stackId, refresh])
-  return { ...result, track: (run: TerraformRun) => {
+  }, [active, visible, requestedRun, stackId, refresh])
+  return { ...result, loaded: loadedStack === stackId, track: (run: TerraformRun) => {
     if (run.stack_id !== stackId) return
     trackedRun.current = run.run_id
     setResult({ run })

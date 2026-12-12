@@ -197,7 +197,7 @@ export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onRepo
           <section className="card panel" aria-labelledby="live-job-title">
             <header className="panel-heading">
               <h2 id="live-job-title"><Clock size={16} aria-hidden="true" />점검 상태</h2>
-              <button type="button" className="btn btn-text ops-button" onClick={jobs.reload}><RefreshCw size={14} aria-hidden="true" />다시 조회</button>
+              <button type="button" className="btn btn-text ops-button" onClick={() => { jobs.reload(); if (!syncing) reloadCatalog() }}><RefreshCw size={14} aria-hidden="true" />다시 조회</button>
             </header>
             {jobs.error && <p className="panel-body subtle" role="alert">{jobs.error}</p>}
             {latestByNode.size ? (

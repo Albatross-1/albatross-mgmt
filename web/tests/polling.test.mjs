@@ -36,3 +36,45 @@ test('a missing optional endpoint can stop automatic reads until a manual refres
   poll.stop()
   assert.equal(requests, 2)
 })
+
+test('a hidden page aborts reads and drops pending refreshes, including stale completions', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const oldWindow = globalThis.window
+  const oldDocument = globalThis.document
+  const page = new EventTarget()
+  page.hidden = true
+  globalThis.document = page
+  globalThis.window = globalThis
+  const reads = []
+  const poll = startPolling((signal) => new Promise((done) => reads.push({ signal, done })))
+  t.after(() => {
+    poll.stop()
+    if (oldWindow) globalThis.window = oldWindow; else delete globalThis.window
+    if (oldDocument) globalThis.document = oldDocument; else delete globalThis.document
+  })
+  function hide(hidden) {
+    page.hidden = hidden
+    page.dispatchEvent(new Event('visibilitychange'))
+  }
+  assert.equal(reads.length, 0)
+  hide(false)
+  t.mock.timers.tick(150)
+  poll.refresh()
+  hide(true)
+  assert.ok(reads[0].signal.aborted)
+  poll.refresh()
+  assert.equal(reads.length, 1)
+  hide(false)
+  t.mock.timers.tick(150)
+  reads[0].done(0)
+  await setImmediate()
+  assert.equal(reads.length, 2)
+  assert.equal(reads[1].signal.aborted, false)
+  reads[1].done(60_000)
+  await setImmediate()
+  hide(true)
+  hide(false)
+  poll.stop()
+  t.mock.timers.tick(60_001)
+  assert.equal(reads.length, 2)
+})

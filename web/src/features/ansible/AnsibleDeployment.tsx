@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { Play, Square } from 'lucide-react'
 import { formatTime } from '../../utils/time'
 import { OperationFeedback } from '../../components/OperationFeedback'
-import { operationPollInterval, startPolling } from '../../observations/polling'
+import { idleRefreshMs, startPolling } from '../../observations/polling'
 import { operationGuidance } from '../../operationGuidance'
 import type { OperationGuidance } from '../../operationGuidance'
 
@@ -16,7 +16,7 @@ type Lifecycle = DeploymentObservation & {
   can_start: boolean; can_stop: boolean
   start_block_code?: string | null; stop_block_code?: string | null
 }
-type DeploymentList = { source_revision: string; runs: Deployment[]; lifecycle: Lifecycle }
+type DeploymentList = { stack_id: string; previous_count?: number; source_revision: string; runs: Deployment[]; lifecycle: Lifecycle }
 type SubmitRequest = { id: string; retry_of: string | null }
 
 const lifecycleLabels: Record<string, string> = {
@@ -30,7 +30,7 @@ async function api<T>(path: string, signal: AbortSignal, body?: object, key?: st
 }
 
 const actionLabels = { start: '서비스 가동', stop: '서비스 중지' }
-const idlePollInterval = 4_000
+const activePollMs = 1_000
 
 function isWorking(run?: Deployment) {
   return run?.status === 'queued' || run?.status === 'running'
@@ -46,8 +46,8 @@ function serviceIssue(error: unknown, action?: Action): OperationGuidance {
     ? operationGuidance(serviceReasonCode(error.reasonCode ?? error.code, action), error.message, error.status, fallback) : fallback
 }
 
-export function AnsibleDeployment({ stackId, active, prerequisite, observationOnly, terraformBusy, onBusyChange, onObservation }: {
-  stackId?: string; active: boolean; prerequisite?: OperationGuidance; observationOnly: boolean
+export function AnsibleDeployment({ stackId, refresh, active, prerequisite, observationOnly, terraformBusy, onBusyChange, onObservation }: {
+  stackId?: string; refresh: number; active: boolean; prerequisite?: OperationGuidance; observationOnly: boolean
   terraformBusy: boolean; onBusyChange: (busy: boolean) => void
   onObservation: (value: DeploymentObservation | undefined) => void
 }) {
@@ -62,6 +62,7 @@ export function AnsibleDeployment({ stackId, active, prerequisite, observationOn
   const refreshStatus = useRef<() => void>(() => {})
   const [release, setRelease] = useState<string>()
   const [runs, setRuns] = useState<Deployment[]>([])
+  const [previousCount, setPreviousCount] = useState(0)
   const [lifecycle, setLifecycle] = useState<Lifecycle>()
   const [feedbackAction, setFeedbackAction] = useState<Action>()
   const [requestError, setRequestError] = useState<OperationGuidance>()
@@ -108,7 +109,7 @@ export function AnsibleDeployment({ stackId, active, prerequisite, observationOn
     const endpoint = base
     let detailsAvailable = true
     const poll = startPolling(async (signal) => {
-      if (submitRequest.current) return idlePollInterval
+      if (submitRequest.current) return idleRefreshMs
       const version = responseVersion.current
       const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(15_000)])
       const current = detailsAvailable ? activeRun.current : undefined
@@ -116,34 +117,38 @@ export function AnsibleDeployment({ stackId, active, prerequisite, observationOn
       try {
         if (current) {
           const deployment = await api<Deployment>(endpoint + '/' + encodeURIComponent(current), requestSignal)
-          if (obsolete()) return idlePollInterval
+          if (obsolete()) return idleRefreshMs
           if (deployment.stack_id !== stackId || deployment.run_id !== current) throw new Error('Deployment scope changed')
           if (isWorking(deployment)) {
             setRuns((previous) => previous.map((run) => run.run_id === current ? deployment : run))
             setLoadError(undefined)
-            return operationPollInterval
+            return activePollMs
           }
           // The history and the verified lifecycle need to advance together.
           activeRun.current = undefined
           return 0
         }
-        const deployments = await api<DeploymentList>(endpoint, requestSignal)
-        if (obsolete()) return idlePollInterval
+        const deployments = await api<DeploymentList>(endpoint + '?latest_only=true', requestSignal)
+        if (obsolete()) return idleRefreshMs
+        if (deployments.stack_id !== stackId || deployments.runs.some((item) => item.stack_id !== stackId)) {
+          throw new Error('Deployment scope changed')
+        }
+        setPreviousCount(deployments.previous_count ?? Math.max(0, deployments.runs.length - 1))
         const latest = deployments.runs[0]
         activeRun.current = isWorking(latest) ? latest.run_id : undefined
         setRelease(deployments.source_revision)
         setRuns(deployments.runs)
         setLifecycle(deployments.lifecycle)
         setLoadError(undefined)
-        return detailsAvailable && activeRun.current ? operationPollInterval : idlePollInterval
+        return activeRun.current ? activePollMs : idleRefreshMs
       } catch (error) {
-        if (obsolete()) return idlePollInterval
+        if (obsolete()) return idleRefreshMs
         if (current && error instanceof ApiError && error.status === 404) {
           detailsAvailable = false
           return 0
         }
         setLoadError(serviceIssue(error))
-        return idlePollInterval
+        return activeRun.current ? 4_000 : idleRefreshMs
       }
     })
     refreshStatus.current = poll.refresh
@@ -155,6 +160,15 @@ export function AnsibleDeployment({ stackId, active, prerequisite, observationOn
     }
   }, [base, enabledScope, stackId])
 
+  const lastRefresh = useRef({ refresh, terraformBusy, enabledScope })
+  useEffect(() => {
+    const previous = lastRefresh.current
+    lastRefresh.current = { refresh, terraformBusy, enabledScope }
+    if (enabledScope && previous.enabledScope && !terraformBusy && (previous.terraformBusy || refresh !== previous.refresh)) {
+      refreshStatus.current()
+    }
+  }, [refresh, terraformBusy, enabledScope])
+
   function clearPending(action: Action) {
     delete pending.current[action]
     try { sessionStorage.removeItem(storage + ':' + action) } catch { /* The server outcome is already known. */ }
@@ -164,6 +178,7 @@ export function AnsibleDeployment({ stackId, active, prerequisite, observationOn
     setRequestError(undefined)
     if (!base || (action === 'start' ? startBlock : stopBlock) || submitRequest.current) {
       setFeedbackAction(action)
+      if (enabledScope && !ownBusy && !terraformBusy) refreshStatus.current()
       return
     }
     setFeedbackAction(undefined)
@@ -190,8 +205,8 @@ export function AnsibleDeployment({ stackId, active, prerequisite, observationOn
       clearPending(action)
       if (!controller.signal.aborted) {
         activeRun.current = isWorking(result) ? result.run_id : undefined
-        setRuns((previous) => [result, ...previous.filter((run) => run.run_id !== result.run_id)]
-          .sort((a, b) => b.created_at.localeCompare(a.created_at)))
+        if (latest && latest.run_id !== result.run_id) setPreviousCount((count) => Math.min(19, count + 1))
+        setRuns([result])
       }
     } catch (error) {
       if (error instanceof ApiError && error.status < 500) clearPending(action)
@@ -236,6 +251,7 @@ export function AnsibleDeployment({ stackId, active, prerequisite, observationOn
       {lifecycle?.observed_at && <> · <time dateTime={lifecycle.observed_at}>{formatTime(Date.parse(lifecycle.observed_at))} KST</time></>}
       {reason && !prerequisite && <p>{reason}</p>}
     </div>
-    {release && <DeploymentRuns key={run?.run_id} runs={runs} registeredRevision={release} currentVpcId={lifecycle?.vpc_id} />}
+    {enabledScope && base && release && <DeploymentRuns key={run?.run_id} runs={runs} registeredRevision={release}
+      endpoint={base} previousCount={previousCount} currentVpcId={lifecycle?.vpc_id} />}
   </section>
 }

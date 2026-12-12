@@ -1,3 +1,4 @@
+import { usePageVisible } from '../../observations/visibility'
 import { ApiError, jsonPost, requestJson } from '../../api/client.ts'
 import { ConfirmDialog } from '../../components/Dialog'
 import { ChevronDown, CircleCheck, CircleHelp, CircleX, Clock3 } from 'lucide-react'
@@ -6,7 +7,7 @@ import { resultLabel, resultSteps } from './failoverPresentation'
 import { canStartDemo, sameFailoverScope } from './failoverScope'
 import type { DemoAction as Kind, FailoverScope, Workload } from './failoverScope'
 import { formatTime } from '../../utils/time'
-import { operationPollInterval, startPolling } from '../../observations/polling'
+import { idleRefreshMs, operationPollInterval, startPolling } from '../../observations/polling'
 
 export type { Workload } from './failoverScope'
 type Phase = 'requested' | 'running' | 'restoring' | 'completed' | 'unverified' | 'failed'
@@ -30,7 +31,7 @@ export const workloadNames = { web: 'Web', api: 'FastAPI', db: 'PostgreSQL' }
 const services = { web: 'Nginx', api: 'FastAPI', db: 'PostgreSQL' }
 const actionLabels: Record<Kind, string> = { service: '모의 서비스 중지', ec2: '모의 서버 중지' }
 const isActive = (run?: Run | null) => run?.phase === 'requested' || run?.phase === 'running' || run?.phase === 'restoring'
-const idlePollInterval = 5_000
+const reviewPollMs = 5_000
 
 async function request<T>(path: string, signal: AbortSignal, body?: object, key?: string): Promise<T> {
   return requestJson<T>(path, '모의 장애 요청을 확인하지 못했습니다.', {
@@ -87,6 +88,8 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy, onObserva
   const [requested, setRequested] = useState<Kind>()
   const [loadError, setLoadError] = useState('')
   const [submitError, setSubmitError] = useState('')
+  const visible = usePageVisible()
+  const [checking, setChecking] = useState(false)
   const [sending, setSending] = useState(false)
   const [selected, setSelected] = useState<Selection>()
   const version = useRef(0)
@@ -116,13 +119,17 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy, onObserva
   }, [onPrimary, primaryId, nodeId, vpcId])
 
   const activeRun = scoped?.active_run ?? (isActive(run) ? run : undefined)
-  const disabled = busy || isActive(activeRun) || sending || Boolean(loadError) || !scoped
+  const disabled = !visible || busy || isActive(activeRun) || sending || Boolean(loadError) || !scoped
+
+  useEffect(() => {
+    if (!visible && requested) setChecking(true)
+  }, [visible, requested])
 
   useEffect(() => {
     let detailAvailable = true
     let nextFullRead = 0
     const poll = startPolling(async (signal) => {
-      if (mutation.current) return idlePollInterval
+      if (mutation.current) return reviewPollMs
       const observedVersion = version.current
       const obsolete = () => signal.aborted || observedVersion !== version.current
       const current = observedRun.current
@@ -135,14 +142,14 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy, onObserva
           try {
             progress = await request<Run>(progressPath, signal)
           } catch (error) {
-            if (obsolete()) return idlePollInterval
+            if (obsolete()) return reviewPollMs
             if (error instanceof ApiError && error.status === 404) {
               detailAvailable = false
               return 0
             }
             throw error
           }
-          if (obsolete()) return idlePollInterval
+          if (obsolete()) return reviewPollMs
           if (!inScope(progress) || progress.run_id !== current.run_id) throw new Error('선택한 서버의 시연 결과를 확인할 수 없습니다.')
           observedRun.current = progress
           setView((previous) => {
@@ -162,7 +169,7 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy, onObserva
           return isActive(progress) ? operationPollInterval : 0
         }
         const data = await request<View>(details, signal)
-        if (obsolete()) return idlePollInterval
+        if (obsolete()) return reviewPollMs
         if (data?.stack_id !== stackId || (data.vpc_id !== null && data.vpc_id !== vpcId)) {
           throw new Error('VPC와 대상을 다시 확인하세요.')
         }
@@ -170,9 +177,10 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy, onObserva
         if (!sameFailoverScope(data.scope, { vpc_id: vpcId, node_id: nodeId, workload })) {
           throw new Error('조회 대상이 다릅니다. 서버를 다시 선택하세요.')
         }
+        setChecking(false)
         setView(data)
         setLoadError('')
-        nextFullRead = performance.now() + idlePollInterval
+        nextFullRead = performance.now() + reviewPollMs
         const latest = data.workloads?.[workload]?.run
         observedRun.current = latest && inScope(latest) ? latest : undefined
         const submitted = pending.current
@@ -180,16 +188,19 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy, onObserva
           pending.current = undefined
           setSubmitError('')
         }
-        return detailAvailable && isActive(observedRun.current) ? operationPollInterval : idlePollInterval
+        if (isActive(observedRun.current)) return detailAvailable ? operationPollInterval : reviewPollMs
+        return isActive(data.active_run) || dialog.current?.open ? reviewPollMs : undefined
       } catch (error) {
-        if (obsolete()) return idlePollInterval
+        if (obsolete()) return reviewPollMs
+        setChecking(false)
         setLoadError(error instanceof ApiError && error.status === 404
           ? '시연 정보 없음 · 스택과 API 버전을 확인하세요.'
           : error instanceof Error && error.name === 'TimeoutError'
-            ? '상태 조회가 늦어 다시 확인 중입니다.'
+            ? '상태 조회가 늦어지고 있습니다. 다시 확인해 주세요.'
             : error instanceof Error ? error.message : '모의 장애 상태를 읽지 못했습니다.')
         nextFullRead = 0
-        return idlePollInterval
+        if (isActive(observedRun.current) || pending.current || dialog.current?.open) return reviewPollMs
+        return error instanceof ApiError && error.status < 500 ? undefined : idleRefreshMs
       }
     })
     refreshStatus.current = () => { nextFullRead = 0; poll.refresh() }
@@ -222,7 +233,11 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy, onObserva
     trigger.current = button
     if (candidate?.target && allowed(kind)) {
       setSelected({ scope, kind, target: candidate.target, standby: candidate.standby })
-    } else if (view || loadError) {
+    }
+    // Freeze the target above, but never submit from the initial readiness snapshot.
+    setChecking(true)
+    if (view || loadError) {
+      version.current++
       refreshStatus.current()
     }
     dialog.current?.showModal()
@@ -267,7 +282,7 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy, onObserva
   }
 
   function launch() {
-    if (!selected || !reviewed(selected) || !allowed(selected.kind) || mutation.current) return
+    if (checking || !selected || !reviewed(selected) || !allowed(selected.kind) || mutation.current) return
     const { kind, standby } = selected
     const previous = pending.current?.selection
     if (!previous || previous.kind !== kind || !reviewed(previous)) {
@@ -294,8 +309,8 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy, onObserva
   }
   const serviceReason = reason('service')
   const serverReason = reason('ec2')
-  const confirmationReady = Boolean(selected && !changed && allowed(selected.kind))
-  const confirmationNotice = requested && !selected ? reason(requested)
+  const confirmationReady = Boolean(!checking && selected && !changed && allowed(selected.kind))
+  const confirmationNotice = checking ? '상태 확인 중' : requested && !selected ? reason(requested)
     : changed ? '대상이 바뀌었습니다. 다시 선택하세요.'
     : selected && !allowed(selected.kind) ? reason(selected.kind) : ''
   return <section className="node-failover-demo" aria-labelledby={dialogId + '-heading'}>

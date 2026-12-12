@@ -1,3 +1,4 @@
+import { usePageVisible } from '../../observations/visibility'
 import { ConfirmDialog } from '../../components/Dialog'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { ManagedStack } from '../stacks/stackScope'
@@ -39,8 +40,8 @@ export const executionErrors: Record<string, string> = {
   runner_error: 'Terraform 실행기 설정을 확인하세요.',
 }
 
-export function TerraformActions({ stack, active, prerequisite, run, serviceBusy, onRun, onApplyPending, onPlanningChange, onBusyChange, onViewConsole }: {
-  stack?: ManagedStack; active: boolean; prerequisite?: OperationGuidance; run?: TerraformRun; onRun: (run: TerraformRun) => void
+export function TerraformActions({ stack, refresh, active, prerequisite, run, serviceBusy, onRun, onApplyPending, onPlanningChange, onBusyChange, onViewConsole }: {
+  stack?: ManagedStack; refresh: number; active: boolean; prerequisite?: OperationGuidance; run?: TerraformRun; onRun: (run: TerraformRun) => void
   onApplyPending: (pending: boolean) => void; onPlanningChange: (pending: boolean) => void
   serviceBusy: boolean; onBusyChange: (busy: boolean) => void; onViewConsole: () => void
 }) {
@@ -49,6 +50,9 @@ export function TerraformActions({ stack, active, prerequisite, run, serviceBusy
   const destroyDialog = useRef<HTMLDialogElement>(null)
   const destroyDialogId = useId()
   const destroyRequest = useRef<AbortController | null>(null)
+  const visible = usePageVisible()
+  const pending = useRef<{ action: 'apply' | 'destroy'; open: () => void } | undefined>(undefined)
+  const planOpen = useRef(false)
   const [execution, setExecution] = useState<Execution>()
   const [executionRefresh, setExecutionRefresh] = useState(0)
   const [statusError, setStatusError] = useState<OperationGuidance>()
@@ -61,6 +65,7 @@ export function TerraformActions({ stack, active, prerequisite, run, serviceBusy
   const busy = destroying || planBusy || runActive || executionBusy
   const refreshExecution = useCallback(() => {
     setExecution(undefined)
+    setStatusError(undefined)
     setExecutionRefresh((previous) => previous + 1)
   }, [])
 
@@ -75,7 +80,8 @@ export function TerraformActions({ stack, active, prerequisite, run, serviceBusy
   }, [enabledScope])
 
   useEffect(() => {
-    if (!enabledScope || !root) {
+    if (!enabledScope || !root || !visible) {
+      pending.current = undefined
       setExecution(undefined)
       setStatusError(undefined)
       return
@@ -84,22 +90,31 @@ export function TerraformActions({ stack, active, prerequisite, run, serviceBusy
     const controller = new AbortController()
     let timer: number | undefined
     async function update() {
+      let locked = false
       try {
         const result = await read<Execution>(endpoint, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) })
         if (!controller.signal.aborted) {
+          locked = result.busy
           setExecution(result)
           setStatusError(undefined)
         }
       } catch (error) {
-        if (!controller.signal.aborted) setStatusError(error instanceof TerraformRequestError
+        if (controller.signal.aborted) return
+        setExecution(undefined)
+        setStatusError(error instanceof TerraformRequestError
           ? operationGuidance(error.code, error.message, error.status) : operationGuidance())
       } finally {
-        if (!controller.signal.aborted) timer = window.setTimeout(update, 5000)
+        // Recheck locks during review, not on a passive overview.
+        if (!controller.signal.aborted && (locked || pending.current || destroyDialog.current?.open || planOpen.current)) {
+          timer = window.setTimeout(() => {
+            if (locked || destroyDialog.current?.open || planOpen.current) void update()
+          }, 5_000)
+        }
       }
     }
     void update()
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [enabledScope, root, runActive, executionRefresh])
+  }, [enabledScope, visible, root, runActive, executionRefresh, refresh, serviceBusy])
 
   const commonBlock = prerequisite ?? (!stack ? operationGuidance('stack_unselected')
     : !active ? operationGuidance('loading')
@@ -113,6 +128,24 @@ export function TerraformActions({ stack, active, prerequisite, run, serviceBusy
   const applyBlock = commonBlock ?? (planBusy ? operationGuidance('plan_running') : undefined)
   const deleteBlock = applyBlock ?? (execution?.destroy_allowed !== true
     ? operationGuidance(execution?.destroy_code, execution?.destroy_message, undefined, operationGuidance('deletion_unavailable')) : undefined)
+
+  function review(action: 'apply' | 'destroy', open: () => void) {
+    if (pending.current) return
+    setDestroyError(undefined)
+    setSelectedFeedback(action)
+    if (!enabledScope || !visible || destroying || serviceBusy || runActive || planBusy) return
+    pending.current = { action, open }
+    refreshExecution()
+  }
+
+  useEffect(() => {
+    const check = pending.current
+    if (!check || (!execution && !statusError)) return
+    pending.current = undefined
+    if (!enabledScope || !visible || statusError || (check.action === 'apply' ? applyBlock : deleteBlock)) return
+    setSelectedFeedback(undefined)
+    check.open()
+  }, [enabledScope, visible, execution, statusError, applyBlock, deleteBlock])
 
   async function destroy() {
     if (!stack || !root || !destroyDialog.current?.open || deleteBlock || destroyRequest.current) return
@@ -154,14 +187,11 @@ export function TerraformActions({ stack, active, prerequisite, run, serviceBusy
       {stack && root ? <TerraformPlanControl key={stack.stack_id} root={root} stack={stack} active={enabledScope}
         block={commonBlock} variableEditing={execution?.variable_editing_enabled === true}
         onRun={onRun} onApplyPending={onApplyPending} onPlanningChange={onPlanningChange} onBusyChange={setPlanBusy} onViewConsole={onViewConsole}
-        onExecutionBlocked={refreshExecution} onTrigger={(blocked) => setSelectedFeedback(blocked ? 'apply' : undefined)} />
+        onExecutionBlocked={refreshExecution} onTrigger={(open) => review('apply', open)}
+        onReviewChange={(open) => { planOpen.current = open }} />
         : <button type="button" className="btn btn-solid ops-button" onClick={() => setSelectedFeedback('apply')}>인프라 구성</button>}
-      <button type="button" className="btn btn-danger ops-button" aria-haspopup={!deleteBlock ? 'dialog' : undefined}
-        onClick={() => {
-          setDestroyError(undefined)
-          if (deleteBlock) setSelectedFeedback('destroy')
-          else { setSelectedFeedback(undefined); destroyDialog.current?.showModal() }
-        }} aria-busy={destroying}>인프라 삭제</button>
+      <button type="button" className="btn btn-danger ops-button" aria-haspopup="dialog"
+        onClick={() => review('destroy', () => destroyDialog.current?.showModal())} aria-busy={destroying}>인프라 삭제</button>
     </div>
     <OperationFeedback action={selectedFeedback === 'apply' ? '인프라 구성' : selectedFeedback === 'destroy' ? '인프라 삭제' : undefined}
       guidance={selectedFeedback === 'apply' ? applyBlock : destroyError ?? deleteBlock} />
