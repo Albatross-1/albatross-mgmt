@@ -52,3 +52,21 @@ test('shows a verified service stop even when an earlier Prometheus check is hea
   assert.deepEqual(serviceObservationsForDisplay(a, [collector, healthy], { status: 'unavailable', reason: 'scrape_failed' }), [collector])
   assert.deepEqual(serviceObservationsForDisplay(a, [collector, healthy], { status: 'unavailable' }), [])
 })
+
+test('distinguishes transitions and stopped instances from unknown or stale service checks', () => {
+  for (const [state, tone, label] of [
+    ['pending', 'blue', '시작 중'], ['stopping', 'warning', '중지 중'], ['stopped', 'bad', '중지됨'],
+    ['shutting-down', 'warning', '삭제 중'], ['terminated', 'bad', '삭제됨'],
+  ]) {
+    const node = { ...a, state }
+    assert.equal(computeStatus(node).tone, tone)
+    assert.equal(computeStatus(node).label, label)
+    assert.equal(serviceStatus(node, [healthy]).tone, tone)
+    assert.deepEqual(serviceObservationsForDisplay(node, [healthy]), [])
+  }
+  assert.equal(serviceStatus(a, [healthy]).tone, 'good')
+  assert.equal(serviceStatus(a, [healthy], { status: 'unavailable' }).tone, 'muted')
+  assert.equal(serviceStatus(a, [healthy], undefined, { state: 'stopping' }).tone, 'warning')
+  assert.equal(serviceStatus(a, [healthy], undefined, { state: 'stopped', observed_at: 'seen' }).tone, 'bad')
+  assert.notEqual(computeStatus({ ...a, state: 'stopping' }).icon, computeStatus({ ...a, state: 'shutting-down' }).icon)
+})

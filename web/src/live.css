@@ -15,11 +15,46 @@
 .provisioning-list small, .provisioning-list time { color: var(--muted); font-size: .75rem; }
 .incident-activity .panel-body { container-type: inline-size; }
 .availability-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.node-failover-demo { display: grid; gap: 8px; padding: 12px 16px; border-block-start: 1px solid var(--line); }
-.node-failover-demo h3 { margin: 0; font-size: .95rem; }
-.node-failover-demo p { margin: 0; overflow-wrap: anywhere; }
-.node-failover-demo .inventory-actions { justify-content: start; }
-.availability-drill-result { display: grid; gap: 4px; font-size: .8125rem; }
+.node-failover-demo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; padding-block: 12px; border-block: 1px solid var(--line); word-break: keep-all; overflow-wrap: anywhere; }
+.node-failover-demo .demo-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.node-failover-demo .demo-refresh { color: var(--blue-dark); border: 0; padding: 4px; font-size: .8125rem; background: transparent; }
+.node-failover-demo .demo-refresh:hover { text-decoration: underline; }
+.node-failover-demo .demo-heading h3 { margin: 0; font-size: .95rem; }
+.node-failover-demo .demo-block { font-size: .8125rem; line-height: 1.5; }
+.node-failover-demo .demo-promotion { padding: 10px 10px 0; color: var(--blue-dark); font-size: .8125rem; font-weight: 650; }
+.node-failover-demo .demo-actions { justify-content: start; }
+.node-failover-demo .demo-actions .ops-button { min-block-size: 40px; padding: 8px 14px; font-size: .875rem; }
+.node-failover-demo .ops-button[data-ready="true"] { color: var(--blue-dark); border-color: var(--blue); }
+.node-failover-demo p { margin: 0; }
+.availability-drill-result { font-size: .8125rem; background: var(--surface-soft); border-radius: 8px; }
+.availability-drill-result :is(summary, .demo-progress) { display: flex; align-items: center; gap: 8px; padding: 10px; list-style: none; }
+.availability-drill-result summary { cursor: pointer; }
+.availability-drill-result summary::-webkit-details-marker { display: none; }
+.demo-result-icon { color: var(--blue-dark); display: inline-flex; }
+.demo-result-icon svg { width: 16px; height: 16px; }
+.availability-drill-result[data-phase="completed"] .demo-result-icon { color: var(--good); }
+.availability-drill-result[data-phase="failed"] .demo-result-icon { color: var(--bad); }
+.availability-drill-result[data-phase="unverified"] .demo-result-icon { color: var(--amber); }
+.demo-result-title { display: flex; flex-wrap: wrap; gap: 2px 10px; }
+.demo-result-title > span { color: var(--muted); }
+.demo-toggle { display: inline-flex; gap: 3px; align-items: center; margin-inline-start: auto; white-space: nowrap; color: var(--blue-dark); }
+.availability-drill-result details[open] .demo-toggle svg { transform: rotate(180deg); }
+.demo-details { padding: 9px 12px 12px; border-top: 1px solid var(--line); }
+.demo-details ol { display: grid; gap: 8px; list-style: none; padding: 0; margin: 0; }
+.demo-details p + ol { margin-block-start: 10px; }
+.demo-details li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; }
+.demo-details time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.demo-details li > span { flex: 1 1 8rem; min-width: 0; }
+.demo-details :is(time, small) { display: block; font-size: .75rem; color: var(--muted); }
+.node-failover-demo .demo-confirm { width: min(456px, calc(100% - 28px)); padding: clamp(16px, 4vw, 22px); }
+.demo-confirm-body { display: grid; gap: 8px; font-size: .9375rem; }
+.demo-confirm-target { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 9px; font-size: .8125rem; color: var(--muted); }
+.demo-confirm-target strong { font-size: .9375rem; color: var(--ink); }
+.demo-confirm-target code { font-size: .75rem; color: inherit; }
+.demo-confirm-target + .demo-confirm-target { margin-block-start: 4px; }
+.demo-confirm .demo-confirm-block[data-checking="true"]:not(:empty) { color: var(--muted); }
+.demo-confirm .demo-confirm-block:not(:empty) { margin-block-start: 8px; color: var(--bad); font-size: .875rem; }
+.demo-confirm .demo-confirm-block[data-ready="true"] { display: flex; align-items: center; gap: 6px; color: var(--good); font-weight: 600; }
 .availability-row {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 5px 12px;
   padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft);

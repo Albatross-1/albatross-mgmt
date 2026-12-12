@@ -60,3 +60,4 @@ postgresql:
       password: {{ albatross_pg_replication_password | to_json }}
   parameters:
     unix_socket_directories: /var/run/postgresql
+    log_timezone: Asia/Seoul

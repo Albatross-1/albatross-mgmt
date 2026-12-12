@@ -39,8 +39,7 @@ AWS_DELAY = 0.12
 PROMETHEUS_RANGE = 0.16
 PROMETHEUS_RAW = 0.28
 LOKI_DELAY = 0.13
-FIS_RECOVERY_DELAY = float(os.getenv("BENCHMARK_RECOVERY_DELAY_S", "11.5"))
-EC2_RESTART_DELAY = 2.5
+MONITOR_RECOVERY_DELAY = float(os.getenv("BENCHMARK_RECOVERY_DELAY_S", "11.5"))
 events = deque(maxlen=4000)
 events_lock = Lock()
 
@@ -196,24 +195,17 @@ def simulate_ansible(store, stack):
 
 def configure_failover(fixture):
     dispatched = []
-    restored = []
 
     def submit(**_):
         started = monotonic()
         dispatched.append(started)
-        restored.clear()
         return {"experiment": {"id": "fixture-experiment"}}
 
     def elapsed():
         return monotonic() - dispatched[-1] if dispatched else -1
 
-    def restore(InstanceIds):
-        assert InstanceIds == [WEST]
-        restored.append(monotonic())
-        return {}
-
     def recovered():
-        return elapsed() >= FIS_RECOVERY_DELAY or bool(restored and monotonic() - restored[-1] >= EC2_RESTART_DELAY)
+        return elapsed() >= MONITOR_RECOVERY_DELAY
 
     def stopped():
         return elapsed() >= 0.7 and not recovered()
@@ -230,8 +222,8 @@ def configure_failover(fixture):
     fixture.catalog.side_effect = observed_inventory
     fixture.probes.side_effect = probes
     fixture.fis.start_experiment.side_effect = submit
-    fixture.fis.get_experiment.side_effect = lambda **_: {"experiment": {"state": {"status": "completed" if recovered() else "running"}}}
-    fixture.ec2.start_instances.side_effect = restore
+    fixture.fis.get_experiment.side_effect = lambda **_: {"experiment": {"state": {"status": "completed" if stopped() or recovered() else "running"}}}
+    fixture.ec2.start_instances.side_effect = AssertionError("No console-driven restore")
 
 
 def run():

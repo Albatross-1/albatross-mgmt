@@ -1000,6 +1000,8 @@ class Worker:
     def start(self, run, stack, root, targets, db, record, *, installed, rolling_update=False):
         patroni = any(role == "db_standby" for _, role in targets.values())
         if installed:
+            if self.exec_playbook(run, stack, root, "prepare-hosts.yml", tag="timezone") != 0:
+                raise Blocked("playbook_failed", "prepare_hosts")
             self.verify_services(run, stack, root, db, record, start=True, patroni=patroni)
             return
         if targets[db][1] != "db":

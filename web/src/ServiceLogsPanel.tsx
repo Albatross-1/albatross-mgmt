@@ -1,7 +1,7 @@
 import { ArrowDownToLine, Maximize2, RefreshCw, X } from 'lucide-react'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { ResourceMark } from './visuals'
-import { mergeServiceLogHistory, parseNodeLogs, parseServiceLogs, serviceLogExpiry, sourcesForNode } from './serviceLogs'
+import { mergeServiceLogHistory, parseNodeLogs, parseServiceLogs, serviceLogExpiry, sourcesForNode, withoutSuccessfulHealthChecks } from './serviceLogs'
 import type { LogSnapshot, NodeLogStatus, ServiceLogHistory, ServiceLogKind, ServiceLogNode, ServiceLogRow } from './serviceLogs'
 import { formatTime } from './time'
 
@@ -37,20 +37,28 @@ export function NodeLogsPanel({ stackId, node, availabilityZone }: { stackId: st
   </section>
 }
 
-const LogRows = memo(function LogRows({ rows }: { rows: ServiceLogRow[] }) {
+const LogRows = memo(function LogRows({ rows, raw }: { rows: ServiceLogRow[]; raw: boolean }) {
   if (!rows.length) return null
   return <ol className="console-service-log-rows">{rows.map(({ key, position, node, stream, timestamp, message }) =>
     <li key={key} data-log-position={position}>
-      <small>{node} · {stream}{timestamp ? ` · ${timestamp}` : ''}</small>
+      {!raw && <small>{node} · {stream}{timestamp ? ` · ${timestamp}` : ''}</small>}
       <span>{message}</span>
     </li>)}</ol>
 })
 
 type LogBoundary = { position: number }
+type LogView = {
+  snapshot?: LogSnapshot
+  lokiStatus?: Exclude<NodeLogStatus, 'observed'>
+  history: ServiceLogHistory
+  failed?: boolean
+  boundary?: LogBoundary
+}
+const emptyLogView: LogView = { history: { rows: [], snapshotKeys: new Set() } }
 
-function LogContent({ label, snapshot, rows, boundary, warning, selectedNode, loki, lokiStatus }: {
+function LogContent({ label, snapshot, rows, boundary, warning, selectedNode, loki, lokiStatus, includeHealth }: {
   label: string; snapshot?: LogSnapshot; rows: ServiceLogRow[]; boundary?: LogBoundary; warning: boolean; selectedNode: boolean
-  loki: boolean; lokiStatus?: Exclude<NodeLogStatus, 'observed'>
+  loki: boolean; lokiStatus?: Exclude<NodeLogStatus, 'observed'>; includeHealth: boolean
 }) {
   const output = useRef<HTMLDivElement>(null)
   const following = useRef(true)
@@ -61,13 +69,15 @@ function LogContent({ label, snapshot, rows, boundary, warning, selectedNode, lo
   const hasAvailableSource = Boolean(snapshot?.sources.some(({ status }) => status === 'ok'))
   const allowEmptyNotice = !loki || current
   const loadingLabel = loki ? 'Loki 로그 조회 중' : '서비스 로그 조회 중'
-  const recentEmpty = snapshot?.sources.some(({ status }) => status === 'unavailable')
-    ? '조회된 스트림의 최근 30분 로그가 없습니다.' : '최근 30분에 확인된 로그가 없습니다.'
+  const hasUnavailableSource = snapshot?.sources.some(({ status }) => status === 'unavailable')
+  const recentEmpty = hasUnavailableSource
+    ? '조회된 스트림의 최근 30분 로그가 없습니다.'
+    : includeHealth ? '최근 30분에 확인된 로그가 없습니다.' : '최근 30분 동안 정상 헬스체크 외에 표시할 로그가 없습니다.'
 
-  useLayoutEffect(() => { following.current = true }, [boundary])
+  useLayoutEffect(() => { following.current = true }, [boundary, includeHealth])
   useLayoutEffect(() => {
     if (following.current && output.current) output.current.scrollTop = output.current.scrollHeight
-  }, [rows, boundary])
+  }, [rows, boundary, includeHealth])
 
   return <>
     {!snapshot && current && <p className="subtle" role="status"><ResourceMark status={{ label: loadingLabel, tone: 'blue' }} />
@@ -81,16 +91,17 @@ function LogContent({ label, snapshot, rows, boundary, warning, selectedNode, lo
     {snapshot && (snapshot.sources.length === 0 ? allowEmptyNotice && <p className="subtle">
       {loki ? recentEmpty : selectedNode ? '이 노드에서 확인된 로그가 없습니다.' : '표시할 로그가 없습니다.'}
     </p>
-      : snapshot.sources.filter(({ status }) => status === 'unavailable').map(({ node: sourceNode, stream }, index) =>
-        <p className="subtle" key={`${sourceNode}/${stream}/${index}`}>{sourceNode} · {stream} 로그를 수집하지 못했습니다.</p>))}
-    {(rows.length > 0 || (loki ? hasAvailableSource && allowEmptyNotice : Boolean(snapshot?.sources.length))) && <div className="console-service-log-output" ref={output}
+      : loki ? hasUnavailableSource && <p className="subtle">일부 로그 스트림을 조회하지 못했습니다.</p>
+        : snapshot.sources.filter(({ status }) => status === 'unavailable').map(({ node: sourceNode, stream }, index) =>
+          <p className="subtle" key={`${sourceNode}/${stream}/${index}`}>{sourceNode} · {stream} 로그를 수집하지 못했습니다.</p>))}
+    {(rows.length > 0 || (loki ? hasAvailableSource && allowEmptyNotice : Boolean(snapshot?.sources.length))) && <div className="console-service-log-output" data-raw={loki || undefined} ref={output}
       role="log" aria-live="off" aria-label={`${label} 로그 출력`} tabIndex={0} onScroll={(event) => {
         const { scrollHeight, scrollTop, clientHeight } = event.currentTarget
         following.current = scrollHeight - scrollTop - clientHeight < 20
       }}>
-      <LogRows rows={past} />
+      <LogRows rows={past} raw={loki} />
       <div className={boundary ? 'console-service-log-since-flush' : undefined}>
-        <LogRows rows={latest} />
+        <LogRows rows={latest} raw={loki} />
         {!latest.length && (boundary || allowEmptyNotice) && <p className="console-service-log-empty subtle">
           {boundary ? '새 로그를 기다리는 중입니다. 위로 스크롤하면 이전 로그를 볼 수 있습니다.' : loki ? recentEmpty : '최근 로그가 없습니다.'}
         </p>}
@@ -105,23 +116,24 @@ type LogViewerProps = { stackId: string } & (
 )
 
 function ServiceLogViewer({ stackId, node, service, availabilityZone }: LogViewerProps) {
-  const [snapshot, setSnapshot] = useState<LogSnapshot>()
-  const [lokiStatus, setLokiStatus] = useState<Exclude<NodeLogStatus, 'observed'>>()
-  const [history, setHistory] = useState<ServiceLogHistory>(() => ({ rows: [], snapshotKeys: new Set() }))
-  const [failed, setFailed] = useState(false)
+  const [includeHealth, setIncludeHealth] = useState(false)
+  const [views, setViews] = useState<Partial<Record<'all' | 'withoutHealth', LogView>>>({})
   const [staleTimestamp, setStaleTimestamp] = useState<string>()
   const [refreshing, setRefreshing] = useState(false)
-  const [boundary, setBoundary] = useState<LogBoundary>()
   const [expanded, setExpanded] = useState(false)
   const dialogId = useId()
   const dialog = useRef<HTMLDialogElement>(null)
   const expandButton = useRef<HTMLButtonElement>(null)
-  const lastCollection = useRef(-Infinity)
   const timer = useRef<number | undefined>(undefined)
   const request = useRef<{ controller: AbortController; refresh: boolean } | undefined>(undefined)
   const nodeId = node?.id
   const nodeName = node?.name
   const loki = !service
+  const filter = loki && !includeHealth ? 'withoutHealth' : 'all'
+  const { snapshot, lokiStatus, history, failed, boundary } = views[filter] ?? emptyLogView
+  const updateView = useCallback((update: (previous: LogView) => LogView) => {
+    setViews((previous) => ({ ...previous, [filter]: update(previous[filter] ?? emptyLogView) }))
+  }, [filter])
 
   const load = useCallback(async function load(refresh = false) {
     if (request.current?.refresh || (!refresh && request.current)) return
@@ -134,7 +146,7 @@ function ServiceLogViewer({ stackId, node, service, availabilityZone }: LogViewe
       const root = '/api/stacks/' + encodeURIComponent(stackId)
       const path = service
         ? root + '/service-logs' + (refresh ? '/refresh?' : '?') + new URLSearchParams({ service })
-        : root + '/nodes/' + encodeURIComponent(nodeId ?? '') + '/logs'
+        : root + '/nodes/' + encodeURIComponent(nodeId ?? '') + '/logs?' + new URLSearchParams({ include_health: String(includeHealth) })
       const signal = service ? controller.signal : AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])
       const response = await fetch(path, { method: service && refresh ? 'POST' : 'GET', cache: 'no-store', signal })
       if (!response.ok) throw new Error('Service log request failed')
@@ -143,25 +155,20 @@ function ServiceLogViewer({ stackId, node, service, availabilityZone }: LogViewe
       const result = service ? parseServiceLogs(payload, stackId, service)
         : parseNodeLogs(payload, stackId, nodeId ?? '', availabilityZone ?? null)
       if (!result) throw new Error('Invalid service log response')
-      const collected = Date.parse(result.collected_at)
-      if (collected < lastCollection.current) return
-      if ('status' in result && result.status !== 'observed') {
-        setLokiStatus(result.status)
-        setFailed(false)
-        return
-      }
-      setLokiStatus(undefined)
-      lastCollection.current = collected
-      const sources = service ? sourcesForNode(result.sources, nodeId ? { id: nodeId, name: nodeName } : undefined) : result.sources
-      const available = service ? sources : sources.filter(({ status }) => status === 'ok')
-      setHistory((previous) => mergeServiceLogHistory(previous, available))
-      setSnapshot({ collected_at: result.collected_at, sources })
-      setFailed(false)
+      updateView((previous) => {
+        if (previous.snapshot && Date.parse(result.collected_at) < Date.parse(previous.snapshot.collected_at)) return previous
+        if ('status' in result && result.status !== 'observed') {
+          return { ...previous, lokiStatus: result.status, failed: false }
+        }
+        const nodeSources = service ? sourcesForNode(result.sources, nodeId ? { id: nodeId, name: nodeName } : undefined) : result.sources
+        const sources = filter === 'withoutHealth' ? withoutSuccessfulHealthChecks(nodeSources) : nodeSources
+        const available = service ? sources : sources.filter(({ status }) => status === 'ok')
+        return { ...previous, lokiStatus: undefined, failed: false,
+          history: mergeServiceLogHistory(previous.history, available),
+          snapshot: { collected_at: result.collected_at, sources } }
+      })
     } catch {
-      if (!controller.signal.aborted) {
-        setLokiStatus(undefined)
-        setFailed(true)
-      }
+      if (!controller.signal.aborted) updateView((previous) => ({ ...previous, lokiStatus: undefined, failed: true }))
     } finally {
       if (request.current?.controller === controller) {
         request.current = undefined
@@ -171,7 +178,7 @@ function ServiceLogViewer({ stackId, node, service, availabilityZone }: LogViewe
         }
       }
     }
-  }, [availabilityZone, nodeId, nodeName, service, stackId])
+  }, [availabilityZone, filter, includeHealth, nodeId, nodeName, service, stackId, updateView])
 
   useEffect(() => {
     void load()
@@ -196,7 +203,7 @@ function ServiceLogViewer({ stackId, node, service, availabilityZone }: LogViewe
 
   function flush() {
     const position = history.rows.at(-1)?.position
-    if (position !== undefined) setBoundary({ position })
+    if (position !== undefined) updateView((previous) => ({ ...previous, boundary: { position } }))
   }
 
   function showFullLog() {
@@ -208,9 +215,17 @@ function ServiceLogViewer({ stackId, node, service, availabilityZone }: LogViewe
   const label = service ? labels[service] : 'Loki'
   const monitored = lokiStatus !== 'not_monitored'
   const content = { label, snapshot: monitored ? snapshot : undefined, rows: monitored ? history.rows : [], boundary,
-    selectedNode: Boolean(node), loki, lokiStatus,
+    selectedNode: Boolean(node), loki, lokiStatus, includeHealth,
     warning: failed || Boolean(collectedAt && collectedAt === staleTimestamp) }
   const actions = <>
+    {loki && <label className="form-check form-switch console-log-health-switch">
+      <input className="form-check-input" type="checkbox" role="switch" checked={includeHealth} onChange={(event) => {
+        request.current?.controller.abort()
+        setRefreshing(false)
+        setIncludeHealth(event.currentTarget.checked)
+      }} />
+      <span>헬스체크 포함</span>
+    </label>}
     <button type="button" className="btn btn-text ops-button" aria-label={loki ? 'Loki 로그 새로고침' : '서비스 로그 새로고침'} aria-busy={refreshing}
       disabled={refreshing} onClick={() => void load(true)}><RefreshCw size={14} aria-hidden="true" />새로고침</button>
     <button type="button" className="btn btn-outline ops-button" disabled={!content.rows.length}

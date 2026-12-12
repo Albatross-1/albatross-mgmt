@@ -15,7 +15,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "api"))
 from app.failover_demo_policy import (  # noqa: E402
     DB_ROLES, DOCUMENTS, FIS_APPROVAL_TAG, PROXY_DOCUMENT,
-    DemoUnavailable, approved_fis_template, managed_instance_ids, matches_document,
+    DemoUnavailable, approved_fis_template, managed_instance_ids, matches_document, state_recovery,
 )
 from app.stack_state import matches_vpc, owned_scope, read_state, web_rows, web_state_root  # noqa: E402
 
@@ -73,7 +73,6 @@ class Target:
     instance_id: str
     arn: str
     role: str
-    volumes: tuple[str, ...]
 
 
 def tags(value: dict) -> dict:
@@ -143,43 +142,26 @@ def discover_targets(aws: Aws, scope, state: dict):
                     or labels.get("Role") not in {"web", "api", *DB_ROLES}):
                 continue
             arn = f"arn:{partition}:ec2:{scope.region}:{scope.account}:instance/{node_id}"
-            volumes = tuple(mapping["Ebs"]["VolumeId"] for mapping in node.get("BlockDeviceMappings", []) if "Ebs" in mapping)
-            if not volumes:
+            if not any("Ebs" in mapping for mapping in node.get("BlockDeviceMappings", [])):
                 raise DemoUnavailable("시연 대상 EC2의 EBS 볼륨을 확인할 수 없습니다.")
-            targets.append(Target(node_id, arn, labels["Role"], volumes))
+            targets.append(Target(node_id, arn, labels["Role"]))
     if not targets:
         raise DemoUnavailable("이 VPC의 Terraform state에 시연용 Web·FastAPI·PostgreSQL EC2가 없습니다.")
     return partition, sorted(targets, key=lambda target: target.instance_id)
 
 
-def encrypted_keys(aws: Aws, targets: list[Target], prefix: str) -> list[str]:
-    requested = set(volume for target in targets for volume in target.volumes)
-    if not requested:
-        return []
-    volumes = aws.call("ec2", "describe-volumes", "--volume-ids", *sorted(requested))["Volumes"]
-    if {volume["VolumeId"] for volume in volumes} != requested:
-        raise DemoUnavailable("이 VPC의 시연 대상 EBS 암호화 정보를 확인할 수 없습니다.")
-    keys = {volume.get("KmsKeyId", "") for volume in volumes if volume.get("Encrypted")}
-    if any(not key.startswith(prefix) for key in keys):
-        raise DemoUnavailable("EBS 암호화 키가 실습 리전과 소유 계정 범위에 있는지 확인하세요.")
-    return sorted(keys)
-
-
-def experiment_policies(partition: str, scope, targets, keys):
+def experiment_policies(partition: str, scope, targets):
     trust = {"Version": VERSION, "Statement": [{
         "Effect": "Allow", "Principal": {"Service": "fis.amazonaws.com"}, "Action": "sts:AssumeRole",
         "Condition": {"StringEquals": {"aws:SourceAccount": scope.account},
                       "ArnLike": {"aws:SourceArn": f"arn:{partition}:fis:{scope.region}:{scope.account}:experiment/*"}},
     }]}
     statements = [
-        {"Effect": "Allow", "Action": ["ec2:StartInstances", "ec2:StopInstances"],
+        {"Effect": "Allow", "Action": ["ec2:StopInstances"],
          "Resource": [target.arn for target in targets]},
         {"Effect": "Allow", "Action": "ec2:DescribeInstances", "Resource": "*",
          "Condition": {"StringEquals": {"aws:RequestedRegion": scope.region}}},
     ]
-    if keys:
-        statements.append({"Effect": "Allow", "Action": "kms:CreateGrant", "Resource": keys,
-                           "Condition": {"Bool": {"kms:GrantIsForAWSResource": "true"}}})
     return trust, {"Version": VERSION, "Statement": statements}
 
 
@@ -240,12 +222,32 @@ def register_documents(aws: Aws, entries: dict):
             raise DemoUnavailable(f"SSM 문서 {name} 버전 1의 활성 상태를 다시 확인하세요.")
 
 
-def bootstrap(stack_id: str, profile: str | None, apply: bool):
+def ensure_current(root, state):
+    current = read_state(root)
+    if ((current["lineage"], current["serial"]) != (state["lineage"], state["serial"])
+            or (root / ".terraform.tfstate.lock.info").exists()):
+        raise DemoUnavailable("Terraform state가 바뀌었습니다. 선택 스택을 다시 확인하세요.")
+
+
+def bootstrap(stack_id: str, profile: str | None, apply: bool, *, documents_only: bool = False):
     root, state, scope = registered_state(stack_id)
     aws = Aws(scope.region, profile)
     partition, targets = discover_targets(aws, scope, state)
     documents = document_entries(aws)
+    if documents_only:
+        if apply:
+            ensure_current(root, state)
+            register_documents(aws, documents)
+            documents = document_entries(aws)
+        ready = sum(content is None for content in documents.values())
+        print(f"선택 스택 {stack_id} · {scope.region} · SSM 문서 {ready}/{len(documents)} 준비")
+        return
     templates = approved_templates(aws, targets)
+    _, managed = state_recovery(state)
+    for target in targets:
+        expected = managed.get(target.instance_id)
+        if expected and templates.get(target.instance_id, {}).get("id") != expected:
+            raise DemoUnavailable("Terraform이 관리하는 FIS 템플릿을 확인하세요. 인프라 구성에서 재기동 예약을 제거한 계획을 검토하거나 --documents-only로 SSM 문서만 준비하세요.")
     role_name = f"albatross-fis-{scope.region}-{scope.vpc_id}"
     role_arn = f"arn:{partition}:iam::{scope.account}:role{ROLE_PATH}{role_name}"
     owner_tags = {MANAGED_TAG: "true", VPC_TAG: scope.vpc_id}
@@ -255,8 +257,7 @@ def bootstrap(stack_id: str, profile: str | None, apply: bool):
     role_exists, existing_policy = False, None
     policy = None
     if own_targets:
-        keys = encrypted_keys(aws, own_targets, f"arn:{partition}:kms:{scope.region}:{scope.account}:key/")
-        trust, policy = experiment_policies(partition, scope, own_targets, keys)
+        trust, policy = experiment_policies(partition, scope, own_targets)
         role_exists, existing_policy = role_policy(aws, role_name, role_arn, owner_tags, trust)
     missing_documents = sum(content is not None for content in documents.values())
     roles = [target.role for target in targets]
@@ -266,10 +267,7 @@ def bootstrap(stack_id: str, profile: str | None, apply: bool):
           f" · FIS 템플릿 {len(templates)}/{len(targets)} 준비")
     if not apply:
         return
-    current = read_state(root)
-    if ((current["lineage"], current["serial"]) != (state["lineage"], state["serial"])
-            or (root / ".terraform.tfstate.lock.info").exists()):
-        raise DemoUnavailable("Terraform state가 바뀌었습니다. 선택 스택을 다시 확인하세요.")
+    ensure_current(root, state)
     register_documents(aws, documents)
     changes = missing_documents + len(needs_template)
     if own_targets and not role_exists:
@@ -293,10 +291,10 @@ def bootstrap(stack_id: str, profile: str | None, apply: bool):
         template = json.loads((ASSET / "fis-template.example.json").read_text(encoding="utf-8"))
         template["targets"]["WebInstance"]["resourceArns"] = [target.arn]
         template["roleArn"] = role_arn
-        template["tags"].update(owner_tags)
-        template["clientToken"] = f"albatross-{scope.vpc_id}-{target.instance_id}"
+        template["tags"].update(owner_tags, AlbatrossFailoverNode=target.instance_id)
+        template["clientToken"] = f"albatross-stop-{scope.vpc_id}-{target.instance_id}"
         if not approved_fis_template(template, target.arn):
-            raise DemoUnavailable("팀 FIS 템플릿의 단일 EC2 대상과 자동 재기동 설정을 확인하세요.")
+            raise DemoUnavailable("팀 FIS 템플릿의 단일 EC2 대상과 중지 전용 설정을 확인하세요.")
         aws.call("fis", "create-experiment-template", payload=template)
     if len(approved_templates(aws, targets)) != len(targets):
         raise DemoUnavailable("AWS에 등록한 FIS 템플릿이 모두 조회되는지 다시 확인하세요.")
@@ -308,9 +306,10 @@ def main():
     parser.add_argument("stack_id", metavar="STACK_ID", help="관리 웹에서 선택한 스택 ID")
     parser.add_argument("--profile", help="같은 계정의 관리자 AWS CLI 프로필")
     parser.add_argument("--apply", action="store_true", help="누락된 AWS 리소스를 실제로 준비")
+    parser.add_argument("--documents-only", action="store_true", help="IAM과 FIS를 건드리지 않고 SSM 문서만 준비")
     args = parser.parse_args()
     try:
-        bootstrap(args.stack_id, args.profile, args.apply)
+        bootstrap(args.stack_id, args.profile, args.apply, documents_only=args.documents_only)
     except (DemoUnavailable, OSError, ValueError, KeyError) as exc:
         print(str(exc) if isinstance(exc, DemoUnavailable) else "스택의 Terraform state와 AWS 응답을 확인하세요.",
               file=sys.stderr)

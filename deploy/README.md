@@ -2,6 +2,10 @@
 
 [처음 설치하기](../docs/operations/team-install.md) · [릴리스 선택하기](releases/README.md) · [환경변수 예시](.env.example)
 
+## 예시 서비스 시간대
+
+서비스 가동 시 Ansible이 Web·API·DB 서버의 시간대를 한국 시간으로 맞춥니다. 설치된 서비스를 다시 켤 때는 [서버 준비 플레이북](../ansible/deployment/prepare-hosts.yml)에서 시간대 설정만 먼저 실행합니다. 관리 VM의 시간대는 바꾸지 않습니다.
+
 ## Grafana 텔레그램 알림
 
 `target-v2-amazon`과 `target-v2-ubuntu`에서 장애·복구 알림을 받으려면 **모니터링 서버를 만들기 전에** 봇 토큰과 채팅 ID를 입력하세요. Grafana는 첫 부팅 때만 설정을 읽으므로 기존 서버에서는 `update`를 실행해도 알림 대상이 바뀌지 않습니다.

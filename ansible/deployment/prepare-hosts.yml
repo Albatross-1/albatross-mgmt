@@ -1,6 +1,6 @@
 ---
 - name: 등록된 AWS 노드의 SSH 연결 대기
-  hosts: "{{ albatross_prepare_hosts | default('web:api:db:db_restore') }}"
+  hosts: "{{ albatross_prepare_hosts | default('web:api:db:db_standby:db_restore') }}"
   gather_facts: false
   any_errors_fatal: true
   vars:
@@ -28,8 +28,8 @@
       changed_when: false
       failed_when: first_boot.rc not in [0, 2]
 
-- name: 설치 전에 Ubuntu와 Debian의 패키지 목록 갱신
-  hosts: "{{ albatross_prepare_hosts | default('web:api:db:db_restore') }}"
+- name: 서비스 시작 전 패키지 저장소와 서버 시간대 준비
+  hosts: "{{ albatross_prepare_hosts | default('web:api:db:db_standby:db_restore') }}"
   become: true
   any_errors_fatal: true
   vars:
@@ -38,3 +38,40 @@
     - name: Debian 계열의 패키지 저장소 준비
       ansible.builtin.include_tasks: tasks/prepare-debian-repositories.yml
       when: ansible_facts.os_family == 'Debian'
+
+    # 설치를 건너뛰고 기존 서비스만 다시 켤 때도 이 블록을 실행한다.
+    - name: Amazon Linux와 Ubuntu의 서비스 로그에 한국 표준시 사용
+      tags: [timezone]
+      when: ansible_facts.distribution in ['Amazon', 'Ubuntu']
+      block:
+        - name: 서울 시간대 파일 확인
+          ansible.builtin.stat:
+            path: /usr/share/zoneinfo/Asia/Seoul
+            get_checksum: false
+            get_mime: false
+          register: seoul_zone
+
+        - name: 시간대 데이터가 없는 서버에 tzdata 설치
+          ansible.builtin.package:
+            name: tzdata
+            state: present
+          environment:
+            DEBIAN_FRONTEND: noninteractive
+          when: not seoul_zone.stat.exists
+
+        - name: 서버의 기본 시간대를 서울로 설정
+          ansible.builtin.file:
+            src: /usr/share/zoneinfo/Asia/Seoul
+            dest: /etc/localtime
+            state: link
+            force: true
+          when: seoul_zone.stat.exists or not ansible_check_mode
+
+        - name: Ubuntu의 시간대 설정 파일도 서울로 통일
+          ansible.builtin.copy:
+            content: "Asia/Seoul\n"
+            dest: /etc/timezone
+            owner: root
+            group: root
+            mode: '0644'
+          when: ansible_facts.distribution == 'Ubuntu'

@@ -2,6 +2,8 @@
 Description=Albatross example FastAPI
 Wants=network-online.target
 After=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 Type=simple
