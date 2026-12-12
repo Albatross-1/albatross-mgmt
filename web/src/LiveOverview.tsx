@@ -22,6 +22,9 @@ import { TerraformSourceControl } from './TerraformSourceControl'
 import type { ManagedStack } from './stackScope'
 import { fetchNodeOverview } from './observations/metricsData'
 import { startPolling } from './observations/polling'
+import { nodeRequestActivity } from './observations/requestActivity'
+import type { NodeRequestActivity } from './observations/requestActivity'
+import { useRequestActivity } from './observations/useRequestActivity'
 import { compareAvailabilityZones, computeStatus, isMonitoringWitness, monitoringConnectionStatus, monitoringForNode, monitoringStatus, serviceObservationsForDisplay, serviceStatus } from './monitoringStatus'
 import type { DeploymentObservation, MonitoringObservation, NodeStatuses } from './monitoringStatus'
 import { NodeStatusList } from './TopologyNodeCard'
@@ -110,11 +113,12 @@ function nginxAccess(traffic: TrafficSnapshot | undefined, stackId: string | und
   return { origin: traffic.example_origin, href: traffic.example_origin }
 }
 
-function InstanceDetails({ instance, subnet, local, statuses, children, workloads, services, targets, example, databaseEndpoint, databaseConnected, databaseCheck, recoveryPhase, healthError, nginx, audit, onAudit }: {
+function InstanceDetails({ instance, subnet, local, statuses, requests, children, workloads, services, targets, example, databaseEndpoint, databaseConnected, databaseCheck, recoveryPhase, healthError, nginx, audit, onAudit }: {
   instance?: AwsInstance
   subnet?: AwsSubnet
   local: boolean
   statuses?: NodeStatuses
+  requests?: NodeRequestActivity
   children?: ReactNode
   workloads: readonly string[]
   services: ServiceObservation[]
@@ -176,7 +180,7 @@ function InstanceDetails({ instance, subnet, local, statuses, children, workload
             <div><span>ALB 접속 주소</span><code>{example.origin}</code></div>
             <a className="btn btn-solid ops-button" href={example.href} target="_blank" rel="noreferrer noopener">접속하기<ExternalLink size={14} aria-hidden="true" /></a>
           </div>}
-          {statuses && <NodeStatusList compute={compute} statuses={statuses} />}
+          {statuses && <NodeStatusList compute={compute} statuses={statuses} requests={requests} />}
           {children}
           {!witness && <>
           {monitoringNode ? <section className="live-services" aria-labelledby="monitoring-service-checks-title">
@@ -301,6 +305,8 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
   const [deployment, setDeployment] = useState<DeploymentObservation>()
   const [consoleRequest, setConsoleRequest] = useState(0)
   const vpcId = state.inventory?.vpc?.id
+  const requestActivity = useRequestActivity(active && awsAvailable, stackId, vpcId, awsVersion, refreshRequest)
+  const requestsFor = (node: AwsInstance) => nodeRequestActivity(requestActivity?.snapshot, node, requestActivity?.recentNodes, requestActivity?.failed)
 
   const terraformAvailable = stack?.terraform_available !== false
   const terraform = useTerraformRun(stackId, active && awsAvailable && terraformAvailable, refreshRequest)
@@ -480,9 +486,9 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
       {(inventory?.vpc || vmware.nodes.length > 0) && (
         <OverviewWorkbench selection={selection} detailTitle={witness ? 'EC2 상세' : undefined} onClose={closeDetails} map={<ArchitectureMap inventory={inventory} traffic={mapTraffic} backup={backup}
           local={vmware.nodes} serviceNamesByNode={serviceNamesByNode} databaseLinks={databaseLinks}
-          selection={selection} onSelect={setSelection} nodeStatus={statusFor} />}>
+          selection={selection} onSelect={setSelection} nodeStatus={statusFor} nodeRequests={requestsFor} />}>
           {selection?.kind === 'node' ? <>
-            <InstanceDetails instance={instance} subnet={selectedSubnet} local={Boolean(vm)} statuses={instance && statusFor(instance)}
+            <InstanceDetails instance={instance} subnet={selectedSubnet} local={Boolean(vm)} statuses={instance && statusFor(instance)} requests={instance && !vm ? requestsFor(instance) : undefined}
               workloads={workloads} example={example} databaseEndpoint={inventory?.database_endpoint}
               services={nodeServices}
               nginx={instance?.role === 'web' ? nginxRecovery.nodes[instance.id] : undefined}

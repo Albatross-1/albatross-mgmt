@@ -26,6 +26,7 @@
 | `POST /api/stacks/{stack_id}/terraform/destroy` | 등록 DB 백업 S3를 보존하며 별도 계획·승인 없이 나머지 관리 리소스의 삭제를 예약한다. |
 | `GET /api/stacks/{stack_id}/terraform/variables`, `POST .../plans`, `GET .../plans/{plan_id}`, `POST .../plans/{plan_id}/confirm` | 허용 변수 값을 편집하고 서버가 저장한 계획을 검토·승인한다. |
 | `GET /api/stacks/{stack_id}/service-logs?service=web\|api\|db\|proxy` | 인증된 운영자가 등록 스택의 서비스별 로그 스냅샷을 조회한다. |
+| `GET /api/stacks/{stack_id}/request-activity` | 선택한 VPC에서 Web·FastAPI 노드별로 최근 5분 요청 건수와 마지막 응답 상태를 조회한다. |
 | `GET /api/stacks/{stack_id}/nodes/{node_id}/logs` | 인증된 운영자가 AWS 노드의 실제 AZ에 등록된 Loki에서 최근 로그를 읽는다. |
 | `GET /api/inventory/aws?stack_id=…`, `GET /api/inventory/vmware` | 선택 스택의 리전·`Project` 태그에서 확인한 VPC와 실제 리소스 및 등록된 VMware 노드를 전달한다. AWS `Name`이 비어 있으면 화면에서 해당 리소스 ID를 사용한다. |
 | `GET /api/metrics/management-host` | 로그인한 관리 콘솔에서 현재 VMware 게스트의 CPU 사용률, RAM 사용량·전체 용량과 관측 시각을 조회한다. |
@@ -80,6 +81,9 @@
 - 웹에서 등록한 VPC는 호스트 SSM 실행기가 등록 목록에서 자동으로 읽는다. 연결한 state의 모니터링 EC2 정보를 우선 사용하고, 관측 전용 VPC는 AWS가 반환한 같은 VPC·프로젝트의 모니터링 EC2를 사용한다. 지표·서비스 상태·Loki 조회 전에 발행된 모니터링 EC2가 요청 노드와 같은 VPC·AZ에서 실행 중인지 다시 대조한다.
 - 팀 Amazon 대상은 Prometheus의 `job=telegraf`, `instance_id`, `az`를 사용한다. 프로젝트 라벨이 없는 표본은 AWS·SSM 범위 검증과 정확한 AZ/EC2 ID 대조가 끝난 뒤 해석한다. `service_health`는 최신 `up=1`인 같은 노드의 서비스 확인이며 `up` 자체는 Telegraf 수집기 확인이다. 배포·중지 여부는 기존 배포 상태에서 읽는다. 서비스 증거가 없으면 표본 대기 또는 조회 불가로 표시한다.
 - A/C 모니터링 EC2의 서비스 상태는 동일 AZ Prometheus의 `up` 표본에서 검증된 EC2의 사설 IP·포트에 해당하는 Prometheus·Grafana·Loki만 읽는다. 프로세스 상주 메모리와 스크레이프 표본은 노드 지표의 선택형 `process_series`로 반환하며 EC2 호스트 지표와 구분한다.
+- 요청 집계는 인증된 스택의 AWS 인벤토리에서 Web·API 노드를 고르고 AZ마다 해당 Loki에서 최신 1,000건까지 읽는다. AZ별 상한에 도달하면 해당 노드에 `truncated=true`를 표시한다. 노드별 `total`, `succeeded`, `last_request_at`, `last_status`를 제공하며 요청 원문과 URL, IP, 쿼리 값은 전달하지 않는다. 정상 조회 결과가 비면 0건이며 조회 불가·권한 부족·준비 중이면 건수는 null이다. 하나의 AZ가 실패해도 다른 AZ의 결과는 유지한다.
+- Web은 Nginx 페이지 GET, API는 FastAPI 로그인·회원 가입·Items 요청만 집계한다. HTTP 2xx와 304가 성공이다. 정적 파일과 헬스체크는 제외한다. 자동 재조회도 요청에 포함되므로 방문자 수나 고유 작업 수로 해석하지 않는다.
+- 노드 로그의 `include_health` 기본값은 true다. false이면 Web·API 노드에서 `/healthz`, `/nginx_status`, `/api/v1/utils/health-check`, `/api/v1/utils/db-readiness`의 GET·HEAD 2xx 응답을 Loki 단계에서 먼저 제외한다. 오류 응답과 본문에 경로가 등장하는 일반 로그는 보존한다.
 - AWS 노드 로그는 같은 스택·VPC·AZ의 Loki 소켓에서 최근 30분 최대 200줄을 조회한다. 예시 서비스의 Telegraf는 Terraform 출력에서 같은 AZ로 연결한 사설 Loki에 로그를 전송하고 `instance_id`, `az`, `project`를 붙인다. API는 Albatross Telegraf가 전송한 로그 본문을 꺼내 기존 응답에 담는다. 수집 로그의 `instance_id`가 현재 EC2 ID와 일치해야 하며, `az` 또는 `project` 라벨이 있으면 인벤토리의 범위와 일치해야 한다. 성공한 빈 응답은 `observed`와 빈 `sources`, 연결 대기·조회 불가·권한 부족·범위 밖은 상태와 빈 `sources`로 반환한다. 미등록 또는 다른 스택의 노드는 404다. 새로고침도 같은 GET이며 VMware·ALB 스냅샷의 기존 계약을 유지한다.
 
 ### 호스트 Terraform 구성 폴더와 재실행 결과

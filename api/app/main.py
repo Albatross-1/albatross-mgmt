@@ -54,6 +54,7 @@ from .inventory import (
     AwsInventory, Instance, MultipleProjectVpcs, describe_vpc, find_vpc, instances_in_vpc, query_inventory, tag,
 )
 from .loki_logs import NodeLogs, read_node_logs
+from .request_activity import RequestActivity, read_activity
 from .management_host import ManagementHostMetrics, ManagementHostSampler
 from .metrics import MetricsSnapshot, ServiceSnapshot, node_metrics, read_metric_display, service_observations
 from .nginx_recovery import Observation, RecoveryHistory, RecoveryStore, nginx_samples
@@ -548,8 +549,7 @@ def scoped_az_monitoring(directory: str, stack: StackConfig | None) -> tuple[AzM
     return monitor, nodes
 
 
-@app.get("/api/stacks/{stack_id}/nodes/{node_id}/logs", response_model=NodeLogs)
-def aws_node_logs(stack_id: StackId, node_id: str, response: Response) -> NodeLogs:
+def loki_scope(stack_id: StackId, response: Response) -> tuple[AzMonitoring | None, list[Instance]]:
     if mode() != "prod":
         raise error(404, "SERVICE_LOGS_DISABLED", "운영 로그는 운영 환경에서 제공됩니다.")
     stack = selected_stack(stack_id)
@@ -559,11 +559,24 @@ def aws_node_logs(stack_id: StackId, node_id: str, response: Response) -> NodeLo
     if not directory:
         raise error(503, "LOKI_CONFIG_MISSING", "운영 로그의 AZ 연결이 설정되지 않았습니다.")
     response.headers["Cache-Control"] = "no-store"
-    monitor, nodes = scoped_az_monitoring(directory, stack)
+    return scoped_az_monitoring(directory, stack)
+
+
+@app.get("/api/stacks/{stack_id}/request-activity", response_model=RequestActivity)
+def request_activity(stack_id: StackId, response: Response) -> RequestActivity:
+    monitor, nodes = loki_scope(stack_id, response)
+    if monitor is None:
+        return RequestActivity(stack_id=stack_id, vpc_id=None, collected_at=datetime.now(UTC), nodes=[])
+    return read_activity(monitor, nodes)
+
+
+@app.get("/api/stacks/{stack_id}/nodes/{node_id}/logs", response_model=NodeLogs)
+def aws_node_logs(stack_id: StackId, node_id: str, response: Response, include_health: bool = True) -> NodeLogs:
+    monitor, nodes = loki_scope(stack_id, response)
     node = next((item for item in nodes if item.id == node_id), None)
     if monitor is None or node is None:
         raise error(404, "LOG_NODE_NOT_FOUND", "선택한 스택의 AWS 인벤토리에서 서버를 찾을 수 없습니다.")
-    return read_node_logs(monitor, node, nodes)
+    return read_node_logs(monitor, node, nodes, include_health=include_health)
 
 
 @app.get("/api/metrics/nodes/{node_id}", response_model=MetricsSnapshot)

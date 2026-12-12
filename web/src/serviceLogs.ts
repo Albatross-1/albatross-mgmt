@@ -59,6 +59,19 @@ export function mergeServiceLogHistory(history: ServiceLogHistory, sources: Serv
   return { rows: rows.length === history.rows.length ? history.rows : rows.slice(-historyLimit), snapshotKeys }
 }
 
+const probePaths = new Set(['/healthz', '/nginx_status', '/api/v1/utils/health-check', '/api/v1/utils/db-readiness'])
+const probeAccessLine = /^(?:\S+ \S+ \S+ \[[^\]\r\n]+\] |(?:INFO:\s+)?\S+ - )"(?:GET|HEAD) (\S+) HTTP\/\d+(?:\.\d+)?" 2\d{2}(?=\s|$)/
+
+export function withoutSuccessfulHealthChecks(sources: ServiceLogSource[]): ServiceLogSource[] {
+  return sources.map((source) => ({
+    ...source,
+    lines: source.lines.filter(({ message }) => {
+      const match = probeAccessLine.exec(message)
+      return !match || !probePaths.has(match[1].split('?')[0].replace(/\/$/, ''))
+    }),
+  }))
+}
+
 export function serviceLogExpiry(collectedAt: string) {
   return Date.parse(collectedAt) + 45_000
 }

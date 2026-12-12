@@ -55,4 +55,8 @@ Terraform 통합 테스트는 Linux에서 Terraform과 Bubblewrap이 PATH에 있
 
 운영 현황의 인벤토리, 서비스 상태, 서버 지표와 Loki 로그는 선택한 VPC의 EC2 확인 결과를 최대 4초 동안 함께 씁니다. AZ별 모니터링 연결과 노드 일치는 각 조회에서 확인합니다. 상세 차트는 `GET /api/metrics/nodes/{node_id}?view=overview`로 요약 시계열을 읽습니다. 기존 요청에서 `view`를 생략하면 전체 시계열을 반환합니다.
 
+운영 현황은 `GET /api/stacks/{stack_id}/request-activity`로 최근 5분 동안 각 서버에 들어온 요청을 확인합니다. Web은 페이지 요청, FastAPI는 로그인·회원 가입과 Items 요청을 셉니다. 헬스체크와 정적 파일은 제외합니다. 화면이 자동으로 다시 보낸 요청도 한 건으로 셉니다.
+
+노드 로그 조회에서 `include_health=false`를 지정하면 Loki가 정상 헬스체크를 먼저 걸러낸 뒤 최근 30분 중 최대 200줄을 반환합니다. 실패한 헬스체크는 남습니다. 이 옵션을 생략하면 기존처럼 전체 로그에서 최근 200줄을 읽습니다.
+
 장애 시연 진행은 `GET /api/stacks/{stack_id}/failover-demo/runs/{run_id}`에서 조회합니다. `vpc_id`, `node_id`, `workload`가 실행 기록과 일치해야 합니다. 가동과 중지의 모의 측정 방법은 [운영 현황 성능 측정](../docs/development/console-benchmark.md)에 있습니다.
