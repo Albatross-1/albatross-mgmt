@@ -65,6 +65,11 @@ class UnixScriptTests(TestCase):
             return cce_checks.script_finding("U-01", self.platform["label"], directory,
                                              self.platform, time.monotonic() + budget)
 
+    def test_not_applicable_exit_two(self):
+        result = {"schema_version": 1, "code": "U-21", "status": "fail",
+                  "reason_code": "not_applicable", "evidence": "journald only"}
+        self.assertEqual(cce_checks.script_result(result, "U-21", 2), ("unknown", "journald only", "not_applicable"))
+
     def test_team_exit_codes(self):
         for exit_code, status, verdict, assessment in (
             (0, "pass", "pass", "automatic"),

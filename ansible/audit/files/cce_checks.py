@@ -130,7 +130,8 @@ def script_result(result, code, returncode):
                 break
         evidence = evidence[:1024]
         if returncode == 2:
-            return "unknown", evidence, "manual"
+            assessment = "not_applicable" if result.get("reason_code") == "not_applicable" else "manual"
+            return "unknown", evidence, assessment
     if status == "not_applicable":
         return "unknown", evidence, "not_applicable"
     if status not in ("pass", "fail"):
