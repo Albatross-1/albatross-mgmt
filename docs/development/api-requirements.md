@@ -178,11 +178,11 @@
 
 ## 실습 VPC 장애·복구 시연
 
-- `GET /api/stacks/{stack_id}/failover-demo`는 `vpc_id`, `node_id`, `workload`를 함께 받는다. 가능 여부와 관계없이 정상 응답의 `scope`에 요청 범위를 돌려준다. `workloads[workload]`는 검증한 대상·대기 DB, `service_enabled`·`ec2_enabled`, 각각의 차단 사유 `message`·`ec2_message`를 포함한다. 이전 수동 등록과 범위가 일치하면 기존 설정도 쓸 수 있다.
-- 자동 대상은 등록한 Terraform state, 해당 리전에서 조회한 AWS VPC 소유권, 같은 VPC에서 실제 관측한 EC2의 ID와 역할로 확인한다. HTTPS 프로브는 확인한 AWS ALB로 연결한다. 별도 주소와 공개 도메인이 없으면 같은 state의 ALB용 실습 인증서와 호스트 이름을 검증한다. Terraform이 관리하는 FIS 템플릿은 해당 ID로 AWS에서 읽어 VPC·EC2 태그, 대상 한 대의 ARN과 재기동 설정을 대조한다. 선택한 노드와 확인창에 표시한 DB Standby가 달라졌으면 시작 요청은 409를 반환한다.
+- `GET /api/stacks/{stack_id}/failover-demo`는 `vpc_id`, `node_id`, `workload`를 함께 받는다. 가능 여부와 관계없이 정상 응답의 `scope`에 요청 범위를 돌려준다. `workloads[workload]`는 검증한 대상·대기 DB, `autonomous_recovery: true`, `service_enabled`·`ec2_enabled`, 각각의 차단 사유 `message`·`ec2_message`를 포함한다. 이전 수동 등록과 범위가 일치하면 기존 설정도 쓸 수 있다.
+- 자동 대상은 등록한 Terraform state, 해당 리전에서 조회한 AWS VPC 소유권, 같은 VPC에서 실제 관측한 EC2의 ID와 역할로 확인한다. HTTPS 프로브는 확인한 AWS ALB로 연결한다. 별도 주소와 공개 도메인이 없으면 같은 state의 ALB용 실습 인증서와 호스트 이름을 검증한다. Terraform이 관리하는 FIS 템플릿은 해당 ID로 AWS에서 읽어 VPC·EC2 태그, 대상 한 대의 ARN과 중지 동작을 대조한다. 자동 기동 예약을 포함한 템플릿을 거부한다. 선택한 노드와 확인창에 표시한 DB Standby가 달라졌으면 시작 요청은 409를 반환한다.
 - 시작 `POST`는 관리 세션·동일 출처, `Idempotency-Key`, 선택한 VPC·EC2와 서비스·작업 종류를 확인한다. 같은 VPC 또는 스택에서 한 시연만 진행하고 Terraform 및 예시 서비스 작업과 함께 실행하지 않는다.
-- 서비스 시연은 팀 공용 SSM 문서로 재시작을 예약한 뒤 한 EC2의 고정 서비스만 중지한다. EC2 시연은 `AlbatrossFailoverDemo=true` 태그로 승인한 FIS 템플릿에서 선택한 EC2 한 대의 자동 재기동을 검증한다. 시작 요청에서 관측과 복구 조건을 다시 확인한다.
-- 복구 결과는 EC2 상태, 앱 응답, DB 승격·쓰기·복제 재합류를 관측한 뒤 저장한다. `GET .../timeline?vpc_id=…`는 스택과 VPC가 일치하는 저장 이벤트를 최신순으로 반환한다.
+- 관리 API는 요청을 보내기 직전에 복구 조건과 대체 경로를 확인한다. 서비스 시연은 고정한 SSM 문서에서 한 서비스의 비정상 종료만 유발한다. Web과 FastAPI는 systemd 재시작을, DB는 Patroni의 복구와 역할을 관측한다. EC2 시연은 두 AZ의 최신 복구 지표와 `AutoRecover` 태그를 확인한 뒤 AWS FIS로 한 대만 중지한다. 관리 API에는 복구 실행 경로를 두지 않는다.
+- `GET .../runs/{run_id}`와 `GET .../timeline`은 실제로 관측한 종료, 대체 응답, systemd 재시작 또는 모니터링 서버의 시작 요청, EC2 실행 상태와 원래 노드 응답을 구분한다. DB 전환에는 승격과 Writer 쓰기·롤백, 기존 노드의 복제 재합류가 필요하다. 원래 Primary가 계속 쓰기를 처리하면 별도 기록한다. 전환이나 복구 주체를 확인하지 못한 실행은 `unverified`로 남긴다. 이전 시연의 기록은 유지한다.
 
 ## VPC 목록 표시 설정
 

@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 from botocore.exceptions import BotoCoreError, ClientError
 from pydantic import BaseModel
 
-from .failover_demo_policy import DB_ROLES, DemoUnavailable, managed_instance_ids, matches_document
+from .failover_demo_policy import DB_ROLES, DemoUnavailable, managed_instance_ids, matches_document, state_recovery
 from .failover_demo_routes import APP_PATHS, ApiTarget, AppTarget, DbTarget, DemoConfig, NodeId
 from .failover_demo_state import DemoWorkload
 from .inventory import AwsInventory, describe_vpc
@@ -29,28 +29,6 @@ class ManagedVpc:
     outputs: dict
     lab_certificate: str | None = field(default=None, repr=False)
     templates: dict[str, str] = field(default_factory=dict)
-
-
-def state_recovery(state: dict) -> tuple[str | None, dict[str, str]]:
-    # Read the public ALB certificate only. The TLS private key stays in state.
-    certificate = None
-    templates = {}
-    for resource in state["resources"]:
-        if resource.get("mode") != "managed" or resource.get("module"):
-            continue
-        kind = resource.get("type"), resource.get("name")
-        for item in resource["instances"]:
-            if item.get("deposed"):
-                continue
-            attributes = item["attributes"]
-            if kind == ("tls_self_signed_cert", "lab") and item.get("index_key") == "alb":
-                certificate = attributes.get("cert_pem")
-            if kind == ("aws_fis_experiment_template", "demo"):
-                node = (attributes.get("tags") or {}).get("AlbatrossFailoverNode")
-                template_id = attributes.get("id")
-                if node and isinstance(template_id, str) and re.fullmatch(r"EXT[a-zA-Z0-9]{1,61}", template_id):
-                    templates[node] = template_id
-    return certificate, templates
 
 
 def managed_vpc(stack: StackConfig, vpc_id: str, ec2, sts) -> ManagedVpc:

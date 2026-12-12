@@ -1,4 +1,5 @@
 import { Activity, Check, Clock3, Minus, Network, Server, TriangleAlert } from 'lucide-react'
+import { formatTime } from './time'
 import { WorkloadMark } from './visuals'
 import type { NodeStatuses } from './monitoringStatus'
 import type { NodeRequestActivity } from './observations/requestActivity'
@@ -20,6 +21,10 @@ export function NodeStatusList({ compute, statuses, requests }: {
     {statuses.service && <span className="node-status-line" data-tone={statuses.service.tone}>
       <Activity size={16} strokeWidth={2} aria-hidden="true" /><strong>서비스 상태</strong><span className="node-status-value">{statuses.service.label}</span>
     </span>}
+    {statuses.observed && <span className="node-status-line" data-tone="blue">
+      <span>시연 · {statuses.observed.label}</span>
+      <time className="node-status-value" dateTime={statuses.observed.at}>{formatTime(Date.parse(statuses.observed.at))}</time>
+    </span>}
     {requests && <span key={requests.recentRequest ?? 'requests'} className="node-status-line node-request-activity"
       title={requests.description} data-recent={Boolean(requests.recentRequest)}>
       <span>{requests.label}</span><span className="node-status-value">{requests.value}</span>
@@ -36,7 +41,8 @@ export function TopologyNodeCard({ id, name, compute, workloads, statuses, priva
   return <button type="button" id={'topology-node:' + id} className="flow-node" aria-controls="resource-inspector"
     aria-pressed={selected} onClick={onSelect}
     aria-label={[title, name, privateIp ? '사설 IP ' + privateIp : undefined, albTarget ? 'ALB 등록 대상' : undefined,
-      compute + ' 상태 ' + statuses.compute.label, statuses.service && '서비스 상태 ' + statuses.service.label, requests?.description]
+      compute + ' 상태 ' + statuses.compute.label, statuses.service && '서비스 상태 ' + statuses.service.label,
+      statuses.observed && '시연 ' + statuses.observed.label + ' ' + formatTime(Date.parse(statuses.observed.at)), requests?.description]
       .filter(Boolean).join(' · ')}>
     <span className="flow-node-identity"><WorkloadMark names={workloads} /><strong>{title}</strong></span>
     <span className="flow-node-meta">

@@ -5,7 +5,8 @@ import { albStatus } from './albTargetStatus'
 import { catalogHasChecks, useAuditCatalog } from './auditApi'
 import type { AuditScope } from './auditApi'
 import { FailoverDemo } from './FailoverDemo'
-import type { Workload } from './FailoverDemo'
+import type { DemoRun, Workload } from './FailoverDemo'
+import { nodeObservation } from './failoverScope'
 import { fetchAwsInventory } from './observations/awsInventory'
 import type { AwsInstance, AwsInventory, AwsSubnet } from './observations/awsInventory'
 import { databaseEvidence } from './databaseEvidence'
@@ -301,6 +302,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
   const [applyPending, setApplyPending] = useState(false)
   const [planPending, setPlanPending] = useState(false)
   const [terraformBusy, setTerraformBusy] = useState(false)
+  const [demo, setDemo] = useState<DemoRun>()
   const [serviceBusy, setServiceBusy] = useState(false)
   const [deployment, setDeployment] = useState<DeploymentObservation>()
   const [consoleRequest, setConsoleRequest] = useState(0)
@@ -433,7 +435,10 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
 
   const healthFailure: MonitoringObservation | undefined = serviceHealth.error ? { status: 'unavailable' } : undefined
   function statusFor(node: AwsInstance): NodeStatuses {
-    return { compute: computeStatus(node), service: serviceStatus(node, observedServices.get(node.id) ?? [],
+    const observed = demo && active && node.id && demo.stack_id === stackId && demo.vpc_id === vpcId
+      && demo.target.id === selectedId && demo.workload === demoWorkload && !vm && !serviceBusy && !terraformBusy
+      ? nodeObservation(demo, node.id) : undefined
+    return { compute: computeStatus(node), observed, service: serviceStatus(node, observedServices.get(node.id) ?? [],
       nodeMonitoring.get(node.id) ?? healthFailure, lifecycle) }
   }
 
@@ -497,7 +502,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
               databaseConnected={connectedDatabases.has(instance?.id ?? '')} healthError={serviceHealth.error} audit={audit} onAudit={onAudit}
               recoveryPhase={recovery && recovery.target_id === instance?.id ? recovery.phase : undefined}>
               {active && stackId && vpcId && instance && !vm && demoWorkload && <FailoverDemo
-                key={stackId + ':' + vpcId + ':' + instance.id + ':' + demoWorkload} stackId={stackId} vpcId={vpcId} nodeId={instance.id} workload={demoWorkload}
+                key={stackId + ':' + vpcId + ':' + instance.id + ':' + demoWorkload} stackId={stackId} vpcId={vpcId} nodeId={instance.id} workload={demoWorkload} onObservation={setDemo}
                 busy={terraformBusy || terraformActive || applyPending || planPending || serviceBusy} />}
             </InstanceDetails>
             {active && instance && !witness && <Fragment key={instance.id}>

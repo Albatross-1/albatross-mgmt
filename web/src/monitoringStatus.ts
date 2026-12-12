@@ -6,7 +6,7 @@ import type { ResourceStatus } from './visuals'
 export type MonitoringStatus = 'observed' | 'preparing' | 'awaiting_samples' | 'unavailable' | 'permission_denied' | 'not_monitored'
 export type MonitoringObservation = { status: MonitoringStatus; reason?: string | null }
 export type NodeMonitoring = MonitoringObservation & { availability_zone: string | null }
-export type NodeStatuses = { compute: ResourceStatus; service?: ResourceStatus }
+export type NodeStatuses = { compute: ResourceStatus; service?: ResourceStatus; observed?: { label: string; at: string } }
 export type DeploymentObservation = { state: string; vpc_id: string | null; observed_at: string | null }
 
 export const monitoringStatus: Record<MonitoringStatus, ResourceStatus> = {

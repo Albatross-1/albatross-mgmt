@@ -13,6 +13,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app import failover_demo as demo
+from app import failover_demo_recovery as recovery
+from app.failover_demo_state import demo_active
 from app import failover_demo_routes as routes
 from app import failover_demo_selection as selection
 from app.auth import require_session
@@ -33,6 +35,7 @@ WITNESS = "i-0123456789abcdef6"
 DB_IPS = {DB_WEST: "10.0.2.4", DB_EAST: "10.0.3.5"}
 ACCOUNT = "111122223333"
 REGION = "ap-northeast-2"
+MONITORS = {REGION+"a": "i-0123456789abcdef7", REGION+"c": "i-0123456789abcdef8"}
 ALB_DNS = f"test-alb-0001.{REGION}.elb.amazonaws.com"
 EDGE = f"arn:aws:elasticloadbalancing:{REGION}:{ACCOUNT}:loadbalancer/app/test/1"
 GROUP = f"arn:aws:elasticloadbalancing:{REGION}:{ACCOUNT}:targetgroup/test-web/2"
@@ -64,7 +67,7 @@ def document_fixture(name):
 class DemoPolicyTests(TestCase):
     def test_admits_one_recoverable_fis_target_and_rejects_other_actions(self):
         demo.verify_fis_template(fis_template(), TARGET_ARN)
-        for change in ("foreign", "multi", "shutdown", "no_restart", "terminate"):
+        for change in ("foreign", "multi", "shutdown", "scheduled_restart", "terminate"):
             with self.subTest(change=change):
                 template = fis_template()
                 targets = template["targets"]["WebInstance"]
@@ -75,8 +78,8 @@ class DemoPolicyTests(TestCase):
                     targets["resourceArns"].append(TARGET_ARN.replace(WEST, EAST))
                 elif change == "shutdown":
                     action["parameters"]["skipOsShutdown"] = "true"
-                elif change == "no_restart":
-                    action["parameters"].pop("startInstancesAfterDuration")
+                elif change == "scheduled_restart":
+                    action["parameters"]["startInstancesAfterDuration"] = "PT1M"
                 else:
                     action["actionId"] = "aws:ec2:terminate-instances"
                 with self.assertRaises(demo.DemoUnavailable):
@@ -119,10 +122,13 @@ class DemoIntegrationTests(TestCase):
             "ssm": self.ssm, "fis": self.fis, "sts": self.sts,
         }[service]))
         self.ssm.describe_instance_information.return_value = {"InstanceInformationList": [
-            {"InstanceId": WEST, "PingStatus": "Online", "PlatformType": "Linux"},
+            {"InstanceId": WEST, "PingStatus": "Online", "PlatformType": "Linux", "AgentVersion": "3.3.2746.0"},
         ]}
         self.ssm.send_command.return_value = {"Command": {"CommandId": "command-1"}}
-        self.ssm.get_command_invocation.return_value = {"Status": "Success"}
+        self.ssm.get_document.side_effect = lambda Name, **_: document_fixture(Name)
+        self.ssm.get_command_invocation.side_effect = lambda **_: self.fault_result()
+        self.samples = self.enterContext(patch.object(recovery, "recovery_samples", side_effect=self.monitor_samples))
+        self.fault_at = None
         self.fis.get_experiment_template.return_value = {"experimentTemplate": fis_template()}
         self.fis.start_experiment.return_value = {"experiment": {"id": "experiment-1"}}
         self.fis.get_experiment.return_value = {"experiment": {"state": {"status": "running"}}}
@@ -146,6 +152,23 @@ class DemoIntegrationTests(TestCase):
         DemoStore()
         self.addCleanup(self.clear_fixture)
 
+    def fault_result(self):
+        if self.fault_at is None:
+            self.fault_at = datetime.now(UTC).timestamp()
+        return {"Status": "Success", "ResponseCode": 0, "StandardOutputContent": json.dumps({
+            "terminated_at": self.fault_at, "systemd_restart_at": self.fault_at + 0.000001,
+        })}
+
+    def monitor_samples(self, stack_id, region, vpc_id, target, monitors, *, before_stop):
+        self.assertEqual((stack_id, region, vpc_id, monitors), (self.stack_id, REGION, VPC, MONITORS))
+        if before_stop:
+            return dict.fromkeys(MONITORS, 1.0)
+        run = DemoStore().active_for(stack_id, vpc_id)
+        self.assertEqual(run.target.id, target)
+        if self.west_state != "running" or getattr(self, "states", {}).get(target, "running") != "running":
+            return {}
+        return {REGION+"c": run.outage_at.timestamp() + 0.000001}
+
     def clear_fixture(self):
         with connect(TEST_DSN) as connection:
             connection.execute("""DELETE FROM public.albatross_failover_demo_event WHERE run_id IN
@@ -162,6 +185,8 @@ class DemoIntegrationTests(TestCase):
                           private_ip=None, state=state, role="web") for instance_id, name, az, state in (
             (WEST, "api-c", "a", self.west_state), (EAST, None, "c", "running"),
         )]
+        nodes.extend(Instance(id=node, name=zone, subnet_id=None, availability_zone=zone, instance_type="fixture",
+                              private_ip=None, state="running", role="monitoring") for zone, node in MONITORS.items())
         vpc = Vpc(id=VPC, name="fixture", state="available", cidrs=["10.0.0.0/16"])
         inventory = AwsInventory(region=REGION, project="fixture", vpc=vpc, subnets=[], instances=nodes,
                                  collected_at=datetime.now(UTC))
@@ -224,7 +249,7 @@ class DemoIntegrationTests(TestCase):
             TEMPLATE_ID: WEST, "EXTApi": API_WEST, "EXTDbWest": DB_WEST, "EXTDbEast": DB_EAST,
         }[id])}
         self.ssm.describe_instance_information.side_effect = lambda Filters: {"InstanceInformationList": [
-            {"InstanceId": Filters[0]["Values"][0], "PingStatus": "Online", "PlatformType": "Linux"},
+            {"InstanceId": Filters[0]["Values"][0], "PingStatus": "Online", "PlatformType": "Linux", "AgentVersion": "3.3.2746.0"},
         ]}
         self.ssm.send_command.side_effect = self.demo_command
         self.ssm.get_command_invocation.side_effect = lambda CommandId, **_: self.invocations[CommandId]
@@ -274,6 +299,8 @@ class DemoIntegrationTests(TestCase):
             data = {"http_status": 200, "node_token": node_token(response)}
         command = str(uuid4())
         self.invocations[command] = {"Status": "Success", "ResponseCode": 0, "StandardOutputContent": json.dumps(data)}
+        if action == "pause":
+            self.invocations[command] = self.fault_result()
         return {"Command": {"CommandId": command}}
 
     def observe(self):
@@ -303,7 +330,7 @@ class DemoIntegrationTests(TestCase):
             "web": [{"node_id": WEST, "fis_template_id": TEMPLATE_ID}, {"node_id": EAST}],
         }}), encoding="utf-8")
         self.ssm.describe_instance_information.return_value = {"InstanceInformationList": [
-            {"InstanceId": EAST, "PingStatus": "Online", "PlatformType": "Linux"},
+            {"InstanceId": EAST, "PingStatus": "Online", "PlatformType": "Linux", "AgentVersion": "3.3.2746.0"},
         ]}
         selected = self.http.get(self.base, params={"node_id": EAST}).json()["workloads"]["web"]
         self.assertEqual(selected["target"]["id"], EAST)
@@ -360,7 +387,7 @@ class DemoIntegrationTests(TestCase):
                     "tags": {"Project": "fixture"}, "cidr_block": "10.0.0.0/16",
                 }}]},
                 {"type": "aws_instance", "mode": "managed",
-                 "instances": [{"attributes": {"id": node_id}} for node_id in node_ids]},
+                 "instances": [{"attributes": {"id": node_id}} for node_id in (*node_ids, *MONITORS.values())]},
             ],
         }
         (workspace / "terraform.tfstate").write_text(json.dumps(state), encoding="utf-8")
@@ -417,6 +444,7 @@ class DemoIntegrationTests(TestCase):
         progress = self.http.get(read_path, params=scope)
         self.assertEqual(progress.status_code, 200)
         self.assertEqual(progress.json()["run_id"], key)
+        self.assertTrue(demo_active(self.stack_id))
         for mismatch in ({"node_id": WEST}, {"vpc_id": OTHER_VPC}, {"workload": "api"}):
             self.assertEqual(self.http.get(read_path, params={**scope, **mismatch}).status_code, 404)
         self.assertEqual(self.catalog.call_count, before_queries)
@@ -434,7 +462,7 @@ class DemoIntegrationTests(TestCase):
         self.observe()
         self.assertEqual(self.selected_view(node=EAST)["run"]["phase"], "completed")
         self.assertEqual({event["kind"] for event in self.timeline()},
-                         {"requested", "accepted", "service_down", "other_response", "service_up", "completed"})
+                         {"requested", "accepted", "service_down", "systemd_restart", "other_response", "service_up", "completed"})
 
     def test_unmanaged_or_mismatched_scope_never_dispatches(self):
         self.managed_stack(node_ids=(WEST,))
@@ -464,10 +492,10 @@ class DemoIntegrationTests(TestCase):
         self.assertTrue(selected["ec2_enabled"])
         self.assertEqual(self.start().status_code, 409)
         # Change the provider template after the status response and before approval.
-        chosen["actions"]["StopWeb"]["parameters"].pop("startInstancesAfterDuration")
+        chosen["actions"]["StopWeb"]["parameters"]["startInstancesAfterDuration"] = "PT2M"
         self.assertEqual(self.start("ec2").status_code, 409)
         self.fis.start_experiment.assert_not_called()
-        chosen["actions"]["StopWeb"]["parameters"]["startInstancesAfterDuration"] = "PT1M"
+        chosen["actions"]["StopWeb"]["parameters"].pop("startInstancesAfterDuration")
         submitted = self.start("ec2")
         self.assertEqual(submitted.status_code, 202, submitted.text)
         self.fis.start_experiment.assert_called_once_with(experimentTemplateId=TEMPLATE_ID,
@@ -606,8 +634,8 @@ class DemoIntegrationTests(TestCase):
         self.assertEqual(response.json()["run"]["phase"], "completed", response.text)
         events = self.timeline()
         self.assertEqual({event["kind"] for event in events},
-                         {"requested", "accepted", "service_down", "other_response", "service_up", "completed"})
-        self.assertEqual(len(events), 6)
+                         {"requested", "accepted", "service_down", "systemd_restart", "other_response", "service_up", "completed"})
+        self.assertEqual(len(events), 7)
         self.assertEqual(self.timeline(OTHER_VPC), [])
 
     def test_uncertain_ssm_submission_reconciles_without_sending_another_command(self):
@@ -616,6 +644,7 @@ class DemoIntegrationTests(TestCase):
         submitted = self.start(key=key)
         self.assertEqual(submitted.status_code, 202, submitted.text)
         self.assertEqual(submitted.json()["phase"], "requested")
+        self.ssm.get_command_invocation.side_effect = lambda **_: {"Status": "InProgress"}
         self.ssm.list_commands.return_value = {"Commands": [
             {"CommandId": "unrelated-command", "Comment": "another job", "InstanceIds": [WEST]},
             {"CommandId": "actual-command", "Comment": f"Albatross demo {key} pause", "InstanceIds": [WEST]},
@@ -640,17 +669,20 @@ class DemoIntegrationTests(TestCase):
         self.fis.start_experiment.assert_called_once_with(experimentTemplateId=TEMPLATE_ID,
             clientToken=submitted.json()["run_id"], tags={"AlbatrossDemoRun": submitted.json()["run_id"]})
         self.west_state, self.west_health = "stopped", "unused"
-        self.assertTrue(self.http.get(self.base).json()["restore_allowed"])
+        self.assertTrue(self.http.get(self.base).json()["run"]["outage_at"])
         self.probes.return_value = [self.probe(EAST)]
         self.http.get(self.base).raise_for_status()
         restore_url = self.base + "/" + submitted.json()["run_id"] + "/restore"
-        self.assertEqual(self.http.post(restore_url, headers=ORIGIN).status_code, 202)
-        self.assertEqual(self.http.post(restore_url, headers=ORIGIN).status_code, 202)
-        self.ec2.start_instances.assert_called_once_with(InstanceIds=[WEST])
+        self.assertEqual(self.http.post(restore_url, headers=ORIGIN).status_code, 404)
+        self.ec2.start_instances.assert_not_called()
         self.west_state = "running"
         self.fis.get_experiment.return_value["experiment"]["state"]["status"] = "completed"
         self.http.get(self.base).raise_for_status()
-        self.assertIn("ec2_running", [event["kind"] for event in self.timeline()])
+        events = {event["kind"]: event for event in self.timeline()}
+        self.assertIn("ec2_running", events)
+        self.assertEqual(events["monitor_start"]["monitor_zone"], REGION+"c")
+        self.assertLess(events["ec2_down"]["observed_at"], events["monitor_start"]["observed_at"])
+        self.assertLess(events["monitor_start"]["observed_at"], events["ec2_running"]["observed_at"])
         self.assertNotIn("web_rejoined", [event["kind"] for event in self.timeline()])
         self.west_health = "healthy"
         self.probes.return_value = [self.probe(WEST)]
@@ -668,12 +700,12 @@ class DemoIntegrationTests(TestCase):
         self.assertEqual(self.start(key=key).status_code, 409)
         self.assertEqual(self.start(workload="db", node=DB_WEST, standby=DB_EAST).status_code, 409)
         self.ssm.send_command.assert_called_once()
+        self.api_health[API_WEST] = "unhealthy"
         view = self.http.get(self.base).json()
         self.assertEqual(view["active_run"]["workload"], "api")
         self.assertFalse(view["workloads"]["web"]["service_enabled"])
         self.assertFalse(view["workloads"]["db"]["ec2_enabled"])
 
-        self.api_health[API_WEST] = "unhealthy"
         self.api_responder = EAST
         self.observe()
         self.observe()
@@ -725,6 +757,9 @@ class DemoIntegrationTests(TestCase):
         self.assertEqual(self.http.get(self.base).json()["active_run"]["phase"], "restoring")
         self.api_responder = API_WEST
         self.observe()
+        self.assertTrue(self.http.get(self.base).json()["active_run"])
+        with patch.object(demo, "OBSERVATION_WINDOW", timedelta(0)):
+            self.observe()
         self.assertEqual(self.http.get(self.base).json()["workloads"]["api"]["run"]["phase"], "unverified")
         self.assertNotIn("completed", {item["kind"] for item in self.timeline()})
 
@@ -765,9 +800,8 @@ class DemoIntegrationTests(TestCase):
         self.observe()
         self.assertEqual(self.http.get(self.base).json()["active_run"]["phase"], "restoring")
         restore = f"{self.base}/{run['run_id']}/restore"
-        self.assertEqual(self.http.post(restore, headers=ORIGIN).status_code, 202)
-        self.assertEqual(self.ssm.send_command.call_args.kwargs["InstanceIds"], [DB_WEST])
-        self.assertEqual(self.ssm.send_command.call_args.kwargs["Parameters"], {"Action": ["restore"]})
+        self.assertEqual(self.http.post(restore, headers=ORIGIN).status_code, 404)
+        self.assertFalse(any(call.kwargs["Parameters"]["Action"] == ["restore"] for call in self.ssm.send_command.call_args_list))
         self.db_roles[DB_WEST] = "streaming"
         self.upstream_address = "10.0.2.97"
         self.observe()
@@ -824,3 +858,83 @@ class DemoIntegrationTests(TestCase):
         self.assertEqual(run["workload"], "web")
         self.assertIsNotNone(run["outage_at"])
         self.assertEqual({event["workload"] for event in self.timeline()}, {"web"})
+
+
+    def test_fast_recovery_is_not_a_failover(self):
+        self.start().raise_for_status()
+        self.observe()
+        self.probes.return_value = [self.probe(EAST)]
+        self.observe()
+        self.probes.return_value = [self.probe(WEST)]
+        self.observe()
+        events = {item["kind"] for item in self.timeline()}
+        self.assertTrue({"service_down", "systemd_restart", "service_up", "unverified"} <= events)
+        self.assertFalse({"completed", "other_response"} & events)
+        self.ssm.send_command.assert_called_once()
+        self.assertFalse(demo_active(self.stack_id))
+
+    def test_old_document_and_unproven_outage(self):
+        with patch.object(self.ssm, "get_document", return_value={}) as check:
+            self.assertEqual(self.start().status_code, 409)
+            check.assert_called_once()
+        self.ssm.send_command.assert_not_called()
+        self.ssm.get_command_invocation.side_effect = lambda **_: {"Status": "Success", "ResponseCode": 0}
+        self.start().raise_for_status()
+        self.west_health = "unhealthy"
+        self.observe()
+        self.assertEqual({item["kind"] for item in self.timeline()}, {"requested", "accepted", "unverified"})
+
+    def test_original_primary_returns_without_switch(self):
+        self.configure_workloads()
+        self.start(workload="db", node=DB_WEST, standby=DB_EAST).raise_for_status()
+        self.db_roles[DB_EAST] = "waiting"
+        self.observe()
+        self.assertTrue(demo_active(self.stack_id))
+        self.db_roles[DB_EAST] = "streaming"
+        self.observe()
+        events = {event["kind"] for event in self.timeline()}
+        self.assertTrue({"service_down", "db_primary_returned", "unverified"} <= events)
+        self.assertFalse({"db_promoted", "db_replica_rejoined", "completed"} & events)
+
+    def test_missing_or_disabled_monitors_block_only_ec2_and_are_rechecked(self):
+        self.assertTrue(self.selected_view()["ec2_enabled"])
+        for samples in ({}, {REGION+"a": 1}, {REGION+"a": 1, REGION+"c": 0}):
+            with patch.object(recovery, "recovery_samples", return_value=samples):
+                self.assertFalse(self.selected_view()["ec2_enabled"])
+                self.assertTrue(self.selected_view()["service_enabled"])
+                self.assertEqual(self.start("ec2").status_code, 409)
+        instance = self.ec2.describe_instances.return_value["Reservations"][0]["Instances"][0]
+        instance["Tags"] = [{"Key": "AutoRecover", "Value": "false"}]
+        self.assertIn("AutoRecover", self.selected_view()["ec2_message"])
+        self.assertEqual(self.start("ec2").status_code, 409)
+        self.fis.start_experiment.assert_not_called()
+
+    def test_ec2_manual_start_or_old_monitor_evidence_does_not_prove_recovery(self):
+        self.start("ec2").raise_for_status()
+        self.fis.get_experiment.return_value = {"experiment": {"state": {"status": "completed"}}}
+        self.observe()
+        self.assertTrue(demo_active(self.stack_id))
+        self.west_state, self.west_health = "stopped", "unused"
+        self.observe()
+        self.probes.return_value = [self.probe(EAST)]
+        self.observe()
+        self.west_state, self.west_health = "running", "healthy"
+        self.probes.return_value = [self.probe(WEST)]
+        with patch.object(recovery, "recovery_samples", return_value={REGION+"a": 1}):
+            self.observe()
+            self.assertTrue(demo_active(self.stack_id))
+            with patch.object(demo, "OBSERVATION_WINDOW", timedelta(0)):
+                self.observe()
+        events = {event["kind"] for event in self.timeline()}
+        self.assertTrue({"ec2_running", "web_rejoined", "unverified"} <= events)
+        self.assertFalse({"completed", "monitor_start"} & events)
+        self.ec2.start_instances.assert_not_called()
+
+    def test_monitoring_loss_expires_without_restoring_from_management(self):
+        self.start().raise_for_status()
+        self.catalog.side_effect = OSError("unavailable")
+        with patch.object(demo, "OBSERVATION_WINDOW", timedelta(0)):
+            self.observe()
+        self.assertFalse(demo_active(self.stack_id))
+        self.assertIn("unverified", {event["kind"] for event in self.timeline()})
+        self.ssm.send_command.assert_called_once()

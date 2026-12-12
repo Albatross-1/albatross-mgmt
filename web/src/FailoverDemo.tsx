@@ -10,18 +10,20 @@ export type DemoNode = { id: string; name: string; zone: string }
 type Node = DemoNode
 type Evidence = { node: Node; http_status: number; requested_at: string }
 export type DemoWrite = { node: Node; via: Node; observed_at: string }
-type Run = { run_id: string; stack_id: string; vpc_id: string; workload?: Workload; kind: Kind; phase: Phase; target: Node;
+export type DemoRun = { run_id: string; stack_id: string; vpc_id: string; workload?: Workload; kind: Kind; phase: Phase; target: Node;
   standby?: Node | null; db_promoted_at?: string | null; db_write?: DemoWrite | null; db_replica_rejoined_at?: string | null;
-  ec2_running_at?: string | null; restore_requested_at?: string | null;
+  ec2_running_at?: string | null; monitor_start_at?: string | null; monitor_zone?: string | null;
+  systemd_restart_at?: string | null; db_primary_returned_at?: string | null; autonomous?: boolean;
   outage_at: string | null; other_response: Evidence | null; recovered_response: Evidence | null; message: string | null }
+type Run = DemoRun
 type WorkloadView = { target: Node | null; standby?: Node | null; message: string | null; run: Run | null;
-  service_enabled: boolean; ec2_enabled: boolean; ec2_message?: string | null; restore_allowed: boolean }
+  service_enabled: boolean; ec2_enabled: boolean; ec2_message?: string | null; autonomous_recovery?: boolean }
 type View = { stack_id: string; vpc_id: string | null; scope?: FailoverScope; message?: string | null;
   workloads?: Partial<Record<Workload, WorkloadView>>; active_run?: Run | null }
 type Selection = { scope: FailoverScope; kind: Kind; target: Node; standby?: Node | null }
 
 export const workloadNames = { web: 'Web', api: 'FastAPI', db: 'PostgreSQL' }
-const services = { web: 'Nginx', api: 'FastAPI', db: 'Patroni' }
+const services = { web: 'Nginx', api: 'FastAPI', db: 'PostgreSQL' }
 const actionLabels: Record<Kind, string> = { service: '모의 서비스 중지', ec2: '모의 서버 중지' }
 const isActive = (run?: Run | null) => run?.phase === 'requested' || run?.phase === 'running' || run?.phase === 'restoring'
 const idlePollInterval = 5_000
@@ -65,14 +67,17 @@ function Result({ run }: { run: Run }) {
     {run.other_response && <Observation label="다른 AZ 응답" evidence={run.other_response} />}
     {run.db_promoted_at && run.standby && <p>새 Primary 승격 · {run.standby.name} · <EvidenceTime at={run.db_promoted_at} /></p>}
     {run.db_write && <p>Writer 쓰기 확인 · {run.db_write.node.name} · {run.db_write.via.name} 경유 · <EvidenceTime at={run.db_write.observed_at} /></p>}
+    {run.systemd_restart_at && <p>systemd 재시작 확인 · <EvidenceTime at={run.systemd_restart_at} /></p>}
+    {run.monitor_start_at && <p>모니터링 서버가 EC2 시작 요청 · {run.monitor_zone} · <EvidenceTime at={run.monitor_start_at} /></p>}
+    {run.db_primary_returned_at && <p>기존 Primary 쓰기·복제 확인 · <EvidenceTime at={run.db_primary_returned_at} /></p>}
     {run.ec2_running_at && <p>EC2 재기동 · {run.target.name} · <EvidenceTime at={run.ec2_running_at} /></p>}
     {run.db_replica_rejoined_at && <p>기존 DB 복제 재합류 · {run.target.name} · <EvidenceTime at={run.db_replica_rejoined_at} /></p>}
     {run.recovered_response && <Observation label={`원래 ${workloadNames[workload]} 응답 복귀`} evidence={run.recovered_response} />}
   </div>
 }
 
-export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy }: {
-  stackId: string; vpcId: string; nodeId: string; workload: Workload; busy: boolean
+export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy, onObservation }: {
+  stackId: string; vpcId: string; nodeId: string; workload: Workload; busy: boolean; onObservation: (run?: DemoRun) => void
 }) {
   const base = '/api/stacks/' + encodeURIComponent(stackId) + '/failover-demo'
   const scope: FailoverScope = { vpc_id: vpcId, node_id: nodeId, workload }
@@ -98,6 +103,10 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy }: {
   const scoped = view?.stack_id === stackId && view.vpc_id === vpcId && sameFailoverScope(view.scope, scope) ? view : undefined
   const candidate = scoped?.workloads?.[workload]
   const run = candidate?.run && inScope(candidate.run) ? candidate.run : undefined
+  useEffect(() => {
+    onObservation(!loadError && run?.autonomous ? run : undefined)
+    return () => onObservation(undefined)
+  }, [run, loadError, onObservation])
   const activeRun = scoped?.active_run ?? (isActive(run) ? run : undefined)
   const disabled = busy || isActive(activeRun) || sending || Boolean(loadError) || !scoped
 
@@ -133,9 +142,7 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy }: {
             if (!previous || !item) return previous
             const active = isActive(progress)
             return { ...previous, active_run: active ? progress : null, workloads: {
-              ...previous.workloads, [workload]: { ...item, run: progress,
-                restore_allowed: active && item.restore_allowed && !progress.restore_requested_at
-                  && !progress.ec2_running_at && !progress.recovered_response && !progress.db_replica_rejoined_at },
+              ...previous.workloads, [workload]: { ...item, run: progress },
             } }
           })
           setLoadError('')
@@ -202,7 +209,7 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy }: {
     dialog.current?.showModal()
   }
 
-  async function submit(path: string, body: object, expectedRunId: string, key?: string) {
+  async function submit(body: object, key: string) {
     if (mutation.current) return
     const controller = new AbortController()
     mutation.current = controller
@@ -210,13 +217,13 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy }: {
     setSending(true)
     setSubmitError('')
     try {
-      const result = await request<Run>(path, controller.signal, body, key)
-      if (!inScope(result) || result.run_id !== expectedRunId) throw new Error('선택한 서버의 시연 결과를 확인할 수 없습니다.')
+      const result = await request<Run>(base, controller.signal, body, key)
+      if (!inScope(result) || result.run_id !== key) throw new Error('선택한 서버의 시연 결과를 확인할 수 없습니다.')
       pending.current = undefined
       if (!controller.signal.aborted) observedRun.current = result
       if (!controller.signal.aborted) setView((previous) => {
         if (!previous) return previous
-        const update = { run: result, service_enabled: false, ec2_enabled: false, restore_allowed: false }
+        const update = { run: result, service_enabled: false, ec2_enabled: false }
         const previousCandidate = previous.workloads?.[workload]
         return { ...previous, active_run: isActive(result) ? result : null,
           workloads: previousCandidate && previous.workloads ? { ...previous.workloads, [workload]: { ...previousCandidate, ...update } } : previous.workloads }
@@ -249,13 +256,14 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy }: {
     dialog.current?.close()
     const payload = { ...selected.scope, kind, ...(standby && { standby_id: standby.id }) }
     const key = pending.current?.key
-    if (key) void submit(base, payload, key, key)
+    if (key) void submit(payload, key)
   }
 
   const changed = selected && !reviewed(selected)
   const notice = isActive(activeRun) ? (isActive(run) ? '' : '이 VPC에서 다른 시연이 진행 중입니다.')
     : busy ? '인프라 또는 예시 서비스 작업이 끝난 뒤 시연할 수 있습니다.'
     : !scoped ? view?.message ?? (!loadError ? '선택한 서버의 시연 가능 여부를 확인 중입니다.' : '')
+    : candidate && candidate.autonomous_recovery !== true ? '관리 API를 자체 복구 관측을 지원하는 버전으로 업데이트하세요.'
     : candidate?.target?.id !== nodeId ? candidate?.message || scoped.message || '선택한 EC2의 시연 조건을 확인하지 못했습니다.'
     : ''
   const reason = (kind: Kind) => {
@@ -279,9 +287,6 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy }: {
         data-ready={allowed(kind)} onClick={(event) => confirm(kind, event.currentTarget)}>
         {actionLabels[kind]}
       </button>)}
-      {run && isActive(run) && <button type="button" className="btn btn-outline ops-button"
-        disabled={sending || Boolean(loadError) || !candidate?.restore_allowed}
-        onClick={() => void submit(`${base}/${run.run_id}/restore`, {}, run.run_id)}>지금 복구</button>}
     </div>
     <p className="subtle" role="status" hidden={!notice}>{notice}</p>
     {!notice && !loadError && !sending && !isActive(activeRun) && (['service', 'ec2'] as const).map((kind) =>
@@ -306,8 +311,12 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy }: {
       <div id={dialogId + '-description'}>{selected && <>
         <p><strong>{selected.target.name}</strong> · {selected.target.zone} · <code>{selected.target.id}</code></p>
         {selected.standby && <p>전환 대상 Standby · {selected.standby.name} · {selected.standby.zone} · <code>{selected.standby.id}</code></p>}
-        <p>{selected.kind === 'service' ? `이 EC2의 ${services[selected.scope.workload]} 서비스를 중지합니다. 중지 전에 ${selected.scope.workload === 'db' ? 2 : 1}분 뒤 자동 시작을 예약합니다.`
-          : '이 EC2 한 대를 중지합니다. AWS FIS가 중지 후 1~2분 뒤 재기동을 시도합니다.'}</p>
+        <p>{selected.kind === 'ec2'
+          ? '선택한 EC2 한 대를 중지합니다. 모니터링 서버가 중지를 감지해 같은 EC2를 다시 켜는지 확인합니다.'
+          : selected.scope.workload === 'db'
+            ? '현재 Primary의 PostgreSQL을 비정상 종료합니다. 연결과 진행 중인 트랜잭션이 끊길 수 있습니다. Patroni의 역할 결정과 쓰기·복제 복구를 확인합니다.'
+            : `선택한 EC2의 ${services[selected.scope.workload]} 프로세스를 비정상 종료합니다. systemd 재시작과 실제 응답 복귀를 확인합니다.`}</p>
+        <p>콘솔은 복구를 예약하거나 실행하지 않습니다. 자체 복구에 실패하면 중지가 계속될 수 있습니다.</p>
       </>}</div>
       <p role="status">{confirmationNotice}</p>
       <div className="inventory-actions">

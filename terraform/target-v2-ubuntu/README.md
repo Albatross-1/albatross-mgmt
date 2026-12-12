@@ -1,6 +1,6 @@
 # target-v2-ubuntu
 
-[장애 시연](../../docs/operations/failover-demo.md)을 위해 Web·FastAPI·DB 서버마다 한 대만 중지하고 자동 재기동하는 FIS 템플릿을 준비합니다. 계획에 전용 IAM 역할과 정책도 포함됩니다. 시연 리소스가 필요 없으면 첫 적용 전에 `enable_failover_demo = false`로 설정하세요.
+[장애 시연](../../docs/operations/failover-demo.md)을 위해 Web·FastAPI·DB 서버마다 한 대만 중지하는 FIS 템플릿을 준비합니다. 중지된 EC2는 두 AZ의 Grafana와 `recovery.py`가 감지해 다시 켭니다. 계획에 전용 IAM 역할과 정책도 포함됩니다. 시연 리소스가 필요 없으면 첫 적용 전에 `enable_failover_demo = false`로 설정하세요.
 
 이 폴더는 [target-v2-amazon](../target-v2-amazon/README.md)과 같은 V2 AWS 인프라를 Ubuntu Server 24.04 LTS(amd64)로 만듭니다. 네트워크, 로드밸런서, Patroni·etcd DB, 모니터링, 자동 복구, Telegram 알림, DB 백업, 도메인 HTTPS 자동화는 Amazon 구성과 같습니다. 다른 점은 운영체제에 딸린 부분뿐이며 3장에 목록을 정리했습니다.
 

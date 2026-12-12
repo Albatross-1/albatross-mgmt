@@ -128,7 +128,10 @@ class PrepareFailoverTests(unittest.TestCase):
         template = self.aws.templates["EXT0000"]
         self.assertTrue(prepare.approved_fis_template(template, NODE_ARN))
         self.assertEqual(self.aws.policy["Statement"][0]["Resource"], [NODE_ARN])
-        self.assertEqual(self.aws.policy["Statement"][2]["Resource"], [KEY])
+        self.assertEqual(self.aws.policy["Statement"][0]["Action"], ["ec2:StopInstances"])
+        self.assertNotIn("ec2:StartInstances", json.dumps(self.aws.policy))
+        self.assertNotIn("kms:CreateGrant", json.dumps(self.aws.policy))
+        self.assertNotIn("startInstancesAfterDuration", json.dumps(template))
         self.assertEqual(read_state(self.state_file.parent)["serial"], 1)
         self.aws.writes.clear()
         prepare.bootstrap("demo", None, True)
@@ -145,6 +148,24 @@ class PrepareFailoverTests(unittest.TestCase):
         }
         with self.assertRaisesRegex(prepare.DemoUnavailable, "기존 SSM 문서"):
             prepare.bootstrap("demo", None, True)
+        self.assertEqual(self.aws.writes, [])
+
+    def test_stale_terraform_template_never_causes_an_unusable_duplicate(self):
+        state = json.loads(self.state_file.read_text())
+        state["resources"].append({
+            "type": "aws_fis_experiment_template", "name": "demo", "mode": "managed",
+            "instances": [{"attributes": {"id": "EXT123", "tags": {"AlbatrossFailoverNode": NODE}}}],
+        })
+        self.state_file.write_text(json.dumps(state))
+        with self.assertRaisesRegex(prepare.DemoUnavailable, "Terraform"):
+            prepare.bootstrap("demo", None, True)
+        self.assertEqual(self.aws.writes, [])
+        prepare.bootstrap("demo", None, False, documents_only=True)
+        self.assertEqual(self.aws.writes, [])
+        prepare.bootstrap("demo", None, True, documents_only=True)
+        self.assertEqual(self.aws.writes, [("ssm", "create-document")] * 4)
+        self.aws.writes.clear()
+        prepare.bootstrap("demo", None, True, documents_only=True)
         self.assertEqual(self.aws.writes, [])
 
     def test_unowned_iam_role_is_never_changed(self):

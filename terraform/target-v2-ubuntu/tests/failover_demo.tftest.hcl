@@ -37,10 +37,11 @@ run "demo_targets_only_workload_nodes" {
         length(t.target) == 1 && one(t.target).resource_type == "aws:ec2:instance" &&
         length(one(t.target).resource_arns) == 1 &&
         length(t.action) == 1 && one(t.action).action_id == "aws:ec2:stop-instances" &&
-        anytrue([for p in one(t.action).parameter : p.key == "startInstancesAfterDuration" && p.value == "PT1M"])
+        length(one(t.action).parameter) == 1 &&
+        one(one(t.action).parameter).key == "skipOsShutdown" && one(one(t.action).parameter).value == "false"
       ])
     )
-    error_message = "서비스 EC2마다 한 대만 중지하고 1분 뒤 재기동하는 템플릿이 필요합니다."
+    error_message = "서비스 EC2마다 한 대만 중지하는 템플릿이 필요합니다."
   }
 }
 

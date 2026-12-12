@@ -84,9 +84,23 @@ async function deployment(page, action) {
   return { requestMs, progress, stages, finish }
 }
 
-async function failover(page, restore = false) {
+async function failover(page) {
   const panel = page.locator('.node-failover-demo')
+  const posts = []
+  const capture = request => {
+    if (request.method() === 'POST' && request.url().includes('/failover-demo')) posts.push(request.url())
+  }
+  page.on('request', capture)
+  const confirmation = panel.getByRole('alertdialog')
+  await panel.getByRole('button', { name: '모의 서비스 중지', exact: true }).click({ timeout })
+  await confirmation.waitFor()
+  assert.match(await confirmation.innerText(), /systemd 재시작/)
+  assert.doesNotMatch(await confirmation.innerText(), /[0-9]+(분|초) 뒤|자동 시작을 예약/)
+  await confirmation.getByRole('button', { name: '취소' }).click()
+  assert.equal(posts.length, 0)
   await panel.getByRole('button', { name: '모의 서버 중지', exact: true }).click({ timeout })
+  await confirmation.waitFor()
+  assert.match(await confirmation.innerText(), /모니터링 서버가 중지를 감지해 같은 EC2/)
   await startMarks(page)
   const accepted = page.waitForResponse((response) =>
     response.request().method() === 'POST' && response.url().endsWith('/failover-demo'), { timeout })
@@ -98,27 +112,15 @@ async function failover(page, restore = false) {
   const [progress, stopped, alternate] = await Promise.all([
     paint(page, result, '시연 중'), paint(page, result, '중지 관측'), paint(page, result, '다른 AZ 응답'),
   ])
-  let restoreAvailable
-  let restoreRequestMs
-  let restoreProgress
-  if (restore) {
-    const restoreButton = panel.getByRole('button', { name: '지금 복구', exact: true })
-    await page.waitForFunction(() => [...document.querySelectorAll('.node-failover-demo button')]
-      .some((button) => button.textContent === '지금 복구' && !button.disabled), undefined, { timeout })
-    restoreAvailable = await page.evaluate(() => Math.round(performance.now() - window.benchmarkStart))
-    await startMarks(page)
-    const acceptedRestore = page.waitForResponse((response) =>
-      response.request().method() === 'POST' && response.url().endsWith('/restore'), { timeout })
-    await restoreButton.click()
-    const result = await acceptedRestore
-    assert.equal(result.status(), 202, (await result.text()).slice(0, 240))
-    restoreRequestMs = Math.round(result.request().timing().responseEnd)
-    restoreProgress = await paint(page, '.availability-drill-result', '복구 확인 중')
-  }
+  assert.equal(await panel.getByRole('button', { name: '지금 복구' }).count(), 0)
+  const monitorStart = await paint(page, result, '모니터링 서버가 EC2 시작 요청')
   const [resumed, recovered, finish] = await Promise.all([
     paint(page, result, 'EC2 재기동'), paint(page, result, '응답 복귀'), paint(page, result, '장애 전환 및 복구 확인'),
   ])
-  return { requestMs, progress, stopped, alternate, restoreAvailable, restoreRequestMs, restoreProgress, resumed, recovered, finish }
+  await page.locator('.node-status-line').filter({ hasText: '시연 · 응답 복귀' }).first().waitFor()
+  page.off('request', capture)
+  assert.deepEqual(posts, [response.url()])
+  return { requestMs, progress, stopped, alternate, monitorStart, resumed, recovered, finish }
 }
 
 async function checkReadErrors(page, meta, path) {
@@ -146,11 +148,11 @@ async function main() {
     page.setDefaultTimeout(timeout)
     const path = origin + '/?stack_id=' + meta.stack + '#overview'
     if (process.env.BENCHMARK_MODE === 'checks') return await checkReadErrors(page, meta, path)
-    if (process.env.BENCHMARK_MODE === 'restore') {
+    if (process.env.BENCHMARK_MODE === 'recovery' && !live) {
       await page.goto(path)
       await overview(page, meta.first)
       await inspectNode(page, meta.first)
-      console.log(JSON.stringify({ manualRestore: await failover(page, true) }))
+      console.log(JSON.stringify({ recovery: await failover(page) }))
       return
     }
     const readings = []
