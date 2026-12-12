@@ -1,4 +1,4 @@
-import { ChevronDown, CircleCheck, CircleHelp, CircleX, Clock3, TriangleAlert } from 'lucide-react'
+import { ChevronDown, CircleCheck, CircleHelp, CircleX, Clock3 } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { resultLabel, resultSteps } from './failoverPresentation'
 import { canStartDemo, sameFailoverScope } from './failoverScope'
@@ -301,6 +301,7 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy, onObserva
   }
   const serviceReason = reason('service')
   const serverReason = reason('ec2')
+  const confirmationReady = Boolean(selected && !changed && allowed(selected.kind))
   const confirmationNotice = requested && !selected ? reason(requested)
     : changed ? '대상이 바뀌었습니다. 다시 선택하세요.'
     : selected && !allowed(selected.kind) ? reason(selected.kind) : ''
@@ -342,19 +343,20 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy, onObserva
           {selected.standby && <Target node={selected.standby} role="Standby" />}
         </div>
         <p>{selected.kind === 'ec2'
-          ? 'EC2 중지 후 모니터링 서버가 재기동을 시도합니다.'
+          ? 'EC2를 중지하고 모니터링 시스템의 자동 복구를 확인합니다.'
           : selected.scope.workload === 'db'
-            ? 'PostgreSQL 강제 종료 후 Patroni가 복구를 시도합니다.'
-            : `${services[selected.scope.workload]} 강제 종료 후 systemd가 재시작을 시도합니다.`}</p>
-        <p className="demo-warning"><TriangleAlert size={15} aria-hidden="true" />
-          <span>{selected.scope.workload === 'db' && '연결과 트랜잭션이 끊길 수 있습니다. '}자동 복구는 보장되지 않습니다.</span>
-        </p>
+            ? 'PostgreSQL을 강제 종료하고 Patroni의 복구를 확인합니다.'
+            : `${services[selected.scope.workload]} 강제 종료 후 systemd의 재시작을 확인합니다.`}</p>
+        {selected.scope.workload === 'db' && <p className="subtle">진행 중인 DB 연결과 트랜잭션이 끊길 수 있습니다.</p>}
       </>}</div>
-      <p className="demo-confirm-block" data-checking={!view && !loadError && !busy} role="status">{confirmationNotice}</p>
+      <p className="demo-confirm-block" data-ready={confirmationReady}
+        data-checking={!view && !loadError && !busy} role="status">
+        {confirmationReady ? <><CircleCheck size={16} aria-hidden="true" />자동 복구 준비 완료</> : confirmationNotice}
+      </p>
       <div className="inventory-actions">
         <button type="button" className="btn btn-outline ops-button" autoFocus onClick={() => dialog.current?.close()}>취소</button>
         <button type="button" className="btn btn-danger ops-button"
-          disabled={!selected || changed || !allowed(selected.kind)} onClick={launch}>시연 시작</button>
+          disabled={!confirmationReady} onClick={launch}>시연 시작</button>
       </div>
     </dialog>
   </section>

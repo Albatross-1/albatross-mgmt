@@ -52,10 +52,9 @@
 .demo-confirm-target strong { font-size: .9375rem; color: var(--ink); }
 .demo-confirm-target code { font-size: .75rem; color: inherit; }
 .demo-confirm-target + .demo-confirm-target { margin-block-start: 4px; }
-.demo-confirm .demo-warning { display: flex; align-items: start; gap: 6px; font-size: .8125rem; color: var(--amber); }
-.demo-warning svg { flex: none; margin-block-start: .18em; }
 .demo-confirm .demo-confirm-block[data-checking="true"]:not(:empty) { color: var(--muted); }
 .demo-confirm .demo-confirm-block:not(:empty) { margin-block-start: 8px; color: var(--bad); font-size: .875rem; }
+.demo-confirm .demo-confirm-block[data-ready="true"] { display: flex; align-items: center; gap: 6px; color: var(--good); font-weight: 600; }
 .availability-row {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 5px 12px;
   padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft);
