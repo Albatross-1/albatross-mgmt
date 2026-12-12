@@ -6,7 +6,8 @@ import { formatDateTimeWithSeconds } from './time'
 
 const titles = {
   requested: '시연 요청', accepted: 'AWS 요청 접수 확인', service_down: '서비스 중지 관측', ec2_down: 'EC2 중지 관측',
-  ec2_running: 'EC2 재기동 확인', other_response: '다른 AZ HTTP 응답 확인', restore_requested: '조기 복구 요청',
+  monitor_start: '모니터링 서버가 EC2 시작 요청', systemd_restart: 'systemd 재시작 확인',
+  db_primary_returned: '기존 Primary 쓰기·복제 확인', ec2_running: 'EC2 재기동 확인', other_response: '다른 AZ HTTP 응답 확인', restore_requested: '조기 복구 요청',
   service_up: '서비스 복구 확인', web_rejoined: '재기동한 EC2의 Web 응답 확인', api_rejoined: '재기동한 EC2의 FastAPI 응답 확인',
   db_promoted: '새 PostgreSQL Primary 승격', db_writer_verified: '예시 앱의 Writer 쓰기 확인',
   db_replica_rejoined: '기존 PostgreSQL 노드 복제 재합류', completed: '시연 완료',
@@ -16,14 +17,14 @@ const titles = {
 export type DemoEvent = {
   run_id: string; kind: keyof typeof titles; action: 'service' | 'ec2'; workload?: Workload; observed_at: string
   target: DemoNode; response: { node: DemoNode; http_status: number } | null; message: string | null
-  standby?: DemoNode | null; db_write?: DemoWrite | null; vpc_id?: string
+  standby?: DemoNode | null; db_write?: DemoWrite | null; vpc_id?: string; monitor_zone?: string | null
 }
 type History = { events: DemoEvent[]; error?: boolean; loading?: boolean }
 
 export function DemoObservation({ event, currentVpcId }: { event: DemoEvent; currentVpcId?: string | null }) {
   const { kind } = event
   const style = kind === 'service_down' || kind === 'ec2_down' || kind === 'failed' ? { tone: 'bad', Icon: TriangleAlert }
-    : kind === 'service_up' || kind === 'web_rejoined' || kind === 'api_rejoined' || kind === 'db_replica_rejoined' || kind === 'completed'
+    : kind === 'service_up' || kind === 'web_rejoined' || kind === 'api_rejoined' || kind === 'db_replica_rejoined' || kind === 'db_primary_returned' || kind === 'completed'
       ? { tone: 'good', Icon: Check }
       : kind === 'other_response' || kind === 'db_promoted' || kind === 'db_writer_verified' ? { tone: 'blue', Icon: ArrowRightLeft }
         : { tone: 'blue', Icon: Clock3 }
@@ -42,6 +43,7 @@ export function DemoObservation({ event, currentVpcId }: { event: DemoEvent; cur
         {event.vpc_id && event.vpc_id !== currentVpcId && <> · 이전 VPC <code>{event.vpc_id}</code></>}
         {event.response && <> · HTTP {event.response.http_status}</>}
         {event.db_write && <> · {event.db_write.via.name} 경유 · 임시 쓰기와 롤백</>}
+        {event.monitor_zone && <> · {event.monitor_zone}</>}
         {event.message && <> · {event.message}</>}
       </small>
     </div>

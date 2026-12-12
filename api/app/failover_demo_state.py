@@ -1,6 +1,6 @@
 """Persist demonstration runs and immutable observations in the management database."""
 
-import json
+import os
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
@@ -9,7 +9,7 @@ from uuid import UUID
 
 import psycopg
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, PrivateAttr
+from pydantic import BaseModel, Field, PrivateAttr
 
 from .database_settings import database_dsn
 
@@ -51,6 +51,12 @@ class DemoRun(BaseModel):
     standby: DemoNode | None = None
     fis_template_id: str | None = None
     automatic: bool = False
+    autonomous: bool = False
+    monitors: dict[str, str] = Field(default_factory=dict)
+    monitor_start_at: datetime | None = None
+    monitor_zone: str | None = None
+    systemd_restart_at: datetime | None = None
+    db_primary_returned_at: datetime | None = None
     phase: DemoPhase = "requested"
     started_at: datetime
     provider_id: str | None = None
@@ -74,7 +80,8 @@ class DemoRun(BaseModel):
         return run
 
 
-DemoEventKind = Literal["requested", "accepted", "service_down", "ec2_down", "ec2_running", "other_response",
+DemoEventKind = Literal["monitor_start", "systemd_restart", "db_primary_returned",
+                        "requested", "accepted", "service_down", "ec2_down", "ec2_running", "other_response",
                         "restore_requested", "service_up", "web_rejoined", "api_rejoined", "db_promoted",
                         "db_writer_verified", "db_replica_rejoined", "completed", "unverified", "failed"]
 
@@ -86,6 +93,7 @@ class DemoEvent(BaseModel):
     action: DemoKind
     workload: DemoWorkload = "web"
     observed_at: datetime
+    monitor_zone: str | None = None
     target: DemoNode
     response: DemoResponse | None = None
     standby: DemoNode | None = None
@@ -98,6 +106,9 @@ def observations(run: DemoRun):
         ("requested", run.started_at, None), ("accepted", run.accepted_at, None),
         ("ec2_down" if run.kind == "ec2" else "service_down", run.outage_at, None),
         ("other_response", run.other_response.requested_at if run.other_response else None, run.other_response),
+        ("monitor_start", run.monitor_start_at, None),
+        ("systemd_restart", run.systemd_restart_at, None),
+        ("db_primary_returned", run.db_primary_returned_at, None),
         ("restore_requested", run.restore_requested_at, None), ("ec2_running", run.ec2_running_at, None),
         (("api_rejoined" if run.workload == "api" else "web_rejoined") if run.kind == "ec2" else "service_up",
          run.recovered_response.requested_at if run.recovered_response else None, run.recovered_response),
@@ -110,6 +121,7 @@ def observations(run: DemoRun):
         if observed_at is not None:
             yield DemoEvent(run_id=run.run_id, vpc_id=run.vpc_id, action=run.kind, workload=run.workload, kind=kind,
                             observed_at=observed_at, target=run.target, response=response,
+                            monitor_zone=run.monitor_zone if kind == "monitor_start" else None,
                             standby=run.standby if kind == "db_promoted" else None,
                             db_write=run.db_write if kind == "db_writer_verified" else None,
                             message=run.message if kind in {"failed", "unverified"} else None)
@@ -209,11 +221,8 @@ class DemoStore:
 
 
 def demo_active(stack_id: str) -> bool:
-    try:
-        settings = json.loads(CONFIG.read_bytes())
-    except (OSError, ValueError):
-        return False
-    if not isinstance(settings, dict) or stack_id not in settings:
+    # State-derived targets have no manual configuration. They share the same DB lock.
+    if not (os.getenv("MGMT_DB_DSN") or os.getenv("MGMT_DB_HOST") or CONFIG.is_file()):
         return False
     with connect(database_dsn()) as connection:
         return bool(connection.execute("SELECT to_regclass('public.albatross_failover_demo_run')").fetchone()[0]

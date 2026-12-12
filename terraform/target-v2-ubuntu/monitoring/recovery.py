@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
-"""EC2 상태를 Prometheus 지표로 제공하고, Grafana 알림(webhook)을 받으면 기존 서버를 다시 켭니다.
-
-자동 조치: 중지됨 -> start, 인스턴스 상태 검사 실패 -> reboot
-하지 않는 것: 삭제된 서버 재생성, 태그 AutoRecover=false 서버 조치
-알림 문구용 정보: 서버가 내려간 이유(reason 레이블)와, 다시 올라온 서버의 복구 기록(albatross_instance_recovered)
-"""
+# EC2 상태를 Prometheus 지표로 제공하고, Grafana 알림(webhook)을 받으면 기존 서버를 다시 켭니다.
+# 자동 조치: 중지됨 -> start, 인스턴스 상태 검사 실패 -> reboot
+# 하지 않는 것: 삭제된 서버 재생성, 태그 AutoRecover=false 서버 조치
+# 알림 문구용 정보: 서버가 내려간 이유(reason 레이블)와, 다시 올라온 서버의 복구 기록(albatross_instance_recovered)
 import calendar
 import datetime
 import json
@@ -13,19 +11,22 @@ import re
 import subprocess
 import threading
 import time
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PROJECT = os.environ["PROJECT"]
 REGION = os.environ["REGION"]
 LISTEN = os.getenv("LISTEN", "127.0.0.1")
 POLL = int(os.getenv("POLL_SECONDS", "15"))
-COOLDOWN = int(os.getenv("COOLDOWN_SECONDS", "240"))  # 같은 서버를 다시 조치하기까지 대기
+# 같은 서버를 다시 조치하기까지 대기
+COOLDOWN = int(os.getenv("COOLDOWN_SECONDS", "240"))
 MAX_PER_HOUR = int(os.getenv("MAX_PER_HOUR", "3"))
 ACTIONS = {"InstanceStopped": "start-instances", "InstanceStatusCheckFailed": "reboot-instances"}
 # Telegraf 지표(Prometheus 형식)를 내보내는 서버: 역할(Role 태그)과 포트. Prometheus가 /targets 에서 목록을 읽어 갑니다.
 TELEGRAF_ROLES = set(os.getenv("TELEGRAF_ROLES", "web,api,db,db_standby,etcd").split(","))
 TELEGRAF_PORT = int(os.getenv("TELEGRAF_PORT", "9273"))
-RECOVERED_TTL = int(os.getenv("RECOVERED_SECONDS", "600"))  # 복구 기록을 지표로 보여 주는 시간(알림 1회분)
+# 복구 기록을 지표로 보여 주는 시간(알림 1회분)
+RECOVERED_TTL = int(os.getenv("RECOVERED_SECONDS", "600"))
 
 # AWS가 남기는 중지·삭제 이유 코드(StateReason.Code)를 알림에 쓸 한국어로 바꿉니다. 모르는 코드는 AWS 원문을 그대로 씁니다.
 STATE_CODES = {
@@ -43,12 +44,19 @@ STATE_CODES = {
 
 lock = threading.Lock()
 snapshot = {"ok": False, "time": 0, "instances": []}
-attempts = {}  # 인스턴스 ID -> 조치 시각 목록
-results = {}   # (id, name, action, result) -> 횟수
-down = {}      # 인스턴스 ID -> 아직 복구되지 않은 서버의 다운 기록(since, kind, reason)
-recovered = {} # 인스턴스 ID -> 방금 복구된 서버의 기록(RECOVERED_TTL 초 동안 지표로 보여 줌)
-alive = set()  # 이 프로그램이 살아 있는 모습을 직접 본 서버 ID (삭제 알림을 '방금 삭제된 서버'로 좁히는 데 씁니다)
-gone = {}      # 인스턴스 ID -> 살아 있다가 삭제된 서버의 기록(목록에서 사라질 때까지)
+last_start = {}
+# 인스턴스 ID -> 조치 시각 목록
+attempts = {}
+# (id, name, action, result) -> 횟수
+results = {}
+# 인스턴스 ID -> 아직 복구되지 않은 서버의 다운 기록(since, kind, reason)
+down = {}
+# 인스턴스 ID -> 방금 복구된 서버의 기록(RECOVERED_TTL 초 동안 지표로 보여 줌)
+recovered = {}
+# 이 프로그램이 살아 있는 모습을 직접 본 서버 ID (삭제 알림을 '방금 삭제된 서버'로 좁히는 데 씁니다)
+alive = set()
+# 인스턴스 ID -> 살아 있다가 삭제된 서버의 기록(목록에서 사라질 때까지)
+gone = {}
 
 
 def log(*parts):
@@ -72,13 +80,13 @@ def kst(seconds):
 
 
 def transition_kst(transition):
-    """AWS 기록의 '(… GMT)' 시각을 한국 시간으로 바꿉니다. 형식이 다르면 그대로 둡니다."""
+    # AWS 기록의 '(… GMT)' 시각을 한국 시간으로 바꿉니다. 형식이 다르면 그대로 둡니다.
     when = stopped_at(transition)
     return re.sub(r"\([^()]* GMT\)", "(%s)" % kst(when), transition) if when else transition
 
 
 def stop_reason(code, message, transition):
-    """중지·삭제 이유: AWS가 남긴 이유 코드와 기록(시각 포함)을 한 줄로 합칩니다."""
+    # 중지·삭제 이유: AWS가 남긴 이유 코드와 기록(시각 포함)을 한 줄로 합칩니다.
     text = STATE_CODES.get(code) or message or "AWS가 이유를 남기지 않음"
     if code:
         text += " (%s)" % code
@@ -93,13 +101,13 @@ def impaired_time(value):
 
 
 def stopped_at(transition):
-    """AWS 기록 'User initiated (2026-12-03 03:11:22 GMT)' 에서 중지된 시각(초)을 읽습니다. 없으면 None."""
+    # AWS 기록 'User initiated (2026-12-03 03:11:22 GMT)' 에서 중지된 시각(초)을 읽습니다. 없으면 None.
     found = re.search(r"\((\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) GMT\)", transition or "")
     return calendar.timegm(time.strptime(found.group(1), "%Y-%m-%d %H:%M:%S")) if found else None
 
 
 def impaired_reason(check, details):
-    """상태 검사 실패 이유. details 는 describe-instance-status 의 Details 목록입니다."""
+    # 상태 검사 실패 이유. details 는 describe-instance-status 의 Details 목록입니다.
     who = "서버 OS 또는 네트워크가 응답하지 않음" if check == "instance" else "AWS 쪽 하드웨어 또는 네트워크 문제"
     failed = ["%s 검사 실패(시작 %s)" % (d.get("Name", "?"), impaired_time(d.get("ImpairedSince", "?")))
               for d in details if d.get("Status") == "failed"]
@@ -107,7 +115,7 @@ def impaired_reason(check, details):
 
 
 def collect(instance_id=None):
-    """이 프로젝트의 EC2와 상태 검사 결과를 조회합니다."""
+    # 이 프로젝트의 EC2와 상태 검사 결과를 조회합니다.
     query = ["describe-instances", "--filters", "Name=tag:Project,Values=" + PROJECT]
     if instance_id:
         query.append("Name=instance-id,Values=" + instance_id)
@@ -145,7 +153,7 @@ def collect(instance_id=None):
 
 
 def down_kind(item):
-    """서버가 내려가 있는지 판단합니다. 내려갔으면 (유형, 이유), 정상이거나 시작 중이면 (None, '')."""
+    # 서버가 내려가 있는지 판단합니다. 내려갔으면 (유형, 이유), 정상이거나 시작 중이면 (None, '').
     if item["state"] in ("stopped", "stopping"):
         return "중지됨", item["reason"]
     if item["state"] == "running":
@@ -155,23 +163,20 @@ def down_kind(item):
     return None, ""
 
 
-def recovery_way(item, kind):
-    """복구 방법 문장. 두 모니터링 서버가 같은 문장을 만들도록 '설정'만 보고 정합니다(실제 요청 횟수는 대시보드의 자동 조치 기록)."""
-    if not item["auto"]:
-        return "자동 복구 꺼짐(AutoRecover=false 태그) - 사람이 직접 조치함"
-    if kind == "중지됨":
-        return "자동 복구 - 중지를 감지해 서버 시작을 요청함"
-    return "자동 복구 - 상태 검사 실패를 감지해 재부팅을 요청함"
+def recovery_way(item):
+    # 두 AZ의 텔레그램 알림에는 관측 결과만 표시한다. 기동 요청 근거는 별도 지표로 남긴다.
+    return "정상 상태 확인 · 자동 복구 " + ("켜짐" if item["auto"] else "꺼짐(AutoRecover=false)")
 
 
 def track(found, now):
-    """서버가 내려갔다가 다시 정상이 되는 순간을 찾아 복구 기록을 남깁니다. lock 안에서 부릅니다."""
+    # 서버가 내려갔다가 다시 정상이 되는 순간을 찾아 복구 기록을 남깁니다. lock 안에서 부릅니다.
     seen = set()
     for item in found:
         ident = item["id"]
         seen.add(ident)
         if item["state"] in ("shutting-down", "terminated"):
-            if ident in alive:  # 직접 보던 서버가 삭제됨. 이 프로그램이 시작되기 전에 삭제된 옛 서버는 알리지 않습니다.
+            # 직접 보던 서버가 삭제됨. 이 프로그램이 시작되기 전에 삭제된 옛 서버는 알리지 않습니다.
+            if ident in alive:
                 alive.discard(ident)
                 gone[ident] = {"name": item["name"], "az": item["az"], "reason": item["reason"] or "AWS 기록 없음"}
         else:
@@ -182,15 +187,17 @@ def track(found, now):
             since = before["since"] if before else (stopped_at(item["transition"]) if kind == "중지됨" else None) or now
             down[ident] = {"since": since, "kind": kind, "reason": reason}
         elif item["state"] in ("shutting-down", "terminated"):
-            down.pop(ident, None)  # 삭제된 서버는 복구할 수 없습니다.
+            # 삭제된 서버는 복구할 수 없습니다.
+            down.pop(ident, None)
         elif item["state"] == "running" and before:
             del down[ident]
             recovered[ident] = {
                 "name": item["name"], "az": item["az"], "was": before["kind"], "reason": before["reason"],
-                "way": recovery_way(item, before["kind"]), "seconds": max(1, int(now - before["since"])), "time": now,
+                "way": recovery_way(item), "seconds": max(1, int(now - before["since"])), "time": now,
             }
     for ident in [i for i in down if i not in seen]:
-        del down[ident]  # 목록에서 사라진 서버(삭제 후 시간이 지남)
+        # 목록에서 사라진 서버(삭제 후 시간이 지남)
+        del down[ident]
     alive.intersection_update(seen)
     for ident in [i for i in gone if i not in seen]:
         del gone[ident]
@@ -198,14 +205,32 @@ def track(found, now):
         del recovered[ident]
 
 
+def rule_ready():
+    # 실제로 평가 중인 EC2 중지 알림만 시연 준비 근거로 쓴다.
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:3000/api/prometheus/grafana/api/v1/rules", timeout=2) as response:
+            groups = json.load(response)["data"]["groups"]
+        return any(r["name"] == "InstanceStopped" and r.get("health") in ("ok", "nodata") and not r.get("isPaused")
+                   for group in groups for r in group["rules"])
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
+        return False
+
+
+def available(ident, now):
+    history = [t for t in attempts.get(ident, []) if now - t < 3600]
+    return len(history) < MAX_PER_HOUR and (not history or now - history[-1] >= COOLDOWN)
+
+
 def poll_forever():
     while True:
         try:
             found = collect()
+            ready = rule_ready()
             with lock:
-                snapshot.update(ok=True, time=time.time(), instances=found)
+                snapshot.update(ok=True, ready=ready, time=time.time(), instances=found)
                 track(found, snapshot["time"])
-        except Exception as error:  # 조회 실패 시 오래된 상태는 내보내지 않습니다.
+        # 조회 실패 시 오래된 상태는 내보내지 않습니다.
+        except Exception as error:
             log("collect failed:", error)
             with lock:
                 snapshot.update(ok=False, instances=[])
@@ -229,6 +254,11 @@ def metrics():
             why = {"reason": i["reason"]} if i["reason"] else {}
             lines.append("albatross_instance_state%s 1" % labels(**base, state=i["state"], auto=auto, **why))
             lines.append("albatross_instance_auto_recover%s %d" % (labels(**base), i["auto"]))
+            key = labels(instance_id=i["id"])
+            ready = i["state"] == "running" and i["auto"] and snapshot.get("ready", False) and available(i["id"], time.time())
+            lines.append("albatross_recovery_ready%s %d" % (key, ready))
+            if i["id"] in last_start:
+                lines.append("albatross_recovery_start_seconds%s %f" % (key, last_start[i["id"]]))
             for check, ok in i["checks"].items():
                 detail = {"reason": i["check_reasons"][check]} if check in i["check_reasons"] else {}
                 lines.append("albatross_instance_status_ok%s %d" % (labels(**base, check=check, auto=auto, **detail), ok))
@@ -253,10 +283,11 @@ def metrics():
 
 
 def telegraf_targets():
-    """Prometheus http_sd 형식. 실행 중인 해당 역할 서버만 알려 주고, 중지된 서버는 목록에서 빠집니다."""
+    # Prometheus http_sd 형식. 실행 중인 해당 역할 서버만 알려 주고, 중지된 서버는 목록에서 빠집니다.
     with lock:
         if not snapshot["ok"]:
-            return None  # 조회 실패 시 목록을 비우지 않고 오류로 응답 -> Prometheus가 기존 목록 유지
+            # 조회 실패 시 목록을 비우지 않고 오류로 응답 -> Prometheus가 기존 목록 유지
+            return None
         found = [i for i in snapshot["instances"] if i["state"] == "running" and i["ip"] and i["role"] in TELEGRAF_ROLES]
     return [{"targets": ["%s:%d" % (i["ip"], TELEGRAF_PORT)],
              "labels": {"name": i["name"], "role": i["role"], "az": i["az"],
@@ -272,9 +303,10 @@ def record(item, action, result):
 
 
 def recover(alertname, instance_id):
-    """알림을 믿고 바로 실행하지 않고, 현재 상태를 다시 확인한 뒤 조치합니다."""
+    # 알림을 믿고 바로 실행하지 않고, 현재 상태를 다시 확인한 뒤 조치합니다.
     action = ACTIONS[alertname]
-    found = collect(instance_id)  # 프로젝트 태그가 다르면 빈 목록
+    # 프로젝트 태그가 다르면 빈 목록
+    found = collect(instance_id)
     if len(found) != 1:
         return
     item = found[0]
@@ -296,7 +328,13 @@ def recover(alertname, instance_id):
     if limited:
         return record(item, action, "skipped_limit")
     try:
-        aws(action, "--instance-ids", instance_id)
+        result = aws(action, "--instance-ids", instance_id)
+        # 두 모니터가 동시에 알림을 받아도 실제 stopped → pending 응답을 받은 쪽만 기록한다.
+        for change in result.get("StartingInstances", []):
+            if (action == "start-instances" and change["InstanceId"] == instance_id
+                    and change["PreviousState"]["Name"] == "stopped" and change["CurrentState"]["Name"] == "pending"):
+                with lock:
+                    last_start[instance_id] = time.time()
     except Exception:
         record(item, action, "error")
         raise
@@ -341,7 +379,8 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as error:
                 log("recovery failed:", ident, error)
                 failed = True
-        self.reply(500 if failed else 200)  # 500이면 Grafana가 다시 보냅니다.
+        # 500이면 Grafana가 다시 보냅니다.
+        self.reply(500 if failed else 200)
 
     def log_message(self, *args):
         pass

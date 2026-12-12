@@ -1,4 +1,4 @@
-"""One-node failover demonstrations with AWS-managed recovery."""
+"""One-node failover demonstrations with independently observed system recovery."""
 
 import asyncio
 import json
@@ -6,22 +6,21 @@ import logging
 import os
 import sqlite3
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from functools import lru_cache
 from typing import Annotated
 from uuid import UUID
 
-import boto3
 import psycopg
-from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from .auth import require_same_origin, require_session
+from .aws_clients import aws_client
 from .failover_demo_checks import database_ready, database_role, observe_proxy, proxy_ready, writer_result
 from .failover_demo_policy import DOCUMENTS, FIS_APPROVAL_TAG, PROXY_DOCUMENT, DemoUnavailable, approved_fis_template, verify_fis_template
+from .failover_demo_recovery import monitor_ids, monitor_start, require_monitors, service_result
 from .failover_demo_routes import AppRoute, DatabaseRoute, DemoConfig, NodeId, app_route, database_route, demo_node
 from .failover_demo_selection import (
     DemoSelection, automatic_config, automatic_probe, managed_inventory, managed_vpc, verify_document,
@@ -52,10 +51,11 @@ class WorkloadView(BaseModel):
     group_arn: str | None = None
     target: DemoNode | None = None
     standby: DemoNode | None = None
+    primary: DemoNode | None = None
     service_enabled: bool = False
     ec2_enabled: bool = False
     ec2_message: str | None = None
-    restore_allowed: bool = False
+    autonomous_recovery: bool = True
     run: DemoRun | None = None
     message: str | None = None
 
@@ -78,43 +78,52 @@ def demo_configurations() -> dict[str, DemoConfig]:
     return settings
 
 
-@lru_cache(maxsize=16)
 def client(service: str, region: str):
-    return boto3.client(service, region_name=region, config=Config(
-        connect_timeout=3, read_timeout=6, retries={"total_max_attempts": 1},
-    ))
+    return aws_client(service, region, demo=True)
 
 
-def ssm_command(ssm, run: DemoRun, action: str, address: str | None = None) -> str:
-    parameters = {"Action": [action]}
-    if run.workload == "db" and action == "pause" and address:
+def ssm_command(ssm, run: DemoRun, address: str | None = None) -> str:
+    parameters = {"Action": ["pause"]}
+    if run.workload == "db" and address:
         parameters["Address"] = [address]
     return ssm.send_command(
         InstanceIds=[run.target.id], DocumentName=DOCUMENTS[run.workload], DocumentVersion="1",
-        Parameters=parameters, Comment=f"Albatross demo {run.run_id} {action}",
+        Parameters=parameters, Comment=f"Albatross demo {run.run_id} pause",
         TimeoutSeconds=30, MaxConcurrency="1", MaxErrors="0",
     )["Command"]["CommandId"]
 
 
-def verify_ssm(ssm, node_id: str, *, automatic: bool = False):
+def verify_ssm(ssm, node_id: str):
     managed = ssm.describe_instance_information(Filters=[{"Key": "InstanceIds", "Values": [node_id]}])
     agent = next((node for node in managed.get("InstanceInformationList", [])
                   if (node["InstanceId"], node.get("PingStatus"), node.get("PlatformType"))
                   == (node_id, "Online", "Linux")), None)
     if not agent:
         raise DemoUnavailable("선택한 EC2의 Linux SSM Agent 연결을 확인하세요.")
-    if automatic:
-        version = agent.get("AgentVersion", "").split(".")
-        if not all(part.isdecimal() for part in version) or tuple(map(int, version)) < (3, 3, 2746, 0):
-            raise DemoUnavailable("자동 복구에 필요한 SSM Agent 3.3.2746.0 이상을 준비하세요.")
+    version = str(agent.get("AgentVersion", "")).split(".")
+    if not all(part.isdecimal() for part in version) or tuple(map(int, version)) < (3, 3, 2746, 0):
+        raise DemoUnavailable("고정된 SSM 문서를 실행할 수 있도록 SSM Agent 3.3.2746.0 이상을 준비하세요.")
 
 
-def selected_fis_template(fis, target_arn: str) -> str:
+def selected_fis_template(fis, target_arn: str, *, template_id: str | None = None, vpc_id: str | None = None) -> str:
     matches = []
+    node_id = target_arn.rsplit("/", 1)[-1]
     try:
+        # A state reference is only an index. Check the live target and stop-only policy again on POST.
+        if template_id:
+            current = fis.get_experiment_template(id=template_id)["experimentTemplate"]
+            tags = current.get("tags", {})
+            if (approved_fis_template(current, target_arn)
+                    and tags.get("AlbatrossFailoverVpc") == vpc_id
+                    and tags.get("AlbatrossFailoverNode") == node_id):
+                return template_id
+            raise DemoUnavailable("FIS 대상이 다르거나 재기동 예약이 남아 있습니다. 인프라 구성에서 중지 전용 템플릿을 확인하세요.")
         for page in fis.get_paginator("list_experiment_templates").paginate():
             for item in page.get("experimentTemplates", []):
-                if item.get("tags", {}).get(FIS_APPROVAL_TAG) != "true":
+                tags = item.get("tags", {})
+                if (tags.get(FIS_APPROVAL_TAG) != "true"
+                        or (vpc_id and tags.get("AlbatrossFailoverVpc", vpc_id) != vpc_id)
+                        or tags.get("AlbatrossFailoverNode", node_id) != node_id):
                     continue
                 try:
                     template = fis.get_experiment_template(id=item["id"])["experimentTemplate"]
@@ -126,11 +135,13 @@ def selected_fis_template(fis, target_arn: str) -> str:
                     continue
                 matches.append(item["id"])
                 if len(matches) > 1:
-                    raise DemoUnavailable("이 EC2의 자동 재기동 FIS 템플릿이 여러 개입니다. 사용할 템플릿 하나만 승인하세요.")
-    except (BotoCoreError, ClientError):
-        raise DemoUnavailable("FIS 템플릿을 조회하지 못했습니다. 이 리전의 FIS 목록과 조회 권한을 확인하세요.") from None
+                    raise DemoUnavailable("이 EC2의 중지 전용 FIS 템플릿이 여러 개입니다. 사용할 템플릿 하나만 승인하세요.")
+    except (BotoCoreError, ClientError) as exc:
+        if template_id and isinstance(exc, ClientError) and exc.response.get("Error", {}).get("Code") == "ResourceNotFoundException":
+            raise DemoUnavailable("이 EC2의 중지 전용 템플릿이 AWS에서 사라졌습니다. 인프라 구성에서 새 계획을 확인하세요.") from None
+        raise DemoUnavailable("FIS 템플릿을 조회하지 못했습니다. 이 리전의 FIS 조회 권한과 AWS 연결을 확인하세요.") from None
     if not matches:
-        raise DemoUnavailable("이 EC2 한 대를 중지하고 자동 재기동하는 승인된 FIS 템플릿을 준비하세요.")
+        raise DemoUnavailable("이 EC2의 중지 전용 FIS 템플릿이 없습니다. 인프라 구성에서 선택한 스택의 시연 리소스를 확인하세요.")
     return matches[0]
 
 
@@ -145,13 +156,15 @@ def verify_ec2(ec2, vpc_id: str, route: Route, region: str, *, owner: str | None
     if (identity != (route.node.id, vpc_id, "ebs") or node.get("State", {}).get("Name") != "running"
             or tag(node, "aws:autoscaling:groupName")):
         raise DemoUnavailable("EBS를 사용하고 실행 중인 독립 EC2만 중지할 수 있습니다.")
+    if (tag(node, "AutoRecover") or "").strip().lower() == "false":
+        raise DemoUnavailable("이 EC2는 AutoRecover=false 태그로 자동 복구에서 제외돼 있습니다.")
     if owner is not None and owner != account:
         raise DemoUnavailable("선택한 EC2와 VPC의 AWS 소유 계정이 일치하지 않습니다.")
     partition = route.edge_arn.split(":")[1]
     return f"arn:{partition}:ec2:{region}:{account}:instance/{route.node.id}"
 
 
-def provider_status(run: DemoRun, region: str) -> str | None:
+def provider_status(run: DemoRun, region: str, evidence: dict) -> str | None:
     if not run.provider_id:
         return None
     if run.kind == "ec2":
@@ -162,9 +175,12 @@ def provider_status(run: DemoRun, region: str) -> str | None:
                 raise
     else:
         try:
-            return client("ssm", region).get_command_invocation(
+            invocation = client("ssm", region).get_command_invocation(
                 CommandId=run.provider_id, InstanceId=run.target.id,
-            )["Status"]
+            )
+            if run.autonomous and not run.outage_at:
+                evidence.update(service_result(invocation, run, datetime.now(UTC)))
+            return invocation["Status"]
         except ClientError as exc:
             if exc.response["Error"]["Code"] != "InvocationDoesNotExist":
                 raise
@@ -196,43 +212,54 @@ def outage_observed(run: DemoRun, route: Route, provider: str | None) -> bool:
         return False
     if run.kind == "ec2":
         return route.node.state == "stopped"
-    if provider != "Success" or route.node.state != "running":
+    if run.autonomous or provider != "Success" or route.node.state != "running":
         return False
     if isinstance(route, DatabaseRoute):
         return route.health.get(route.node.id) == "unhealthy"
-    # The proxy has no EC2 target health of its own. The pinned SSM command verifies the unit stopped.
+    # Compatibility only for experiments accepted by the earlier release.
     return bool(route.proxy or (route.target and route.target.state == "unhealthy"))
 
 
-def application_evidence(run: DemoRun, route: AppRoute, update: dict, ended: bool, failed: bool, elapsed: bool, now: datetime):
-    target_gone = route.proxy or not route.target or route.target.state != "healthy"
-    if run.outage_at and not run.other_response and not run.recovered_response and target_gone:
-        if response := route.response(run.outage_at, original=False):
-            update["other_response"] = response
+def application_evidence(run: DemoRun, route: AppRoute, update: dict, ended: bool, failed: bool):
+    # A load-balanced response alone does not imply failover. For a proxy we
+    # have no target health, so only use a reply during the proven outage.
+    if run.outage_at and not run.other_response and not run.recovered_response:
+        response = route.response(run.outage_at, original=False)
+        if response:
+            unavailable = (route.node.state == "stopped" if run.kind == "ec2"
+                           else (route.target is not None and route.target.state == "unhealthy"))
+            if route.proxy and run.kind == "service":
+                unavailable = bool(run.systemd_restart_at and response.requested_at < run.systemd_restart_at)
+            if unavailable:
+                update["other_response"] = response
     healthy = route.eligible(route.node.id)
-    if run.outage_at and not run.recovered_response and healthy:
-        if response := route.response(run.outage_at, original=True):
+    after = run.systemd_restart_at or run.outage_at
+    if after and not run.recovered_response and healthy:
+        if response := route.response(after, original=True):
             update["recovered_response"] = response
     restored = update.get("recovered_response") or run.recovered_response
     alternate = update.get("other_response") or run.other_response
     name = WORKLOAD_NAMES[run.workload]
-    no_outage = not run.outage_at and "outage_at" not in update
-    observation_finished = (run.kind == "ec2" and ended and no_outage) or (elapsed and (ended or not run.provider_id))
     if ended and healthy and restored:
-        update["phase"] = "failed" if failed else "completed" if alternate else "unverified"
-        update["message"] = ("AWS 실행이 실패로 종료됐습니다." if failed else None if alternate
-                             else f"원래 {name} 응답은 돌아왔지만 다른 AZ 응답은 관측하지 못했습니다.")
-    elif ended and failed and healthy and no_outage:
-        update["phase"], update["message"] = "failed", "AWS 실행이 중지 관측 전에 실패했습니다."
-    elif observation_finished and (route.response(now - timedelta(seconds=20), original=True) if route.proxy else route.ready()):
-        update["phase"] = "failed" if failed or not run.provider_id else "unverified"
-        update["message"] = f"정상 {name} 응답은 확인했지만 중지·전환·복구를 모두 관측하지 못했습니다."
-    elif restored or (run.kind == "ec2" and ended) or (elapsed and ended):
+        if failed:
+            update["phase"], update["message"] = "failed", "AWS 실행이 실패로 종료됐습니다."
+        elif run.kind == "service" and run.autonomous and not run.systemd_restart_at:
+            update["phase"], update["message"] = "unverified", f"{name} 응답은 돌아왔지만 systemd 재시작을 확인하지 못했습니다."
+        elif not alternate:
+            update["phase"], update["message"] = "unverified", f"원래 {name} 응답은 돌아왔지만 다른 AZ 응답은 관측하지 못했습니다."
+        else:
+            update["phase"], update["message"] = "completed", None
+    elif run.outage_at or ended:
         update["phase"], update["message"] = "restoring", f"원래 {name} 대상의 정상 응답을 확인하는 중입니다."
 
 
-def database_evidence(run: DemoRun, route: DatabaseRoute, update: dict, ssm, ended: bool, failed: bool, elapsed: bool):
+def database_evidence(run: DemoRun, route: DatabaseRoute, update: dict, ssm, ended: bool, failed: bool):
     leader = route.primary
+    if (run.outage_at and not run.db_promoted_at and ended and not failed and route.ready()
+            and database_ready(ssm, route)):
+        update.update(db_primary_returned_at=datetime.now(UTC), phase="unverified",
+                      message="기존 Primary에서 Writer 쓰기와 복제가 정상입니다. 다른 DB로의 전환은 관측하지 못했습니다.")
+        return
     if run.outage_at and leader == route.standby:
         if not run.db_promoted_at and database_role(ssm, leader) == "primary":
             update["db_promoted_at"] = datetime.now(UTC)
@@ -246,13 +273,8 @@ def database_evidence(run: DemoRun, route: DatabaseRoute, update: dict, ssm, end
             update["phase"] = "failed" if failed else "completed"
             update["message"] = "AWS 실행이 실패로 종료됐습니다." if failed else None
             return
-    if not run.outage_at and "outage_at" not in update and ended and failed and route.ready():
-        update["phase"], update["message"] = "failed", "AWS 실행이 DB 중지 관측 전에 실패했습니다."
-    elif elapsed and (ended or not run.provider_id) and route.ready() and database_ready(ssm, route):
-        update["phase"] = "failed" if failed or not run.provider_id else "unverified"
-        update["message"] = "현재 DB 쓰기와 복제는 정상입니다. 이번 시연의 전환 증거를 모두 확인하지 못했습니다."
-    elif run.outage_at or elapsed:
-        update["phase"], update["message"] = "restoring", "새 Primary의 쓰기와 기존 DB의 복제 재합류를 확인하는 중입니다."
+    if run.outage_at:
+        update["phase"], update["message"] = "restoring", "현재 Primary의 쓰기와 복제 상태를 확인하는 중입니다."
 
 
 def update_observation(run: DemoRun, route: Route, provider: str | None, now: datetime, ssm=None) -> DemoRun:
@@ -261,27 +283,32 @@ def update_observation(run: DemoRun, route: Route, provider: str | None, now: da
     update = {}
     if run.outage_at is None and outage_observed(run, route, provider):
         update["outage_at"] = now
-    if run.kind == "ec2" and run.outage_at and not run.ec2_running_at and route.node.state == "running":
-        update["ec2_running_at"] = now
     ended = provider in (FIS_END if run.kind == "ec2" else SSM_END)
-    failed = ended and provider not in {"completed", "Success", "stopped"}
+    failed = ended and provider not in {"completed", "Success"}
     elapsed = now - run.started_at >= OBSERVATION_WINDOW
     if isinstance(route, DatabaseRoute):
-        database_evidence(run, route, update, ssm, ended, failed, elapsed)
+        database_evidence(run, route, update, ssm, ended, failed)
     else:
-        application_evidence(run, route, update, ended, failed, elapsed, now)
+        application_evidence(run, route, update, ended, failed)
+    if failed and not (run.outage_at or update.get("outage_at")):
+        update["phase"] = "failed"
+        update["message"] = ("SSM이 서비스 장애를 확인하지 못했습니다. 실행 상태와 재시작 정책, DB는 Patroni의 Primary 상태를 확인하세요."
+                             if run.kind == "service" else "EC2 중지 관측 전에 FIS 실행이 실패하거나 취소됐습니다.")
+    elif run.kind == "service" and run.autonomous and ended and not run.outage_at:
+        update.update(phase="unverified", message="SSM 실행은 끝났지만 대상 프로세스의 종료를 확인하지 못했습니다.")
+    elif run.kind == "ec2" and run.autonomous and update.get("phase") == "completed" and not run.monitor_start_at:
+        update.update(phase="restoring", message="서비스 응답이 돌아왔습니다. 모니터링 서버의 시작 요청을 확인하고 있습니다.")
+    if elapsed and update.get("phase", run.phase) in ACTIVE:
+        update.update(phase="unverified", message=(
+            "기존 EC2는 실행 중이지만 모니터링 서버가 시작했는지 확인할 수 없습니다."
+            if run.ec2_running_at and not run.monitor_start_at else
+            "관측 시간 안에 중지와 자체 복구를 모두 확인하지 못했습니다. 서버와 서비스 상태를 확인하세요."
+        ))
     if "phase" not in update and provider and run.phase == "requested":
         update["phase"] = "running"
     if update.get("phase") in {"completed", "unverified", "failed"}:
         update["finished_at"] = max(now, datetime.now(UTC))
     return run.model_copy(update=update) if update else run
-
-
-def can_restore(run: DemoRun, route: Route, provider: str | None) -> bool:
-    if (run.phase not in ACTIVE or not run.provider_id or run.restore_requested_at or
-            not matches_run(run, route)):
-        return False
-    return not (run.recovered_response or run.db_replica_rejoined_at) and outage_observed(run, route, provider)
 
 
 @contextmanager
@@ -334,6 +361,7 @@ class ResolvedDemo:
     config: DemoConfig
     route: Route
     owner: str | None = None
+    monitors: dict[str, str] = field(default_factory=dict)
 
     @property
     def automatic(self) -> bool:
@@ -356,7 +384,7 @@ def resolve_selection(stack, config, selection: DemoSelection, catalog, ec2, elb
         inventory, edges = read_observations(stack, config, catalog)
         route = read_route(stack, config, inventory, edges, elb(stack.region), selection.workload, run,
                            node_id=selection.node_id)
-        return ResolvedDemo(config, route)
+        return ResolvedDemo(config, route, monitors=monitor_ids(inventory))
 
     managed = managed_vpc(stack, selection.vpc_id, ec2(stack.region), client("sts", stack.region))
     scoped_stack = stack.model_copy(update={"project": managed.ownership.project, "vpc_id": selection.vpc_id})
@@ -374,7 +402,26 @@ def resolve_selection(stack, config, selection: DemoSelection, catalog, ec2, elb
                        node_id=selection.node_id, automatic=True)
     if any(arn.split(":")[3:5] != [stack.region, managed.ownership.account] for arn in (route.edge_arn, route.group_arn)):
         raise DemoUnavailable("연결 경로와 선택한 VPC의 AWS 계정·리전이 일치하지 않습니다.")
-    return ResolvedDemo(config, route, managed.ownership.account)
+    route.fis_template_id = managed.templates.get(route.node.id)
+    return ResolvedDemo(config, route, managed.ownership.account, monitor_ids(inventory))
+
+
+def unavailable_reason(route: Route, workload: DemoWorkload) -> str:
+    if isinstance(route, DatabaseRoute):
+        return "DB Primary와 대기 서버, etcd 투표 노드, 쓰기 확인용 FastAPI가 모두 실행 중인지 확인하세요."
+    if route.node.state != "running":
+        return "선택한 EC2가 실행 중일 때만 장애를 시연할 수 있습니다."
+    name = WORKLOAD_NAMES[workload]
+    if not route.eligible(route.node.id):
+        return f"선택한 서버의 {name} 서비스가 ALB 상태 검사를 통과하지 못했습니다. 예시 서비스와 대상 그룹을 확인하세요."
+    if not route.others():
+        return f"요청을 대신 받을 다른 가용 영역의 정상 {name} 서버가 필요합니다."
+    probe = next(iter(route.probes), None)
+    if not probe or probe.outcome == "unreachable":
+        return "관리 VM이 공개 ALB에 연결하지 못했습니다. HTTPS 인증서와 관리 VM의 공인 IP에 대한 443 허용 여부를 확인하세요."
+    if probe.status_code and not 200 <= probe.status_code < 300:
+        return f"{name} 상태 확인 요청에 HTTP {probe.status_code} 응답이 왔습니다. 예시 서비스 상태를 확인하세요."
+    return f"{name} 응답에서 현재 대상 그룹의 EC2를 확인하지 못했습니다. 서비스 배포와 응답 헤더를 확인하세요."
 
 
 def verify_observation_documents(ssm, route: Route):
@@ -386,10 +433,10 @@ def verify_observation_documents(ssm, route: Route):
         verify_document(ssm, PROXY_DOCUMENT)
 
 
-def verify_service_recovery(ssm, route: Route, workload: DemoWorkload, *, automatic: bool):
-    if automatic and isinstance(route, AppRoute) and not route.proxy:
+def verify_service_recovery(ssm, route: Route, workload: DemoWorkload):
+    if isinstance(route, AppRoute) and not route.proxy:
         verify_document(ssm, DOCUMENTS[workload])
-    verify_ssm(ssm, route.node.id, automatic=automatic)
+    verify_ssm(ssm, route.node.id)
 
 
 def run_selection(run: DemoRun) -> DemoSelection:
@@ -398,20 +445,27 @@ def run_selection(run: DemoRun) -> DemoSelection:
 
 def observe_run(store: DemoStore, run: DemoRun, config: DemoConfig, route: Route, region: str):
     now = datetime.now(UTC)
+    if not matches_run(run, route):
+        raise DemoUnavailable("관측 대상이 시연을 시작한 서버와 다릅니다.")
     if not run.provider_id and now - run.started_at > timedelta(seconds=10):
         if provider_id := find_provider_id(run, config, region):
             run = store.update(run, run.model_copy(update={
                 "provider_id": provider_id, "phase": "running", "accepted_at": now, "message": None,
             }))
-    provider = provider_status(run, region)
+    evidence = {}
+    provider = provider_status(run, region, evidence)
+    if run.kind == "ec2" and run.outage_at and not run.ec2_running_at and route.node.state == "running":
+        evidence["ec2_running_at"] = now
+    evidence.update(monitor_start(run.model_copy(update=evidence), region, now))
+    observed = run.model_copy(update=evidence) if evidence else run
     ssm = client("ssm", region) if isinstance(route, DatabaseRoute) or route.proxy else None
-    if ssm is not None and run.automatic:
+    if ssm is not None and (run.automatic or run.autonomous):
         verify_observation_documents(ssm, route)
     if isinstance(route, AppRoute) and route.proxy and (
         run.outage_at or provider in (FIS_END if run.kind == "ec2" else SSM_END) or now - run.started_at >= OBSERVATION_WINDOW
     ):
         observe_proxy(ssm, route)
-    updated = update_observation(run, route, provider, now, ssm)
+    updated = update_observation(observed, route, provider, datetime.now(UTC), ssm)
     return store.update(run, updated), provider
 
 
@@ -429,8 +483,6 @@ def collect_running_demos(catalog, elb, ec2):
     active = store.active()
     for run in active:
         config = settings.get(run.stack_id)
-        if not run.automatic and (not config or run.vpc_id != config.vpc_id or not config.includes(run)):
-            continue
         try:
             stack = selected_stack(run.stack_id)
             if not stack:
@@ -442,11 +494,11 @@ def collect_running_demos(catalog, elb, ec2):
         except (HTTPException, OSError, ValueError, BotoCoreError, ClientError):
             logger.debug("Failover demo observations unavailable for %s", run.stack_id)
             now = datetime.now(UTC)
-            if run.automatic and now - run.started_at >= OBSERVATION_WINDOW:
+            if now - run.started_at >= OBSERVATION_WINDOW:
                 # Keep the original target and the evidence already recorded.
                 store.update(run, run.model_copy(update={
                     "phase": "unverified", "finished_at": now,
-                    "message": "원래 EC2의 자동 복구를 확인하지 못했습니다. 해당 VPC의 AWS 상태를 확인하세요.",
+                    "message": "관측이 끊겨 자체 복구를 확인하지 못했습니다. 해당 VPC의 서버와 서비스를 확인하세요.",
                 }))
     return bool(active)
 
@@ -472,7 +524,7 @@ def make_router(catalog, fresh_catalog, ec2, elb):
         config = settings.get(stack_id)
         return stack, config, DemoStore() if config or automatic else None
 
-    def automatic_options(stack, resolved, view, workload):
+    def recovery_options(stack, resolved, view, workload):
         route = resolved.route
         if isinstance(route, DatabaseRoute) or route.proxy:
             try:
@@ -481,7 +533,7 @@ def make_router(catalog, fresh_catalog, ec2, elb):
                 view.message = view.ec2_message = str(exc)
                 return
         try:
-            verify_service_recovery(client("ssm", stack.region), route, workload, automatic=True)
+            verify_service_recovery(client("ssm", stack.region), route, workload)
         except (BotoCoreError, ClientError):
             view.message = "선택한 EC2의 SSM 연결을 읽지 못했습니다. AWS 권한과 연결을 확인하세요."
         except DemoUnavailable as exc:
@@ -490,7 +542,14 @@ def make_router(catalog, fresh_catalog, ec2, elb):
             view.service_enabled = True
         try:
             arn = verify_ec2(ec2(stack.region), resolved.config.vpc_id, route, stack.region, owner=resolved.owner)
-            selected_fis_template(client("fis", stack.region), arn)
+            fis = client("fis", stack.region)
+            if resolved.automatic:
+                selected_fis_template(fis, arn, template_id=route.fis_template_id, vpc_id=resolved.config.vpc_id)
+            elif route.fis_template_id:
+                verify_fis_template(fis.get_experiment_template(id=route.fis_template_id)["experimentTemplate"], arn)
+            else:
+                raise DemoUnavailable("이 EC2의 중지 전용 FIS 템플릿을 등록하세요.")
+            require_monitors(stack.stack_id, stack.region, resolved.config.vpc_id, route.node.id, resolved.monitors)
         except (BotoCoreError, ClientError):
             view.ec2_message = "선택한 EC2에서 자동 재기동을 사용할 수 있는지 확인하지 못했습니다."
         except DemoUnavailable as exc:
@@ -505,31 +564,28 @@ def make_router(catalog, fresh_catalog, ec2, elb):
                    and (node_id is None or active.target.id == node_id) else None)
             resolved = resolve(run)
             route = resolved.route
+            # The current Writer can differ from the selected node or the
+            # original target. Never turn a role observation into permission.
+            if isinstance(route, DatabaseRoute) and (primary := route.primary):
+                view.primary = demo_node(primary)
             if node_id is not None and route.node.id != node_id:
-                raise DemoUnavailable("PostgreSQL 시연은 현재 Primary에서 시작할 수 있습니다.")
+                raise DemoUnavailable(f"대기 DB입니다. 현재 리더 {route.node.name or route.node.id}를 선택하세요.")
             view.target = demo_node(route.node)
             view.edge_arn, view.group_arn = route.edge_arn, route.group_arn
             if isinstance(route, DatabaseRoute):
                 view.standby = demo_node(route.standby)
             if run and isinstance(route, AppRoute) and not route.proxy:
-                view.run, provider = observe_run(store, run, resolved.config, route, stack.region)
-                view.restore_allowed = can_restore(view.run, route, provider)
+                view.run, _ = observe_run(store, run, resolved.config, route, stack.region)
             elif run:
                 view.run = run
                 # DB and private API diagnostics are collected in the background.
-                view.restore_allowed = bool(run.outage_at and can_restore(run, route, "Success"))
             if active:
                 if not run:
-                    view.message = "이 VPC의 다른 장애 시연이 진행 중입니다."
+                    view.message = "이 VPC에서 다른 모의 장애가 진행 중입니다."
             elif not route.ready():
-                view.message = f"양쪽 {WORKLOAD_NAMES[workload]} 대상과 연결 경로가 정상일 때 시연할 수 있습니다."
-            elif resolved.automatic:
-                automatic_options(stack, resolved, view, workload)
+                view.message = unavailable_reason(route, workload)
             else:
-                view.service_enabled = True
-                view.ec2_enabled = bool(route.fis_template_id)
-                if not view.ec2_enabled:
-                    view.ec2_message = "이 EC2의 자동 재기동이 설정된 FIS 템플릿을 등록하세요."
+                recovery_options(stack, resolved, view, workload)
         except DemoUnavailable as exc:
             view.message = str(exc)
         except (OSError, ValueError, psycopg.Error, BotoCoreError, ClientError):
@@ -549,7 +605,7 @@ def make_router(catalog, fresh_catalog, ec2, elb):
         try:
             stack, config, store = context(stack_id, automatic=scoped)
             if not store:
-                raise DemoUnavailable("장애 시연에 사용할 실습 VPC를 등록하세요.")
+                raise DemoUnavailable("모의 장애에 사용할 실습 VPC를 등록하세요.")
             vpc_id = selection.vpc_id if selection else config.vpc_id
             view.vpc_id = vpc_id
             previous = store.latest(stack_id, vpc_id, node_id)
@@ -578,7 +634,7 @@ def make_router(catalog, fresh_catalog, ec2, elb):
                     if run and (run.vpc_id != config.vpc_id or not config.includes(run)):
                         raise DemoUnavailable("진행 중인 시연의 실습 대상 등록을 확인하세요.")
                     return ResolvedDemo(config, read_route(stack, config, inventory, edges, elb(stack.region),
-                                                           role, run, node_id=node_id))
+                                                           role, run, node_id=node_id), monitors=monitor_ids(inventory))
 
                 for role in roles:
                     view.workloads[role] = workload_view(stack, role, previous.get(role), active, store, node_id,
@@ -653,16 +709,17 @@ def make_router(catalog, fresh_catalog, ec2, elb):
                 if (route.node.id, standby.id if standby else None) != (body.node_id, body.standby_id):
                     raise DemoUnavailable("시연 대상 또는 현재 DB Primary가 변경됐습니다. 대상을 다시 확인하세요.")
                 if not route.ready():
-                    raise DemoUnavailable(f"양쪽 {WORKLOAD_NAMES[body.workload]} 대상과 연결 경로를 다시 확인하세요.")
+                    raise DemoUnavailable(unavailable_reason(route, body.workload))
                 ssm = client("ssm", stack.region) if body.kind == "service" or isinstance(route, DatabaseRoute) or route.proxy else None
-                if resolved.automatic and ssm is not None:
+                if ssm is not None:
                     verify_observation_documents(ssm, route)
                 if isinstance(route, DatabaseRoute) and not database_ready(ssm, route):
-                    raise DemoUnavailable("현재 Primary의 쓰기, Standby 스트리밍 복제, etcd 투표 노드 3대의 정상을 확인하세요.")
+                    raise DemoUnavailable("Patroni의 일시 중지와 승격 제외 설정, Primary 쓰기, Standby 스트리밍 복제, etcd 투표 노드 3대의 상태를 확인하세요.")
                 if isinstance(route, AppRoute) and route.proxy and not proxy_ready(ssm, route):
                     raise DemoUnavailable("두 FastAPI EC2의 정상 응답과 내부 ALB의 실제 API 응답을 확인하세요.")
                 fis_template_id = None
                 if body.kind == "ec2":
+                    require_monitors(stack_id, stack.region, body.vpc_id, route.node.id, resolved.monitors)
                     if isinstance(route, DatabaseRoute):
                         current = resolve_selection(stack, config, body, fresh_catalog, ec2, elb).route
                         if not current.ready() or current.node.id != route.node.id or current.group_arn != route.group_arn:
@@ -670,17 +727,19 @@ def make_router(catalog, fresh_catalog, ec2, elb):
                     fis = client("fis", stack.region)
                     arn = verify_ec2(ec2(stack.region), body.vpc_id, route, stack.region, owner=resolved.owner)
                     if resolved.automatic:
-                        fis_template_id = selected_fis_template(fis, arn)
+                        fis_template_id = selected_fis_template(fis, arn, template_id=route.fis_template_id,
+                                                                vpc_id=body.vpc_id)
                     else:
                         fis_template_id = route.fis_template_id
                         if not fis_template_id:
-                            raise DemoUnavailable("자동 재기동이 설정된 EC2 중지 FIS 템플릿을 등록하세요.")
+                            raise DemoUnavailable("EC2 중지 전용 FIS 템플릿을 등록하세요.")
                         verify_fis_template(fis.get_experiment_template(id=fis_template_id)["experimentTemplate"], arn)
                 else:
-                    verify_service_recovery(ssm, route, body.workload, automatic=resolved.automatic)
+                    verify_service_recovery(ssm, route, body.workload)
                 run = DemoRun(run_id=request_id, stack_id=stack_id, vpc_id=body.vpc_id, edge_arn=route.edge_arn,
                               group_arn=route.group_arn, target=demo_node(route.node), kind=body.kind, workload=body.workload,
                               standby=standby, started_at=datetime.now(UTC), automatic=resolved.automatic,
+                              autonomous=True, monitors=resolved.monitors if body.kind == "ec2" else {},
                               fis_template_id=fis_template_id)
                 try:
                     store.add(run)
@@ -694,7 +753,7 @@ def make_router(catalog, fresh_catalog, ec2, elb):
                                                        tags={"AlbatrossDemoRun": str(run.run_id)})
                         provider_id = started["experiment"]["id"]
                     else:
-                        provider_id = ssm_command(ssm, run, "pause", route.node.private_ip)
+                        provider_id = ssm_command(ssm, run, route.node.private_ip)
                 except ClientError as exc:
                     if exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 0) in {400, 403, 404, 429}:
                         return store.update(run, run.model_copy(update={"phase": "failed",
@@ -707,32 +766,5 @@ def make_router(catalog, fresh_catalog, ec2, elb):
                 return store.update(run, run.model_copy(update={
                     "provider_id": provider_id, "phase": "running", "accepted_at": datetime.now(UTC),
                 }))
-
-    @router.post("/{run_id}/restore", status_code=202, dependencies=[Depends(require_same_origin), Depends(require_session)])
-    def restore(stack_id: StackId, run_id: UUID) -> DemoRun:
-        with mutation_errors():
-            stack, config, store = context(stack_id, automatic=True)
-            run = store.read(stack_id, run_id) if store else None
-            if not run or (not run.automatic and (not config or run.vpc_id != config.vpc_id or not config.includes(run))):
-                raise DemoUnavailable("이 VPC의 시연 기록과 복구 대상을 확인하세요.")
-            if run.restore_requested_at:
-                return run
-            resolved = resolve_selection(stack, config, run_selection(run), fresh_catalog, ec2, elb, run)
-            if not can_restore(run, resolved.route, provider_status(run, stack.region)):
-                raise DemoUnavailable("대상 중지가 확인된 뒤 조기 복구를 요청할 수 있습니다.")
-            if run.automatic and run.kind == "service":
-                verify_document(client("ssm", stack.region), DOCUMENTS[run.workload])
-            requested = run.model_copy(update={"phase": "restoring", "restore_requested_at": datetime.now(UTC)})
-            if store.update(run, requested) != requested:
-                raise DemoUnavailable("시연 상태가 변경되었습니다. 다시 확인하세요.")
-            try:
-                if run.kind == "ec2":
-                    ec2(stack.region).start_instances(InstanceIds=[run.target.id])
-                else:
-                    ssm_command(client("ssm", stack.region), run, "restore")
-            except (BotoCoreError, ClientError):
-                store.update(requested, requested.model_copy(update={"restore_requested_at": None}))
-                raise
-            return requested
 
     return router

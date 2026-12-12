@@ -1,5 +1,5 @@
 {
-  "description": "Stop one Albatross demo EC2 and start it again after one minute",
+  "description": "Stop one Albatross demo EC2 without scheduling a restart",
   "tags": { "AlbatrossFailoverDemo": "true" },
   "targets": {
     "WebInstance": {
@@ -13,7 +13,6 @@
       "actionId": "aws:ec2:stop-instances",
       "targets": { "Instances": "WebInstance" },
       "parameters": {
-        "startInstancesAfterDuration": "PT1M",
         "skipOsShutdown": "false"
       }
     }

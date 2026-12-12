@@ -26,6 +26,7 @@
 | `POST /api/stacks/{stack_id}/terraform/destroy` | 등록 DB 백업 S3를 보존하며 별도 계획·승인 없이 나머지 관리 리소스의 삭제를 예약한다. |
 | `GET /api/stacks/{stack_id}/terraform/variables`, `POST .../plans`, `GET .../plans/{plan_id}`, `POST .../plans/{plan_id}/confirm` | 허용 변수 값을 편집하고 서버가 저장한 계획을 검토·승인한다. |
 | `GET /api/stacks/{stack_id}/service-logs?service=web\|api\|db\|proxy` | 인증된 운영자가 등록 스택의 서비스별 로그 스냅샷을 조회한다. |
+| `GET /api/stacks/{stack_id}/request-activity` | 선택한 VPC에서 Web·FastAPI 노드별로 최근 5분 요청 건수와 마지막 응답 상태를 조회한다. |
 | `GET /api/stacks/{stack_id}/nodes/{node_id}/logs` | 인증된 운영자가 AWS 노드의 실제 AZ에 등록된 Loki에서 최근 로그를 읽는다. |
 | `GET /api/inventory/aws?stack_id=…`, `GET /api/inventory/vmware` | 선택 스택의 리전·`Project` 태그에서 확인한 VPC와 실제 리소스 및 등록된 VMware 노드를 전달한다. AWS `Name`이 비어 있으면 화면에서 해당 리소스 ID를 사용한다. |
 | `GET /api/metrics/management-host` | 로그인한 관리 콘솔에서 현재 VMware 게스트의 CPU 사용률, RAM 사용량·전체 용량과 관측 시각을 조회한다. |
@@ -80,6 +81,9 @@
 - 웹에서 등록한 VPC는 호스트 SSM 실행기가 등록 목록에서 자동으로 읽는다. 연결한 state의 모니터링 EC2 정보를 우선 사용하고, 관측 전용 VPC는 AWS가 반환한 같은 VPC·프로젝트의 모니터링 EC2를 사용한다. 지표·서비스 상태·Loki 조회 전에 발행된 모니터링 EC2가 요청 노드와 같은 VPC·AZ에서 실행 중인지 다시 대조한다.
 - 팀 Amazon 대상은 Prometheus의 `job=telegraf`, `instance_id`, `az`를 사용한다. 프로젝트 라벨이 없는 표본은 AWS·SSM 범위 검증과 정확한 AZ/EC2 ID 대조가 끝난 뒤 해석한다. `service_health`는 최신 `up=1`인 같은 노드의 서비스 확인이며 `up` 자체는 Telegraf 수집기 확인이다. 배포·중지 여부는 기존 배포 상태에서 읽는다. 서비스 증거가 없으면 표본 대기 또는 조회 불가로 표시한다.
 - A/C 모니터링 EC2의 서비스 상태는 동일 AZ Prometheus의 `up` 표본에서 검증된 EC2의 사설 IP·포트에 해당하는 Prometheus·Grafana·Loki만 읽는다. 프로세스 상주 메모리와 스크레이프 표본은 노드 지표의 선택형 `process_series`로 반환하며 EC2 호스트 지표와 구분한다.
+- 요청 집계는 인증된 스택의 AWS 인벤토리에서 Web·API 노드를 고르고 AZ마다 해당 Loki에서 최신 1,000건까지 읽는다. AZ별 상한에 도달하면 해당 노드에 `truncated=true`를 표시한다. 노드별 `total`, `succeeded`, `last_request_at`, `last_status`를 제공하며 요청 원문과 URL, IP, 쿼리 값은 전달하지 않는다. 정상 조회 결과가 비면 0건이며 조회 불가·권한 부족·준비 중이면 건수는 null이다. 하나의 AZ가 실패해도 다른 AZ의 결과는 유지한다.
+- Web은 Nginx 페이지 GET, API는 FastAPI 로그인·회원 가입·Items 요청만 집계한다. HTTP 2xx와 304가 성공이다. 정적 파일과 헬스체크는 제외한다. 자동 재조회도 요청에 포함되므로 방문자 수나 고유 작업 수로 해석하지 않는다.
+- 노드 로그의 `include_health` 기본값은 true다. false이면 Web·API 노드에서 `/healthz`, `/nginx_status`, `/api/v1/utils/health-check`, `/api/v1/utils/db-readiness`의 GET·HEAD 2xx 응답을 Loki 단계에서 먼저 제외한다. 오류 응답과 본문에 경로가 등장하는 일반 로그는 보존한다.
 - AWS 노드 로그는 같은 스택·VPC·AZ의 Loki 소켓에서 최근 30분 최대 200줄을 조회한다. 예시 서비스의 Telegraf는 Terraform 출력에서 같은 AZ로 연결한 사설 Loki에 로그를 전송하고 `instance_id`, `az`, `project`를 붙인다. API는 Albatross Telegraf가 전송한 로그 본문을 꺼내 기존 응답에 담는다. 수집 로그의 `instance_id`가 현재 EC2 ID와 일치해야 하며, `az` 또는 `project` 라벨이 있으면 인벤토리의 범위와 일치해야 한다. 성공한 빈 응답은 `observed`와 빈 `sources`, 연결 대기·조회 불가·권한 부족·범위 밖은 상태와 빈 `sources`로 반환한다. 미등록 또는 다른 스택의 노드는 404다. 새로고침도 같은 GET이며 VMware·ALB 스냅샷의 기존 계약을 유지한다.
 
 ### 호스트 Terraform 구성 폴더와 재실행 결과
@@ -174,11 +178,12 @@
 
 ## 실습 VPC 장애·복구 시연
 
-- `GET /api/stacks/{stack_id}/failover-demo`는 `vpc_id`, `node_id`, `workload`를 함께 받는다. 가능 여부와 관계없이 정상 응답의 `scope`에 요청 범위를 돌려준다. `workloads[workload]`는 검증한 대상·대기 DB, `service_enabled`·`ec2_enabled`, 각각의 차단 사유 `message`·`ec2_message`를 포함한다. 이전 수동 등록과 범위가 일치하면 기존 설정도 쓸 수 있다.
-- 자동 대상은 등록한 Terraform state, 해당 리전에서 조회한 AWS VPC 소유권, 같은 VPC에서 실제 관측한 EC2의 ID와 역할로 확인한다. HTTPS 프로브는 확인한 AWS ALB로 연결한다. 선택한 노드와 확인창에 표시한 DB Standby가 달라졌으면 시작 요청은 409를 반환한다.
+- `GET /api/stacks/{stack_id}/failover-demo`는 `vpc_id`, `node_id`, `workload`를 함께 받는다. 가능 여부와 관계없이 정상 응답의 `scope`에 요청 범위를 돌려준다. `workloads[workload]`는 검증한 대상·대기 DB, `autonomous_recovery: true`, `service_enabled`·`ec2_enabled`, 각각의 차단 사유 `message`·`ec2_message`를 포함한다. 이전 수동 등록과 범위가 일치하면 기존 설정도 쓸 수 있다.
+- DB 조회는 선택 대상과 별도로 `workloads.db.primary`를 반환한다. 같은 VPC의 Writer 대상 중 실행 중이고 `/primary`가 정상인 한 대만 표시한다. 불명확할 때는 `null`이다. 대기 DB를 선택해도 리더를 자동으로 중지 대상으로 바꾸지 않는다.
+- 자동 대상은 등록한 Terraform state, 해당 리전에서 조회한 AWS VPC 소유권, 같은 VPC에서 실제 관측한 EC2의 ID와 역할로 확인한다. HTTPS 프로브는 확인한 AWS ALB로 연결한다. 별도 주소와 공개 도메인이 없으면 같은 state의 ALB용 실습 인증서와 호스트 이름을 검증한다. Terraform이 관리하는 FIS 템플릿은 해당 ID로 AWS에서 읽어 VPC·EC2 태그, 대상 한 대의 ARN과 중지 동작을 대조한다. 자동 기동 예약을 포함한 템플릿을 거부한다. 선택한 노드와 확인창에 표시한 DB Standby가 달라졌으면 시작 요청은 409를 반환한다.
 - 시작 `POST`는 관리 세션·동일 출처, `Idempotency-Key`, 선택한 VPC·EC2와 서비스·작업 종류를 확인한다. 같은 VPC 또는 스택에서 한 시연만 진행하고 Terraform 및 예시 서비스 작업과 함께 실행하지 않는다.
-- 서비스 시연은 팀 공용 SSM 문서로 재시작을 예약한 뒤 한 EC2의 고정 서비스만 중지한다. EC2 시연은 `AlbatrossFailoverDemo=true` 태그로 승인한 FIS 템플릿에서 선택한 EC2 한 대의 자동 재기동을 검증한다. 시작 요청에서 관측과 복구 조건을 다시 확인한다.
-- 복구 결과는 EC2 상태, 앱 응답, DB 승격·쓰기·복제 재합류를 관측한 뒤 저장한다. `GET .../timeline?vpc_id=…`는 스택과 VPC가 일치하는 저장 이벤트를 최신순으로 반환한다.
+- 관리 API는 요청을 보내기 직전에 복구 조건과 대체 경로를 확인한다. 서비스 시연은 고정한 SSM 문서에서 한 서비스의 비정상 종료만 유발한다. Web과 FastAPI는 systemd 재시작을, DB는 Patroni의 복구와 역할을 관측한다. EC2 시연은 두 AZ의 최신 복구 지표와 `AutoRecover` 태그를 확인한 뒤 AWS FIS로 한 대만 중지한다. 관리 API에는 복구 실행 경로를 두지 않는다.
+- `GET .../runs/{run_id}`와 `GET .../timeline`은 실제로 관측한 종료, 대체 응답, systemd 재시작 또는 모니터링 서버의 시작 요청, EC2 실행 상태와 원래 노드 응답을 구분한다. DB 전환에는 승격과 Writer 쓰기·롤백, 기존 노드의 복제 재합류가 필요하다. 원래 Primary가 계속 쓰기를 처리하면 별도 기록한다. 전환이나 복구 주체를 확인하지 못한 실행은 `unverified`로 남긴다. 이전 시연의 기록은 유지한다.
 
 ## VPC 목록 표시 설정
 

@@ -2,19 +2,20 @@
 
 import hashlib
 import json
+import re
 
 
-DOCUMENTS = {"web": "Albatross-WebFailoverDemo", "api": "Albatross-ApiFailoverDemo", "db": "Albatross-DatabaseFailoverDemoTls"}
+DOCUMENTS = {"web": "Albatross-WebFault", "api": "Albatross-ApiFault", "db": "Albatross-PostgresFault"}
 PROXY_DOCUMENT = "Albatross-ApiProxyObservation"
 DB_ROLES = {"db", "db_standby"}
 
 FIS_APPROVAL_TAG = "AlbatrossFailoverDemo"
 # These signatures pin the shared version-1 Command bodies in deploy/failover-demo.
-# A document with the same name alone does not establish that restart is scheduled.
+# Old pause-and-restart documents must never be accepted as stop-only commands.
 DOCUMENT_SIGNATURES = {
-    DOCUMENTS["web"]: "811c713d984f829754ae642b20dc865385cfaf3897a5a15e61ad35310ad3fdb5",
-    DOCUMENTS["api"]: "ebaa06e4030b0e6ae2cf405a398d0d83cc06b8ced5b930d77a9cf0059c46f494",
-    DOCUMENTS["db"]: "2908064520e006914b6372b1fa78dc32927e14d6fbc13b84d145d895c6b4531f",
+    DOCUMENTS["web"]: "c54696957a4357736aa58356fff85b183a6dd03b4cc02e77b9abf8d96105294a",
+    DOCUMENTS["api"]: "0d172bfb1f91d2023cdae540b51300c5b5fc08e573dd69f908f63d20ae261183",
+    DOCUMENTS["db"]: "77170dddf24a37721c486cd785e96dc8f7099d95c8f76a6250fe559f8efaf1e3",
     PROXY_DOCUMENT: "1126b5b649f175f23ad5ca0870f919bde04d5c70de8eb55c152983714164bfbc",
 }
 
@@ -29,6 +30,28 @@ def managed_instance_ids(state: dict) -> frozenset[str]:
         if resource["mode"] == "managed" and resource["type"] == "aws_instance"
         for item in resource["instances"] if not item.get("deposed")
     )
+
+
+def state_recovery(state: dict) -> tuple[str | None, dict[str, str]]:
+    # Read the public ALB certificate only. The TLS private key stays in state.
+    certificate = None
+    templates = {}
+    for resource in state["resources"]:
+        if resource.get("mode") != "managed" or resource.get("module"):
+            continue
+        kind = resource.get("type"), resource.get("name")
+        for item in resource["instances"]:
+            if item.get("deposed"):
+                continue
+            attributes = item["attributes"]
+            if kind == ("tls_self_signed_cert", "lab") and item.get("index_key") == "alb":
+                certificate = attributes.get("cert_pem")
+            if kind == ("aws_fis_experiment_template", "demo"):
+                node = (attributes.get("tags") or {}).get("AlbatrossFailoverNode")
+                template_id = attributes.get("id")
+                if node and isinstance(template_id, str) and re.fullmatch(r"EXT[a-zA-Z0-9]{1,61}", template_id):
+                    templates[node] = template_id
+    return certificate, templates
 
 
 def matches_document(name: str, data: dict) -> bool:
@@ -49,19 +72,18 @@ def verify_fis_template(template: dict, target_arn: str):
         target_name, target = next(iter(targets.items()))
         (action,) = actions.values()
         parameters = action.get("parameters", {})
-        duration = parameters.get("startInstancesAfterDuration")
         if (target.get("resourceType") == "aws:ec2:instance" and target.get("selectionMode") == "ALL"
                 and target.get("resourceArns") == [target_arn]
                 and not any(target.get(key) for key in ("resourceTags", "filters", "parameters"))
                 and action.get("actionId") == "aws:ec2:stop-instances"
                 and action.get("targets") == {"Instances": target_name} and not action.get("startAfter")
-                and duration in {"PT1M", "PT2M"}
-                and set(parameters) <= {"startInstancesAfterDuration", "skipOsShutdown", "completeIfInstancesTerminated"}
+                and isinstance(parameters, dict) and set(parameters) <= {"skipOsShutdown", "completeIfInstancesTerminated"}
+                and template.get("experimentOptions", {}).get("actionsMode", "run-all") == "run-all"
                 and parameters.get("skipOsShutdown", "false") == "false"
                 and parameters.get("completeIfInstancesTerminated", "false") == "false"
                 and template.get("experimentOptions", {}).get("accountTargeting", "single-account") == "single-account"):
             return
-    raise DemoUnavailable("FIS 템플릿은 이 EC2 한 대의 중지와 1~2분 뒤 재기동만 실행하도록 등록하세요.")
+    raise DemoUnavailable("선택한 EC2 한 대만 중지하는 FIS 템플릿이 필요합니다. 재기동 예약이 있는 기존 템플릿은 사용할 수 없습니다.")
 
 
 def approved_fis_template(template: dict, target_arn: str) -> bool:

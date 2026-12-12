@@ -1,4 +1,4 @@
-import { Check, Link2, LoaderCircle, LockKeyhole, Unplug } from 'lucide-react'
+import { Check, CircleStop, Clock3, Link2, LoaderCircle, LockKeyhole, Trash2, Unplug } from 'lucide-react'
 import type { AwsInstance } from './observations/awsInventory'
 import type { ServiceObservation } from './observations/serviceHealth'
 import type { ResourceStatus } from './visuals'
@@ -6,7 +6,8 @@ import type { ResourceStatus } from './visuals'
 export type MonitoringStatus = 'observed' | 'preparing' | 'awaiting_samples' | 'unavailable' | 'permission_denied' | 'not_monitored'
 export type MonitoringObservation = { status: MonitoringStatus; reason?: string | null }
 export type NodeMonitoring = MonitoringObservation & { availability_zone: string | null }
-export type NodeStatuses = { compute: ResourceStatus; service?: ResourceStatus }
+export type NodeStatus = Omit<ResourceStatus, 'tone'> & { tone: ResourceStatus['tone'] | 'warning' }
+export type NodeStatuses = { compute: NodeStatus; service?: NodeStatus; primary?: boolean; observed?: { label: string; at: string } }
 export type DeploymentObservation = { state: string; vpc_id: string | null; observed_at: string | null }
 
 export const monitoringStatus: Record<MonitoringStatus, ResourceStatus> = {
@@ -65,17 +66,17 @@ export function monitoringForNode(node: AwsInstance, byNode: ReadonlyMap<string,
   return entry.availability_zone === node.availability_zone ? entry : { status: 'unavailable' }
 }
 
-const instanceStates: Record<string, ResourceStatus> = {
+const instanceStates: Record<string, NodeStatus> = {
   registered: { label: '등록됨', tone: 'muted' },
   running: { label: '실행 중', tone: 'muted' },
-  stopped: { label: '중지됨', tone: 'muted' },
-  stopping: { label: '중지 중', tone: 'blue' },
+  stopped: { label: '중지됨', tone: 'bad', icon: CircleStop },
+  stopping: { label: '중지 중', tone: 'warning', icon: Clock3 },
   pending: { label: '시작 중', tone: 'blue' },
-  'shutting-down': { label: '종료 중', tone: 'blue' },
-  terminated: { label: '종료됨', tone: 'muted' },
+  'shutting-down': { label: '삭제 중', tone: 'warning', icon: Trash2 },
+  terminated: { label: '삭제됨', tone: 'bad', icon: Trash2 },
 }
 
-export function computeStatus(node: AwsInstance): ResourceStatus {
+export function computeStatus(node: AwsInstance): NodeStatus {
   const state = instanceStates[node.state] ?? { label: '확인 대기', tone: 'muted' }
   if (node.state !== 'running') return state
   const checks = node.aws_status_checks
@@ -88,15 +89,19 @@ export function computeStatus(node: AwsInstance): ResourceStatus {
   return { label: '실행 중 · 검사 확인 대기', tone: 'muted' }
 }
 
-function workloadStopStatus(node: AwsInstance, lifecycle?: DeploymentObservation): ResourceStatus | undefined {
+function workloadStopStatus(node: AwsInstance, lifecycle?: DeploymentObservation): NodeStatus | undefined {
   if (!['web', 'api', 'db', 'db_standby'].includes(node.role ?? '')) return
-  if (lifecycle?.state === 'stopping') return { label: '중지 실행 중', tone: 'blue' }
-  if (lifecycle?.state === 'stopped' && lifecycle.observed_at) return { label: '중지 확인', tone: 'muted' }
+  if (lifecycle?.state === 'stopping') return { label: '중지 실행 중', tone: 'warning', icon: Clock3 }
+  if (lifecycle?.state === 'stopped' && lifecycle.observed_at) return { label: '중지 확인', tone: 'bad', icon: CircleStop }
+}
+
+function canRespond(node: AwsInstance) {
+  return node.state === 'running' || node.state === 'registered'
 }
 
 export function serviceObservationsForDisplay(node: AwsInstance, observations: ServiceObservation[],
   monitoring?: MonitoringObservation, lifecycle?: DeploymentObservation): ServiceObservation[] {
-  if (isMonitoringWitness(node)) return []
+  if (isMonitoringWitness(node) || !canRespond(node)) return []
   const unavailable = monitoringUnavailable(monitoring)
   if (unavailable && monitoring.reason !== 'scrape_failed') return []
   if (unavailable || workloadStopStatus(node, lifecycle)) {
@@ -105,12 +110,14 @@ export function serviceObservationsForDisplay(node: AwsInstance, observations: S
   return observations
 }
 
-export function serviceStatus(node: AwsInstance, observations: ServiceObservation[], monitoring?: MonitoringObservation, lifecycle?: DeploymentObservation): ResourceStatus | undefined {
+export function serviceStatus(node: AwsInstance, observations: ServiceObservation[], monitoring?: MonitoringObservation, lifecycle?: DeploymentObservation): NodeStatus | undefined {
   if (isMonitoringWitness(node)) return
+  // An older healthy sample cannot prove availability after EC2 has stopped.
+  if (!canRespond(node)) return instanceStates[node.state] ?? { label: '확인 대기', tone: 'muted' }
   const stop = workloadStopStatus(node, lifecycle)
   if (stop) return stop
   const checks = observations.filter(({ kind }) => kind === 'service')
-  if (!monitoringUnavailable(monitoring) && (node.state === 'running' || node.state === 'registered')) {
+  if (!monitoringUnavailable(monitoring)) {
     if (checks.some(({ state }) => state === 'unhealthy')) return { label: '응답 실패', tone: 'bad' }
     if (checks.length > 0 && checks.every(({ state }) => state === 'healthy')) return { label: '응답 확인', tone: 'good' }
   }

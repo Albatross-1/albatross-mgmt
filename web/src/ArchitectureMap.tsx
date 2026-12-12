@@ -11,6 +11,7 @@ import type { TrafficSnapshot } from './observations/trafficData'
 import { TopologyConnections } from './TopologyConnections'
 import type { ArchitectureLink } from './TopologyConnections'
 import { TopologyNodeCard } from './TopologyNodeCard'
+import type { NodeRequestActivity } from './observations/requestActivity'
 import { ResourceMark } from './visuals'
 import type { ResourceStatus } from './visuals'
 import { webNodesFirst } from './workloadIdentity'
@@ -121,10 +122,11 @@ type MapProps = {
   selection?: ResourceSelection
   onSelect: (value: ResourceSelection | undefined) => void
   nodeStatus: (node: AwsInstance) => NodeStatuses
+  nodeRequests?: (node: AwsInstance) => NodeRequestActivity | undefined
   controls?: ReactNode
 }
 
-export function ArchitectureMap({ inventory, traffic, backup, local = [], serviceNamesByNode, databaseLinks, selection, onSelect, nodeStatus, controls }: MapProps) {
+export function ArchitectureMap({ inventory, traffic, backup, local = [], serviceNamesByNode, databaseLinks, selection, onSelect, nodeStatus, nodeRequests, controls }: MapProps) {
   const scrollport = useRef<HTMLDivElement>(null)
   const { zoneSubnets, subnetById, nodeById, subnetNodes, subnetGateways, sharedNats, ungrouped } = useMemo(() => groupTopology(inventory), [inventory])
   const alb = useMemo(() => albMapTopology(inventory, traffic), [inventory, traffic])
@@ -175,7 +177,7 @@ export function ArchitectureMap({ inventory, traffic, backup, local = [], servic
       const workloads = isMonitoringWitness(node) ? [] : serviceNamesByNode.get(node.id) ?? []
       const selected = selection?.kind === 'node' && selection.id === node.id
       return <TopologyNodeCard key={node.id} id={node.id} name={node.name ?? node.id} compute={compute} workloads={workloads}
-        statuses={nodeStatus(node)} privateIp={!localNodes && workloads.includes('NGINX') ? node.private_ip : undefined}
+        statuses={nodeStatus(node)} requests={localNodes ? undefined : nodeRequests?.(node)} privateIp={!localNodes && workloads.includes('NGINX') ? node.private_ip : undefined}
         albTarget={!localNodes && alb.targetNodeIds.has(node.id)} selected={selected}
         onSelect={() => onSelect(selected ? undefined : { kind: 'node', id: node.id })} />
     })

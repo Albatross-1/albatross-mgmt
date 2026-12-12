@@ -33,7 +33,7 @@ async function paint(page, selector, text) {
 }
 
 async function overview(page, id) {
-  return paint(page, byId(id) + ' .node-status-line[data-tone="good"] .node-status-value', '응답 확인')
+  return paint(page, byId(id) + ' .node-service-state[data-tone="good"] [aria-label="응답 확인"]')
 }
 
 async function inspectNode(page, id, empty = false) {
@@ -84,9 +84,23 @@ async function deployment(page, action) {
   return { requestMs, progress, stages, finish }
 }
 
-async function failover(page, restore = false) {
+async function failover(page) {
   const panel = page.locator('.node-failover-demo')
+  const posts = []
+  const capture = request => {
+    if (request.method() === 'POST' && request.url().includes('/failover-demo')) posts.push(request.url())
+  }
+  page.on('request', capture)
+  const confirmation = panel.getByRole('alertdialog')
+  await panel.getByRole('button', { name: '모의 서비스 중지', exact: true }).click({ timeout })
+  await confirmation.waitFor()
+  await confirmation.getByText(/Nginx 강제 종료 후 systemd가 재시작을 시도/).waitFor()
+  assert.doesNotMatch(await confirmation.innerText(), /[0-9]+(분|초) 뒤|자동 시작을 예약/)
+  await confirmation.getByRole('button', { name: '취소' }).click()
+  assert.equal(posts.length, 0)
   await panel.getByRole('button', { name: '모의 서버 중지', exact: true }).click({ timeout })
+  await confirmation.waitFor()
+  assert.match(await confirmation.innerText(), /EC2 중지 후 모니터링 서버가 재기동을 시도/)
   await startMarks(page)
   const accepted = page.waitForResponse((response) =>
     response.request().method() === 'POST' && response.url().endsWith('/failover-demo'), { timeout })
@@ -95,30 +109,82 @@ async function failover(page, restore = false) {
   assert.equal(response.status(), 202, (await response.text()).slice(0, 240))
   const requestMs = Math.round(response.request().timing().responseEnd)
   const result = '.availability-drill-result'
-  const [progress, stopped, alternate] = await Promise.all([
-    paint(page, result, '시연 중'), paint(page, result, '중지 관측'), paint(page, result, '다른 AZ 응답'),
+  const progress = await paint(page, result + '[data-phase="running"]')
+  const details = panel.locator(result + ' details')
+  await details.waitFor()
+  assert.equal(await details.evaluate(el => el.open), false)
+  await details.locator('summary').click()
+  assert.equal(await details.evaluate(el => el.open), true)
+  const [stopped, alternate] = await Promise.all([
+    paint(page, result + ' .demo-details', '중지 관측'), paint(page, result + ' .demo-details', '다른 AZ 응답'),
   ])
-  let restoreAvailable
-  let restoreRequestMs
-  let restoreProgress
-  if (restore) {
-    const restoreButton = panel.getByRole('button', { name: '지금 복구', exact: true })
-    await page.waitForFunction(() => [...document.querySelectorAll('.node-failover-demo button')]
-      .some((button) => button.textContent === '지금 복구' && !button.disabled), undefined, { timeout })
-    restoreAvailable = await page.evaluate(() => Math.round(performance.now() - window.benchmarkStart))
-    await startMarks(page)
-    const acceptedRestore = page.waitForResponse((response) =>
-      response.request().method() === 'POST' && response.url().endsWith('/restore'), { timeout })
-    await restoreButton.click()
-    const result = await acceptedRestore
-    assert.equal(result.status(), 202, (await result.text()).slice(0, 240))
-    restoreRequestMs = Math.round(result.request().timing().responseEnd)
-    restoreProgress = await paint(page, '.availability-drill-result', '복구 확인 중')
-  }
+  assert.equal(await panel.getByRole('button', { name: '지금 복구' }).count(), 0)
+  const monitorStart = await paint(page, result, '모니터링 서버의 EC2 시작 요청')
   const [resumed, recovered, finish] = await Promise.all([
-    paint(page, result, 'EC2 재기동'), paint(page, result, '응답 복귀'), paint(page, result, '장애 전환 및 복구 확인'),
+    paint(page, result, 'EC2 재기동'), paint(page, result, '응답 복귀'), paint(page, result, '전환·복구 확인'),
   ])
-  return { requestMs, progress, stopped, alternate, restoreAvailable, restoreRequestMs, restoreProgress, resumed, recovered, finish }
+  await page.locator('.node-status-line').filter({ hasText: '응답 복귀' }).first().waitFor()
+  page.off('request', capture)
+  assert.deepEqual(posts, [response.url()])
+  return { requestMs, progress, stopped, alternate, monitorStart, resumed, recovered, finish }
+}
+
+async function checkReadiness(page, meta, path) {
+  // Keep the first GET open until the dialog is visible. This scenario must
+  // never dispatch, including when the current DB writer changes mid-review.
+  let release
+  const hold = new Promise(resolve => { release = resolve })
+  const panel = page.locator('.node-failover-demo')
+  const dialog = panel.getByRole('alertdialog')
+  const start = dialog.getByRole('button', { name: '시연 시작' })
+  let primary
+  let peer
+  let posts = 0
+  await page.route('**/api/inventory/aws*', async route => {
+    const response = await route.fetch()
+    const data = await response.json()
+    const members = data.instances.filter(n => n.role === 'web')
+    for (const node of members) node.role = 'db'
+    const target = members.find(n => n.id === meta.first)
+    const other = members.find(n => n.id !== meta.first)
+    primary ??= { id: target.id, name: target.name, zone: target.availability_zone }
+    peer ??= { id: other.id, name: other.name, zone: other.availability_zone }
+    await route.fulfill({ response, json: data })
+  })
+  await page.route('**/api/stacks/*/failover-demo*', async route => {
+    if (route.request().method() !== 'GET') {
+      posts++
+      return route.abort()
+    }
+    const scope = Object.fromEntries(new URL(route.request().url()).searchParams)
+    await hold
+    const permitted = primary.id === scope.node_id
+    return route.fulfill({ json: { stack_id: meta.stack, vpc_id: scope.vpc_id, scope,
+      workloads: { db: { target: permitted ? primary : null, primary, standby: permitted ? peer : null,
+        autonomous_recovery: true, service_enabled: permitted, ec2_enabled: permitted,
+        message: permitted ? null : '대기 DB입니다.' } } } })
+  })
+  await page.goto(path)
+  await overview(page, meta.first)
+  const node = page.locator(byId(meta.first))
+  assert.equal(await node.locator('.node-request-activity').count(), 0)
+  await node.click()
+  await panel.getByRole('heading', { name: '모의 장애', exact: true }).waitFor()
+  await panel.getByRole('button', { name: '모의 서버 중지' }).click()
+  await dialog.getByText('상태 확인 중', { exact: true }).waitFor()
+  assert.equal(await start.isDisabled(), true)
+  release()
+  await dialog.locator('.demo-confirm-target').first().waitFor()
+  assert.equal(await start.isEnabled(), true)
+  await node.locator('.node-leader').waitFor()
+  ;[primary, peer] = [peer, primary]
+  await dialog.getByText(/대상이 바뀌었습니다/).waitFor()
+  assert.equal(await start.isDisabled(), true)
+  await page.locator(byId(primary.id) + ' .node-leader').waitFor()
+  assert.equal(await node.locator('.node-leader').count(), 0)
+  await dialog.getByRole('button', { name: '취소' }).click()
+  assert.equal(posts, 0)
+  console.log(JSON.stringify({ pendingClick: 'passed', primaryChange: 'passed', posts }))
 }
 
 async function checkReadErrors(page, meta, path) {
@@ -145,12 +211,13 @@ async function main() {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } })
     page.setDefaultTimeout(timeout)
     const path = origin + '/?stack_id=' + meta.stack + '#overview'
+    if (process.env.BENCHMARK_MODE === 'readiness' && !live) return await checkReadiness(page, meta, path)
     if (process.env.BENCHMARK_MODE === 'checks') return await checkReadErrors(page, meta, path)
-    if (process.env.BENCHMARK_MODE === 'restore') {
+    if (process.env.BENCHMARK_MODE === 'recovery' && !live) {
       await page.goto(path)
       await overview(page, meta.first)
       await inspectNode(page, meta.first)
-      console.log(JSON.stringify({ manualRestore: await failover(page, true) }))
+      console.log(JSON.stringify({ recovery: await failover(page) }))
       return
     }
     const readings = []

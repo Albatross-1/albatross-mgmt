@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mergeServiceLogHistory, nodeLogServices, parseNodeLogs, parseServiceLogs, serviceLogExpiry, sourcesForNode } from '../src/serviceLogs.ts'
+import { mergeServiceLogHistory, nodeLogServices, parseNodeLogs, parseServiceLogs, serviceLogExpiry, sourcesForNode, withoutSuccessfulHealthChecks } from '../src/serviceLogs.ts'
 
 const logs = {
   stack_id: 'amazon', service: 'api', collected_at: '2026-11-29T03:00:00Z',
@@ -71,4 +71,32 @@ test('requires the selected stack, node and availability zone for Loki logs', ()
   for (const status of ['preparing', 'unavailable', 'permission_denied', 'not_monitored']) {
     assert.equal(read({ ...payload, status, sources: [] })?.status, status)
   }
+})
+
+test('hides successful formatted GET and HEAD health probes while preserving failures and raw log text', () => {
+  const nginx = (entry) => `10.0.0.1 - - [12/Dec/2026:11:02:13 +0900] "${entry}`
+  const uvicorn = (entry) => `INFO:     10.0.0.2:47126 - "${entry}`
+  const probes = [
+    nginx('GET /healthz HTTP/1.1" 200 2 "-" "ELB-HealthChecker/2.0"'),
+    nginx('HEAD /nginx_status?poll=1 HTTP/2.0" 204 0 "-" "-"'),
+    uvicorn('GET /api/v1/utils/health-check/ HTTP/1.1" 200 OK'),
+    uvicorn('HEAD /api/v1/utils/db-readiness/ HTTP/1.1" 200 OK'),
+    '10.0.0.2:47126 - "GET /api/v1/utils/db-readiness HTTP/2" 200',
+  ]
+  const remaining = [
+    uvicorn('GET /healthz HTTP/1.1" 302 Found'),
+    nginx('GET /healthz HTTP/1.1" 503 7 "-" "ELB-HealthChecker/2.0"'),
+    uvicorn('GET /api/v1/utils/db-readiness/ HTTP/1.1" 401 Unauthorized'),
+    uvicorn('POST /api/v1/utils/health-check/ HTTP/1.1" 200 OK'),
+    uvicorn('GET /api/v1/items/?return=/healthz HTTP/1.1" 200 OK'),
+    'note about "GET /healthz HTTP/1.1" 200',
+    '    <b>original text 2026-12-12T11:12:13Z</b>',
+  ]
+  const lines = [...probes, ...remaining].map((message, index) => ({ id: String(index), message, timestamp: logs.collected_at }))
+  const source = { ...logs.sources[0], lines }
+  const failure = logs.sources[1]
+  const filtered = withoutSuccessfulHealthChecks([source, failure])
+  assert.deepEqual(filtered[0].lines, lines.slice(probes.length))
+  assert.deepEqual(filtered[1], failure)
+  assert.equal(source.lines.length, probes.length + remaining.length)
 })

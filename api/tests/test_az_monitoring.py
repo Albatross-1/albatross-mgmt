@@ -279,6 +279,106 @@ class AzMonitoringTests(TestCase):
         self.assertEqual(self.logs("i-c")["status"], "permission_denied")
         self.assertEqual(self.logs("i-a")["status"], "observed")
 
+    def test_loki_opt_in_filter_hides_only_successful_probes_before_limiting(self):
+        self.add_monitors()
+        self.inventory.return_value[1].append(instance("i-web", ZONE_A, role="web"))
+        server = self.server(ZONE_A, loki=True)
+        self.publish(loki=True)
+        stamp = str(int(datetime.now(UTC).timestamp() * 1_000_000_000) - 1_000_000)
+        for node, unit, prefix, path, other in (
+            ("i-web", "nginx.access", "127.0.0.1 - - [12/Dec/2026:10:18:15 +0000]", "/healthz", "/nginx_status"),
+            ("i-a", "fastapi.service", "INFO:     10.0.0.1:5000 -", "/api/v1/utils/db-readiness/", "/api/v1/utils/health-check"),
+        ):
+            lines = [f'{prefix} "GET {path} HTTP/1.1" 200 OK', f'{prefix} "HEAD {other}?probe=1 HTTP/2" 204 -',
+                     f'{prefix} "GET {path} HTTP/1.1" 503 unavailable', f'{prefix} "GET {path}-info HTTP/1.1" 200 OK',
+                     f'error text "GET {path} HTTP/1.1" 200 OK', f'{prefix} "POST {path} HTTP/1.1" 200 OK']
+            server.streams = [{"stream": {"instance_id": node, "unit": unit, "collector": "albatross-telegraf"},
+                               "values": [[stamp, f'message="{line}" '] for line in lines]}]
+            original = self.logs(node)["sources"][0]["lines"]
+            self.assertEqual([row["message"] for row in original], lines)
+            url = f"/api/stacks/amazon/nodes/{node}/logs"
+            self.assertEqual(self.client.get(url + "?include_health=true").json()["sources"][0]["lines"], original)
+            result = self.client.get(url + "?include_health=false").json()
+            self.assertEqual(result["sources"][0]["lines"], original[2:])
+            parameters = parse_qs(server.calls[-1].query)
+            self.assertIn(" !~ ", parameters["query"][0])
+            self.assertEqual(parameters["limit"], ["200"])
+
+    def test_request_activity_separates_page_and_api_filters_node_and_returns_no_log_text(self):
+        self.add_monitors()
+        self.inventory.return_value[1].append(instance("i-web", ZONE_A, role="web", state="stopped"))
+        a, c = self.server(ZONE_A, loki=True), self.server(ZONE_C, loki=True)
+        self.publish(loki=True)
+        now = int(datetime.now(UTC).timestamp() * 1_000_000_000)
+
+        def stream(node, unit, requests, **labels):
+            prefix = "INFO:     10.1.2.3:4567 -" if unit == "fastapi.service" else "127.0.0.1 - - [12/Dec/2026:10:18:15 +0000]"
+            return {"stream": {"instance_id": node, "unit": unit, "collector": "albatross-telegraf", **labels},
+                    "values": [[str(now - age * 1_000_000_000), f'message="{prefix} "{path} HTTP/1.1" {code} OK" ']
+                               for age, path, code in requests]}
+
+        item = "/api/v1/items/c106fd8b-4577-48d0-84a0-8b750274f57d"
+        login = [(8, "POST /api/v1/login/access-token", 401)]
+        a.streams = [
+            stream("i-a", "fastapi.service", login + [
+                (2, "PUT " + item, 200), (6, "POST /api/v1/items/", 201), (4, "GET /api/v1/items/?skip=0", 500),
+                (1, "GET /api/v1/utils/db-readiness/", 503), (1, "GET /api/v1/users/me", 200),
+                (1, "GET /api/v1/items/unrelated", 200), (301, "DELETE " + item, 204)]),
+            stream("i-web", "nginx.access", [(5, "GET /login?token=private-value", 304), (9, "GET /", 200),
+                                             (1, "GET /assets/index.js", 200), (1, "GET /healthz", 200),
+                                             (1, "GET /api/v1/items/", 200), (1, "HEAD /", 200)]),
+            {"stream": {"instance_id": "i-web", "unit": "nginx.access", "collector": "albatross-telegraf"},
+             "values": [[str(now), 'message="10.0.0.1 - - [today] "GET / HTTP/1.1" 200 1 "-" "ELB-HealthChecker/2.0"" ']]},
+            stream("i-a", "other.service", login), stream("i-web", "fastapi.service", login),
+            stream("i-a", "fastapi.service", login, project="other"),
+            stream("i-a", "fastapi.service", login, az=ZONE_C), stream("i-c", "fastapi.service", login),
+            stream("i-foreign", "fastapi.service", login)]
+        response = self.client.get("/api/stacks/amazon/request-activity")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        for private in ("private-value", "/api/v1/", "10.1.2.3", item):
+            self.assertNotIn(private, response.text)
+        result = response.json()
+        self.assertEqual((result["stack_id"], result["vpc_id"], result["window_seconds"]), ("amazon", VPC, 300))
+        items = {node["node_id"]: node for node in result["nodes"]}
+        self.assertEqual(set(items), {"i-web", "i-a", "i-c"})
+        for key, success, total, last in (("i-a", 2, 4, 200), ("i-web", 2, 2, 304), ("i-c", 0, 0, None)):
+            node = items[key]
+            self.assertEqual((node["status"], node["succeeded"], node["total"], node["last_status"]),
+                             ("observed", success, total, last))
+            self.assertEqual(bool(node["last_request_at"]), bool(total))
+            self.assertFalse(node["truncated"])
+        self.assertEqual((len(a.calls), len(c.calls), self.a.calls, self.c.calls), (1, 1, [], []))
+        query = parse_qs(a.calls[0].query)
+        self.assertIn(" |~ ", query["query"][0])
+        self.assertIn("instance_id=~", query["query"][0])
+        self.assertEqual(int(query["end"][0]) - int(query["start"][0]), 300 * 1_000_000_000)
+
+    def test_activity_requires_auth_reports_partial_and_distinguishes_absent_vpc(self):
+        url = "/api/stacks/amazon/request-activity"
+        with patch.dict(app.dependency_overrides, {}, clear=True):
+            self.assertEqual(self.client.get(url).status_code, 401)
+        self.add_monitors()
+        a, c = self.server(ZONE_A, loki=True), self.server(ZONE_C, loki=True)
+        c.code = 403
+        self.publish(loki=True)
+        stamp = str(int(datetime.now(UTC).timestamp() * 1_000_000_000) - 1_000_000)
+        a.streams = [{"stream": {"instance_id": "i-a", "unit": "fastapi.service"},
+                      "values": [[stamp, 'INFO:     127.0.0.1:1 - "POST /api/v1/users/signup HTTP/1.1" 201 Created']]}]
+        with patch("app.request_activity.ZONE_LIMIT", 1):
+            first, second = self.client.get(url).json()["nodes"]
+        self.assertEqual((first["status"], first["total"], first["truncated"]), ("observed", 1, True))
+        self.assertEqual((second["status"], second["total"], second["succeeded"]), ("permission_denied", None, None))
+        self.publish(loki=True, vpc="vpc-other")
+        for node in self.client.get(url).json()["nodes"]:
+            self.assertNotEqual(node["status"], "observed")
+            self.assertIsNone(node["total"])
+        self.assertEqual((len(a.calls), len(c.calls)), (1, 1))
+        self.inventory.return_value = None, []
+        result = self.client.get(url).json()
+        self.assertIsNone(result["vpc_id"])
+        self.assertEqual(result["nodes"], [])
+
     def test_loki_displays_telegraf_body_and_preserves_other_streams(self):
         self.add_monitors()
         server = self.server(ZONE_A, loki=True)
