@@ -216,6 +216,11 @@ def arguments(request):
         raise ValueError("CCE fix 설명에 있는 입력만 지정하세요.")
     for name, value in inputs.items():
         format_name = fields[name]["format"]
+        if request["code"] == "U-38" and name == "allow-services" and format_name == "csv":
+            if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9@._-]+(,[A-Za-z0-9@._-]+)*", value):
+                raise ValueError("U-38 허용 서비스 목록을 확인하세요.")
+            options.extend(["--allow-services", value])
+            continue
         if format_name == "flag":
             if value is not True:
                 raise ValueError(f"{name} 플래그는 true로 지정하세요.")

@@ -684,6 +684,14 @@ def collect_unix_fix(run, node, settings, code, operation, *, consent=False, bac
     if description.mode != "auto":
         raise AuditUnavailable("이 항목은 운영자가 직접 검토해야 합니다.")
     variables = {"kisa_control": code, "kisa_cce_sha": revision, "kisa_cce_repository": str(settings.repo)}
+    if code == "U-38" and operation != "rollback" and any(i.name == "allow-services" for i in description.inputs):
+        entry = cce_baseline().get(code, {})
+        args = entry.get("args", []) if isinstance(entry, dict) else []
+        if args != []:
+            if not (isinstance(args, list) and len(args) == 2 and args[0] == "--allow-services"
+                    and isinstance(args[1], str) and re.fullmatch(r"[A-Za-z0-9@._-]+(,[A-Za-z0-9@._-]+)*", args[1])):
+                raise AuditUnavailable("U-38 허용 서비스 목록을 확인하세요.")
+            variables["kisa_inputs"] = {"allow-services": args[1]}
     if operation == "apply":
         if description.requires_consent and not consent:
             raise AuditUnavailable("조치 영향에 대한 명시적 동의가 필요합니다.")

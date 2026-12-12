@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from app.audit_api import fetch_selection
 from app.audit_models import FixDescription
-from app.audit_runner import AuditSettings, FIX_HELPER, FIX_INDEX, FIX_PIN
+from app.audit_runner import AuditSettings, collect_unix_fix, FIX_HELPER, FIX_INDEX, FIX_PIN
 from app.audit_source import RepositorySelection
 
 FILES = Path(__file__).resolve().parents[2] / "ansible/audit/files"
@@ -33,6 +33,27 @@ def metadata(code, consent=None):
 
 
 class GuideMetadataTest(TestCase):
+    def test_u38_passes_baseline_as_one_argument(self):
+        services = "chronyd,systemd-resolved"
+        flag = "--accept-access-impact"
+        info = metadata("U-38", flag)
+        info["inputs"] = [{"name": "allow-services", "format": "csv", "description": "Allowed services",
+                           "example": services, "required": False}]
+        baseline = {"U-38": {"args": ["--allow-services", services]}}
+        with patch("app.audit_runner.cce_baseline", return_value=baseline), \
+                patch("app.audit_runner.unix_fix_description", return_value=("a" * 40, FixDescription.model_validate(info))), \
+                patch("app.audit_runner.run_playbook") as play, patch("app.audit_runner.FixResult.model_validate_json"):
+            settings = AuditSettings("a" * 40, Path("/repo"), {}, Path("/dev/null"), None)
+            collect_unix_fix(None, None, settings, "U-38", "apply", consent=True)
+        request = {"metadata": info, "code": "U-38", "operation": "apply", "consent": {flag: True},
+                   "backup_root": "/var/backups/kisa", "backup_id": "", "policy": {},
+                   "inputs": play.call_args.kwargs["unix_fix"]["kisa_inputs"]}
+        self.assertEqual(fix.arguments(request)[-2:], ["--allow-services", services])
+        request["inputs"]["allow-services"] = "chronyd, named"
+        with self.assertRaises(ValueError):
+            fix.arguments(request)
+
+
     def test_validated_platform_commands_survive_api_serialization(self):
         guide = metadata("U-15")
         guide.update(mode="manual", guide_only=True, command_template=["sudoedit", "/etc/example"],
