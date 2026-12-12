@@ -17,7 +17,10 @@ BACKUP_ID = re.compile(r"[0-9]{8}T[0-9]{6}Z\.[A-Za-z0-9]{8}")
 CONSENT = {"--accept-access-impact", "--accept-shadow-group-impact"}
 LIBRARY = re.compile(r"check/(?:cce_result\.sh|lib/[a-z]+\.sh)")
 SUPPORT = ("fix_common.sh", "fix_state.py")
+SERVICE_FIXES = {"U-34", "U-36", "U-38", "U-43", "U-44", "U-52"}
 DEPENDENCIES = {
+    "fix_evidence.sh": SERVICE_FIXES | {"U-14", "U-17", "U-24", "U-27", "U-30", "U-31", "U-67"},
+    "fix_service.sh": SERVICE_FIXES,
     "fix_pam.sh": {"U-02", "U-03"},
     "fix_uid_options.sh": {"U-05", "U-10"},
     "fix_metadata.sh": {"U-16", "U-18", "U-19", "U-20", "U-21", "U-22", "U-29", "U-37"},
