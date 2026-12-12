@@ -9,6 +9,8 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from botocore.exceptions import ClientError, EndpointConnectionError
+from botocore.session import get_session
+from botocore.validate import validate_parameters
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -102,6 +104,10 @@ class DemoPolicyTests(TestCase):
 
 @skipUnless(TEST_DSN, "Requires a disposable PostgreSQL via ALBATROSS_FAILOVER_TEST_DSN")
 class DemoIntegrationTests(TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.send_command_input = get_session().get_service_model("ssm").operation_model("SendCommand").input_shape
+
     def setUp(self):
         self.temp = temp = Path(self.enterContext(TemporaryDirectory()))
         self.stack_id = "demo-" + uuid4().hex[:10]
@@ -281,21 +287,26 @@ class DemoIntegrationTests(TestCase):
         return {"TargetHealthDescriptions": [{"Target": {"Id": node_id, "Port": port}, "TargetHealth": {"State": status}}
                                              for node_id, status in nodes.items()]}
 
-    def demo_command(self, *, InstanceIds, DocumentName, Parameters, **_):
-        (node,) = InstanceIds
-        (action,) = Parameters["Action"]
+    def demo_command(self, **request):
+        # Use the SDK's local model so mocks cannot accept a whole Instance in InstanceIds.
+        validate_parameters(request, self.send_command_input)
+        (node,) = request["InstanceIds"]
+        (action,) = request["Parameters"]["Action"]
+        document = request["DocumentName"]
         data = {}
         if action == "quorum":
+            self.assertEqual(document, routes.DOCUMENTS["db"])
+            self.assertEqual([node], [key for key, state in self.db_health.items() if state == "healthy"])
             data = {"healthy_voters": self.voters}
         elif action == "writer":
             data = {"server_address": DB_IPS.get(self.db_writer), "written_and_rolled_back": True}
-        elif action == "inspect" and DocumentName == routes.DOCUMENTS["db"]:
+        elif action == "inspect" and document == routes.DOCUMENTS["db"]:
             data = {"role": self.db_roles.get(node)}
             if data["role"] == "streaming":
                 peer = next((member for member, role in self.db_roles.items() if role == "primary"), None)
                 data["upstream_address"] = self.upstream_address or DB_IPS.get(peer)
         elif action == "inspect":
-            response = self.api_responder if DocumentName == routes.PROXY_DOCUMENT else node
+            response = self.api_responder if document == routes.PROXY_DOCUMENT else node
             data = {"http_status": 200, "node_token": node_token(response)}
         command = str(uuid4())
         self.invocations[command] = {"Status": "Success", "ResponseCode": 0, "StandardOutputContent": json.dumps(data)}

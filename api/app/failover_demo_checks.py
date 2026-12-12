@@ -91,7 +91,7 @@ def database_ready(ssm, route: DatabaseRoute) -> bool:
     with ThreadPoolExecutor(max_workers=4) as pool:
         primary = pool.submit(database_role, ssm, route.node)
         standby = pool.submit(database_role, ssm, route.standby, upstream=route.node)
-        quorum = pool.submit(diagnostic, ssm, route.node, DOCUMENTS["db"], "quorum", Peers=peers)
+        quorum = pool.submit(diagnostic, ssm, route.node.id, DOCUMENTS["db"], "quorum", Peers=peers)
         writer = pool.submit(writer_result, ssm, route, route.node)
         return (primary.result() == "primary" and standby.result() == "streaming"
                 and quorum.result().get("healthy_voters") == 3 and writer.result() is not None)
