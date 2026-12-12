@@ -49,7 +49,7 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8080:127.0.0.1:8080 mgmt-test
 
 [관리 웹](http://127.0.0.1:8080)에서 `albatross`로 로그인합니다. 기본 설치 경로에서는 VM의 `deploy/ops/secrets/console-auth/initial-password`에 첫 비밀번호가 있습니다. [API 상태](http://127.0.0.1:8080/api/health)에 `"status":"ok"`가 표시되면 API가 준비된 상태입니다. 컨테이너 상태는 VM에서 `MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh ps`로 확인합니다.
 
-`-L`의 첫 포트는 Windows 포트이고 마지막 포트는 VM의 `MGMT_HTTP_PORT`입니다. Windows에서 이미 8080을 쓰고 있다면 기존 포워딩을 끄거나 첫 포트를 바꿉니다. 첫 포트를 18088로 바꿨다면 VM의 `MGMT_AUTH_ORIGIN`에 `http://127.0.0.1:18088`을 지정하고 [VM별 설정 반영](#vm별-설정-반영) 명령을 실행합니다.
+`-L`의 첫 포트는 Windows 포트이고 마지막 포트는 VM의 `MGMT_HTTP_PORT`입니다. Windows에서 이미 8080을 쓰고 있다면 기존 포워딩을 끄거나 첫 포트를 바꿉니다. 첫 포트를 18088로 바꿨다면 VM의 `MGMT_HTTP_ORIGIN`에 `http://127.0.0.1:18088`을 지정하고 [VM별 설정 반영](#vm별-설정-반영) 명령을 실행합니다.
 
 ### 3. AWS 연결과 Terraform Plan
 
@@ -71,7 +71,7 @@ Rocky Linux 8.10의 새 VM에서 Git clone, Ansible 설치, 웹 로그인, AWS �
 
 | 변수 | 언제 설정하나요? |
 | --- | --- |
-| `MGMT_HTTP_PORT`, `MGMT_AUTH_ORIGIN` | 게스트의 루프백 포트 또는 Windows에서 접속하는 주소가 기본값과 다를 때. `MGMT_AUTH_ORIGIN`은 브라우저 주소와 정확히 맞춥니다. |
+| `MGMT_HTTP_PORT`, `MGMT_HTTP_ORIGIN` | VM의 포트와 브라우저 접속 주소를 지정합니다. 기존 VM에 `MGMT_AUTH_ORIGIN`이 있으면 그 주소가 우선입니다. |
 | `AWS_REGION`, `AWS_PROFILE` | 관리용 AWS 기본 리전을 바꾸거나 수동 AWS 프로필을 쓰는 VM에서 지정합니다. 팀 웹 로그인은 `albatross-team`을 사용합니다. |
 | `MGMT_OPS_DIR`, `COMPOSE_PROJECT_NAME` | 기존 운영 디렉터리나 Compose 프로젝트를 이어 쓸 때 기존 값을 유지합니다. 기본 운영 디렉터리는 `deploy/ops/`입니다. |
 | `MGMT_GATEWAY_PORT`, `COMPOSE_PROFILES`, 외부 마운트와 개인 이미지 핀 | 개인 복구나 별도 실행 경로를 직접 구성하는 VM에서만 조정합니다. 기본 설치의 UID·GID와 실행 경로는 설치기가 채웁니다. |

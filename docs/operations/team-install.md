@@ -18,7 +18,7 @@ Windows PowerShell에서 SSH 포워딩을 열어 둡니다. [포워딩 명령](.
 cat deploy/ops/secrets/console-auth/initial-password
 ```
 
-Windows의 8080 포트를 이미 쓰고 있다면 포워딩의 첫 번째 포트를 바꿉니다. 예를 들어 `127.0.0.1:18086:127.0.0.1:8080`을 사용하면 브라우저 주소는 `http://127.0.0.1:18086`입니다. VM의 `deploy/.env`에 `MGMT_AUTH_ORIGIN=http://127.0.0.1:18086`을 지정하고 [Compose 설정을 반영](team-deploy.md#실행과-버전-선택)합니다.
+Windows의 8080 포트를 이미 쓰고 있다면 포워딩의 첫 번째 포트를 바꿉니다. 예를 들어 `127.0.0.1:18086:127.0.0.1:8080`을 사용하면 브라우저 주소는 `http://127.0.0.1:18086`입니다. VM의 `deploy/.env`에 `MGMT_HTTP_ORIGIN=http://127.0.0.1:18086`을 지정하고 [Compose 설정을 반영](team-deploy.md#실행과-버전-선택)합니다.
 
 개인 VM에서 비밀번호 초기화를 켜려면 복구 기능이 포함된 이미지로 설치할 때 `-e team_personal_recovery=true`를 추가합니다. 이후 설치 갱신에도 설정이 유지됩니다. VM 루프백 또는 SSH 포워딩으로 접속한 경우 로그인 화면의 비밀번호 초기화에서 새 비밀번호를 설정할 수 있습니다. [복구 경로와 배포 설정](api.md#개인-vm-비밀번호-복구)
 
@@ -28,7 +28,7 @@ Windows의 8080 포트를 이미 쓰고 있다면 포워딩의 첫 번째 포트
 
 | 자주 바꾸는 값 | 용도 |
 | --- | --- |
-| `MGMT_HTTP_PORT`, `MGMT_AUTH_ORIGIN` | VM에서 열 포트와 Windows 브라우저에서 실제로 쓰는 주소 |
+| `MGMT_HTTP_PORT`, `MGMT_HTTP_ORIGIN` | VM에서 열 포트와 Windows 브라우저에서 실제로 쓰는 주소 |
 | `MGMT_OPS_DIR` | 운영 파일을 기본 `deploy/ops` 외부에 두는 VM의 경로 |
 
 기존 VM은 같은 프로젝트 이름과 운영 디렉터리를 유지합니다. [개인 복구와 이미지 핀](team-deploy.md) · [외부 Terraform·Ansible 설정](lifecycle.md) · [CCE 준비](cce-audit.md)
@@ -71,7 +71,7 @@ EC2 시작 오류가 `VcpuLimitExceeded`이면 선택한 리전에서 On-Demand 
 
 - `COMPOSE_PROJECT_NAME`을 현재 관리 컨테이너의 Compose 프로젝트명으로 맞춥니다. 기본 팀 설치에서는 `albatross-mgmt`입니다.
 - `MGMT_OPS_DIR`은 기존 설치의 `ops`에 대한 **절대 경로**를 사용합니다. 관리 DB 암호 파일, AWS 연결, 인벤토리와 Terraform state가 이 디렉터리에 있습니다.
-- 기존 `MGMT_HTTP_PORT`와 `MGMT_AUTH_ORIGIN` 값을 유지합니다. [배포와 롤백](team-deploy.md)
+- 기존 포트와 접속 주소를 유지합니다. `MGMT_AUTH_ORIGIN`이 있으면 그 주소가 우선입니다. [배포와 롤백](team-deploy.md)
 
 진행 중인 Terraform과 서비스 작업이 완료된 뒤 새 checkout에서 설치 명령을 실행합니다. 이전 볼륨과 관리 DB를 재사용하며, 관리 웹 로그인과 실행 기록을 확인합니다.
 

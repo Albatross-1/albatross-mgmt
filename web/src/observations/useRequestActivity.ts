@@ -1,3 +1,4 @@
+import { managementFetch } from '../api/client.ts'
 import { useEffect, useRef, useState } from 'react'
 import { startPolling } from './polling'
 import { newlyObservedRequests, parseRequestActivity } from './requestActivity'
@@ -17,7 +18,7 @@ export function useRequestActivity(active: boolean, stackId?: string, vpcId?: st
     return startPolling(async (signal) => {
       const started = performance.now()
       try {
-        const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) })
+        const response = await managementFetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) })
         if (signal.aborted) return
         if (response.status === 404) {
           lastObservation.current = undefined

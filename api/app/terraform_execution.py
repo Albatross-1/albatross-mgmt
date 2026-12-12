@@ -11,7 +11,6 @@ from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import IO, Literal
-from urllib.parse import urlsplit
 from uuid import UUID
 
 import boto3
@@ -23,6 +22,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 from . import terraform_telegram
 from .deployment_console import DashboardConsole, dashboard_console, relay_command
 from .stack_state import api_roots, matches_vpc, owned_scope, state_root
+from .core.origin import OriginConfigurationError, operation_origin
 from .stacks import StackConfig, StackId, VpcId, selected_stack, web_registry_path
 from .terraform_backup_retention import (
     BUCKET_NAME, RETAINED_BUCKET_VARIABLE, BackupRetention, backup_retention,
@@ -136,16 +136,6 @@ def write_runtime_json(destination: Path, payload: dict):
             path.unlink(missing_ok=True)
 
 
-def configured_origin() -> str:
-    origin = os.getenv("MGMT_TERRAFORM_ORIGIN", "")
-    url = urlsplit(origin)
-    if url.scheme not in ("http", "https") or url.netloc != origin.split("://")[-1] or (
-        url.hostname not in ("127.0.0.1", "localhost", "::1") or url.username or url.port is None
-    ):
-        raise ExecutionError("runner_disabled")
-    return origin
-
-
 def load_runner(stack: StackConfig) -> "TerraformExecutor":
     registry_file = os.getenv("MGMT_TERRAFORM_TARGETS_FILE")
     runtime_dir = os.getenv("MGMT_TERRAFORM_RUN_DIR")
@@ -153,7 +143,10 @@ def load_runner(stack: StackConfig) -> "TerraformExecutor":
     if stack.legacy or not runtime_dir or not executable or sys.platform != "linux":
         raise ExecutionError("runner_disabled")
 
-    configured_origin()
+    try:
+        operation_origin()
+    except OriginConfigurationError as exc:
+        raise ExecutionError(str(exc)) from None
     if stack.terraform_lineage:
         web_path = web_registry_path()
         if not web_path or not stack.configuration_id:

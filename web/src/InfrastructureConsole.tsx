@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowDownToLine, ChevronDown, LoaderCircle, Plug, SquareTerminal, Unplug } from 'lucide-react'
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { formatTime } from './time'
-import { consoleLogText } from './consoleLogText'
+import { formatTime } from './utils/time'
+import { consoleLogText } from './utils/consoleLogText'
 import './consoleDisclosure.css'
 
 type Connection = 'connecting' | 'ready' | 'reconnecting' | 'closed'

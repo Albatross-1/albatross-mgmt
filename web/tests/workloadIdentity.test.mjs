@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { runningServiceNames, webNodesFirst } from '../src/workloadIdentity.ts'
+import { runningServiceNames, webNodesFirst } from '../src/features/overview/workloadIdentity.ts'
 
 const node = { id: 'i-current', state: 'running', name: 'web-fastapi', role: 'web' }
 const check = (name, fields = {}) => ({ node_id: node.id, kind: 'service', state: 'healthy', name, ...fields })

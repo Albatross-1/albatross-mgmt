@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { resultLabel, resultSteps } from '../src/failoverPresentation.ts'
+import { resultLabel, resultSteps } from '../src/features/incidents/failoverPresentation.ts'
 
 const node = { id: 'i-1', zone: 'az-c', name: 'app-c' }
 const peer = { id: 'i-2', zone: 'az-a', name: 'app-a' }

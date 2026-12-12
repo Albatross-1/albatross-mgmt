@@ -72,7 +72,7 @@ VM 게이트웨이는 루프백에서만 수신합니다. Windows에서 기존 S
 .\scripts\windows-mgmt-tunnel.ps1 -SshHost albatross-mgmt -LocalPort 8080 -GuestPort 8080
 ```
 
-Windows 브라우저 포트가 VM의 포트와 다르면 `MGMT_AUTH_ORIGIN`을 브라우저 주소로 설정합니다. 포워딩 확인 후 웹과 `/api/health`에 접속합니다.
+Windows 브라우저 포트가 VM의 포트와 다르면 `MGMT_HTTP_ORIGIN`을 브라우저 주소로 설정합니다. 기존 VM은 `MGMT_AUTH_ORIGIN`이 있으면 그 값을 우선 사용합니다. `MGMT_TERRAFORM_BROWSER_ORIGIN`을 따로 지정했다면 같은 주소여야 합니다. 포워딩 확인 후 웹과 `/api/health`에 접속합니다.
 
 ## 릴리스 발행
 

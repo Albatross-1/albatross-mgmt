@@ -1,4 +1,5 @@
-import { scopedApi } from '../stackScope'
+import { requestJson } from '../api/client.ts'
+import { scopedApi } from '../features/stacks/stackScope'
 export type AwsRoute = {
   destination: string
   target_id: string | null
@@ -52,16 +53,8 @@ export type AwsInventory = {
 }
 
 export async function fetchAwsInventory(signal: AbortSignal, stackId?: string): Promise<AwsInventory> {
-  const response = await fetch(scopedApi('/api/inventory/aws', stackId), { signal, cache: 'no-store' }).catch(() => {
-    throw new Error('관리 API에 연결하지 못했습니다.')
-  })
-  const payload = await response.json().catch(() => null)
-  if (!response.ok) {
-    const message = payload?.detail?.message
-    throw new Error(typeof message === 'string' ? message : '관리 API에서 AWS 인벤토리를 가져오지 못했습니다.')
-  }
-
-  const inventory = payload as AwsInventory | null
+  const inventory = await requestJson<AwsInventory>(scopedApi('/api/inventory/aws', stackId),
+    '관리 API에서 AWS 인벤토리를 가져오지 못했습니다.', { signal, networkError: '관리 API에 연결하지 못했습니다.' })
   if (
     inventory?.source !== 'aws' || typeof inventory.region !== 'string' || typeof inventory.project !== 'string' ||
     !Number.isFinite(Date.parse(inventory.collected_at)) || (inventory.vpc !== null && typeof inventory.vpc?.id !== 'string') ||

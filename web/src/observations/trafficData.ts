@@ -1,4 +1,6 @@
-import { scopedApi } from '../stackScope'
+import { startPolling } from './polling'
+import { requestJson } from '../api/client.ts'
+import { scopedApi } from '../features/stacks/stackScope'
 import { useEffect, useState } from 'react'
 
 export type AlbEdge = {
@@ -56,17 +58,13 @@ export function useAlbTraffic(vpcId?: string, refresh = 0, {
 
   useEffect(() => {
     if (!vpcId) return
-    const controller = new AbortController()
-    let timer: number | undefined
     const endpoint = scopedApi(includeProbes ? '/api/traffic/alb' : '/api/traffic/alb?include_probes=false', stackId)
 
-    async function load() {
+    return startPolling(async (signal) => {
       try {
-        const response = await fetch(endpoint, {
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]), cache: 'no-store',
+        const payload = await requestJson<TrafficSnapshot>(endpoint, 'ALB 상태를 조회하지 못했습니다.', {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
         })
-        const payload = await response.json().catch(() => null)
-        if (!response.ok) throw new Error(payload?.detail?.message ?? 'ALB 상태를 조회하지 못했습니다.')
         if (payload?.source !== 'aws-elbv2' || !Array.isArray(payload.edges) || !Array.isArray(payload.health)
           || (includeProbes && !Array.isArray(payload.probes))) {
           throw new Error('ALB 응답 형식을 확인하세요.')
@@ -75,19 +73,17 @@ export function useAlbTraffic(vpcId?: string, refresh = 0, {
           throw new Error('ALB 응답이 선택한 VPC 또는 스택과 일치하지 않습니다.')
         }
         const snapshot: TrafficSnapshot = includeProbes ? payload : { ...payload, probes: [], probe_error: null }
-        if (!controller.signal.aborted) setState({ scope, result: { snapshot } })
+        if (!signal.aborted) setState({ scope, result: { snapshot } })
       } catch (error) {
-        if (!controller.signal.aborted) {
+        if (!signal.aborted) {
           const message = error instanceof Error ? error.message : 'ALB 상태를 조회하지 못했습니다.'
           setState((previous) => ({
             scope, result: { error: message, snapshot: !includeProbes && previous?.scope === scope ? previous.result.snapshot : undefined },
           }))
         }
       }
-      if (!controller.signal.aborted) timer = window.setTimeout(load, 5_000)
-    }
-    void load()
-    return () => { controller.abort(); window.clearTimeout(timer) }
+      return 5_000
+    }).stop
   }, [vpcId, refresh, scope, stackId, includeProbes])
 
   return vpcId && state?.scope === scope ? state.result : {}

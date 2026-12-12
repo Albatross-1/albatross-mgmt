@@ -1,8 +1,6 @@
-import os
 import sqlite3
 from pathlib import Path
 from typing import Annotated, Literal
-from urllib.parse import urlsplit
 from uuid import UUID
 
 import psycopg
@@ -11,15 +9,17 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict
 
-from .ansible_workflow import REVISION, WorkflowError, checkout_source, digest
+from .ansible_workflow import WorkflowError, checkout_source, digest
 from .failover_demo_state import demo_active
-from .service_lifecycle import READY, current_observation, service_store, terraform_state
-from .stack_state import deployment_binding
+from .service_lifecycle import READY, current_observation, terraform_state
+from .deployments.context import DeploymentUnavailable, deployment_context, resolve_source
 from .stacks import StackConfig, selected_stack
-from .terraform_api import no_cache
-from .terraform_execution import ExecutionError, configured_origin, load_runner
+from .core.http import no_cache
+from .core.origin import ORIGIN_MESSAGES, OriginConfigurationError, permits_operation
+from .terraform_execution import ExecutionError, load_runner
 
 ERRORS = {
+    **{code: (503, message) for code, message in ORIGIN_MESSAGES.items()},
     "workflow_disabled": (503, "이 스택의 Ansible 배포 버전 또는 실행기가 설정되지 않았습니다."),
     "deployment_busy": (409, "이 스택의 서비스 배포가 진행 중입니다."),
     "deployment_not_found": (404, "이 스택에서 실행 기록을 찾을 수 없습니다."),
@@ -36,6 +36,15 @@ ERRORS = {
 
 
 READINESS_MESSAGES = {
+    **ORIGIN_MESSAGES,
+    "worker_disabled": "관리 VM에 Ansible 작업 경로가 설정되지 않았습니다.",
+    "worker_index_missing": "Ansible 워커가 아직 배포 대상 목록을 보내지 않았습니다.",
+    "worker_index_invalid": "관리 VM에서 Ansible 워커의 배포 대상 목록을 읽을 수 없습니다.",
+    "worker_stale": "Ansible 워커의 마지막 대상 확인 후 60초가 지났습니다.",
+    "worker_unregistered": "Ansible 워커의 배포 대상 목록에 이 스택이 없습니다.",
+    "worker_scope_changed": "선택한 VPC 또는 Terraform 상태와 워커의 배포 대상이 다릅니다.",
+    "service_state_unavailable": "관리 VM에서 Ansible 작업 기록을 읽을 수 없습니다.",
+    "source_unavailable": ERRORS["source_unavailable"][1],
     "awaiting_observation": "선택한 VPC의 배포 대상을 아직 확인하지 못했습니다. 대상 확인이 끝난 뒤 다시 시도하세요.",
     "no_workload_targets": "선택한 VPC에 등록된 서비스 EC2가 없습니다. 인프라 구성과 스택 등록을 확인하세요.",
     "ec2_stopped": "선택한 VPC에 전원이 꺼진 서비스 EC2가 있습니다. AWS에서 해당 EC2를 시작하고 실행 중으로 바뀐 뒤 다시 가동하세요.",
@@ -87,47 +96,18 @@ router = APIRouter(prefix="/api/stacks/{stack_id}/ansible", route_class=AnsibleR
 
 def same_origin(request: Request):
     try:
-        origin = configured_origin()
-    except (ExecutionError, ValueError):
-        raise failure("workflow_disabled") from None
-    if (
-        request.headers.getlist("origin") != [origin]
-        or request.headers.getlist("host") != [urlsplit(origin).netloc]
-        or request.headers.getlist("x-albatross-ansible") != ["1"]
-        or request.headers.get("sec-fetch-site") not in (None, "same-origin")
-        or request.headers.get("content-type", "").split(";")[0].strip() != "application/json"
-    ):
+        allowed = permits_operation(request, "x-albatross-ansible")
+    except OriginConfigurationError as exc:
+        raise failure(str(exc)) from None
+    if not allowed:
         raise failure("origin_denied")
 
 
 def workflow(stack: StackConfig | None):
-    revision = os.getenv("MGMT_ANSIBLE_DEPLOY_REVISION", "")
-    directory = os.getenv("MGMT_ANSIBLE_WORKTREE_DIR")
-    binding = active_binding(stack)
-    if binding:
-        if binding.get("worktree"):
-            directory = directory or "/opt/albatross/team-ansible-source"
-        else:
-            directory, revision = None, binding.get("revision", "")
-    if (not directory and not REVISION.fullmatch(revision)) or not stack or stack.legacy or os.getenv("MGMT_ENV") != "prod":
-        raise failure("workflow_disabled")
     try:
-        store = service_store(stack.stack_id)
-        if store:
-            return store, revision, directory
-    except ExecutionError:
-        raise failure("workflow_disabled") from None
-    raise failure("workflow_disabled")
-
-
-def active_binding(stack):
-    if not stack or not stack.terraform_lineage:
-        return None
-    entry = deployment_binding(os.getenv("MGMT_ANSIBLE_WEB_STATE_DIR"), stack.stack_id)
-    if (entry and entry.get("lineage") == str(stack.terraform_lineage)
-            and (not stack.vpc_id or entry.get("vpc_id") == stack.vpc_id)):
-        return entry
-    return None
+        return deployment_context(stack)
+    except DeploymentUnavailable as exc:
+        raise failure("workflow_disabled", reason_code=exc.reason) from None
 
 
 def current_source(directory, revision):
@@ -149,13 +129,14 @@ class Deployment(BaseModel):
 @router.post("/deployments", status_code=202, dependencies=[Depends(same_origin)])
 def deploy(stack_id: str, body: Deployment, request_id: Annotated[UUID, Header(alias="Idempotency-Key")]):
     stack = selected_stack(stack_id)
-    store, revision, directory = workflow(stack)
+    context = workflow(stack)
+    store, source = context.store, context.source
     request_key = str(request_id)
     retry_of = str(body.retry_of) if body.retry_of else None
     try:
         if prior := store.replay(stack_id, request_key, retry_of, body.action):
             return prior
-        runner = load_runner(selected_stack(stack_id))
+        runner = load_runner(stack)
         with runner.reserve():
             if prior := store.replay(stack_id, request_key, retry_of, body.action):
                 return prior
@@ -164,20 +145,25 @@ def deploy(stack_id: str, body: Deployment, request_id: Annotated[UUID, Header(a
             if demo_active(stack_id):
                 raise WorkflowError("failover_demo_busy")
             state = terraform_state(runner)
-            binding = active_binding(selected_stack(stack_id))
-            if binding and body.action == "start" and not binding.get("can_start"):
+            # Never switch the source, VPC or Terraform lineage after taking the lock.
+            current = selected_stack(stack_id)
+            if current != stack or resolve_source(current) != source:
+                raise failure("service_not_ready", reason_code="state_changed")
+            if body.action == "start" and not source.can_start:
                 raise WorkflowError("credentials_missing")
             observation = current_observation(
-                store, stack_id, state.digest, binding.get("vpc_id") if binding else runner.target.bound_vpc_id,
+                store, stack_id, state.digest, source.vpc_id or runner.target.bound_vpc_id,
             )
             if reason := observation_block_code(observation, body.action):
                 raise failure("service_not_ready", reason_code=reason)
-            if directory and body.action == "stop":
+            if source.directory and body.action == "stop":
                 # Stopping uses the host worker's installed lifecycle playbook.
                 revision, files = digest({}), {}
             else:
-                revision, files = current_source(directory, revision)
+                revision, files = current_source(source.directory, source.revision)
             return store.submit(stack_id, request_key, revision, retry_of, body.action, state.digest, source_files=files)
+    except DeploymentUnavailable as exc:
+        raise failure("workflow_disabled", reason_code=exc.reason) from None
     except WorkflowError as exc:
         raise failure(exc.code) from None
     except ExecutionError as exc:
@@ -191,9 +177,10 @@ def deploy(stack_id: str, body: Deployment, request_id: Annotated[UUID, Header(a
 @router.get("/deployments")
 def deployments(stack_id: str):
     stack = selected_stack(stack_id)
-    store, revision, directory = workflow(stack)
+    context = workflow(stack)
+    store, source = context.store, context.source
     try:
-        revision, _ = current_source(directory, revision)
+        revision, _ = current_source(source.directory, source.revision)
     except HTTPException:
         # Keep the last observation and the ability to stop while a checkout is being edited.
         revision = ""
@@ -201,7 +188,6 @@ def deployments(stack_id: str):
     observation = None
     execution_block = None
     if not work:
-        binding = active_binding(stack)
         try:
             runner = load_runner(stack)
             with runner.reserve():
@@ -209,7 +195,7 @@ def deployments(stack_id: str):
                     raise ExecutionError("failover_demo_busy")
                 state = terraform_state(runner)
                 observation = current_observation(
-                    store, stack_id, state.digest, binding.get("vpc_id") if binding else runner.target.bound_vpc_id,
+                    store, stack_id, state.digest, source.vpc_id or runner.target.bound_vpc_id,
                 )
         except ExecutionError as exc:
             execution_block = exc.code
@@ -222,7 +208,7 @@ def deployments(stack_id: str):
     if start_block is None:
         if not revision:
             start_block = "source_unavailable"
-        elif binding and not binding.get("can_start"):
+        elif not source.can_start:
             start_block = "credentials_missing"
     code = start_block or stop_block or observation["code"]
     runs = store.deployments(stack_id)
@@ -243,7 +229,7 @@ def deployments(stack_id: str):
 
 @router.get("/deployments/{run_id}")
 def deployment(stack_id: str, run_id: UUID):
-    store, _, _ = workflow(selected_stack(stack_id))
+    store = workflow(selected_stack(stack_id)).store
     try:
         return store.deployments(stack_id, str(run_id))
     except WorkflowError as exc:

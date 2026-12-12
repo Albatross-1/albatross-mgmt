@@ -23,6 +23,8 @@ Albatross의 AWS·VMware 서버와 서비스 상태, 서버 지표, 장애 기�
 
 ## 화면 코드 수정
 
+기능별 화면과 전용 코드는 `src/features/`에 있습니다. 운영 현황은 `overview/`, 지표와 Loki 로그는 `monitoring/`에서 수정합니다. 여러 화면이 함께 쓰는 대화상자와 상태 표시는 `src/components/`, 관리 API 요청과 오류 처리는 `src/api/client.ts`에 모았습니다.
+
 데모를 켜 둔 상태에서 별도 터미널을 열고 `web/`에서 아래 명령을 실행합니다. 개발 화면은 Compose의 데모 API를 사용합니다.
 
 **Windows PowerShell**

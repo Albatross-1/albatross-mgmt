@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { discoverVpcs, readVpcTemplates, registerStack, updateStack } from '../src/stackRegistryApi.ts'
+import { discoverVpcs, readVpcTemplates, registerStack, updateStack } from '../src/features/stacks/stackRegistryApi.ts'
 
 test('VPC discovery preserves the requested region and distinguishes denied and empty responses', async (t) => {
   const fetch = t.mock.method(globalThis, 'fetch', async (path) => path.endsWith('ap-northeast-2')

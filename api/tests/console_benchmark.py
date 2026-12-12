@@ -29,6 +29,7 @@ from app import ansible_api, failover_demo, main
 from app.ansible_workflow import DeploymentStore
 from app.auth import require_management_access
 from app.prometheus_ssm import UnixQuery
+from app.terraform_runs import TerraformRunStore
 from tests.test_az_monitoring import vector
 from tests.test_failover_demo import DemoIntegrationTests, EAST, REGION, VPC, WEST
 
@@ -232,6 +233,7 @@ def run():
         root = Path(location)
         fixture = DemoIntegrationTests()
         fixture.setUp()
+        TerraformRunStore(os.environ["ALBATROSS_FAILOVER_TEST_DSN"]).initialize()
         configure_failover(fixture)
         stack, second = fixture.stack_id, "fixture-second"
         registry = root / "stacks.json"
@@ -299,6 +301,7 @@ def run():
             return timed(kind, urlsplit(path).path, original_query, query, path)
 
         with (patch.object(main, "ec2_client", return_value=ec2),
+              patch("app.observations.az_scope.aws_client", return_value=ec2),
               patch.object(main, "discover_edges", return_value=[]),
               patch.object(main, "elb_client"),
               patch.object(ansible_api, "load_runner", return_value=runner),

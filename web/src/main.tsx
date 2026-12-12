@@ -6,7 +6,6 @@ import './styles.css'
 import './overview.css'
 import './workflow.css'
 import './live.css'
-import './metrics.css'
 import './consoleDesign.css'
 
 createRoot(document.getElementById('root')!).render(

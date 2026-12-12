@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { applyProgress } from '../src/terraformProgressState.ts'
+import { applyProgress } from '../src/features/terraform/terraformProgressState.ts'
 
 const before = '2026-11-28T12:11:48Z'
 const finished = '2026-11-28T12:11:49Z'

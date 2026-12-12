@@ -16,7 +16,8 @@ from fastapi.testclient import TestClient
 
 from app.auth import require_management_access
 from app.inventory import Instance, Vpc, collect_instance_status
-from app.main import app, monitoring_inventory
+from app.main import app
+from app.observations.az_scope import monitoring_inventory
 from app.management_host import ManagementHostSampler
 from app.observations.cache import ObservationCache
 from tests import isolate_management_endpoint
@@ -135,8 +136,8 @@ class AzMonitoringTests(TestCase):
         self.enterContext(patch.dict(os.environ, {**ENV, "MGMT_STACKS_FILE": str(registry),
                                                   "MGMT_PROMETHEUS_SSM_DIR": str(self.root),
                                                   "MGMT_PROMETHEUS_URL": "http://cannot-fall-back.invalid"}, clear=True))
-        self.enterContext(patch("app.main.ec2_client"))
-        self.inventory = self.enterContext(patch("app.main.monitoring_inventory"))
+        self.enterContext(patch("app.observations.az_scope.aws_client"))
+        self.inventory = self.enterContext(patch("app.observations.az_scope.monitoring_inventory"))
         self.inventory.return_value = VPC, [instance("i-a", ZONE_A), instance("i-c", ZONE_C),
                                              instance("i-b", ZONE_B, role="etcd")]
         self.legacy = self.enterContext(patch("app.metrics.urlopen"))

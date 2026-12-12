@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { parsePublicPrices } from '../src/awsPublicData.ts'
+import { parsePublicPrices } from '../src/features/home/awsPublicData.ts'
 
 const publicationDate = '2026-11-27T00:00:00Z'
 const seoul = { regionCode: 'ap-northeast-2', locationType: 'AWS Region' }

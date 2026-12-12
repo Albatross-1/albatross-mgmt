@@ -11,6 +11,8 @@
 
 ## 조회 계약
 
+Ansible 배포 목록은 요청마다 한 번 읽는다. 실행 직전에는 스택 잠금을 잡고 대상을 다시 확인한다. 워커 목록이 없거나 60초 넘게 갱신되지 않았거나 VPC가 바뀌면 `503 workflow_disabled`와 함께 `detail.reason_code`로 원인을 구분한다. 로그인과 Terraform·Ansible 실행은 같은 관리 주소를 사용한다. 실행 주소가 잘못됐거나 충돌하면 `origin_invalid` 또는 `origin_conflict`를 반환한다.
+
 | API | 응답과 기준 |
 | --- | --- |
 | `GET /api/health` | 실행 환경을 확인한다. |

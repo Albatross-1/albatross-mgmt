@@ -17,6 +17,7 @@ import uvicorn
 from fastapi import APIRouter, Depends, FastAPI, Request, Response
 from pydantic import BaseModel, ConfigDict
 
+from .core.origin import browser_origin
 from .auth import (
     MAX_ATTEMPTS, NO_STORE, RETRY_WINDOW, USERNAME, AuthRoute, NewPassword, auth_connection,
     auth_error, auth_unavailable, lock_account, replace_password, require_same_origin, secure_cookie, update_cookie,
@@ -141,7 +142,7 @@ def main():
     if os.name != "posix" or not hasattr(socket, "AF_UNIX"):
         parser.error("Personal VM recovery requires a Unix socket")
     try:
-        app = recovery_app(path, os.getenv("MGMT_AUTH_ORIGIN", ""))
+        app = recovery_app(path, browser_origin())
         with recovery_socket(path) as listener:
             config = uvicorn.Config(app, http="h11", loop="asyncio", proxy_headers=False, access_log=False)
             uvicorn.Server(config).run(sockets=[listener])

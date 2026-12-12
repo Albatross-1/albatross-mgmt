@@ -41,9 +41,13 @@ async function inspectNode(page, id, empty = false) {
   await page.locator(byId(id)).click()
   const [instruments, logOutput] = await Promise.all([
     paint(page, metric),
-    empty ? paint(page, logs, '최근 30분에 확인된 로그가 없습니다.')
+    empty ? paint(page, logs, '최근 30분 동안 정상 헬스체크 외에 표시할 로그가 없습니다.')
       : paint(page, logs + ' .console-service-log-rows li'),
   ])
+  if (empty) {
+    assert.equal(await page.locator(logs + ' .console-service-log-rows li').count(), 0)
+    assert.doesNotMatch(await page.locator(logs).innerText(), /fixture AZ log/)
+  }
   return { metric: instruments, logs: logOutput }
 }
 
@@ -94,13 +98,13 @@ async function failover(page) {
   const confirmation = panel.getByRole('alertdialog')
   await panel.getByRole('button', { name: '모의 서비스 중지', exact: true }).click({ timeout })
   await confirmation.waitFor()
-  await confirmation.getByText(/Nginx 강제 종료 후 systemd가 재시작을 시도/).waitFor()
+  await confirmation.getByText(/Nginx 강제 종료 후 systemd의 재시작을 확인합니다/).waitFor()
   assert.doesNotMatch(await confirmation.innerText(), /[0-9]+(분|초) 뒤|자동 시작을 예약/)
   await confirmation.getByRole('button', { name: '취소' }).click()
   assert.equal(posts.length, 0)
   await panel.getByRole('button', { name: '모의 서버 중지', exact: true }).click({ timeout })
   await confirmation.waitFor()
-  assert.match(await confirmation.innerText(), /EC2 중지 후 모니터링 서버가 재기동을 시도/)
+  assert.match(await confirmation.innerText(), /EC2를 중지하고 모니터링 시스템의 자동 복구를 확인합니다/)
   await startMarks(page)
   const accepted = page.waitForResponse((response) =>
     response.request().method() === 'POST' && response.url().endsWith('/failover-demo'), { timeout })
@@ -188,7 +192,7 @@ async function checkReadiness(page, meta, path) {
 }
 
 async function checkReadErrors(page, meta, path) {
-  await page.route('**/api/stacks/*/nodes/*/logs', (route) => route.fulfill({ status: 503, json: { detail: 'fixture failure' } }))
+  await page.route('**/api/stacks/*/nodes/*/logs*', (route) => route.fulfill({ status: 503, json: { detail: 'fixture failure' } }))
   await page.goto(path)
   await overview(page, meta.first)
   await page.locator(byId(meta.first)).click()
@@ -240,6 +244,12 @@ async function main() {
       assert.equal(await page.locator(byId(meta.first)).count(), 0, 'The previous stack is visible after selection')
       const switched = await overview(page, meta.second)
       const second = await inspectNode(page, meta.second, true)
+      // Fixture B deliberately has monitoring but no deployment registration.
+      if (pass === 0) {
+        const blocked = page.locator(section)
+        await blocked.getByRole('button', { name: '서비스 가동', exact: true }).click()
+        await blocked.getByText('Ansible 실행기가 아직 배포 목록을 만들지 않았습니다.', { exact: true }).waitFor()
+      }
       readings.push({ initial, ...first, switched, second, firstTrace: awsData, switchTrace: compact(await trace()) })
     }
     console.log(JSON.stringify({ readings }))

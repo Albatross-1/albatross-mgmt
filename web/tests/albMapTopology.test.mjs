@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { albMapTopology } from '../src/albMapTopology.ts'
+import { albMapTopology } from '../src/features/overview/albMapTopology.ts'
 
 const inventory = {
   vpc: { id: 'vpc-a' },

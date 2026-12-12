@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { operationGuidance } from '../src/operationGuidance.ts'
-import { canRetryTerraformPlanRead, TerraformRequestError, terraformExecutionBlocked, terraformPlanInvalidated } from '../src/terraformActionApi.ts'
-import { activeConfiguration, canApprovePlan, configurationChangeCounts, matchesConfigurationPlan, planInput } from '../src/terraformPlanState.ts'
+import { canRetryTerraformPlanRead, TerraformRequestError, terraformExecutionBlocked, terraformPlanInvalidated } from '../src/features/terraform/terraformActionApi.ts'
+import { activeConfiguration, canApprovePlan, configurationChangeCounts, matchesConfigurationPlan, planInput } from '../src/features/terraform/terraformPlanState.ts'
 
 const variables = [{ name: 'ingress_desired_count', label: 'HAProxy 태스크 수', type: 'integer', value: 2, minimum: 2, maximum: 4 }]
 
