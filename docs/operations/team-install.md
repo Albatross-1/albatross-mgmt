@@ -33,6 +33,28 @@ Windows의 8080 포트를 이미 쓰고 있다면 포워딩의 첫 번째 포트
 
 기존 VM은 같은 프로젝트 이름과 운영 디렉터리를 유지합니다. [개인 복구와 이미지 핀](team-deploy.md) · [외부 Terraform·Ansible 설정](lifecycle.md) · [CCE 준비](cce-audit.md)
 
+### Telegram 알림 설정
+
+`target-v2-amazon`과 `target-v2-ubuntu`에서 Grafana 장애·복구 알림을 받으려면 **모니터링 서버를 처음 만들기 전에** 다음 순서로 준비합니다.
+
+1. Telegram에서 봇을 만들고 알림을 받을 대화에서 `/start`를 보냅니다. 그룹은 봇을 초대합니다.
+2. 관리 VM에서 본인의 `deploy/.env`를 열고 아래 두 값을 입력합니다. 채팅 ID가 여러 개면 쉼표로 구분합니다. 그룹 ID 앞의 `-`도 포함합니다. 토큰은 Git이나 Terraform 입력에 넣지 마세요.
+
+   ```dotenv
+   TELEGRAM_BOT_TOKEN=<봇 토큰>
+   TELEGRAM_CHAT_ID=<숫자 채팅 ID>
+   ```
+
+3. 이 기능이 포함된 소스를 받은 뒤 저장소 루트에서 `MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update`를 실행합니다. 설치와 업데이트 과정에서 두 값을 API 전용 파일(`$MGMT_OPS_DIR/secrets/console-auth/telegram.json`, 권한 `0600`)에 복사합니다. 이 단계에서는 AWS에 쓰지 않습니다.
+4. **인프라 구성 → 계획 확인**에서 계정과 리전, Telegram 설정 저장 안내를 확인합니다. **승인하고 적용**을 누르면 관리 API가 먼저 해당 리전의 SSM Parameter Store에 `bot-token`과 `chat-id`를 `SecureString`으로 저장합니다. 같은 값은 건드리지 않습니다.
+
+두 구성은 같은 계정과 리전에서 기본 경로 `/albatross-amazon/telegram`을 공유합니다. 별도 경로를 쓰는 VM은 `deploy/.env`의 `TELEGRAM_SSM_PREFIX`와 개인 tfvars의 `telegram_ssm_prefix`를 같은 경로로 맞춥니다. 경로 끝에 `/`를 붙이지 마세요. 프로젝트명과 VPC 표시 이름을 바꿔도 기본 경로는 유지됩니다.
+
+- 두 값을 모두 비우면 기존 SSM 설정을 사용합니다. SSM에도 값이 없으면 알림 없이 설치합니다. 인프라 삭제 시에도 두 파라미터는 보존합니다.
+- 한 값만 입력했거나 형식이 잘못되면 새 모니터링 서버를 만드는 계획을 승인할 수 없습니다. 수정 후 `update`를 실행하고 계획을 다시 확인합니다.
+- 관리 계정에는 해당 파라미터의 `ssm:GetParameters`와 `ssm:PutParameter` 권한이 필요합니다. 읽기나 저장에 실패하면 Terraform 적용을 시작하지 않습니다. 두 값 중 하나만 저장됐을 수 있으므로 권한을 확인한 뒤 계획부터 다시 진행합니다.
+- Grafana는 모니터링 서버가 처음 부팅할 때 값을 읽습니다. 이미 실행 중인 Grafana에는 `update`나 변경 없는 계획으로 새 값이 반영되지 않습니다. 알림 설정은 **Alerting → Contact points → Telegram_Alert**에서 확인합니다.
+
 ### 3. 내 AWS 계정 연결
 
 홈, 운영 현황, AWS 비용 중 하나에서 **AWS 로그인**을 누릅니다. 연결 팝업에서 공식 AWS 로그인과 필요한 MFA를 마치면 원래 보고 있던 화면의 AWS 정보가 갱신됩니다. 팝업을 차단한 브라우저에서는 같은 탭으로 진행할 수 있습니다. 연결이 만료되면 같은 버튼으로 다시 로그인합니다.

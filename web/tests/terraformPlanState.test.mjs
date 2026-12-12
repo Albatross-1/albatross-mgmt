@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { operationGuidance } from '../src/operationGuidance.ts'
 import { canRetryTerraformPlanRead, TerraformRequestError, terraformExecutionBlocked, terraformPlanInvalidated } from '../src/terraformActionApi.ts'
 import { activeConfiguration, canApprovePlan, configurationChangeCounts, matchesConfigurationPlan, planInput } from '../src/terraformPlanState.ts'
 
@@ -77,4 +78,9 @@ test('only expired or unusable plans lose approval, while guard conflicts refres
   assert.equal(terraformPlanInvalidated(new TerraformRequestError(410, 'plan_expired', 'expired')), true)
   assert.equal(terraformPlanInvalidated(new TerraformRequestError(404, 'plan_not_found', 'missing')), true)
   assert.equal(canRetryTerraformPlanRead(new TerraformRequestError(503, 'runner_error', 'unavailable')), true)
+})
+
+test('Telegram preparation errors identify the VM settings to correct', () => {
+  assert.match(operationGuidance('telegram_invalid').next, /deploy\/\.env/)
+  assert.match(operationGuidance('telegram_prefix_mismatch').next, /TELEGRAM_SSM_PREFIX.*telegram_ssm_prefix/)
 })

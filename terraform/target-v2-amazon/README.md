@@ -158,21 +158,11 @@ ALB에 접속할 PC의 공인 IPv4를 `edge_ipv4_cidrs`에 `/32`로 추가합니
 
 `for`를 `0s`, `group_wait`를 `5s`로 줄이면 약 40초 짧아지지만 아주 짧은 흔들림에도 알림이 올 수 있어 지금은 그대로 둡니다. 이 값을 바꾸면 모니터링 서버가 교체되므로 다시 만들 때 함께 적용합니다.
 
-**준비 (한 번, 관리 서버 터미널에서 한 줄씩).** 봇 토큰과 채팅 ID를 AWS 비밀 저장소(Parameter Store)에 넣습니다. 코드와 Terraform 상태에는 남지 않고, 모니터링 서버가 **처음 켜질 때 한 번** 읽어 갑니다. 그래서 **"인프라 구성"을 누르기 전에** 넣어야 합니다.
-```bash
-read -rsp "봇 토큰 입력(화면에 안 보임): " T ; echo ; aws ssm put-parameter --region ap-northeast-2 --name /albatross-amazon/telegram/bot-token --type SecureString --overwrite --value="$T" > /dev/null && echo 저장됨 ; unset T
-```
-```bash
-read -rp "채팅 ID 입력(여러 개면 쉼표로, 그룹은 -100으로 시작): " C ; aws ssm put-parameter --region ap-northeast-2 --name /albatross-amazon/telegram/chat-id --type SecureString --overwrite --value="$C" > /dev/null && echo 저장됨 ; unset C
-```
-채팅 ID는 **쉼표로 여러 개** 쓸 수 있습니다. 예: `5544256705,6062879934,9126580397`. 입력한 사람 모두에게 같은 알림이 갑니다. 각자 **봇 대화창에서 `/start`를 한 번 보낸 사람만** 받을 수 있고(텔레그램 규칙), 아직 안 보낸 사람이 섞여 있어도 나머지 사람은 정상으로 받습니다. 숫자가 아닌 값은 무시됩니다.
+**관리 웹에서 설정하기** · [팀 설치 가이드](../../docs/operations/team-install.md#telegram-알림-설정)에 따라 관리 VM의 `deploy/.env`에 `TELEGRAM_BOT_TOKEN`과 `TELEGRAM_CHAT_ID`를 입력하고 `update`를 실행합니다. 여러 채팅 ID는 쉼표로 구분합니다. 새 모니터링 서버를 만드는 계획을 승인하면 관리 API가 Terraform 실행 전에 SSM 값을 준비합니다.
 
-프로젝트 이름을 바꿨다면(`terraform.tfvars`의 `project`) 이름의 `albatross-amazon` 자리에 그 이름을 씁니다. 봇은 Telegram의 `@BotFather`에서 만들고, 그 봇을 알림 받을 채팅(개인 또는 그룹)에 초대해 메시지를 한 번 보낸 뒤 채팅 ID를 확인합니다.
+두 값을 비워 두거나 Terraform CLI를 직접 실행할 때는 기존 SSM 설정을 읽습니다. 기본 경로는 프로젝트명과 무관하게 `/albatross-amazon/telegram`입니다. 해당 리전의 `bot-token`과 `chat-id`가 없으면 알림 없이 시작합니다.
 
-- 넣지 않으면: 알림 없이 만들어지고(정상), `mon.sh check`에 `Telegram 알림: 꺼짐`이 보입니다.
-- **채팅 ID를 바꾸거나 추가했다면** 서버가 처음 켜질 때만 읽으므로 "인프라 삭제 → 구성"을 한 번 해야 적용됩니다.
-- **이미 만든 환경에 나중에 켜려면** 모니터링 서버를 새로 만들어야 하므로 전체를 지우고 다시 만듭니다. (서버가 처음 켜질 때만 읽기 때문입니다.)
-- 시험: 서버를 일부러 끄는 `bash ~/mon.sh test web-a`를 하면 **다운 알림**이 먼저, 서버가 다시 켜진 뒤 **복구 알림**이 옵니다. 또는 `bash ~/mon.sh ui a`로 Grafana를 열어 Alerting → Contact points → `Telegram_Alert` → Test를 누르면 시험 메시지가 갑니다.
+모니터링 서버는 처음 부팅할 때만 설정을 읽습니다. 기존 서버에 변경된 값을 자동으로 다시 적용하지 않습니다. Grafana의 **Alerting → Contact points → Telegram_Alert**에서 설정을 확인하고 **Test**를 누르면 실제 시험 메시지가 전송됩니다.
 
 ## 4. 실행 매뉴얼 (처음 실행하는 분용)
 
@@ -284,7 +274,7 @@ read -rp "채팅 ID 입력(여러 개면 쉼표로, 그룹은 -100으로 시작)
 | 웹 주소에서 502/503 | 서비스(Nginx, API) 설치 전이라서입니다. 정상입니다. |
 | `mon.sh check`에서 Loki 503 | 켜진 직후 준비 중입니다. 1분 뒤 다시 확인합니다. 계속되면 서버 안에서 Loki 로그를 확인합니다. |
 | `mon.sh check`에서 Telegraf가 `down` | 설치와 첫 수집이 끝났는지 `/var/log/albatross-telegraf.log`에서 확인합니다. |
-| `mon.sh check`에 `Telegram 알림: 꺼짐` | 서버가 처음 켜질 때 `/albatross-amazon/telegram/bot-token`, `chat-id`를 못 읽은 것입니다. 3장의 두 줄을 넣고(이름 확인: `aws ssm get-parameters --region ap-northeast-2 --names /albatross-amazon/telegram/bot-token /albatross-amazon/telegram/chat-id --query "Parameters[].Name" --output text`에 이름 두 개가 나와야 합니다), 전체를 지우고 다시 만듭니다. 모니터링 서버의 첫 부팅 기록(`/var/log/albatross-monitoring-setup.log`)에 `[안내] Telegram 설정이 없어`가 있으면 이 경우입니다. |
+| `mon.sh check`에 `Telegram 알림: 꺼짐` | 첫 부팅 때 두 값을 읽지 못했습니다. 스택의 리전과 SSM 경로, 모니터링 서버의 읽기 권한을 확인하세요. [설정 안내](../../docs/operations/team-install.md#telegram-알림-설정) |
 | 알림이 일부 사람에게만 옴 | 안 오는 사람이 봇 대화창에서 `/start`를 보냈는지 먼저 확인합니다. (텔레그램 규칙: 먼저 말을 건 사람에게만 봇이 보낼 수 있습니다.) 그 사람만 안 오면 입력한 채팅 ID가 맞는지 봅니다. 나머지 사람은 영향이 없습니다. |
 | 채팅 ID를 추가했는데 새 사람에게 안 옴 | 서버가 처음 켜질 때만 읽습니다. SSM 값을 바꾼 뒤 "인프라 삭제 → 구성"을 해야 적용됩니다. |
 | Telegram을 켰는데 `Telegram 알림: 켜짐`이고도 메시지가 안 옴 | Grafana → Alerting → Contact points → `Telegram_Alert` → Test로 시험합니다. 봇이 그 채팅에 초대되지 않았거나 채팅 ID가 틀린 경우가 대부분입니다. 서버에서 `docker logs grafana`에 `telegram` 오류가 남습니다. |

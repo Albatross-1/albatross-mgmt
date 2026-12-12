@@ -297,6 +297,8 @@ export function TerraformPlanControl({ root, stack, active, block, variableEditi
         <p>{configurationChangeCounts(plan.changes)}</p>
       </div>}
       {plan?.status === 'ready' && <div className="console-destroy-result">
+        {'configuration_id' in plan && plan.telegram_sync === true &&
+          <p>승인하면 이 계정과 리전의 SSM에 Telegram 설정을 저장합니다. 기존 값이 다르면 갱신하며 같은 경로를 쓰는 스택이 이 설정을 공유합니다.</p>}
         {hasPlanChanges(plan) ? <ul className="console-plan-changes" aria-label="예정된 리소스 변경" tabIndex={0}>
           {plan.changes.map(({ address, actions }, index) => <li key={`${address}:${index}`}>
             <code>{address}</code><span>{actions.map((action) => terraformChangeLabels[action] ?? action).join(' · ')}</span>

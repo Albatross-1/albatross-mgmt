@@ -20,6 +20,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from lark.exceptions import LarkError
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
+from . import terraform_telegram
 from .deployment_console import DashboardConsole, dashboard_console, relay_command
 from .stack_state import api_roots, matches_vpc, owned_scope, state_root
 from .stacks import StackConfig, StackId, VpcId, selected_stack, web_registry_path
@@ -781,7 +782,12 @@ class TerraformExecutor:
                         address=plan_address(item["address"]),
                         actions=item["change"]["actions"],
                     ) for item in plan.get("resource_changes", ()) if item["change"]["actions"] != ["no-op"]]
+                    try:
+                        stored.telegram_generation = terraform_telegram.planned_generation(name, plan)
+                    except terraform_telegram.TelegramError as exc:
+                        raise ExecutionError(str(exc)) from None
                     stored.preview = ConfigurationPlan(plan_id=plan_id, configuration_id=name, status="ready",
+                                                       telegram_sync=stored.telegram_generation is not None,
                                                        changes=changes, expires_at=datetime.now(UTC) + PLAN_TTL)
                     keep_snapshot = True
                 else:
@@ -793,7 +799,8 @@ class TerraformExecutor:
                 stored.preview = ConfigurationPlan(plan_id=plan_id, configuration_id=name, status="failed",
                                                    error=failure, blocked_changes=blocked)
                 if console:
-                    message = BACKUP_REUSE_PLAN_ERRORS.get(failure, f"Terraform Plan 실패 ({failure}).")
+                    message = (terraform_telegram.MESSAGES.get(failure)
+                               or BACKUP_REUSE_PLAN_ERRORS.get(failure, f"Terraform Plan 실패 ({failure})."))
                     console.append("log", stream="stderr", text=message)
             finally:
                 if not keep_snapshot:
@@ -1013,7 +1020,7 @@ class TerraformExecutor:
                 if console:
                     message = ("Terraform 공급자나 모듈을 준비하지 못했습니다. 관리 VM의 레지스트리 연결과 .terraform.lock.hcl을 확인하세요."
                                if failure == "configuration_init_failed" else f"Terraform run failed ({failure}).")
-                    console.append("log", stream="stderr", text=message)
+                    console.append("log", stream="stderr", text=terraform_telegram.MESSAGES.get(failure, message))
                 # Read back steps written by apply_plan before appending a terminal event.
                 run = store.detail(self.target.stack_id, run.run_id) or run
                 self.update(store, run, operation, "failed", failure,
@@ -1055,9 +1062,11 @@ class TerraformExecutor:
         configuration = None
         approved_values = None
         candidate = None
+        telegram_generation = None
         if approval == CONFIGURATION_APPROVAL:
             stored = self.verify_configuration_plan(run.run_id, state)
             name = stored.preview.configuration_id
+            telegram_generation = stored.telegram_generation
             if name != DEFAULT:
                 configuration = self.configuration_root(run.run_id)
                 if configuration.is_symlink() or not configuration.is_dir():
@@ -1083,6 +1092,17 @@ class TerraformExecutor:
             self.inspect_plan(self.plan(lock, path, console))
         if self.verified_state() != state:
             raise ExecutionError("state_changed")
+        if telegram_generation is not None:
+            try:
+                changed = terraform_telegram.sync_parameters(self.aws_session(), self.target.region, telegram_generation)
+            except (terraform_telegram.TelegramError, BotoCoreError, ClientError) as exc:
+                # The consumed plan has no apply attempt. Keep the prior active snapshot intact.
+                self.invalidate_configuration_plan()
+                code = str(exc) if isinstance(exc, terraform_telegram.TelegramError) else "telegram_sync_failed"
+                raise ExecutionError(code) from None
+            if console:
+                console.append("log", stream="stdout", text="Telegram 설정 SSM 저장 완료" if changed
+                               else "기존 Telegram 설정 유지")
         run = self.update(store, run, "apply", "running")
         if candidate is not None:
             attempt = ConfigurationApplyAttempt(configuration=candidate, before=state)

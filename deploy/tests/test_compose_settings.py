@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -15,6 +16,38 @@ SPEC.loader.exec_module(settings)
 
 
 class ComposeSettingsTests(unittest.TestCase):
+    def test_telegram_settings_are_private_optional_and_stable_across_update(self):
+        with TemporaryDirectory() as folder, patch.dict(os.environ, {}, clear=True):
+            root = Path(folder)
+            env = root / ".env"
+            secret = root / "custom-ops/secrets/console-auth/telegram.json"
+            secret.parent.mkdir(parents=True, mode=0o700)
+            base = "MGMT_OPS_DIR=./custom-ops\nAWS_PROFILE=personal\nMGMT_PROMETHEUS_SSM_HOST=\n"
+            token, chat = "123:dummy-credential", "-100000,234567"
+            configured = base + f"TELEGRAM_BOT_TOKEN='{token}'\nTELEGRAM_CHAT_ID={chat} # group\n"
+
+            def refresh(content, *options):
+                env.write_text(content)
+                result = subprocess.run([sys.executable, str(SCRIPT), "--file", str(env),
+                                         "--runtime-defaults", *options], capture_output=True, text=True, check=True)
+                self.assertEqual(env.read_text(), content)
+                for private in (token, chat):
+                    self.assertNotIn(private, result.stdout + result.stderr)
+
+            refresh(base)
+            refresh(configured, "--check")
+            self.assertFalse(secret.exists())
+            refresh(configured)
+            self.assertEqual(secret.stat().st_mode & 0o777, 0o600)
+            first = json.loads(secret.read_text())
+            self.assertEqual((first["token"], first["chat"]), (token, chat))
+            refresh(configured)
+            self.assertEqual(first, json.loads(secret.read_text()))
+            refresh(configured + "TELEGRAM_SSM_PREFIX=/team/custom\n")
+            self.assertNotEqual(first["generation"], json.loads(secret.read_text())["generation"])
+            refresh(base)
+            self.assertFalse(secret.exists())
+
     def test_observability_uses_the_same_ops_and_identity_as_each_vm(self):
         with TemporaryDirectory() as folder, patch.dict("os.environ", {}, clear=True):
             base = Path(folder).resolve()

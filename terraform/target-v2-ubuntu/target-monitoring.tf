@@ -92,8 +92,8 @@ resource "aws_iam_role_policy_attachment" "monitoring_ssm" {
 }
 
 # 조회는 전체, 시작·재부팅은 이 프로젝트 태그가 붙은 EC2만 허용합니다. (삭제·생성 권한 없음)
-# 세 번째 문장은 Telegram 설정(봇 토큰·채팅 ID)을 서버 첫 부팅 때 읽는 권한입니다. 읽기 전용이고 /<프로젝트>/telegram/ 아래 값만 가능합니다.
-# 값 자체는 Terraform이 만들지 않고 사람이 aws ssm put-parameter 로 넣어 둡니다(Terraform 상태·서버 설정에 남기지 않기 위해).
+# 모니터링 서버는 첫 부팅 때 지정한 경로에서 Telegram 설정을 읽습니다.
+# 관리 API가 적용 전에 SSM에 등록하므로 이 서버에는 쓰기 권한이 필요 없습니다.
 resource "aws_iam_role_policy" "monitoring_recovery" {
   count = local.target_count
   name  = "ec2-recovery"
