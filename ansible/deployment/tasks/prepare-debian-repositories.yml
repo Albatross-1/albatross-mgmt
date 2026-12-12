@@ -1,6 +1,10 @@
 ---
 - name: Ubuntu 서명 패키지 저장소의 HTTPS 접속 설정
   when: ansible_facts.distribution == 'Ubuntu'
+  vars:
+    ubuntu_sources: >-
+      {{ (apt_sources.files | map(attribute='path') | list)
+         + ([ubuntu_repositories.apt_sources_file] if legacy_sources.stat.exists else []) }}
   block:
     - name: Ubuntu 패키지 저장소 변수 읽기
       ansible.builtin.include_vars:
@@ -35,10 +39,6 @@
       vars:
         apt_archive_https: 'https://\1'
       loop: "{{ ubuntu_sources }}"
-  vars:
-    ubuntu_sources: >-
-      {{ (apt_sources.files | map(attribute='path') | list)
-         + ([ubuntu_repositories.apt_sources_file] if legacy_sources.stat.exists else []) }}
 
 - name: 설정한 미러에서 패키지 캐시 갱신
   ansible.builtin.apt:

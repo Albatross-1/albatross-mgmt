@@ -215,6 +215,26 @@ class AnsibleNoChangeTest(TestCase):
                 self.assertEqual(worker.exec_playbook.call_count, 3)
         worker.service.assert_not_called()
 
+    def test_installed_start_configures_timezone_before_any_unit_and_fails_closed(self):
+        module = load_worker()
+        for rc in (0, 1):
+            with self.subTest(rc=rc):
+                worker = module.Worker.__new__(module.Worker)
+                calls = Mock()
+                worker.exec_playbook = calls.playbook
+                worker.exec_playbook.return_value = rc
+                worker.verify_services = calls.start
+                args = ({}, "stack", Path("runtime"), {"db-a": ("node", "db")}, "db-a", Mock())
+                if rc:
+                    with self.assertRaises(module.Blocked):
+                        worker.start(*args, installed=True)
+                    worker.verify_services.assert_not_called()
+                else:
+                    worker.start(*args, installed=True)
+                    worker.verify_services.assert_called_once()
+                worker.exec_playbook.assert_called_once_with(*args[:3], "prepare-hosts.yml", tag="timezone")
+                self.assertEqual(calls.mock_calls[0][0], "playbook")
+
     def test_starting_existing_services_keeps_each_start_before_its_verification(self):
         module = load_worker()
         worker = module.Worker.__new__(module.Worker)
