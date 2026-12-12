@@ -20,11 +20,11 @@ uv run --env-file .env uvicorn app.main:app --host 127.0.0.1 --port 8001
 
 ## 콘솔 인증
 
-운영 API는 관리 콘솔 세션을 확인합니다. 기존 `dev` 데모는 인증 설정 없이 실행할 수 있습니다. 인증을 함께 검증할 때는 운영과 분리한 PostgreSQL을 사용하고 `MGMT_AUTH_ORIGIN`과 최초 비밀번호 파일을 설정합니다.
+운영 API는 관리 콘솔 세션을 확인합니다. 기존 `dev` 데모는 인증 설정 없이 실행할 수 있습니다. 인증을 함께 검증할 때는 운영과 분리한 PostgreSQL을 사용하고 `MGMT_HTTP_ORIGIN`과 최초 비밀번호 파일을 설정합니다.
 
 - 초기 계정은 `albatross`입니다. API 컨테이너에만 읽기 전용 시크릿 `/run/secrets/console-auth/initial-password`를 마운트하고 `MGMT_AUTH_BOOTSTRAP_PASSWORD_FILE`에 지정합니다. 파일은 UTF-8 한 줄입니다. 선택 설정 `MGMT_AUTH_BOOTSTRAP_USERNAME`은 `albatross`입니다.
 - API는 최초 기동 때 관리 PostgreSQL에 인증 테이블과 초기 계정을 생성합니다. API의 관리 DB 계정에 해당 스키마의 테이블·인덱스 생성 권한이 필요합니다. 이미 계정이 있으면 파일을 다시 읽지 않습니다. 변경한 비밀번호와 세션은 관리 DB 볼륨에 남습니다.
-- `MGMT_AUTH_ORIGIN`에는 브라우저의 정확한 출처를 지정합니다. 현재 VMware SSH 터널처럼 loopback HTTP인 경우 `MGMT_AUTH_COOKIE_SECURE=false`, TLS 게이트웨이는 `true`를 사용합니다. HTTPS 출처의 세션 쿠키에는 항상 `Secure`가 붙습니다.
+- `MGMT_HTTP_ORIGIN`에는 브라우저 주소를 포트까지 입력합니다. 기존 `MGMT_AUTH_ORIGIN`이 있으면 그 주소를 우선합니다. Terraform과 Ansible은 같은 로컬 주소에서만 실행합니다. 현재 VMware SSH 터널처럼 loopback HTTP인 경우 `MGMT_AUTH_COOKIE_SECURE=false`, TLS 게이트웨이는 `true`를 사용합니다. HTTPS 출처의 세션 쿠키에는 항상 `Secure`가 붙습니다.
 - 기존 VMware HTTP SD를 외부에서 사용하는 환경에서는 별도의 32~256자 ASCII Bearer 토큰을 API와 해당 수집기에 읽기 전용으로 마운트합니다. API의 `MGMT_AUTH_INTERNAL_TOKEN_FILE`과 수집기의 `authorization.credentials_file`에 각 경로를 지정합니다. 토큰 권한은 `GET /api/metrics/vmware-targets`로 제한됩니다. CCE 워커는 관리 DB에 직접 연결합니다.
 
 | 요청 | 응답 |

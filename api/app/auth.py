@@ -16,6 +16,7 @@ from fastapi.routing import APIRoute
 from psycopg.rows import dict_row
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
+from .core.origin import browser_origin, management_origin, matches_origin
 from .database_settings import database_dsn
 
 USERNAME = "albatross"
@@ -168,14 +169,8 @@ def require_session(request: Request) -> bytes:
     return digest
 
 
-def management_origin(request: Request) -> str:
-    configured = os.getenv("MGMT_AUTH_ORIGIN")
-    return configured or f"{request.url.scheme}://{request.url.netloc}"
-
-
 def require_same_origin(request: Request):
-    if (request.headers.getlist("origin") != [management_origin(request)]
-            or request.headers.get("sec-fetch-site") not in (None, "same-origin")):
+    if not matches_origin(request, management_origin(request)):
         raise auth_error(403, "AUTH_ORIGIN_DENIED", "관리 콘솔과 같은 주소에서 요청하세요.")
 
 
@@ -217,7 +212,7 @@ def require_management_access(request: Request, response: Response):
         return
     if route_path == INTERNAL_TARGETS_PATH and request.method == "GET" and internal_target_access(request):
         return
-    if os.getenv("MGMT_ENV") == "dev" and not (os.getenv("MGMT_AUTH_ORIGIN") or os.getenv(BOOTSTRAP_FILE_VAR)):
+    if os.getenv("MGMT_ENV") == "dev" and not (browser_origin() or os.getenv(BOOTSTRAP_FILE_VAR)):
         return
     request.state.console_session_digest = require_session(request)
     response.headers.update(NO_STORE)

@@ -1,22 +1,22 @@
 import { Fragment, lazy, Suspense, useState } from 'react'
 import type { ReactNode } from 'react'
 import { AppShell, navigate, useRoute } from './AppShell'
-import { AwsLoginNotice, useAwsConnection } from './AwsLoginNotice'
-import { AwsPricingPanel } from './AwsPricingPanel'
-import type { AuditScope } from './auditApi'
+import { AwsLoginNotice, useAwsConnection } from './features/auth/AwsLoginNotice'
+import { AwsPricingPanel } from './features/home/AwsPricingPanel'
+import type { AuditScope } from './features/audit/auditApi'
 import type { AwsInventory } from './observations/awsInventory'
-import { LiveAudit } from './LiveAudit'
-import { LiveOverview } from './LiveOverview'
-import { ManagementHome } from './ManagementHome'
-import { Incidents } from './Incidents'
-import { useStackDirectory } from './stackScope'
-import type { ManagedStack } from './stackScope'
-import { StackSelector } from './StackSelector'
-import { StackRegistryControls } from './StackRegistryControls'
+import { LiveAudit } from './features/audit/LiveAudit'
+import { LiveOverview } from './features/overview/LiveOverview'
+import { ManagementHome } from './features/home/ManagementHome'
+import { Incidents } from './features/incidents/Incidents'
+import { useStackDirectory } from './features/stacks/stackScope'
+import type { ManagedStack } from './features/stacks/stackScope'
+import { StackSelector } from './features/stacks/StackSelector'
+import { StackRegistryControls } from './features/stacks/StackRegistryControls'
 import { operationGuidance } from './operationGuidance'
 import type { OperationGuidance } from './operationGuidance'
 
-const LiveReports = lazy(() => import('./LiveReports').then(({ LiveReports }) => ({ default: LiveReports })))
+const LiveReports = lazy(() => import('./features/reports/LiveReports').then(({ LiveReports }) => ({ default: LiveReports })))
 
 export default function ProdApp({ account }: { account: ReactNode }) {
   const { page } = useRoute('home')

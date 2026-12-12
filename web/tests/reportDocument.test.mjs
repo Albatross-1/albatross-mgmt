@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { counts, itemAction, remedyCommand, savedReport } from '../src/reportDocument.ts'
+import { counts, itemAction, remedyCommand, savedReport } from '../src/features/reports/reportDocument.ts'
 
 test('the report shows the current control and its own verification time', () => {
   const current = { code: 'WEB-16', scope: 'Nginx', status: 'pass', title: '서버 버전 제한', evidence: '버전 비표시', checked_at: '2026-11-26T07:00:01Z' }

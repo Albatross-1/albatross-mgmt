@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { compareAvailabilityZones, computeStatus, monitoringForNode, parseNodeMonitoring, serviceObservationsForDisplay, serviceStatus } from '../src/monitoringStatus.ts'
+import { compareAvailabilityZones, computeStatus, monitoringForNode, parseNodeMonitoring, serviceObservationsForDisplay, serviceStatus } from '../src/features/monitoring/monitoringStatus.ts'
 
 const a = { id: 'i-a', role: 'api', state: 'running', availability_zone: 'ap-northeast-2a' }
 const c = { ...a, id: 'i-c', availability_zone: 'ap-northeast-2c' }

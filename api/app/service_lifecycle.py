@@ -1,6 +1,5 @@
 """Shared interlocks for registered Terraform and Ansible operations."""
 
-import os
 from datetime import UTC, datetime, timedelta
 from sqlite3 import Error as SQLiteError
 
@@ -8,7 +7,7 @@ import psycopg
 
 from .ansible_workflow import DeploymentStore
 from .failover_demo_state import demo_active
-from .stack_state import deployment_binding
+from .deployments.context import DeploymentUnavailable, interlock_store
 from .terraform_execution import ExecutionError, TerraformExecutor
 
 OBSERVATION_AGE = timedelta(minutes=3)
@@ -16,16 +15,9 @@ READY = {"not_deployed", "stopped", "running", "partial"}
 
 
 def service_store(stack_id: str, *, web_managed: bool = False) -> DeploymentStore | None:
-    directory = os.getenv("MGMT_ANSIBLE_WEB_STATE_DIR")
-    # The team Compose emits an empty state directory when the host worker is disabled.
-    registered = stack_id in os.getenv("MGMT_ANSIBLE_WEB_STACKS", "").split(",") or deployment_binding(directory, stack_id)
-    if directory == "" or (not registered and not (web_managed and directory)):
-        return None
-    if directory is None:
-        raise ExecutionError("service_state_unavailable")
     try:
-        return DeploymentStore(directory)
-    except (OSError, SQLiteError):
+        return interlock_store(stack_id, web_managed)
+    except DeploymentUnavailable:
         raise ExecutionError("service_state_unavailable") from None
 
 

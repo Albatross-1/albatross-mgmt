@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { parseFreeTierSnapshot, parseHomeResources } from '../src/homeAwsData.ts'
+import { parseFreeTierSnapshot, parseHomeResources } from '../src/features/home/homeAwsData.ts'
 
 const timestamp = '2026-11-29T02:14:00Z'
 const unknownUsage = { service: 'Amazon EC2', usage_type: null, operation: null, region: null, unit: 'Hrs',

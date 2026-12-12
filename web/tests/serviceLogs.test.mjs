@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mergeServiceLogHistory, nodeLogServices, parseNodeLogs, parseServiceLogs, serviceLogExpiry, sourcesForNode, withoutSuccessfulHealthChecks } from '../src/serviceLogs.ts'
+import { mergeServiceLogHistory, nodeLogServices, parseNodeLogs, parseServiceLogs, serviceLogExpiry, sourcesForNode, withoutSuccessfulHealthChecks } from '../src/features/monitoring/serviceLogs.ts'
 
 const logs = {
   stack_id: 'amazon', service: 'api', collected_at: '2026-11-29T03:00:00Z',

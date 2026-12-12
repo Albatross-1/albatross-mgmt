@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { canStartDemo, nodeObservation, sameFailoverScope } from '../src/failoverScope.ts'
+import { canStartDemo, nodeObservation, sameFailoverScope } from '../src/features/incidents/failoverScope.ts'
 
 test('matches the confirmed VPC, EC2 and service independently of their IDs', () => {
   const selections = [

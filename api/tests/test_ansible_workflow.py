@@ -68,6 +68,22 @@ class DeploymentStoreTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name)
 
+    def test_latest_deployment_is_stack_scoped_and_bounds_the_history_count(self):
+        store = DeploymentStore(self.path)
+        self.assertEqual(store.latest_deployment("amazon"), ([], 0))
+        for index in range(21):
+            run = store.submit("amazon", str(uuid4()), "a" * 64, None)
+            store.claim_deployment("amazon")
+            store.record(run["run_id"], "deployment", "succeeded", "verified", finished="succeeded")
+            latest, count = store.latest_deployment("amazon")
+            self.assertEqual(latest, [store.deployments("amazon", run["run_id"])])
+            self.assertEqual(count, min(index, 19))
+        other = store.submit("ubuntu", str(uuid4()), "b" * 64, None)
+        self.assertEqual(store.latest_deployment("ubuntu"), ([other], 0))
+        history = store.deployments("amazon")
+        self.assertEqual(len(history), 20)
+        self.assertEqual(store.latest_deployment("amazon"), (history[:1], 19))
+
     def test_same_key_is_claimed_once_and_replays_across_source_versions(self):
         store = DeploymentStore(self.path)
         key = str(uuid4())

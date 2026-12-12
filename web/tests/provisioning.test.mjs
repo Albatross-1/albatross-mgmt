@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { emptyProvisioningTimeline, needsProvisioningWatch, observeProvisioning } from '../src/provisioningTimeline.ts'
+import { emptyProvisioningTimeline, needsProvisioningWatch, observeProvisioning } from '../src/features/terraform/provisioningTimeline.ts'
 
 const vpc = { id: 'vpc-a', name: 'project network', state: 'available' }
 const subnet = { id: 'subnet-a', name: 'private workloads', state: 'available', availability_zone: 'eu-west-1b' }

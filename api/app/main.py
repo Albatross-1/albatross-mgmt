@@ -6,26 +6,15 @@ import os
 import re
 import sqlite3
 from collections import Counter
-from contextlib import asynccontextmanager, contextmanager, suppress
+from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
 from time import monotonic
-from typing import Any, Literal
-from urllib.parse import urlsplit
+from typing import Any
 from uuid import UUID
 
 import psycopg
-from botocore.exceptions import (
-    BotoCoreError,
-    ClientError,
-    CredentialRetrievalError,
-    NoCredentialsError,
-    PartialCredentialsError,
-    ProfileNotFound,
-    SSOTokenLoadError,
-    UnauthorizedSSOTokenError,
-)
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
@@ -40,7 +29,9 @@ from .auth import (
 from .aws_clients import aws_client, clear_clients
 from .aws_free_tier import router as free_tier_router
 from .aws_resource_summary import ResourceSummary, region_summary, resource_regions
-from .az_monitoring import AzMonitoring
+from .compatibility.standalone import legacy_probe_settings
+from .core.aws_errors import aws_read_errors
+from .core.http import error, mode
 from .database_backup import DatabaseBackup, read_database_backup
 from .database_settings import database_dsn
 from .demo_data import DemoDataUnavailable, read_demo_data
@@ -49,17 +40,13 @@ from .example_web import example_path, read_example_page
 from .failover_demo import make_router as make_failover_demo_router, observe_failover_demos
 from .incidents import Incident, IncidentCce, IncidentDetail, IncidentStore, Scope
 from .inventory import (
-    AwsInventory, Instance, MultipleProjectVpcs, describe_vpc, find_vpc, instances_in_vpc, query_inventory, tag,
+    AwsInventory, describe_vpc, find_vpc, instances_in_vpc, query_inventory, tag,
 )
-from .loki_logs import NodeLogs, read_node_logs
-from .request_activity import RequestActivity, read_activity
 from .management_host import ManagementHostMetrics, ManagementHostSampler
-from .metrics import MetricsSnapshot, ServiceSnapshot, node_metrics, read_metric_display, service_observations
-from .nginx_recovery import Observation, RecoveryHistory, RecoveryStore, nginx_samples
 from .observations.aws_inventory import observe_vpc_inventory
-from .observations.az_scope import bind_monitoring
+from .observations.routes import observe_nginx_recovery, router as observations_router
+from .observations.settings import monitoring_directory
 from .operations import OperationRuns, read_operation_runs
-from .prometheus_ssm import indexed_stacks
 from .recovery_status import WATCH_FILENAME, RecoveryStatus, RecoveryWatch, read_recovery_status, read_recovery_watch
 from .service_logs import router as service_logs_router
 from .stack_registration import (
@@ -101,7 +88,7 @@ async def lifespan(app: FastAPI):
         yield
         return
     observers = [asyncio.create_task(observe_failover_demos(demo_catalog, elb_client, ec2_client))]
-    if os.getenv("MGMT_PROMETHEUS_SSM_DIR", "").strip():
+    if monitoring_directory():
         observers.append(asyncio.create_task(observe_nginx_recovery()))
     if os.getenv("MGMT_STACKS_FILE") or all(traffic_probe_settings()):
         observers.append(asyncio.create_task(observe_recovery()))
@@ -118,17 +105,6 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Albatross Management API", lifespan=lifespan, dependencies=[Depends(require_management_access)])
-
-
-def error(status: int, code: str, message: str) -> HTTPException:
-    return HTTPException(status_code=status, detail={"code": code, "message": message})
-
-
-def mode() -> Literal["dev", "prod"]:
-    value = os.getenv("MGMT_ENV")
-    if value == "dev" or value == "prod":
-        return value
-    raise error(503, "MGMT_ENV_INVALID", "백엔드의 MGMT_ENV를 dev 또는 prod로 설정하세요.")
 
 
 def require_prod_audits():
@@ -176,6 +152,7 @@ app.include_router(terraform_router)
 app.include_router(terraform_source_router)
 app.include_router(ansible_router)
 app.include_router(service_logs_router)
+app.include_router(observations_router)
 
 
 def ec2_client(region: str):
@@ -497,192 +474,6 @@ def vmware_targets() -> list[ScrapeTarget]:
         return []
     return scrape_targets(vmware_nodes(), project)
 
-def valid_label(value: str) -> bool:
-    return not value.startswith("__") and bool(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value))
-
-
-def prometheus_labels(stack: StackConfig | None) -> tuple[str, str, str]:
-    node_label = os.getenv("MGMT_PROMETHEUS_NODE_LABEL", "").strip()
-    project_label = os.getenv("MGMT_PROMETHEUS_PROJECT_LABEL", "").strip()
-    project = (stack.vpc_project or stack.project) if stack else os.getenv("MGMT_AWS_PROJECT", "")
-    if not project.strip() or not valid_label(node_label) or not valid_label(project_label) or node_label == project_label:
-        raise error(503, "METRICS_CONFIG_MISSING", "Prometheus 노드·프로젝트 라벨을 설정하세요.")
-    return node_label, project_label, project
-
-
-def prometheus_scope(stack: StackConfig | None = None) -> tuple[str, str, str, str]:
-    url = os.getenv("MGMT_PROMETHEUS_URL", "").strip()
-    try:
-        endpoint = urlsplit(url)
-    except ValueError:
-        raise error(503, "METRICS_CONFIG_MISSING", "Prometheus 주소와 노드·프로젝트 라벨을 설정하세요.") from None
-    if endpoint.scheme not in {"http", "https"} or not endpoint.netloc:
-        raise error(503, "METRICS_CONFIG_MISSING", "Prometheus 주소와 노드·프로젝트 라벨을 설정하세요.")
-    return url, *prometheus_labels(stack)
-
-
-def monitoring_inventory(client, project: str, vpc_id: str | None = None) -> tuple[str | None, list[Instance]]:
-    observed = observe_vpc_inventory(client, project, vpc_id)
-    return (observed.vpc.id, list(observed.instances)) if observed.vpc else (None, [])
-
-
-def scoped_az_monitoring(directory: str, stack: StackConfig | None) -> tuple[AzMonitoring | None, list[Instance]]:
-    if stack is None or stack.legacy:
-        raise error(503, "METRICS_CONFIG_MISSING", "AZ 지표를 조회할 등록 스택이 필요합니다.")
-    node_label, project_label, project = prometheus_labels(stack)
-    if {node_label, project_label} & {"az", "job"}:
-        raise error(503, "METRICS_CONFIG_MISSING", "AZ 지표의 노드·프로젝트 라벨이 수집기 라벨과 중복됩니다.")
-    with aws_read_errors("관리 백엔드의 IAM 역할에 EC2 인벤토리 조회 권한이 필요합니다.", "지표 대상 인벤토리"):
-        vpc_id, nodes = monitoring_inventory(ec2_client(stack.region), project, stack.vpc_id)
-    if vpc_id is None:
-        return None, []
-    monitor = bind_monitoring(directory, stack, vpc_id, nodes, node_label, project_label, project)
-    return monitor, nodes
-
-
-def loki_scope(stack_id: StackId, response: Response) -> tuple[AzMonitoring | None, list[Instance]]:
-    if mode() != "prod":
-        raise error(404, "SERVICE_LOGS_DISABLED", "운영 로그는 운영 환경에서 제공됩니다.")
-    stack = selected_stack(stack_id)
-    if stack is None or stack.legacy:
-        raise error(404, "STACK_NOT_FOUND", "등록된 스택을 찾을 수 없습니다.")
-    directory = os.getenv("MGMT_PROMETHEUS_SSM_DIR", "").strip()
-    if not directory:
-        raise error(503, "LOKI_CONFIG_MISSING", "운영 로그의 AZ 연결이 설정되지 않았습니다.")
-    response.headers["Cache-Control"] = "no-store"
-    return scoped_az_monitoring(directory, stack)
-
-
-@app.get("/api/stacks/{stack_id}/request-activity", response_model=RequestActivity)
-def request_activity(stack_id: StackId, response: Response) -> RequestActivity:
-    monitor, nodes = loki_scope(stack_id, response)
-    if monitor is None:
-        return RequestActivity(stack_id=stack_id, vpc_id=None, collected_at=datetime.now(UTC), nodes=[])
-    return read_activity(monitor, nodes)
-
-
-@app.get("/api/stacks/{stack_id}/nodes/{node_id}/logs", response_model=NodeLogs)
-def aws_node_logs(stack_id: StackId, node_id: str, response: Response, include_health: bool = True) -> NodeLogs:
-    monitor, nodes = loki_scope(stack_id, response)
-    node = next((item for item in nodes if item.id == node_id), None)
-    if monitor is None or node is None:
-        raise error(404, "LOG_NODE_NOT_FOUND", "선택한 스택의 AWS 인벤토리에서 서버를 찾을 수 없습니다.")
-    return read_node_logs(monitor, node, nodes, include_health=include_health)
-
-
-@app.get("/api/metrics/nodes/{node_id}", response_model=MetricsSnapshot)
-def metrics(node_id: str, response: Response, stack: StackSelection,
-            view: Literal["full", "overview"] = "full") -> MetricsSnapshot:
-    if mode() != "prod":
-        raise error(409, "METRICS_DISABLED", "운영 지표 API는 prod 환경에서 연결됩니다.")
-    response.headers["Cache-Control"] = "no-store"
-    directory = os.getenv("MGMT_PROMETHEUS_SSM_DIR", "").strip()
-    overview_only = bool(directory) and view == "overview"
-    try:
-        display = () if overview_only else read_metric_display(os.getenv("MGMT_METRICS_DISPLAY_FILE", ""))
-    except (OSError, ValueError) as exc:
-        logger.warning("Metric display file ignored due to %s", type(exc).__name__)
-        display = ()
-
-    if directory:
-        monitor, nodes = scoped_az_monitoring(directory, stack)
-        node = next((item for item in nodes if item.id == node_id), None)
-        if monitor is None or node is None:
-            raise error(404, "METRICS_NODE_NOT_FOUND", "선택한 스택의 AWS 인벤토리에서 서버를 찾을 수 없습니다.")
-        return monitor.node(node, display, stack.network_interface_pattern, overview_only=overview_only)
-
-    url, node_label, project_label, project = prometheus_scope(stack)
-    try:
-        snapshot = node_metrics(url, node_label, node_id, project_label, project, display,
-                                interface_pattern=stack.network_interface_pattern if stack else "eth.*|en.*")
-    except (OSError, ValueError, TypeError, LookupError) as exc:
-        logger.warning("Prometheus query failed with %s", type(exc).__name__)
-        raise error(502, "METRICS_QUERY_FAILED", "Prometheus에서 서버 지표를 불러오지 못했습니다.") from None
-
-    return snapshot.for_stack(stack.stack_id) if stack else snapshot
-
-
-@app.get("/api/metrics/service-health", response_model=ServiceSnapshot)
-def service_health(response: Response, stack: StackSelection) -> ServiceSnapshot:
-    if mode() != "prod":
-        raise error(409, "METRICS_DISABLED", "서비스 헬스체크는 prod 환경에서 연결됩니다.")
-    response.headers["Cache-Control"] = "no-store"
-    directory = os.getenv("MGMT_PROMETHEUS_SSM_DIR", "").strip()
-    if directory:
-        monitor, nodes = scoped_az_monitoring(directory, stack)
-        if monitor is None:
-            return ServiceSnapshot(collected_at=datetime.now(UTC), services=[], stack_id=stack.stack_id,
-                                   az_status={}, node_status={})
-        return monitor.services(nodes).model_copy(update={"vpc_id": monitor.routes.vpc_id})
-
-    url, node_label, project_label, project = prometheus_scope(stack)
-    metric = os.getenv("MGMT_PROMETHEUS_HEALTH_METRIC", "").strip()
-    service_label = os.getenv("MGMT_PROMETHEUS_SERVICE_LABEL", "").strip()
-    if not re.fullmatch(r"[A-Za-z_:][A-Za-z0-9_:]*", metric) or not valid_label(service_label) or service_label in {node_label, project_label}:
-        raise error(503, "HEALTH_CONFIG_MISSING", "Prometheus 서비스 상태 지표와 서비스 라벨을 설정하세요.")
-    try:
-        snapshot = service_observations(url, node_label, project_label, project, metric, service_label)
-    except (OSError, ValueError, TypeError, LookupError) as exc:
-        logger.warning("Prometheus service query failed with %s", type(exc).__name__)
-        raise error(502, "HEALTH_QUERY_FAILED", "Prometheus에서 서비스 상태를 불러오지 못했습니다.") from None
-
-    return snapshot.model_copy(update={"stack_id": stack.stack_id}) if stack else snapshot
-
-
-@app.get("/api/metrics/nginx-recovery", response_model=RecoveryHistory)
-def nginx_recovery_history(response: Response, stack: StackSelection, vpc_id: VpcId) -> RecoveryHistory:
-    if mode() != "prod" or stack is None or stack.legacy or (stack.vpc_id and stack.vpc_id != vpc_id):
-        raise error(404, "NGINX_RECOVERY_SCOPE", "이 스택과 VPC의 Nginx 복구 기록을 조회할 수 없습니다.")
-    response.headers["Cache-Control"] = "no-store"
-    try:
-        return RecoveryStore(database_dsn()).history(stack.stack_id, vpc_id)
-    except (ValueError, psycopg.Error) as exc:
-        logger.warning("Nginx recovery history unavailable (%s)", type(exc).__name__)
-        raise error(503, "NGINX_RECOVERY_UNAVAILABLE", "Nginx 복구 기록을 불러오지 못했습니다.") from None
-
-
-def collect_nginx_recovery(directory: str, stack: StackConfig):
-    monitor, nodes = scoped_az_monitoring(directory, stack)
-    if monitor is None:
-        return
-    zones: dict[str, dict[str, Instance]] = {}
-    for node in nodes:
-        if node.role == "web" and node.availability_zone and monitor.outside_scope(node) is None:
-            zones.setdefault(node.availability_zone, {})[node.id] = node
-
-    observations = []
-    for az, targets in zones.items():
-        try:
-            _, endpoint = monitor.routes.zone(az, monitor_ids=monitor.monitor_ids(az))
-            if endpoint is None:
-                continue
-            samples = nginx_samples(endpoint, monitor.node_label, monitor.project_label, monitor.project, az, set(targets))
-            observations.extend(Observation(node_id=node, node_name=targets[node].name or node, sample=sample)
-                                for node, sample in samples.items())
-        except (OSError, ValueError, TypeError, LookupError) as exc:
-            logger.warning("Nginx recovery metrics unavailable in %s (%s)", az, type(exc).__name__)
-    if observations:
-        RecoveryStore(database_dsn()).record(stack.stack_id, monitor.routes.vpc_id, observations)
-
-
-async def observe_nginx_recovery():
-    while True:
-        try:
-            directory = os.getenv("MGMT_PROMETHEUS_SSM_DIR", "").strip()
-            registry = load_stack_registry()
-            published = indexed_stacks(Path(directory)) if directory and registry else None
-            if registry and published:
-                for stack in registry.stacks:
-                    if stack.stack_id not in published:
-                        continue
-                    try:
-                        await asyncio.to_thread(collect_nginx_recovery, directory, stack)
-                    except (HTTPException, OSError, ValueError, psycopg.Error) as exc:
-                        logger.warning("Nginx recovery observation unavailable (%s)", type(exc).__name__)
-        except StackConfigError as exc:
-            logger.warning("Nginx recovery stacks unavailable (%s)", type(exc).__name__)
-        await asyncio.sleep(5)
-
 
 def aws_scope(stack: StackConfig | None = None) -> tuple[str, str]:
     if stack:
@@ -815,32 +606,6 @@ def recovery_status_location(stack: StackConfig | None) -> Path | None:
     return Path(location) if location else None
 
 
-@contextmanager
-def aws_read_errors(describe_access: str, operation: str):
-    auth_message = "관리 백엔드의 AWS 프로필 또는 IAM 역할 인증을 확인하세요."
-    try:
-        yield
-    except MultipleProjectVpcs:
-        raise error(409, "AWS_VPC_AMBIGUOUS", "같은 Project 태그를 가진 VPC가 둘 이상 있어 대상을 선택할 수 없습니다.") from None
-    except ProfileNotFound:
-        raise error(503, "AWS_CREDENTIALS", "관리 VM에 설정된 AWS 프로필을 찾을 수 없습니다. VM의 AWS_PROFILE과 AWS 설정을 확인하세요.") from None
-    except (CredentialRetrievalError, SSOTokenLoadError, UnauthorizedSSOTokenError):
-        raise error(503, "AWS_CREDENTIALS", "AWS 자격 증명을 불러오지 못했습니다. 팀 웹 로그인을 다시 하거나 VM의 AWS 프로필을 확인하세요.") from None
-    except (NoCredentialsError, PartialCredentialsError):
-        raise error(503, "AWS_CREDENTIALS", auth_message) from None
-    except ClientError as exc:
-        code = exc.response["Error"]["Code"]
-        logger.warning("AWS %s call failed with %s", operation, code)
-        if code in {"ExpiredToken", "ExpiredTokenException", "AuthFailure", "InvalidClientTokenId", "UnrecognizedClientException", "RequestExpired"}:
-            raise error(503, "AWS_CREDENTIALS", auth_message) from None
-        if code in {"UnauthorizedOperation", "AccessDenied", "AccessDeniedException"}:
-            raise error(503, "AWS_DESCRIBE_FORBIDDEN", describe_access) from None
-        raise error(502, "AWS_QUERY_FAILED", "AWS " + operation + " 조회에 실패했습니다. 잠시 후 다시 조회하세요.") from None
-    except BotoCoreError as exc:
-        logger.warning("AWS %s connection failed with %s", operation, type(exc).__name__)
-        raise error(502, "AWS_CONNECTION_FAILED", "관리 백엔드의 AWS API 연결과 리전 설정을 확인하세요.") from None
-
-
 @app.get("/api/inventory/aws", response_model=AwsInventory)
 def aws_inventory(response: Response, stack: StackSelection) -> AwsInventory:
     if mode() != "prod":
@@ -876,8 +641,7 @@ def traffic(response: Response, stack: StackSelection, include_probes: bool = Tr
 def traffic_probe_settings(stack: StackConfig | None = None) -> tuple[str, str, str]:
     if stack and not stack.legacy:
         return stack.alb_probe.arguments() if stack.alb_probe else ("", "", "")
-    return (os.getenv("MGMT_ALB_PROBE_ORIGIN", ""), os.getenv("MGMT_ALB_PROBE_PATHS", ""),
-            os.getenv("MGMT_ALB_PROBE_NAME", ""))
+    return legacy_probe_settings()
 
 
 def traffic_probe_ca(stack: StackConfig | None) -> str | None:

@@ -53,6 +53,10 @@ Terraform 통합 테스트는 Linux에서 Terraform과 Bubblewrap이 PATH에 있
 
 ## 운영 현황과 관측 API
 
+`GET /api/stacks/{stack_id}/ansible/deployments?latest_only=true`는 서비스 상태와 최근 실행 한 건을 반환합니다. `previous_count`는 펼쳐 볼 수 있는 이전 실행 건수입니다. 전체 이력이 필요하면 `latest_only`를 빼세요. 최근 실행을 포함해 최대 20건을 받습니다.
+
+운영 현황의 지표와 로그 조회는 `app/observations/`에서 처리합니다. 단일 Prometheus와 기존 ALB 설정은 `app/compatibility/standalone.py`에서 읽습니다. `app/core/origin.py`는 관리 화면 주소를 확인하고, `app/deployments/context.py`는 Ansible 워커가 갱신한 스택별 배포 대상을 읽습니다.
+
 운영 현황의 인벤토리, 서비스 상태, 서버 지표와 Loki 로그는 선택한 VPC의 EC2 확인 결과를 최대 4초 동안 함께 씁니다. AZ별 모니터링 연결과 노드 일치는 각 조회에서 확인합니다. 상세 차트는 `GET /api/metrics/nodes/{node_id}?view=overview`로 요약 시계열을 읽습니다. 기존 요청에서 `view`를 생략하면 전체 시계열을 반환합니다.
 
 운영 현황은 `GET /api/stacks/{stack_id}/request-activity`로 최근 5분 동안 각 서버에 들어온 요청을 확인합니다. Web은 페이지 요청, FastAPI는 로그인·회원 가입과 Items 요청을 셉니다. 헬스체크와 정적 파일은 제외합니다. 화면이 자동으로 다시 보낸 요청도 한 건으로 셉니다.

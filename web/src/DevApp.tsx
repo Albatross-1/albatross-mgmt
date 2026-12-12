@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { AppShell, navigate, useRoute } from './AppShell'
-import { Audit } from './Audit'
-import { Costs } from './Costs'
-import { Overview } from './Overview'
-import { Reports } from './Reports'
-import { COLLECTION_MS, initialReport, JOB_STEPS, makeReport, RESTORE_STEPS, saveDemoReport } from './demo'
-import type { Alert, DemoEnvironment, DrillCollection, Job, Report, Revision } from './demo'
-import type { ScanScope } from './auditApi'
-import { loadDemoEnvironment } from './demoData'
-import { Incidents } from './Incidents'
+import { Audit } from './features/demo/Audit'
+import { Costs } from './features/demo/Costs'
+import { Overview } from './features/demo/Overview'
+import { Reports } from './features/demo/Reports'
+import { COLLECTION_MS, initialReport, JOB_STEPS, makeReport, RESTORE_STEPS, saveDemoReport } from './features/demo/demo'
+import type { Alert, DemoEnvironment, DrillCollection, Job, Report, Revision } from './features/demo/demo'
+import type { ScanScope } from './features/audit/auditApi'
+import { loadDemoEnvironment } from './features/demo/demoData'
+import { Incidents } from './features/incidents/Incidents'
 
 export default function DevApp() {
   const [environment, setEnvironment] = useState<DemoEnvironment>()

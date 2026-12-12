@@ -19,8 +19,17 @@ x-db-env: &db-env # 관리 DB 공통 연결
   MGMT_DB_USER: "${MGMT_DB_USER:-albatross}" # 기존 관리 DB 사용자
   MGMT_DB_PASSWORD_FILE: /run/secrets/db_password # 컨테이너의 DB 비밀번호 파일
 
+# 단일 Prometheus 또는 기존 ALB 주소로 조회하던 VM의 설정을 유지합니다.
+x-standalone-env: &standalone-env
+  MGMT_ALB_PROBE_ORIGIN: "${MGMT_ALB_PROBE_ORIGIN:-}" # 선택 ALB 상태 확인 URL
+  MGMT_ALB_PROBE_NAME: "${MGMT_ALB_PROBE_NAME:-}" # 선택 ALB 이름
+  MGMT_ALB_PROBE_PATHS: "${MGMT_ALB_PROBE_PATHS:-}" # 선택 ALB 상태 확인 경로
+  MGMT_PROMETHEUS_URL: "${MGMT_PROMETHEUS_URL:-}" # 단일 Prometheus를 사용하는 경우의 URL
+  MGMT_PROMETHEUS_HEALTH_METRIC: albatross_service_health # 서비스 상태 지표
+  MGMT_PROMETHEUS_SERVICE_LABEL: service # 서비스 이름 라벨
+
 x-auth-env: &auth-env # 동일 출처 로그인과 개인 복구 공통 설정
-  MGMT_AUTH_ORIGIN: "${MGMT_AUTH_ORIGIN:-${MGMT_HTTP_ORIGIN:-http://127.0.0.1:8080}}" # 브라우저 주소. SSH 포워딩은 호스트 쪽 주소를 사용합니다.
+  MGMT_AUTH_ORIGIN: &console-origin "${MGMT_AUTH_ORIGIN:-${MGMT_HTTP_ORIGIN:-http://127.0.0.1:8080}}" # 브라우저 주소. SSH 포워딩은 호스트 쪽 주소를 사용합니다.
   MGMT_AUTH_COOKIE_SECURE: "${MGMT_AUTH_COOKIE_SECURE:-false}" # HTTPS로 접근할 때 true
 
 x-audit-env: &audit-env # CCE 인벤토리와 점검 소스
@@ -110,29 +119,23 @@ services: # 기본 5개 서비스와 선택 프로필
     command: [python, -m, uvicorn, "${MGMT_API_APP:-app.team_setup:app}", --host, 0.0.0.0, --port, "8001"] # 팀 AWS 연결 또는 수동 AWS 프로필용 진입점
     restart: unless-stopped # 관리자가 중지하기 전까지 자동 복구
     environment: # 팀원마다 바꾸는 값은 .env에서 전달합니다.
-      <<: [*runtime-env, *db-env, *auth-env, *audit-env, *aws-env] # 공통 설정
+      <<: [*runtime-env, *db-env, *auth-env, *audit-env, *aws-env, *standalone-env] # 공통 설정
       MGMT_AUTH_BOOTSTRAP_USERNAME: albatross # 처음 생성할 관리 계정
       MGMT_AUTH_BOOTSTRAP_PASSWORD_FILE: /run/secrets/console-auth/initial-password # 초기 비밀번호는 VM 파일에서 읽습니다.
       MGMT_AUTH_INTERNAL_TOKEN_FILE: /run/secrets/console-metrics-token # 내부 지표 요청용 토큰 파일
       MGMT_TEAM_AWS_SIGNIN_REGION: "${MGMT_TEAM_AWS_SIGNIN_REGION:-us-east-1}" # AWS 로그인 엔드포인트 리전
       MGMT_TEAM_EDGE_IPV4_CIDRS: "${MGMT_TEAM_EDGE_IPV4_CIDRS:-}" # 팀 Terraform에 넘기는 ALB 접속 허용 IPv4 CIDR
       MGMT_AWS_PROJECT: "${MGMT_AWS_PROJECT:-}" # 단일 환경의 기본 AWS Project 태그
-      MGMT_ALB_PROBE_ORIGIN: "${MGMT_ALB_PROBE_ORIGIN:-}" # 선택 ALB 상태 확인 URL
-      MGMT_ALB_PROBE_NAME: "${MGMT_ALB_PROBE_NAME:-}" # 선택 ALB 이름
-      MGMT_ALB_PROBE_PATHS: "${MGMT_ALB_PROBE_PATHS:-}" # 선택 ALB 상태 확인 경로
       MGMT_DB_RECOVERY_STATUS_FILE: /etc/albatross/database-recovery-status.json # 단일 환경의 DB 복구 상태 파일
       MGMT_ANSIBLE_PROGRESS_DIR: /etc/albatross/ansible-progress # 노드별 Ansible 진행 기록
       MGMT_ANSIBLE_WEB_STACKS: "${MGMT_ANSIBLE_WEB_STACKS:-amazon,ubuntu}" # 웹에서 배포 가능한 스택 ID
       MGMT_ANSIBLE_DEPLOY_REVISION: "${MGMT_ANSIBLE_DEPLOY_REVISION:-}" # 승인된 Ansible 배포 소스 지문
       MGMT_ANSIBLE_WORKTREE_DIR: "${MGMT_ANSIBLE_WORKTREE_DIR:-}" # Git 작업 트리 배포를 켜는 API 내부 소스 경로
       MGMT_ANSIBLE_WEB_STATE_DIR: /var/lib/albatross-ansible-web # 스택 작업과 호스트 실행기 확인 기록
-      MGMT_PROMETHEUS_URL: "${MGMT_PROMETHEUS_URL:-}" # 단일 Prometheus를 사용하는 경우의 URL
       MGMT_PROMETHEUS_SSM_DIR: "${MGMT_PROMETHEUS_SSM_HOST:+/run/albatross-prometheus-ssm}" # 호스트 소켓 경로를 지정하면 AZ별 조회 사용
       MGMT_PROMETHEUS_NODE_LABEL: instance_id # EC2 ID 라벨
       MGMT_PROMETHEUS_PROJECT_LABEL: project # 프로젝트 라벨
       MGMT_METRICS_DISPLAY_FILE: /run/monitoring/metrics-display.json # 지표 표시 규칙
-      MGMT_PROMETHEUS_HEALTH_METRIC: albatross_service_health # 서비스 상태 지표
-      MGMT_PROMETHEUS_SERVICE_LABEL: service # 서비스 이름 라벨
       MGMT_HOST_PROC_DIR: /run/albatross-host # VM CPU·RAM을 읽는 커널 파일 위치
       MGMT_TERRAFORM_ORIGIN: "${MGMT_TERRAFORM_BROWSER_ORIGIN:-${MGMT_AUTH_ORIGIN:-${MGMT_HTTP_ORIGIN:-http://127.0.0.1:8080}}}" # Terraform 실행을 허용할 브라우저 주소
       MGMT_TERRAFORM_TARGETS_FILE: "${MGMT_TERRAFORM_TARGETS_FILE-/srv/team-terraform/targets.json}" # 팀 실행 등록 파일. 외부 실행기는 /run/terraform-targets.json
@@ -259,7 +262,7 @@ services: # 기본 5개 서비스와 선택 프로필
     environment: # 복구 프록시가 수신할 포트와 전달할 포트
       MGMT_RECOVERY_PORT: "${MGMT_HTTP_PORT:-8080}" # 루프백 접속 포트
       MGMT_RECOVERY_BACKEND_PORT: "${MGMT_GATEWAY_PORT:-${MGMT_HTTP_PORT:-8080}}" # gateway의 별도 루프백 포트. 같은 포트면 진입점이 시작을 거부합니다.
-      MGMT_RECOVERY_ORIGIN: "${MGMT_AUTH_ORIGIN:-${MGMT_HTTP_ORIGIN:-http://127.0.0.1:8080}}" # 로그인을 검증할 브라우저 출처
+      MGMT_RECOVERY_ORIGIN: *console-origin # 로그인을 검증할 브라우저 출처
     volumes: # 프록시 템플릿과 복구 소켓은 읽기 전용
       - ./scripts/personal-recovery-ingress.sh:/opt/albatross-recovery/start.sh:ro,z # 프록시 시작 스크립트
       - ./scripts/personal-recovery-nginx.conf.template:/opt/albatross-recovery/nginx.conf.template:ro,z # 루프백 Nginx 구성

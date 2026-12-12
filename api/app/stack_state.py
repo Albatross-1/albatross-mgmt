@@ -6,7 +6,6 @@ import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from time import time
 from uuid import UUID
 
 
@@ -131,19 +130,3 @@ def web_rows(ops: Path) -> list[dict]:
 
 
 WORKER_INDEX = "vpc-runtimes.json"
-
-
-def deployment_binding(directory: str | None, stack_id: str) -> dict | None:
-    if not directory:
-        return None
-    try:
-        document = json.loads((Path(directory) / WORKER_INDEX).read_bytes())
-        age = time() - document["observed_at"]
-        entry = document["stacks"].get(stack_id)
-        if (document["version"] == 1 and 0 <= age <= 60 and isinstance(entry, dict)
-                and re.fullmatch(r"[0-9a-f]{64}", entry.get("revision", ""))
-                and VPC.fullmatch(entry.get("vpc_id", ""))):
-            return entry
-    except (OSError, ValueError, TypeError, KeyError, AttributeError):
-        pass
-    return None

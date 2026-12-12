@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { consoleLogText } from '../src/consoleLogText.ts'
+import { consoleLogText } from '../src/utils/consoleLogText.ts'
 
 const id = 'd6983e64-d26a-4680-9904-390abc4511ec'
 const revision = 'a'.repeat(64)

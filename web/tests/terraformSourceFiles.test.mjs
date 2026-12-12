@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { postTerraform, putTerraform } from '../src/terraformActionApi.ts'
-import { validTerraformSourcePath } from '../src/terraformSourceFiles.ts'
+import { postTerraform, putTerraform } from '../src/features/terraform/terraformActionApi.ts'
+import { validTerraformSourcePath } from '../src/features/terraform/terraformSourceFiles.ts'
 
 test('new files use a relative Terraform path inside the selected configuration', () => {
   for (const path of ['main.tf', 'variables.tf.json', 'modules/network/main.tf']) {

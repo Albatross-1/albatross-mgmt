@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { applyProgress } from '../src/terraformProgressState.ts'
+import { applyProgress, sameCompletedRun } from '../src/features/terraform/terraformProgressState.ts'
 
 const before = '2026-11-28T12:11:48Z'
 const finished = '2026-11-28T12:11:49Z'
@@ -204,5 +204,18 @@ test('verifies a successful VMware apply by VPC and concrete Terraform state IDs
     { inventory: { ...inventory, instances: [] } },
   ]) {
     assert.equal(applyProgress({ ...snapshot, run: external, expected: topology, ...overrides }).completed, false)
+  }
+})
+
+test('only reuses a terminal detail when the summary still identifies the exact run', () => {
+  const summary = { ...run, events: undefined }
+  assert.ok(sameCompletedRun(summary, run))
+  assert.ok(!sameCompletedRun(summary, summary))
+  for (const change of [{ stack_id: 'other' }, { run_id: 'another' }, { status: 'failed' },
+    { updated_at: after }, { revision: 'rev-b' }, { result_revision: 'rev-c' }]) {
+    assert.ok(!sameCompletedRun({ ...summary, ...change }, run))
+  }
+  for (const status of ['queued', 'running']) {
+    assert.ok(!sameCompletedRun({ ...summary, status }, { ...run, status }))
   }
 })

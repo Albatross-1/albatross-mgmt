@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { databaseEvidence } from '../src/databaseEvidence.ts'
+import { databaseEvidence } from '../src/features/overview/databaseEvidence.ts'
 
 const api = { id: 'i-api', role: 'api', name: 'orders-api', availability_zone: 'eu-west-1b' }
 const web = { id: 'i-web', role: 'web' }

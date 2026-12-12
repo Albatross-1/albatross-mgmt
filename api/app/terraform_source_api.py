@@ -11,7 +11,8 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from .terraform_api import no_cache, reserve, runner_and_store, same_origin
+from .core.http import no_cache
+from .terraform_api import reserve, runner_and_store, same_origin
 from .terraform_configurations import CONFIGURATION_ID, ROOT_FILES
 from .terraform_execution import ExecutionError, TerraformExecutor
 

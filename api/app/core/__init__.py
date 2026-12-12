@@ -1,0 +1,1 @@
+"""Shared management API contracts."""

@@ -1,6 +1,7 @@
-import { scopedApi } from '../stackScope'
-import { parseNodeMonitoring } from '../monitoringStatus'
-import type { NodeMonitoring } from '../monitoringStatus'
+import { requestJson } from '../api/client.ts'
+import { scopedApi } from '../features/stacks/stackScope'
+import { parseNodeMonitoring } from '../features/monitoring/monitoringStatus'
+import type { NodeMonitoring } from '../features/monitoring/monitoringStatus'
 export type MetricPoint = { at: number; value: number | null }
 
 export type MetricSeries = {
@@ -30,12 +31,8 @@ export type MetricsLoader = (nodeId: string, signal: AbortSignal) => Promise<Met
 export async function fetchNodeOverview(nodeId: string, signal: AbortSignal, stackId?: string): Promise<MetricsSnapshot> {
   const path = scopedApi(`/api/metrics/nodes/${encodeURIComponent(nodeId)}${stackId ? '?view=overview' : ''}`, stackId)
   const stack = new URL(path, window.location.origin).searchParams.get('stack_id')
-  const response = await fetch(path, { signal, cache: 'no-store' })
-  const payload = await response.json().catch(() => null)
-  if (!response.ok) {
-    const message = payload?.detail?.message
-    throw new Error(typeof message === 'string' ? message : '관리 API에서 지표를 가져오지 못했습니다.')
-  }
+  const payload = await requestJson<MetricsSnapshot & { stack_id?: string }>(path,
+    '관리 API에서 지표를 가져오지 못했습니다.', { signal })
   if (payload?.source !== 'prometheus' || !Array.isArray(payload.series)) {
     throw new Error('관리 API의 지표 응답 형식을 확인하세요.')
   }

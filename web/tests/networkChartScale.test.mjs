@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { networkChartLimit } from '../src/networkChartScale.ts'
+import { networkChartLimit } from '../src/features/monitoring/networkChartScale.ts'
 
 test('low network traffic stays on the same scale as samples come and go', () => {
   assert.equal(networkChartLimit(0), 250_000)

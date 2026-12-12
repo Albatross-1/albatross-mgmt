@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { currentOperationRuns, latestOperationSteps, operationRunPollInterval, pollOperationRuns, recoveryOperationRuns } from '../src/operationRuns.ts'
+import { currentOperationRuns, latestOperationSteps, operationRunPollInterval, pollOperationRuns, recoveryOperationRuns } from '../src/features/ansible/operationRuns.ts'
 
 const at = '2026-11-28T01:00:00.000Z'
 const rocky = 'albatross-rocky'

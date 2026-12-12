@@ -1,25 +1,27 @@
 import os
 from datetime import UTC, datetime
 from typing import IO
-from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict
 
+from .core.http import no_cache
 from .database_settings import database_dsn
 from .service_lifecycle import guard_terraform
 from .stacks import selected_stack
 from .terraform_configurations import (
     APPROVAL as CONFIGURATION_APPROVAL, DEFAULT, ConfigurationPlan, ConfigurationPlanRequest, catalog_source,
 )
-from .terraform_execution import ExecutionError, Operation, SOURCE, TerraformExecutor, configured_origin, load_runner
+from .core.origin import ORIGIN_MESSAGES, OriginConfigurationError, permits_operation
+from .terraform_execution import ExecutionError, Operation, SOURCE, TerraformExecutor, load_runner
 from .terraform_runs import TerraformEvent, TerraformRunDetail, TerraformRunStore
 from .terraform_variables import APPROVED_PLAN_EVIDENCE, EditableVariables, VariablePlanPreview, VariablePlanRequest
 
 router = APIRouter(prefix="/api/stacks/{stack_id}/terraform")
 
 ERROR_MESSAGES = {
+    **ORIGIN_MESSAGES,
     "runner_disabled": "이 관리 주소에 Terraform 실행기를 설정하세요.",
     "target_unregistered": "이 스택의 Terraform 실행 대상이 등록되지 않았습니다.",
     "configuration_changed": "등록된 Terraform 구성과 파일이 일치하지 않습니다.",
@@ -66,10 +68,6 @@ class EmptyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-def no_cache(response: Response):
-    response.headers["Cache-Control"] = "no-store"
-
-
 def error(code: str) -> HTTPException:
     return HTTPException(HTTP_STATUS.get(code, 503), detail={"code": code, "message": ERROR_MESSAGES[code]},
                          headers={"Cache-Control": "no-store"})
@@ -77,16 +75,10 @@ def error(code: str) -> HTTPException:
 
 def same_origin(request: Request):
     try:
-        origin = configured_origin()
-    except (ExecutionError, ValueError):
-        raise error("runner_disabled") from None
-    if (
-        request.headers.getlist("origin") != [origin]
-        or request.headers.getlist("host") != [urlsplit(origin).netloc]
-        or request.headers.getlist("x-albatross-terraform") != ["1"]
-        or request.headers.get("sec-fetch-site") not in (None, "same-origin")
-        or request.headers.get("content-type", "").split(";")[0].strip() != "application/json"
-    ):
+        allowed = permits_operation(request, "x-albatross-terraform")
+    except OriginConfigurationError as exc:
+        raise error(str(exc)) from None
+    if not allowed:
         raise HTTPException(403, detail={"code": "TERRAFORM_ORIGIN_DENIED", "message": "등록된 관리 화면에서 실행하세요."})
 
 

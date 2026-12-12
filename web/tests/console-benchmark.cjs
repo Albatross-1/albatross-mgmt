@@ -41,9 +41,13 @@ async function inspectNode(page, id, empty = false) {
   await page.locator(byId(id)).click()
   const [instruments, logOutput] = await Promise.all([
     paint(page, metric),
-    empty ? paint(page, logs, '최근 30분에 확인된 로그가 없습니다.')
+    empty ? paint(page, logs, '최근 30분 동안 정상 헬스체크 외에 표시할 로그가 없습니다.')
       : paint(page, logs + ' .console-service-log-rows li'),
   ])
+  if (empty) {
+    assert.equal(await page.locator(logs + ' .console-service-log-rows li').count(), 0)
+    assert.doesNotMatch(await page.locator(logs).innerText(), /fixture AZ log/)
+  }
   return { metric: instruments, logs: logOutput }
 }
 
@@ -94,13 +98,13 @@ async function failover(page) {
   const confirmation = panel.getByRole('alertdialog')
   await panel.getByRole('button', { name: '모의 서비스 중지', exact: true }).click({ timeout })
   await confirmation.waitFor()
-  await confirmation.getByText(/Nginx 강제 종료 후 systemd가 재시작을 시도/).waitFor()
+  await confirmation.getByText(/Nginx 강제 종료 후 systemd의 재시작을 확인합니다/).waitFor()
   assert.doesNotMatch(await confirmation.innerText(), /[0-9]+(분|초) 뒤|자동 시작을 예약/)
   await confirmation.getByRole('button', { name: '취소' }).click()
   assert.equal(posts.length, 0)
   await panel.getByRole('button', { name: '모의 서버 중지', exact: true }).click({ timeout })
   await confirmation.waitFor()
-  assert.match(await confirmation.innerText(), /EC2 중지 후 모니터링 서버가 재기동을 시도/)
+  assert.match(await confirmation.innerText(), /EC2를 중지하고 모니터링 시스템의 자동 복구를 확인합니다/)
   await startMarks(page)
   const accepted = page.waitForResponse((response) =>
     response.request().method() === 'POST' && response.url().endsWith('/failover-demo'), { timeout })
@@ -133,7 +137,7 @@ async function checkReadiness(page, meta, path) {
   // Keep the first GET open until the dialog is visible. This scenario must
   // never dispatch, including when the current DB writer changes mid-review.
   let release
-  const hold = new Promise(resolve => { release = resolve })
+  let hold = new Promise(resolve => { release = resolve })
   const panel = page.locator('.node-failover-demo')
   const dialog = panel.getByRole('alertdialog')
   const start = dialog.getByRole('button', { name: '시연 시작' })
@@ -177,6 +181,15 @@ async function checkReadiness(page, meta, path) {
   await dialog.locator('.demo-confirm-target').first().waitFor()
   assert.equal(await start.isEnabled(), true)
   await node.locator('.node-leader').waitFor()
+  await dialog.getByRole('button', { name: '취소' }).click()
+  // Reopening after a successful read must still require fresh readiness.
+  hold = new Promise(resolve => { release = resolve })
+  await panel.getByRole('button', { name: '모의 서버 중지' }).click()
+  await dialog.getByText('상태 확인 중', { exact: true }).waitFor()
+  assert.equal(await start.isDisabled(), true)
+  release()
+  await dialog.getByText('자동 복구 준비 완료').waitFor()
+  assert.equal(await start.isEnabled(), true)
   ;[primary, peer] = [peer, primary]
   await dialog.getByText(/대상이 바뀌었습니다/).waitFor()
   assert.equal(await start.isDisabled(), true)
@@ -188,7 +201,7 @@ async function checkReadiness(page, meta, path) {
 }
 
 async function checkReadErrors(page, meta, path) {
-  await page.route('**/api/stacks/*/nodes/*/logs', (route) => route.fulfill({ status: 503, json: { detail: 'fixture failure' } }))
+  await page.route('**/api/stacks/*/nodes/*/logs*', (route) => route.fulfill({ status: 503, json: { detail: 'fixture failure' } }))
   await page.goto(path)
   await overview(page, meta.first)
   await page.locator(byId(meta.first)).click()
@@ -201,6 +214,106 @@ async function checkReadErrors(page, meta, path) {
   console.log(JSON.stringify({ lokiFailure: 'passed', expiredLogin: 'passed' }))
 }
 
+// Exercise only the isolated API. Abort any accidental mutation before it can run.
+async function checkReadBudget(page, meta, path) {
+  const reads = []
+  let writes = 0
+  let hasVpc = true
+  let busy = false
+  const count = ending => reads.filter(url => url.pathname.endsWith(ending)).length
+  await page.route('**/api/**', async route => {
+    const request = route.request()
+    if (request.method() !== 'GET') {
+      writes++
+      return route.abort()
+    }
+    const url = new URL(request.url())
+    reads.push(url)
+    if (url.pathname.endsWith('/inventory/aws') && !hasVpc) {
+      const response = await route.fetch()
+      const data = await response.json()
+      return route.fulfill({ response, json: { ...data, vpc: null, instances: [], subnets: [] } })
+    }
+    if (url.pathname.endsWith('/ansible/deployments')) {
+      const response = await route.fetch()
+      const data = await response.json()
+      const compact = url.searchParams.get('latest_only') === 'true'
+      const runs = ['latest', 'previous'].map(run_id => ({
+        stack_id: meta.stack, run_id, source_revision: data.source_revision, events: [],
+        created_at: new Date().toISOString(), status: 'succeeded', action: 'start',
+      }))
+      return route.fulfill({ response, json: { ...data, runs: compact ? runs.slice(0, 1) : runs, previous_count: 1 } })
+    }
+    if (url.pathname.endsWith('/terraform/execution')) {
+      return route.fulfill({ json: { enabled: true, busy, destroy_allowed: true } })
+    }
+    if (url.pathname.endsWith('/terraform/configurations')) {
+      return route.fulfill({ json: { configurations: [{ id: 'default', label: 'Fixture' }] } })
+    }
+    if (url.pathname.endsWith('/audit/catalog')) {
+      return route.fulfill({ json: { ready: false, checks: [], targets: [], repositories: [], scopes: [] } })
+    }
+    return route.continue()
+  })
+  await page.goto(path)
+  await overview(page, meta.first)
+  const history = page.locator(section + ' .deployment-history')
+  await history.locator('summary').first().waitFor()
+  assert.equal(count('/inventory/vmware'), 1, 'Resolving AWS stack must not restart VMware polling')
+  assert.equal(count('/ansible/deployments'), 1)
+  assert.equal(reads.find(url => url.pathname.endsWith('/ansible/deployments')).search, '?latest_only=true')
+  await history.locator('summary').first().click()
+  await history.locator('[data-run-id="previous"]').waitFor()
+  assert.equal(count('/ansible/deployments'), 2)
+  await history.locator('summary').first().click()
+  await inspectNode(page, meta.first)
+  await page.waitForTimeout(5_500)
+  for (const path of ['/terraform/execution', '/audit/catalog', '/failover-demo']) assert.equal(count(path), 1, path)
+  assert.equal(count('/ansible/deployments'), 2)
+  assert.equal(count('/operations/runs'), 0)
+  assert.ok(count('/logs') >= 2 && count('/service-health') >= 2)
+  const select = name => page.getByRole('button', { name, exact: true })
+  await select('인프라 구성').click()
+  await page.locator('dialog[open] select').first().waitFor()
+  assert.equal(count('/terraform/execution'), 2)
+  await page.keyboard.press('Escape')
+  await select('인프라 삭제').click()
+  const confirm = select('삭제 실행')
+  await confirm.waitFor()
+  assert.equal(count('/terraform/execution'), 3)
+  busy = true
+  await page.locator('dialog[open] button:disabled').filter({ hasText: '삭제 실행' }).waitFor()
+  await page.keyboard.press('Escape')
+  busy = false
+  const visibility = hidden => page.evaluate(hidden => {
+    if (hidden) Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+    else delete document.hidden
+    document.dispatchEvent(new Event('visibilitychange'))
+  }, hidden)
+  await visibility(true)
+  const apiReads = () => reads.filter(url => !['/api/auth/session', '/api/team-setup/aws'].includes(url.pathname)).length
+  const paused = apiReads()
+  await page.waitForTimeout(5_500)
+  assert.equal(apiReads(), paused, 'Background tab kept polling')
+  const resumed = page.waitForResponse(response => response.url().includes('/ansible/deployments?latest_only=true'))
+  await visibility(false)
+  await resumed
+  assert.equal(count('/ansible/deployments'), 3)
+  hasVpc = false
+  const inventory = page.waitForResponse(response => response.url().includes('/inventory/aws'))
+  await page.reload()
+  await inventory
+  await page.waitForTimeout(500)
+  assert.equal(count('/ansible/deployments'), 3)
+  await page.route('**/api/stacks', route => route.fulfill({ json: { stacks: [], default_stack_id: null } }))
+  await page.route('**/api/team-setup/aws', route => route.fulfill({ json: { connected: false } }))
+  const vmware = page.waitForResponse(response => response.url().endsWith('/inventory/vmware'))
+  await page.reload()
+  assert.ok((await vmware).ok(), 'VMware status must work without a registered AWS stack')
+  assert.equal(writes, 0)
+  console.log(JSON.stringify({ idleReads: 'passed', tabResume: 'passed', history: 'passed', executionLock: 'passed', absentVpc: 'passed', writes }))
+}
+
 async function main() {
   const meta = await trace()
   const live = Boolean(meta.alternateAz)
@@ -211,6 +324,7 @@ async function main() {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } })
     page.setDefaultTimeout(timeout)
     const path = origin + '/?stack_id=' + meta.stack + '#overview'
+    if (process.env.BENCHMARK_MODE === 'reads' && !live) return await checkReadBudget(page, meta, path)
     if (process.env.BENCHMARK_MODE === 'readiness' && !live) return await checkReadiness(page, meta, path)
     if (process.env.BENCHMARK_MODE === 'checks') return await checkReadErrors(page, meta, path)
     if (process.env.BENCHMARK_MODE === 'recovery' && !live) {
@@ -240,6 +354,12 @@ async function main() {
       assert.equal(await page.locator(byId(meta.first)).count(), 0, 'The previous stack is visible after selection')
       const switched = await overview(page, meta.second)
       const second = await inspectNode(page, meta.second, true)
+      // Fixture B deliberately has monitoring but no deployment registration.
+      if (pass === 0) {
+        const blocked = page.locator(section)
+        await blocked.getByRole('button', { name: '서비스 가동', exact: true }).click()
+        await blocked.getByText('Ansible 실행기가 아직 배포 목록을 만들지 않았습니다.', { exact: true }).waitFor()
+      }
       readings.push({ initial, ...first, switched, second, firstTrace: awsData, switchTrace: compact(await trace()) })
     }
     console.log(JSON.stringify({ readings }))

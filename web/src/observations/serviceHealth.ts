@@ -1,8 +1,9 @@
-import { scopedApi } from '../stackScope'
+import { requestJson } from '../api/client.ts'
+import { scopedApi } from '../features/stacks/stackScope'
 import { startPolling } from './polling'
 import { useEffect, useState } from 'react'
-import { parseMonitoring, parseNodeMonitoring } from '../monitoringStatus'
-import type { MonitoringObservation, NodeMonitoring } from '../monitoringStatus'
+import { parseMonitoring, parseNodeMonitoring } from '../features/monitoring/monitoringStatus'
+import type { MonitoringObservation, NodeMonitoring } from '../features/monitoring/monitoringStatus'
 
 export type ServiceObservation = {
   node_id: string
@@ -35,12 +36,10 @@ function observations<T>(value: unknown, parse: (entry: unknown) => T | undefine
 }
 
 async function fetchServiceHealth(signal: AbortSignal, stackId?: string): Promise<HealthState> {
-  const response = await fetch(scopedApi('/api/metrics/service-health', stackId), { signal, cache: 'no-store' })
-  const payload = await response.json().catch(() => null)
-  if (!response.ok) {
-    const message = payload?.detail?.message
-    throw new Error(typeof message === 'string' ? message : '서비스 상태를 조회하지 못했습니다.')
-  }
+  const payload = await requestJson<{
+    services: ServiceObservation[]; source: string; collected_at: string; stack_id?: string; vpc_id?: string
+    az_status?: unknown; node_status?: unknown
+  }>(scopedApi('/api/metrics/service-health', stackId), '서비스 상태를 조회하지 못했습니다.', { signal })
   if (payload?.source !== 'prometheus' || !Array.isArray(payload.services) || (stackId && payload.stack_id !== stackId)) {
     throw new Error('관리 API의 헬스체크 응답 형식을 확인하세요.')
   }
