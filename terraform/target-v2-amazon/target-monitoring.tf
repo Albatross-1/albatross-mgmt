@@ -55,12 +55,14 @@ locals {
   }
 
   # cloud-init 설정(서버 첫 부팅 때 파일을 쓰고 setup.sh 를 실행). 서버마다 파일이 조금씩 달라 서버별로 만듭니다.
-  monitoring_user_data = {
-    for zone, files in local.monitoring_files : zone => base64gzip(join("\n", ["#cloud-config", yamlencode({
+  monitoring_cloud_config = {
+    for zone, files in local.monitoring_files : zone => join("\n", ["#cloud-config", yamlencode({
+      timezone    = "Asia/Seoul"
       write_files = [for path, content in files : { path = path, content = content, permissions = "0644" }]
       runcmd      = [["bash", "/opt/albatross/setup.sh"]]
-    })]))
+    })])
   }
+  monitoring_user_data = { for zone, config in local.monitoring_cloud_config : zone => base64gzip(config) }
 }
 
 resource "aws_iam_role" "monitoring" {
