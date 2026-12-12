@@ -213,7 +213,7 @@ class TlsAlbConnection(http.client.HTTPSConnection):
 def observe_traffic(
     origin: str, configured_paths: str, edge_name: str, edges: list[Edge], health: list[GroupHealth],
     database_nodes: dict[str, str] | None = None, *, api_nodes: set[str] | None = None,
-    ca_file: str | None = None, bind_alb: bool = False,
+    ca_file: str | None = None, bind_alb: bool = False, lab_certificate: str | None = None,
 ) -> list[Probe]:
     url = urlsplit(origin)
     if (
@@ -232,11 +232,18 @@ def observe_traffic(
     connection_type = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
     paths = probe_paths(configured_paths)
     context = None
+    if lab_certificate is not None and (
+        not bind_alb or ca_file or url.hostname != "albatross.lab" or not isinstance(lab_certificate, str)
+        or not lab_certificate.startswith("-----BEGIN CERTIFICATE-----")
+        or lab_certificate.count("-----BEGIN") != 1 or not lab_certificate.rstrip().endswith("-----END CERTIFICATE-----")
+    ):
+        raise ValueError("Invalid lab ALB certificate")
     if ca_file or bind_alb:
         if url.scheme != "https" or not selected.dns_name:
             raise ValueError("An ALB-bound probe needs HTTPS and an AWS-discovered ALB DNS name")
         try:
-            context = ssl.create_default_context(cafile=ca_file)
+            context = (ssl.create_default_context(cadata=lab_certificate) if lab_certificate
+                       else ssl.create_default_context(cafile=ca_file))
         except OSError as exc:
             raise ValueError("Unable to load the configured probe CA") from exc
 

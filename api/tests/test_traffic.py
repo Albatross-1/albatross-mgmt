@@ -147,6 +147,25 @@ class TrafficTests(TestCase):
             with self.assertRaises(ValueError):
                 observe_traffic("https://example.invalid", '["//other.invalid/path"]', "checkout", [edge], health)
 
+    def test_lab_certificate_requires_a_single_bound_https_alb(self):
+        edge = Edge(arn=EDGE_ARN, name="checkout", dns_name="edge.invalid", listeners=[], groups=[])
+        pem = "-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----"
+        origin = "https://albatross.lab"
+        with patch("app.traffic.ssl.create_default_context") as tls, patch("app.traffic.TlsAlbConnection") as connection:
+            for url, bind, cert in [(origin, False, pem), ("https://another.invalid", True, pem),
+                                    ("http://albatross.lab", True, pem), (origin, True, pem + pem)]:
+                with self.assertRaises(ValueError):
+                    observe_traffic(url, '["/"]', edge.name, [edge], [], bind_alb=bind, lab_certificate=cert)
+            connection.assert_not_called()
+            tls.assert_not_called()
+            reply = connection.return_value.getresponse.return_value
+            reply.status = 200
+            reply.getheader.return_value = ""
+            observe_traffic(origin, '["/"]', edge.name, [edge], [], bind_alb=True, lab_certificate=pem)
+            tls.assert_called_once_with(cadata=pem)
+            connection.assert_called_once_with(edge.dns_name, "albatross.lab", None, tls.return_value)
+            self.assertEqual(connection.return_value.request.call_args.kwargs["headers"]["Host"], "albatross.lab")
+
     def test_database_probe_uses_the_observed_server_address(self):
         edge = Edge(arn=EDGE_ARN, name="checkout", listeners=[], groups=[
             Group(arn=GROUP_ARN, name="api", port=8000, target_type="instance"),

@@ -1,5 +1,7 @@
 # target-v2-amazon 안내서 (바뀐 점 · 실행 매뉴얼 · 주의사항 · 파일 설명 · 장애조치 보고서)
 
+[장애 시연](../../docs/operations/failover-demo.md)을 위해 Web·FastAPI·DB 서버마다 한 대만 중지하고 자동 재기동하는 FIS 템플릿을 준비합니다. 계획에 전용 IAM 역할과 정책도 포함됩니다. 시연 리소스가 필요 없으면 첫 적용 전에 `enable_failover_demo = false`로 설정하세요.
+
 이 문서는 `terraform/target-v2-amazon` 폴더를 처음 보는 분을 위한 안내서입니다. 개발 지식이 없어도 읽을 수 있게 썼습니다.
 
 | 알고 싶은 것 | 볼 곳 |

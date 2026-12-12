@@ -183,7 +183,8 @@ def app_route(stack, inventory, edges, elb, role, config: AppTarget, *, automati
     probe = stack.alb_probe
     probes = observe_traffic(probe.origin, json.dumps([APP_PATHS[role]]), edge.name, [scoped],
                             [GroupHealth(group_arn=group.arn, targets=list(targets.values()))],
-                            ca_file=str(probe.ca_file) if probe.ca_file else None, bind_alb=automatic)
+                            ca_file=str(probe.ca_file) if probe.ca_file else None, bind_alb=automatic,
+                            lab_certificate=probe._lab_certificate)
     return AppRoute(edge.arn, group.arn, node, nodes, targets, probes, role, config.fis_template_id)
 
 

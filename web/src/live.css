@@ -15,7 +15,14 @@
 .provisioning-list small, .provisioning-list time { color: var(--muted); font-size: .75rem; }
 .incident-activity .panel-body { container-type: inline-size; }
 .availability-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.node-failover-demo { display: grid; gap: 8px; padding: 12px 16px; border-block-start: 1px solid var(--line); }
+.node-failover-demo { display: grid; gap: 8px; min-width: 0; padding-block: 10px; border-block: 1px solid var(--line); }
+.node-failover-demo .demo-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.node-failover-demo .demo-refresh { color: var(--blue-dark); border: 0; padding: 4px; font-size: .8125rem; background: transparent; }
+.node-failover-demo .demo-refresh:hover { text-decoration: underline; }
+.node-failover-demo .demo-target { font-size: .8125rem; color: var(--muted); }
+.node-failover-demo .demo-block { font-size: .8125rem; line-height: 1.5; }
+.node-failover-demo .inventory-actions { flex-wrap: wrap; }
+.node-failover-demo .ops-button[data-ready="true"] { color: var(--blue-dark); border-color: var(--blue); }
 .node-failover-demo h3 { margin: 0; font-size: .95rem; }
 .node-failover-demo p { margin: 0; overflow-wrap: anywhere; }
 .node-failover-demo .inventory-actions { justify-content: start; }

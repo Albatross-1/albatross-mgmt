@@ -1,10 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { sameFailoverScope } from './failoverScope'
-import type { FailoverScope, Workload } from './failoverScope'
+import { canStartDemo, sameFailoverScope } from './failoverScope'
+import type { DemoAction as Kind, FailoverScope, Workload } from './failoverScope'
 import { formatTime } from './time'
 import { operationPollInterval, startPolling } from './observations/polling'
 
-type Kind = 'service' | 'ec2'
 export type { Workload } from './failoverScope'
 type Phase = 'requested' | 'running' | 'restoring' | 'completed' | 'unverified' | 'failed'
 export type DemoNode = { id: string; name: string; zone: string }
@@ -79,7 +78,7 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy }: {
   const scope: FailoverScope = { vpc_id: vpcId, node_id: nodeId, workload }
   const details = base + '?' + new URLSearchParams(scope)
   const [view, setView] = useState<View>()
-  const [unsupported, setUnsupported] = useState(false)
+  const [requested, setRequested] = useState<Kind>()
   const [loadError, setLoadError] = useState('')
   const [submitError, setSubmitError] = useState('')
   const [sending, setSending] = useState(false)
@@ -100,7 +99,7 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy }: {
   const candidate = scoped?.workloads?.[workload]
   const run = candidate?.run && inScope(candidate.run) ? candidate.run : undefined
   const activeRun = scoped?.active_run ?? (isActive(run) ? run : undefined)
-  const disabled = unsupported || busy || isActive(activeRun) || sending || Boolean(loadError) || !scoped
+  const disabled = busy || isActive(activeRun) || sending || Boolean(loadError) || !scoped
 
   useEffect(() => {
     let detailAvailable = true
@@ -168,11 +167,11 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy }: {
         return detailAvailable && isActive(observedRun.current) ? operationPollInterval : idlePollInterval
       } catch (error) {
         if (obsolete()) return idlePollInterval
-        if (error instanceof DemoRequestError && error.status === 404) {
-          setUnsupported(true)
-          return undefined
-        }
-        setLoadError(error instanceof Error ? error.message : '장애 시연 상태를 읽지 못했습니다.')
+        setLoadError(error instanceof DemoRequestError && error.status === 404
+          ? '선택한 서버의 시연 정보를 찾지 못했습니다. 스택과 관리 API 버전을 확인하세요.'
+          : error instanceof Error && error.name === 'TimeoutError'
+            ? '시연 준비 상태 조회가 지연되고 있습니다. AWS 연결을 확인하세요.'
+            : error instanceof Error ? error.message : '장애 시연 상태를 읽지 못했습니다.')
         nextFullRead = 0
         return idlePollInterval
       }
@@ -187,17 +186,20 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy }: {
   }, [base, details, stackId, vpcId, nodeId, workload])
 
   function allowed(kind: Kind) {
-    return !disabled && candidate?.target?.id === nodeId
-      && (workload !== 'db' || Boolean(candidate.standby && candidate.standby.id !== nodeId))
-      && (kind === 'service' ? candidate.service_enabled === true : candidate.ec2_enabled === true)
+    return !disabled && canStartDemo(scope, kind, candidate)
   }
 
   function confirm(kind: Kind, button: HTMLButtonElement) {
-    if (candidate?.target && allowed(kind)) {
-      trigger.current = button
-      setSelected({ scope, kind, target: candidate.target, standby: candidate.standby })
-      dialog.current?.showModal()
+    setSubmitError('')
+    if (!candidate?.target || !allowed(kind)) {
+      setRequested(kind)
+      refreshStatus.current()
+      return
     }
+    setRequested(undefined)
+    trigger.current = button
+    setSelected({ scope, kind, target: candidate.target, standby: candidate.standby })
+    dialog.current?.showModal()
   }
 
   async function submit(path: string, body: object, expectedRunId: string, key?: string) {
@@ -251,29 +253,45 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy }: {
   }
 
   const changed = selected && !reviewed(selected)
-  const notice = unsupported ? '이 관리 API에서 장애 시연을 지원하지 않습니다.'
-    : isActive(activeRun) ? (isActive(run) ? '' : '이 VPC에서 다른 시연이 진행 중입니다.')
+  const notice = isActive(activeRun) ? (isActive(run) ? '' : '이 VPC에서 다른 시연이 진행 중입니다.')
     : busy ? '인프라 또는 예시 서비스 작업이 끝난 뒤 시연할 수 있습니다.'
     : !scoped ? view?.message ?? (!loadError ? '선택한 서버의 시연 가능 여부를 확인 중입니다.' : '')
     : candidate?.target?.id !== nodeId ? candidate?.message || scoped.message || '선택한 EC2의 시연 조건을 확인하지 못했습니다.'
-    : candidate.message ?? ''
+    : ''
+  const reason = (kind: Kind) => {
+    if (loadError || notice) return loadError || notice
+    if (allowed(kind)) return ''
+    return (kind === 'ec2' ? candidate?.ec2_message : candidate?.message)
+      || candidate?.message || '대상 서버와 자동 복구 설정을 확인하세요.'
+  }
   const confirmationNotice = changed ? '시연 대상이 변경됐습니다. 창을 닫고 새 대상을 확인하세요.'
-    : selected && !allowed(selected.kind) ? loadError || notice
-      || (selected.kind === 'ec2' ? candidate?.ec2_message : '') || '시연 가능 상태를 다시 확인하세요.' : ''
+    : selected && !allowed(selected.kind) ? reason(selected.kind) : ''
   return <section className="node-failover-demo" aria-labelledby={dialogId + '-heading'}>
-    <h3 id={dialogId + '-heading'} ref={heading} tabIndex={-1}>장애 시연</h3>
+    <div className="demo-heading">
+      <h3 id={dialogId + '-heading'} ref={heading} tabIndex={-1}>장애 시연</h3>
+      <button type="button" className="demo-refresh" disabled={sending}
+        onClick={() => refreshStatus.current()}>다시 확인</button>
+    </div>
+    <p className="demo-target">{services[workload]} · <code>{nodeId}</code></p>
     <div className="inventory-actions">
       {(['service', 'ec2'] as const).map((kind) => <button key={kind} type="button" className="btn btn-outline ops-button"
-        aria-haspopup="dialog" disabled={!allowed(kind)} onClick={(event) => confirm(kind, event.currentTarget)}>
+        aria-haspopup="dialog" disabled={sending || isActive(activeRun)}
+        data-ready={allowed(kind)} onClick={(event) => confirm(kind, event.currentTarget)}>
         {actionLabels[kind]}
       </button>)}
       {run && isActive(run) && <button type="button" className="btn btn-outline ops-button"
-        disabled={unsupported || sending || Boolean(loadError) || !candidate?.restore_allowed}
+        disabled={sending || Boolean(loadError) || !candidate?.restore_allowed}
         onClick={() => void submit(`${base}/${run.run_id}/restore`, {}, run.run_id)}>지금 복구</button>}
     </div>
     <p className="subtle" role="status" hidden={!notice}>{notice}</p>
-    {candidate?.target?.id === nodeId && candidate.ec2_message && candidate.ec2_message !== notice
-      && <p className="subtle">{candidate.ec2_message}</p>}
+    {!notice && !loadError && !sending && !isActive(activeRun) && (['service', 'ec2'] as const).map((kind) =>
+      !allowed(kind) && <p key={kind} className="demo-block" role="status">
+        <strong>{kind === 'service' ? '서비스' : '서버'} 중지</strong> · {reason(kind)}
+      </p>)}
+    {requested && !sending && !isActive(activeRun) && <p className="subtle" role="status">
+      {allowed(requested) ? `${actionLabels[requested]} 준비가 끝났습니다. 버튼을 다시 눌러 대상을 확인하세요.`
+        : `${actionLabels[requested]} 준비 상태를 다시 조회했습니다. 중지 요청은 보내지 않았습니다.`}
+    </p>}
     <p role="alert" className="subtle" hidden={!submitError && !loadError}>{submitError || loadError}</p>
     {sending && <p className="subtle" role="status">{phases.requested}</p>}
     {run && <Result run={run} />}

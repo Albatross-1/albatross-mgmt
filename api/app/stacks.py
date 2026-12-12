@@ -26,6 +26,7 @@ class AlbProbeSettings(BaseModel):
     name: str
     paths: list[str] = Field(min_length=1, max_length=4)
     ca_file: Path | None = None
+    _lab_certificate: str | None = PrivateAttr(default=None)
 
     def arguments(self) -> tuple[str, str, str]:
         return self.origin, json.dumps(self.paths), self.name

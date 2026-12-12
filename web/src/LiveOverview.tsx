@@ -110,11 +110,12 @@ function nginxAccess(traffic: TrafficSnapshot | undefined, stackId: string | und
   return { origin: traffic.example_origin, href: traffic.example_origin }
 }
 
-function InstanceDetails({ instance, subnet, local, statuses, workloads, services, targets, example, databaseEndpoint, databaseConnected, databaseCheck, recoveryPhase, healthError, nginx, audit, onAudit }: {
+function InstanceDetails({ instance, subnet, local, statuses, children, workloads, services, targets, example, databaseEndpoint, databaseConnected, databaseCheck, recoveryPhase, healthError, nginx, audit, onAudit }: {
   instance?: AwsInstance
   subnet?: AwsSubnet
   local: boolean
   statuses?: NodeStatuses
+  children?: ReactNode
   workloads: readonly string[]
   services: ServiceObservation[]
   targets: AlbTarget[]
@@ -176,6 +177,7 @@ function InstanceDetails({ instance, subnet, local, statuses, workloads, service
             <a className="btn btn-solid ops-button" href={example.href} target="_blank" rel="noreferrer noopener">접속하기<ExternalLink size={14} aria-hidden="true" /></a>
           </div>}
           {statuses && <NodeStatusList compute={compute} statuses={statuses} />}
+          {children}
           {!witness && <>
           {monitoringNode ? <section className="live-services" aria-labelledby="monitoring-service-checks-title">
             <header><h3 id="monitoring-service-checks-title">모니터링 서비스</h3></header>
@@ -487,10 +489,11 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
               targets={targetsByNode.get(instance?.id ?? '') ?? []}
               databaseCheck={databaseChecks.get(instance?.id ?? '')}
               databaseConnected={connectedDatabases.has(instance?.id ?? '')} healthError={serviceHealth.error} audit={audit} onAudit={onAudit}
-              recoveryPhase={recovery && recovery.target_id === instance?.id ? recovery.phase : undefined} />
-            {active && stackId && vpcId && instance && !vm && demoWorkload && <FailoverDemo
-              key={stackId + ':' + vpcId + ':' + instance.id + ':' + demoWorkload} stackId={stackId} vpcId={vpcId} nodeId={instance.id} workload={demoWorkload}
-              busy={terraformBusy || terraformActive || applyPending || planPending || serviceBusy} />}
+              recoveryPhase={recovery && recovery.target_id === instance?.id ? recovery.phase : undefined}>
+              {active && stackId && vpcId && instance && !vm && demoWorkload && <FailoverDemo
+                key={stackId + ':' + vpcId + ':' + instance.id + ':' + demoWorkload} stackId={stackId} vpcId={vpcId} nodeId={instance.id} workload={demoWorkload}
+                busy={terraformBusy || terraformActive || applyPending || planPending || serviceBusy} />}
+            </InstanceDetails>
             {active && instance && !witness && <Fragment key={instance.id}>
               <ServerMetrics nodeId={instance.id} load={loadNodeOverview} refreshMs={healthPollInterval}
                 availabilityZone={!vm ? instance.availability_zone : undefined} monitoringNode={!vm && instance.role === 'monitoring'} />

@@ -1,5 +1,7 @@
 # target-v2-ubuntu
 
+[장애 시연](../../docs/operations/failover-demo.md)을 위해 Web·FastAPI·DB 서버마다 한 대만 중지하고 자동 재기동하는 FIS 템플릿을 준비합니다. 계획에 전용 IAM 역할과 정책도 포함됩니다. 시연 리소스가 필요 없으면 첫 적용 전에 `enable_failover_demo = false`로 설정하세요.
+
 이 폴더는 [target-v2-amazon](../target-v2-amazon/README.md)과 같은 V2 AWS 인프라를 Ubuntu Server 24.04 LTS(amd64)로 만듭니다. 네트워크, 로드밸런서, Patroni·etcd DB, 모니터링, 자동 복구, Telegram 알림, DB 백업, 도메인 HTTPS 자동화는 Amazon 구성과 같습니다. 다른 점은 운영체제에 딸린 부분뿐이며 3장에 목록을 정리했습니다.
 
 운영 절차(Telegram 알림 켜기, 모니터링 점검, 자동 복구 시험, 문제 해결)는 Amazon 구성과 똑같이 동작하므로 [target-v2-amazon 안내서](../target-v2-amazon/README.md)를 따릅니다. 이름이 다른 값은 3장 표를 보고 바꿔 읽으세요.

@@ -1,7 +1,7 @@
 """Derive a single demo target from the selected stack's live, managed resources."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 from botocore.exceptions import BotoCoreError, ClientError
@@ -27,6 +27,30 @@ class ManagedVpc:
     ownership: StateScope
     instance_ids: frozenset[str]
     outputs: dict
+    lab_certificate: str | None = field(default=None, repr=False)
+    templates: dict[str, str] = field(default_factory=dict)
+
+
+def state_recovery(state: dict) -> tuple[str | None, dict[str, str]]:
+    # Read the public ALB certificate only. The TLS private key stays in state.
+    certificate = None
+    templates = {}
+    for resource in state["resources"]:
+        if resource.get("mode") != "managed" or resource.get("module"):
+            continue
+        kind = resource.get("type"), resource.get("name")
+        for item in resource["instances"]:
+            if item.get("deposed"):
+                continue
+            attributes = item["attributes"]
+            if kind == ("tls_self_signed_cert", "lab") and item.get("index_key") == "alb":
+                certificate = attributes.get("cert_pem")
+            if kind == ("aws_fis_experiment_template", "demo"):
+                node = (attributes.get("tags") or {}).get("AlbatrossFailoverNode")
+                template_id = attributes.get("id")
+                if node and isinstance(template_id, str) and re.fullmatch(r"EXT[a-zA-Z0-9]{1,61}", template_id):
+                    templates[node] = template_id
+    return certificate, templates
 
 
 def managed_vpc(stack: StackConfig, vpc_id: str, ec2, sts) -> ManagedVpc:
@@ -39,6 +63,7 @@ def managed_vpc(stack: StackConfig, vpc_id: str, ec2, sts) -> ManagedVpc:
         state = read_state(root)
         ownership = owned_scope(state)
         instance_ids = managed_instance_ids(state)
+        certificate, templates = state_recovery(state)
     except (OSError, KeyError, TypeError, ValueError, AttributeError):
         raise DemoUnavailable("이 스택에서 VPC와 EC2를 관리하는 Terraform state를 확인할 수 없습니다.") from None
     if (ownership.lineage, ownership.region, ownership.project, ownership.vpc_id) != (
@@ -50,7 +75,7 @@ def managed_vpc(stack: StackConfig, vpc_id: str, ec2, sts) -> ManagedVpc:
     vpc = describe_vpc(ec2, vpc_id)
     if not vpc or not matches_vpc(ownership, stack.region, vpc):
         raise DemoUnavailable("AWS에서 선택한 VPC의 소유 계정, 리전 또는 프로젝트를 확인할 수 없습니다.")
-    return ManagedVpc(ownership, instance_ids, state["outputs"])
+    return ManagedVpc(ownership, instance_ids, state["outputs"], certificate, templates)
 
 
 def managed_inventory(inventory: AwsInventory, managed: ManagedVpc) -> AwsInventory:
@@ -84,6 +109,10 @@ def automatic_probe(stack: StackConfig, managed: ManagedVpc, edges: list[Edge]) 
     alb = outputs.get("alb", {}).get("value") or {}
     configured = stack.alb_probe
     origin = configured.origin if configured else outputs.get("public_url", {}).get("value")
+    use_lab = not configured and origin is None and bool(managed.lab_certificate)
+    if use_lab:
+        # The ALB is dialled by its verified AWS DNS name. Only SNI and Host use this SAN.
+        origin = "https://albatross.lab"
     url = urlsplit(origin) if isinstance(origin, str) else None
     if (not url or url.scheme != "https" or not url.hostname or url.username is not None
             or url.path not in {"", "/"} or url.query or url.fragment):
@@ -97,8 +126,11 @@ def automatic_probe(stack: StackConfig, managed: ManagedVpc, edges: list[Edge]) 
                        for edge in edges)
             or (configured and configured.name != alb.get("name"))):
         raise DemoUnavailable("Terraform state와 AWS에서 같은 공개 ALB를 확인할 수 없습니다.")
-    return AlbProbeSettings(origin=origin, name=alb["name"], paths=list(APP_PATHS.values()),
-                            ca_file=configured.ca_file if configured else None)
+    probe = AlbProbeSettings(origin=origin, name=alb["name"], paths=list(APP_PATHS.values()),
+                             ca_file=configured.ca_file if configured else None)
+    if use_lab:
+        probe._lab_certificate = managed.lab_certificate
+    return probe
 
 
 def verify_document(ssm, name: str):

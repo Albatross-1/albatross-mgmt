@@ -474,6 +474,89 @@ class DemoIntegrationTests(TestCase):
             clientToken=submitted.json()["run_id"], tags={"AlbatrossDemoRun": submitted.json()["run_id"]})
         self.ssm.send_command.assert_not_called()
 
+    def test_rebuilt_stack_checks_one_live_template_and_rejects_retargeting(self):
+        self.managed_stack()
+        path = self.temp / self.stack_id / "terraform.tfstate"
+        state = json.loads(path.read_text())
+        state["resources"].append({
+            "mode": "managed", "type": "aws_fis_experiment_template", "name": "demo",
+            "instances": [{"attributes": {"id": TEMPLATE_ID, "tags": {"AlbatrossFailoverNode": EAST}}}],
+        })
+        path.write_text(json.dumps(state))
+        template = self.approval(node=EAST)
+        template["tags"].update(AlbatrossFailoverVpc=VPC, AlbatrossFailoverNode=EAST)
+        self.fis.get_experiment_template.return_value = {"experimentTemplate": template}
+        view = self.selected_view(EAST)
+        self.assertTrue(view["ec2_enabled"] and view["service_enabled"])
+        self.fis.get_paginator.assert_not_called()
+        self.fis.get_experiment_template.assert_called_once_with(id=TEMPLATE_ID)
+        self.fis.start_experiment.assert_not_called()
+        missing = ClientError({"Error": {"Code": "ResourceNotFoundException"}}, "GetExperimentTemplate")
+        with patch.object(self.fis, "get_experiment_template", side_effect=missing):
+            unavailable = self.selected_view(EAST)["workloads"]["web"]
+            self.assertTrue(unavailable["service_enabled"])
+            self.assertFalse(unavailable["ec2_enabled"])
+            self.assertIn("사라졌습니다", unavailable["ec2_message"])
+            self.assertEqual(self.start("ec2", node=EAST).status_code, 409)
+        for wrong in ({"AlbatrossFailoverNode": WEST}, {"AlbatrossFailoverVpc": OTHER_VPC}):
+            with patch.dict(template["tags"], wrong):
+                self.assertEqual(self.start("ec2", node=EAST).status_code, 409)
+        with patch.dict(template["targets"]["WebInstance"], {"resourceArns": [TARGET_ARN]}):
+            self.assertFalse(self.selected_view(EAST)["ec2_enabled"])
+            self.assertEqual(self.start("ec2", node=EAST).status_code, 409)
+        self.fis.start_experiment.assert_not_called()
+        result = self.start("ec2", node=EAST)
+        self.assertEqual(result.status_code, 202, result.text)
+        self.assertEqual(result.json()["target"]["id"], EAST)
+        self.fis.start_experiment.assert_called_once()
+        self.assertEqual(self.fis.start_experiment.call_args.kwargs["experimentTemplateId"], TEMPLATE_ID)
+        self.ssm.send_command.assert_not_called()
+
+    def test_lab_certificate_is_bound_to_the_selected_alb_and_never_to_public_dns(self):
+        self.managed_stack()
+        path = self.temp / self.stack_id / "terraform.tfstate"
+        state = json.loads(path.read_text())
+        public = state["outputs"].pop("public_url")
+        path.write_text(json.dumps(state))
+        self.assertFalse(self.selected_view()["service_enabled"])
+        certificate = "-----BEGIN CERTIFICATE-----\nfixture\n-----END CERTIFICATE-----"
+        item = {"index_key": "alb", "attributes": {"cert_pem": certificate}}
+        state["resources"].append({"mode": "managed", "type": "tls_self_signed_cert",
+                                   "name": "lab", "instances": [item]})
+        path.write_text(json.dumps(state))
+        view = self.selected_view()
+        self.assertTrue(view["service_enabled"])
+        self.assertNotIn("BEGIN CERTIFICATE", json.dumps(view))
+        self.assertEqual(self.probes.call_args.args[0], "https://albatross.lab")
+        self.assertEqual(self.probes.call_args.kwargs["lab_certificate"], certificate)
+        self.assertTrue(self.probes.call_args.kwargs["bind_alb"])
+        state["outputs"]["public_url"] = public
+        path.write_text(json.dumps(state))
+        self.assertTrue(self.selected_view()["service_enabled"])
+        self.assertIsNone(self.probes.call_args.kwargs["lab_certificate"])
+        del state["outputs"]["public_url"]
+        item["index_key"] = "vpn"
+        path.write_text(json.dumps(state))
+        self.assertEqual(self.start().status_code, 409)
+        self.ssm.send_command.assert_not_called()
+
+    def test_missing_peer_probe_or_fis_does_not_send_a_stop(self):
+        self.managed_stack()
+        self.fis_templates.append({"id": TEMPLATE_ID, "tags": {
+            "AlbatrossFailoverDemo": "true", "AlbatrossFailoverVpc": OTHER_VPC}})
+        self.assertTrue(self.selected_view()["service_enabled"])
+        self.fis.get_experiment_template.assert_not_called()
+        self.assertEqual(self.start("ec2").status_code, 409)
+        self.east_health = "unhealthy"
+        self.assertIn("다른 가용 영역", self.selected_view()["message"])
+        self.assertEqual(self.start().status_code, 409)
+        self.east_health = "healthy"
+        self.probes.side_effect = lambda *args, **kwargs: []
+        self.assertIn("443", self.selected_view()["message"])
+        self.assertEqual(self.start().status_code, 409)
+        self.ssm.send_command.assert_not_called()
+        self.fis.start_experiment.assert_not_called()
+
     def test_selected_db_primary_is_quietly_read_and_must_match_again_on_approval(self):
         self.configure_workloads()
         self.managed_stack(node_ids=(WEST, EAST, API_WEST, API_EAST, DB_WEST, DB_EAST, WITNESS))

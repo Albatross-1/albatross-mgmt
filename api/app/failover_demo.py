@@ -109,12 +109,25 @@ def verify_ssm(ssm, node_id: str, *, automatic: bool = False):
             raise DemoUnavailable("자동 복구에 필요한 SSM Agent 3.3.2746.0 이상을 준비하세요.")
 
 
-def selected_fis_template(fis, target_arn: str) -> str:
+def selected_fis_template(fis, target_arn: str, *, template_id: str | None = None, vpc_id: str | None = None) -> str:
     matches = []
+    node_id = target_arn.rsplit("/", 1)[-1]
     try:
+        # A state reference is only an index. Check the live target and automatic restart again on POST.
+        if template_id:
+            current = fis.get_experiment_template(id=template_id)["experimentTemplate"]
+            tags = current.get("tags", {})
+            if (approved_fis_template(current, target_arn)
+                    and tags.get("AlbatrossFailoverVpc") == vpc_id
+                    and tags.get("AlbatrossFailoverNode") == node_id):
+                return template_id
+            raise DemoUnavailable("선택한 EC2의 FIS 대상 또는 자동 재기동 설정이 바뀌었습니다. 인프라 구성 계획을 확인하세요.")
         for page in fis.get_paginator("list_experiment_templates").paginate():
             for item in page.get("experimentTemplates", []):
-                if item.get("tags", {}).get(FIS_APPROVAL_TAG) != "true":
+                tags = item.get("tags", {})
+                if (tags.get(FIS_APPROVAL_TAG) != "true"
+                        or (vpc_id and tags.get("AlbatrossFailoverVpc", vpc_id) != vpc_id)
+                        or tags.get("AlbatrossFailoverNode", node_id) != node_id):
                     continue
                 try:
                     template = fis.get_experiment_template(id=item["id"])["experimentTemplate"]
@@ -127,10 +140,12 @@ def selected_fis_template(fis, target_arn: str) -> str:
                 matches.append(item["id"])
                 if len(matches) > 1:
                     raise DemoUnavailable("이 EC2의 자동 재기동 FIS 템플릿이 여러 개입니다. 사용할 템플릿 하나만 승인하세요.")
-    except (BotoCoreError, ClientError):
-        raise DemoUnavailable("FIS 템플릿을 조회하지 못했습니다. 이 리전의 FIS 목록과 조회 권한을 확인하세요.") from None
+    except (BotoCoreError, ClientError) as exc:
+        if template_id and isinstance(exc, ClientError) and exc.response.get("Error", {}).get("Code") == "ResourceNotFoundException":
+            raise DemoUnavailable("이 EC2의 자동 재기동 템플릿이 AWS에서 사라졌습니다. 인프라 구성에서 새 계획을 확인하세요.") from None
+        raise DemoUnavailable("FIS 템플릿을 조회하지 못했습니다. 이 리전의 FIS 조회 권한과 AWS 연결을 확인하세요.") from None
     if not matches:
-        raise DemoUnavailable("이 EC2 한 대를 중지하고 자동 재기동하는 승인된 FIS 템플릿을 준비하세요.")
+        raise DemoUnavailable("이 EC2를 자동 재기동할 FIS 템플릿이 없습니다. 인프라 구성에서 선택한 스택의 시연 리소스를 확인하세요.")
     return matches[0]
 
 
@@ -374,7 +389,26 @@ def resolve_selection(stack, config, selection: DemoSelection, catalog, ec2, elb
                        node_id=selection.node_id, automatic=True)
     if any(arn.split(":")[3:5] != [stack.region, managed.ownership.account] for arn in (route.edge_arn, route.group_arn)):
         raise DemoUnavailable("연결 경로와 선택한 VPC의 AWS 계정·리전이 일치하지 않습니다.")
+    route.fis_template_id = managed.templates.get(route.node.id)
     return ResolvedDemo(config, route, managed.ownership.account)
+
+
+def unavailable_reason(route: Route, workload: DemoWorkload) -> str:
+    if isinstance(route, DatabaseRoute):
+        return "DB Primary와 대기 서버, etcd 투표 노드, 쓰기 확인용 FastAPI가 모두 실행 중인지 확인하세요."
+    if route.node.state != "running":
+        return "선택한 EC2가 실행 중일 때만 장애를 시연할 수 있습니다."
+    name = WORKLOAD_NAMES[workload]
+    if not route.eligible(route.node.id):
+        return f"선택한 서버의 {name} 서비스가 ALB 상태 검사를 통과하지 못했습니다. 예시 서비스와 대상 그룹을 확인하세요."
+    if not route.others():
+        return f"요청을 대신 받을 다른 가용 영역의 정상 {name} 서버가 필요합니다."
+    probe = next(iter(route.probes), None)
+    if not probe or probe.outcome == "unreachable":
+        return "관리 VM이 공개 ALB에 연결하지 못했습니다. HTTPS 인증서와 관리 VM의 공인 IP에 대한 443 허용 여부를 확인하세요."
+    if probe.status_code and not 200 <= probe.status_code < 300:
+        return f"{name} 상태 확인 요청에 HTTP {probe.status_code} 응답이 왔습니다. 예시 서비스 상태를 확인하세요."
+    return f"{name} 응답에서 현재 대상 그룹의 EC2를 확인하지 못했습니다. 서비스 배포와 응답 헤더를 확인하세요."
 
 
 def verify_observation_documents(ssm, route: Route):
@@ -490,7 +524,8 @@ def make_router(catalog, fresh_catalog, ec2, elb):
             view.service_enabled = True
         try:
             arn = verify_ec2(ec2(stack.region), resolved.config.vpc_id, route, stack.region, owner=resolved.owner)
-            selected_fis_template(client("fis", stack.region), arn)
+            selected_fis_template(client("fis", stack.region), arn, template_id=route.fis_template_id,
+                                  vpc_id=resolved.config.vpc_id)
         except (BotoCoreError, ClientError):
             view.ec2_message = "선택한 EC2에서 자동 재기동을 사용할 수 있는지 확인하지 못했습니다."
         except DemoUnavailable as exc:
@@ -506,7 +541,7 @@ def make_router(catalog, fresh_catalog, ec2, elb):
             resolved = resolve(run)
             route = resolved.route
             if node_id is not None and route.node.id != node_id:
-                raise DemoUnavailable("PostgreSQL 시연은 현재 Primary에서 시작할 수 있습니다.")
+                raise DemoUnavailable(f"선택한 DB는 대기 서버입니다. 현재 Primary인 {route.node.name or route.node.id}에서 시연하세요.")
             view.target = demo_node(route.node)
             view.edge_arn, view.group_arn = route.edge_arn, route.group_arn
             if isinstance(route, DatabaseRoute):
@@ -522,7 +557,7 @@ def make_router(catalog, fresh_catalog, ec2, elb):
                 if not run:
                     view.message = "이 VPC의 다른 장애 시연이 진행 중입니다."
             elif not route.ready():
-                view.message = f"양쪽 {WORKLOAD_NAMES[workload]} 대상과 연결 경로가 정상일 때 시연할 수 있습니다."
+                view.message = unavailable_reason(route, workload)
             elif resolved.automatic:
                 automatic_options(stack, resolved, view, workload)
             else:
@@ -653,7 +688,7 @@ def make_router(catalog, fresh_catalog, ec2, elb):
                 if (route.node.id, standby.id if standby else None) != (body.node_id, body.standby_id):
                     raise DemoUnavailable("시연 대상 또는 현재 DB Primary가 변경됐습니다. 대상을 다시 확인하세요.")
                 if not route.ready():
-                    raise DemoUnavailable(f"양쪽 {WORKLOAD_NAMES[body.workload]} 대상과 연결 경로를 다시 확인하세요.")
+                    raise DemoUnavailable(unavailable_reason(route, body.workload))
                 ssm = client("ssm", stack.region) if body.kind == "service" or isinstance(route, DatabaseRoute) or route.proxy else None
                 if resolved.automatic and ssm is not None:
                     verify_observation_documents(ssm, route)
@@ -670,7 +705,8 @@ def make_router(catalog, fresh_catalog, ec2, elb):
                     fis = client("fis", stack.region)
                     arn = verify_ec2(ec2(stack.region), body.vpc_id, route, stack.region, owner=resolved.owner)
                     if resolved.automatic:
-                        fis_template_id = selected_fis_template(fis, arn)
+                        fis_template_id = selected_fis_template(fis, arn, template_id=route.fis_template_id,
+                                                                vpc_id=body.vpc_id)
                     else:
                         fis_template_id = route.fis_template_id
                         if not fis_template_id:

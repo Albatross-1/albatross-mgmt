@@ -112,7 +112,7 @@
 
 ## 서버의 장애·복구 시연
 
-- 운영 현황의 Web·FastAPI·PostgreSQL 서버 상세에 ‘모의 서비스 중지’와 ‘모의 서버 중지’를 둔다. `GET /api/stacks/{stack_id}/failover-demo`에 선택한 VPC의 `vpc_id`, EC2의 `node_id`, 서비스의 `workload`를 보낸다. 응답의 스택과 VPC, `scope`의 VPC·EC2·서비스, `workloads`의 대상 EC2가 모두 선택과 일치해야 실행할 수 있다. 구 API가 `scope`를 반환하지 않으면 업데이트 안내를 표시한다. 확인창에 실제 중지 대상, 가용 영역과 자동 복구 방법을 표시한다. PostgreSQL은 현재 Primary와 서버가 검증한 Standby를 표시한다. 대상이나 실행 가능 상태가 바뀌면 확인창에서 사유를 표시한다. 실행 POST는 확인창에서 검토한 `vpc_id`, `node_id`, `workload`, `kind`와 해당하는 경우 `standby_id`를 중복 방지 키와 함께 보낸다. 조기 복구와 복구 증거는 해당 실행의 대상 서버 상세에서 확인한다.
+- 운영 현황의 Web·FastAPI·PostgreSQL 서버를 선택하면 오른쪽 상태 표시 아래에 ‘모의 서비스 중지’와 ‘모의 서버 중지’를 둔다. 준비 상태와 사유를 각각 표시하고 일시적인 조회 실패는 자동으로 재시도한다. ‘다시 확인’과 준비가 안 된 작업의 버튼은 조회만 한다. `GET /api/stacks/{stack_id}/failover-demo`에 선택한 VPC의 `vpc_id`, EC2의 `node_id`, 서비스의 `workload`를 보낸다. 응답의 스택과 VPC, `scope`의 VPC·EC2·서비스, `workloads`의 대상 EC2가 모두 선택과 일치해야 실행할 수 있다. 구 API가 `scope`를 반환하지 않으면 업데이트 안내를 표시한다. 확인창에 실제 중지 대상, 가용 영역과 자동 복구 방법을 표시한다. PostgreSQL은 현재 Primary와 서버가 검증한 Standby를 표시한다. 대상이나 실행 가능 상태가 바뀌면 확인창에서 사유를 표시한다. 실행 POST는 확인창에서 검토한 `vpc_id`, `node_id`, `workload`, `kind`와 해당하는 경우 `standby_id`를 중복 방지 키와 함께 보낸다. 조기 복구와 복구 증거는 해당 실행의 대상 서버 상세에서 확인한다.
 - 장애 타임라인은 `GET /api/stacks/{stack_id}/failover-demo/timeline`의 저장 이벤트에만 ‘모의 사고’를 붙여 일반 PostgreSQL 사고와 Nginx 복구 기록과 함께 최신순으로 표시한다. VPC 교체·삭제 뒤에도 같은 스택의 기록을 표시하고, 현재 VPC와 다르면 기록에 이전 VPC ID를 표시한다. 구 API가 VPC 생략을 거절하면 현재 VPC로 조회한다. 정상 Terraform 전체 삭제에는 모의 사고 표식을 표시하지 않는다.
 
 ## VPC 카드 숨기기
