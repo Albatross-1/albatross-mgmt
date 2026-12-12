@@ -21,8 +21,8 @@ test('requires the active stack and VPC, and displays only a matching Web or API
   const noZone = { availability_zone: null, status: 'not_monitored', total: null, succeeded: null, last_request_at: null, last_status: null }
   assert.equal(read(noZone), undefined)
   assert.equal(read(noZone, { ...node, availability_zone: null }).value, '수집 대상 아님')
-  assert.equal(read({}).description, '최근 5분 페이지 요청: 성공 3건, 전체 4건')
-  assert.equal(read({}, { ...node, role: 'api' }).label, '업무 요청')
+  assert.equal(read({}).description, '최근 5분 웹 페이지 조회 · 성공 3건, 전체 4건')
+  assert.equal(read({}, { ...node, role: 'api' }).label, '로그인·가입·항목 요청')
 })
 
 test('distinguishes a measured zero, unsuccessful requests, partial counts and missing observations', () => {

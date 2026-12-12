@@ -1,6 +1,6 @@
 # 실습 VPC의 장애·복구 시연
 
-운영 현황에서 실습 VPC의 Web, FastAPI 또는 PostgreSQL 서버를 선택합니다. 오른쪽 **장애 시연**에서 중지할 대상의 이름, AZ와 EC2 ID를 확인하세요. DB는 현재 Primary와 전환 후보 Standby를 함께 표시합니다. **시연 시작**을 누르면 선택한 한 대에서 실제 장애가 발생합니다.
+운영 현황에서 실습 VPC의 Web, FastAPI 또는 PostgreSQL 서버를 선택합니다. 오른쪽 **모의 장애**에서 중지할 대상의 이름, AZ와 EC2 ID를 확인하세요. DB는 현재 리더(Primary)와 대기 DB(Standby)를 함께 표시합니다. 준비 조회 중에 확인창을 열어도 중지 요청은 전송되지 않습니다. **시연 시작**을 누르면 선택한 한 대에서 실제 장애가 발생합니다.
 
 - **모의 서비스 중지**는 Nginx 또는 FastAPI 프로세스를 비정상 종료합니다. 각 서버의 systemd가 장애를 감지해 서비스를 다시 띄웁니다. DB는 Patroni를 계속 실행한 채 현재 Primary의 PostgreSQL을 즉시 종료합니다. 접속 중인 세션과 처리 중인 트랜잭션이 끊길 수 있습니다. 새 Primary 선택과 복제는 Patroni에 맡깁니다.
 - **모의 서버 중지**는 AWS FIS로 EC2 한 대를 중지합니다. 두 AZ의 Grafana가 `InstanceStopped` 조건을 평가하고, 알림을 받은 `recovery.py`가 중지 상태와 복구 정책을 재확인한 뒤 같은 EC2를 다시 켭니다. 서버를 새로 만들지 않습니다.

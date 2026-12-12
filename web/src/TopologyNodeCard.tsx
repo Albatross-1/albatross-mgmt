@@ -1,34 +1,42 @@
-import { Activity, Check, Clock3, Minus, Network, Server, TriangleAlert } from 'lucide-react'
+import { Activity, Check, CircleX, Clock3, Crown, Minus, Network, Server } from 'lucide-react'
 import { formatTime } from './time'
 import { WorkloadMark } from './visuals'
-import type { NodeStatuses } from './monitoringStatus'
+import type { NodeStatus, NodeStatuses } from './monitoringStatus'
 import type { NodeRequestActivity } from './observations/requestActivity'
 
 type Compute = 'EC2' | 'VMware'
-const computeIcons = { good: Check, bad: TriangleAlert, blue: Clock3, muted: Minus }
+const stateIcons = { good: Check, bad: CircleX, warning: Clock3, blue: Clock3, muted: Minus }
 
-export function NodeStatusList({ compute, statuses, requests }: {
-  compute: Compute; statuses: NodeStatuses; requests?: NodeRequestActivity
+function StateIcon({ status }: { status: NodeStatus }) {
+  const Icon = status.icon ?? stateIcons[status.tone]
+  return <span className="node-state-icon" role="img" aria-label={status.label} title={status.label}>
+    <Icon size={16} strokeWidth={2.25} aria-hidden="true" />
+  </span>
+}
+
+export function NodeStatusList({ compute, statuses, requests, detail = false }: {
+  compute: Compute; statuses: NodeStatuses; requests?: NodeRequestActivity; detail?: boolean
 }) {
-  const ComputeIcon = computeIcons[statuses.compute.tone]
   return <span className="node-status-list">
-    <span className="node-status-line" data-tone={statuses.compute.tone} title={compute === 'EC2' ? statuses.compute.label : undefined}>
+    <span className="node-status-line" data-tone={statuses.compute.tone} title={statuses.compute.label}>
       <Server size={16} strokeWidth={2} aria-hidden="true" /><strong>{compute} 상태</strong>
-      {compute === 'EC2'
-        ? <span className="node-compute-status" role="img" aria-label={statuses.compute.label}><ComputeIcon size={16} strokeWidth={2} aria-hidden="true" /></span>
-        : <span className="node-status-value">{statuses.compute.label}</span>}
+      <StateIcon status={statuses.compute} />
+      {detail && statuses.compute.tone !== 'good' && <span aria-hidden="true" className="node-status-value">{statuses.compute.label}</span>}
+      {statuses.primary && <span className="node-leader" title="DB Writer가 확인한 현재 Primary">
+        <Crown size={13} aria-hidden="true" />리더
+      </span>}
     </span>
-    {statuses.service && <span className="node-status-line" data-tone={statuses.service.tone}>
-      <Activity size={16} strokeWidth={2} aria-hidden="true" /><strong>서비스 상태</strong><span className="node-status-value">{statuses.service.label}</span>
+    {statuses.service && <span key={requests?.recentRequest ?? 'service'} className="node-status-line node-service-state"
+      data-tone={statuses.service.tone} data-recent={Boolean(requests?.recentRequest)} title={statuses.service.label}>
+      <Activity size={16} strokeWidth={2} aria-hidden="true" /><strong>서비스 상태</strong>
+      <StateIcon status={statuses.service} />
+      {detail && statuses.service.tone !== 'good' && <span aria-hidden="true" className="node-status-value">{statuses.service.label}</span>}
     </span>}
     {statuses.observed && <span className="node-status-line" data-tone="blue">
-      <span>시연 · {statuses.observed.label}</span>
+      <span>{statuses.observed.label}</span>
       <time className="node-status-value" dateTime={statuses.observed.at}>{formatTime(Date.parse(statuses.observed.at))}</time>
     </span>}
-    {requests && <span key={requests.recentRequest ?? 'requests'} className="node-status-line node-request-activity"
-      title={requests.description} data-recent={Boolean(requests.recentRequest)}>
-      <span>{requests.label}</span><span className="node-status-value">{requests.value}</span>
-    </span>}
+    {detail && requests && <span className="node-status-line node-request-activity">{requests.description}</span>}
   </span>
 }
 
@@ -42,7 +50,7 @@ export function TopologyNodeCard({ id, name, compute, workloads, statuses, priva
     aria-pressed={selected} onClick={onSelect}
     aria-label={[title, name, privateIp ? '사설 IP ' + privateIp : undefined, albTarget ? 'ALB 등록 대상' : undefined,
       compute + ' 상태 ' + statuses.compute.label, statuses.service && '서비스 상태 ' + statuses.service.label,
-      statuses.observed && '시연 ' + statuses.observed.label + ' ' + formatTime(Date.parse(statuses.observed.at)), requests?.description]
+      statuses.primary && 'DB 리더', statuses.observed && statuses.observed.label + ' ' + formatTime(Date.parse(statuses.observed.at)), requests?.description]
       .filter(Boolean).join(' · ')}>
     <span className="flow-node-identity"><WorkloadMark names={workloads} /><strong>{title}</strong></span>
     <span className="flow-node-meta">

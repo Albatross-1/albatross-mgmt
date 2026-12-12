@@ -8,18 +8,16 @@ import sqlite3
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from functools import lru_cache
 from typing import Annotated
 from uuid import UUID
 
-import boto3
 import psycopg
-from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from .auth import require_same_origin, require_session
+from .aws_clients import aws_client
 from .failover_demo_checks import database_ready, database_role, observe_proxy, proxy_ready, writer_result
 from .failover_demo_policy import DOCUMENTS, FIS_APPROVAL_TAG, PROXY_DOCUMENT, DemoUnavailable, approved_fis_template, verify_fis_template
 from .failover_demo_recovery import monitor_ids, monitor_start, require_monitors, service_result
@@ -53,6 +51,7 @@ class WorkloadView(BaseModel):
     group_arn: str | None = None
     target: DemoNode | None = None
     standby: DemoNode | None = None
+    primary: DemoNode | None = None
     service_enabled: bool = False
     ec2_enabled: bool = False
     ec2_message: str | None = None
@@ -79,11 +78,8 @@ def demo_configurations() -> dict[str, DemoConfig]:
     return settings
 
 
-@lru_cache(maxsize=16)
 def client(service: str, region: str):
-    return boto3.client(service, region_name=region, config=Config(
-        connect_timeout=3, read_timeout=6, retries={"total_max_attempts": 1},
-    ))
+    return aws_client(service, region, demo=True)
 
 
 def ssm_command(ssm, run: DemoRun, address: str | None = None) -> str:
@@ -568,8 +564,12 @@ def make_router(catalog, fresh_catalog, ec2, elb):
                    and (node_id is None or active.target.id == node_id) else None)
             resolved = resolve(run)
             route = resolved.route
+            # The current Writer can differ from the selected node or the
+            # original target. Never turn a role observation into permission.
+            if isinstance(route, DatabaseRoute) and (primary := route.primary):
+                view.primary = demo_node(primary)
             if node_id is not None and route.node.id != node_id:
-                raise DemoUnavailable(f"선택한 DB는 대기 서버입니다. 현재 Primary인 {route.node.name or route.node.id}에서 시연하세요.")
+                raise DemoUnavailable(f"대기 DB입니다. 현재 리더 {route.node.name or route.node.id}를 선택하세요.")
             view.target = demo_node(route.node)
             view.edge_arn, view.group_arn = route.edge_arn, route.group_arn
             if isinstance(route, DatabaseRoute):
@@ -581,7 +581,7 @@ def make_router(catalog, fresh_catalog, ec2, elb):
                 # DB and private API diagnostics are collected in the background.
             if active:
                 if not run:
-                    view.message = "이 VPC의 다른 장애 시연이 진행 중입니다."
+                    view.message = "이 VPC에서 다른 모의 장애가 진행 중입니다."
             elif not route.ready():
                 view.message = unavailable_reason(route, workload)
             else:
@@ -605,7 +605,7 @@ def make_router(catalog, fresh_catalog, ec2, elb):
         try:
             stack, config, store = context(stack_id, automatic=scoped)
             if not store:
-                raise DemoUnavailable("장애 시연에 사용할 실습 VPC를 등록하세요.")
+                raise DemoUnavailable("모의 장애에 사용할 실습 VPC를 등록하세요.")
             vpc_id = selection.vpc_id if selection else config.vpc_id
             view.vpc_id = vpc_id
             previous = store.latest(stack_id, vpc_id, node_id)

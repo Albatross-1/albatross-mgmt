@@ -59,8 +59,8 @@ export function nodeRequestActivity(snapshot: RequestActivitySnapshot | undefine
   id: string; role?: string | null; availability_zone?: string | null
 }, recentNodes?: ReadonlySet<string>, failed = false): NodeRequestActivity | undefined {
   if (node.role !== 'web' && node.role !== 'api') return
-  const label = node.role === 'web' ? '페이지 요청' : '업무 요청'
-  if (failed) return { label, value: requestMessages.unavailable, description: `최근 5분 ${label}: 조회 불가` }
+  const label = node.role === 'web' ? '웹 페이지 조회' : '로그인·가입·항목 요청'
+  if (failed) return { label, value: requestMessages.unavailable, description: `최근 5분 ${label} · 조회 불가` }
   const recorded = snapshot?.nodes.get(node.id)
   if (!recorded || recorded.availability_zone !== node.availability_zone) return
   const { status, total, succeeded, truncated } = recorded
@@ -70,7 +70,7 @@ export function nodeRequestActivity(snapshot: RequestActivitySnapshot | undefine
       : total === 0 ? '없음' : `${succeeded}/${total}건${suffix}`
   const detail = status === 'observed' && total !== null && total > 0 && succeeded !== null
     ? `성공 ${succeeded}건, 전체 ${total}건${truncated ? ', 일부 로그 집계' : ''}` : value
-  return { label, value, description: `최근 5분 ${label}: ${detail}`,
+  return { label, value, description: `최근 5분 ${label} · ${detail}`,
     recentRequest: status === 'observed' && recentNodes?.has(node.id) ? recorded.last_request_at ?? undefined : undefined }
 }
 

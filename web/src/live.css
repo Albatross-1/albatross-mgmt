@@ -20,8 +20,8 @@
 .node-failover-demo .demo-refresh { color: var(--blue-dark); border: 0; padding: 4px; font-size: .8125rem; background: transparent; }
 .node-failover-demo .demo-refresh:hover { text-decoration: underline; }
 .node-failover-demo .demo-heading h3 { margin: 0; font-size: .95rem; }
-.node-failover-demo .demo-target { margin-inline-start: 5px; font-weight: 450; font-size: .8125rem; color: var(--muted); }
 .node-failover-demo .demo-block { font-size: .8125rem; line-height: 1.5; }
+.node-failover-demo .demo-promotion { padding: 10px 10px 0; color: var(--blue-dark); font-size: .8125rem; font-weight: 650; }
 .node-failover-demo .demo-actions { justify-content: start; }
 .node-failover-demo .demo-actions .ops-button { min-block-size: 40px; padding: 8px 14px; font-size: .875rem; }
 .node-failover-demo .ops-button[data-ready="true"] { color: var(--blue-dark); border-color: var(--blue); }
@@ -54,6 +54,7 @@
 .demo-confirm-target + .demo-confirm-target { margin-block-start: 4px; }
 .demo-confirm .demo-warning { display: flex; align-items: start; gap: 6px; font-size: .8125rem; color: var(--amber); }
 .demo-warning svg { flex: none; margin-block-start: .18em; }
+.demo-confirm .demo-confirm-block[data-checking="true"]:not(:empty) { color: var(--muted); }
 .demo-confirm .demo-confirm-block:not(:empty) { margin-block-start: 8px; color: var(--bad); font-size: .875rem; }
 .availability-row {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 5px 12px;

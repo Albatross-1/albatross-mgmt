@@ -590,9 +590,17 @@ class DemoIntegrationTests(TestCase):
         self.managed_stack(node_ids=(WEST, EAST, API_WEST, API_EAST, DB_WEST, DB_EAST, WITNESS))
         selected = self.selected_view(node=DB_WEST, workload="db")["workloads"]["db"]
         self.assertEqual((selected["target"]["id"], selected["standby"]["id"]), (DB_WEST, DB_EAST))
+        self.assertEqual(selected["primary"]["id"], DB_WEST)
+        peer = self.selected_view(node=DB_EAST, workload="db")["workloads"]["db"]
+        self.assertIsNone(peer["target"])
+        self.assertEqual(peer["primary"]["id"], DB_WEST)
+        self.assertFalse(peer["service_enabled"] or peer["ec2_enabled"])
         self.assertTrue(selected["service_enabled"])
         self.ssm.send_command.assert_not_called()
         self.db_health = {DB_WEST: "unhealthy", DB_EAST: "healthy"}
+        switched = self.selected_view(node=DB_WEST, workload="db")["workloads"]["db"]
+        self.assertEqual(switched["primary"]["id"], DB_EAST)
+        self.assertIsNone(switched["target"])
         self.assertEqual(self.start(node=DB_WEST, workload="db", standby=DB_EAST).status_code, 409)
         self.ssm.send_command.assert_not_called()
         self.fis.start_experiment.assert_not_called()

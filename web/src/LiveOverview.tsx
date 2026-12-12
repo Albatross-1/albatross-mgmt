@@ -27,7 +27,7 @@ import { nodeRequestActivity } from './observations/requestActivity'
 import type { NodeRequestActivity } from './observations/requestActivity'
 import { useRequestActivity } from './observations/useRequestActivity'
 import { compareAvailabilityZones, computeStatus, isMonitoringWitness, monitoringConnectionStatus, monitoringForNode, monitoringStatus, serviceObservationsForDisplay, serviceStatus } from './monitoringStatus'
-import type { DeploymentObservation, MonitoringObservation, NodeStatuses } from './monitoringStatus'
+import type { DeploymentObservation, MonitoringObservation, NodeStatus, NodeStatuses } from './monitoringStatus'
 import { NodeStatusList } from './TopologyNodeCard'
 import { useOperationRuns } from './OperationRunsPanel'
 import { InfrastructureConsole } from './InfrastructureConsole'
@@ -181,7 +181,7 @@ function InstanceDetails({ instance, subnet, local, statuses, requests, children
             <div><span>ALB 접속 주소</span><code>{example.origin}</code></div>
             <a className="btn btn-solid ops-button" href={example.href} target="_blank" rel="noreferrer noopener">접속하기<ExternalLink size={14} aria-hidden="true" /></a>
           </div>}
-          {statuses && <NodeStatusList compute={compute} statuses={statuses} requests={requests} />}
+          {statuses && <NodeStatusList detail compute={compute} statuses={statuses} requests={requests} />}
           {children}
           {!witness && <>
           {monitoringNode ? <section className="live-services" aria-labelledby="monitoring-service-checks-title">
@@ -303,6 +303,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
   const [planPending, setPlanPending] = useState(false)
   const [terraformBusy, setTerraformBusy] = useState(false)
   const [demo, setDemo] = useState<DemoRun>()
+  const [primary, setPrimary] = useState<{ vpc: string; selected: string; id: string }>()
   const [serviceBusy, setServiceBusy] = useState(false)
   const [deployment, setDeployment] = useState<DeploymentObservation>()
   const [consoleRequest, setConsoleRequest] = useState(0)
@@ -434,11 +435,16 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
     ? nginxAccess(trafficSnapshot, stackId, instance.id) : undefined
 
   const healthFailure: MonitoringObservation | undefined = serviceHealth.error ? { status: 'unavailable' } : undefined
+  const computeFor = (node: AwsInstance): NodeStatus => error && inventory?.instances.includes(node)
+    ? { label: 'EC2 상태 조회 지연', tone: 'muted' } : computeStatus(node)
   function statusFor(node: AwsInstance): NodeStatuses {
     const observed = demo && active && node.id && demo.stack_id === stackId && demo.vpc_id === vpcId
       && demo.target.id === selectedId && demo.workload === demoWorkload && !vm && !serviceBusy && !terraformBusy
       ? nodeObservation(demo, node.id) : undefined
-    return { compute: computeStatus(node), observed, service: serviceStatus(node, observedServices.get(node.id) ?? [],
+    const leader = active && !error && !vm && demoWorkload === 'db' && primary?.vpc === vpcId
+      && primary?.selected === selectedId && primary?.id === node.id && node.state === 'running'
+      && (node.role === 'db' || node.role === 'db_standby')
+    return { compute: computeFor(node), observed, primary: leader, service: serviceStatus(node, observedServices.get(node.id) ?? [],
       nodeMonitoring.get(node.id) ?? healthFailure, lifecycle) }
   }
 
@@ -481,7 +487,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
         hasVpc={Boolean(inventory?.vpc)} failed={Boolean(serviceHealth.error)} />}
       {inventory?.vpc && !provisioning && <InventorySummary
         localCount={vmware.nodes.length}
-        health={inventory.instances.map(computeStatus)}
+        health={inventory.instances.map(computeFor)}
         services={inventory.instances.flatMap((node) => {
           const { service } = statusFor(node)
           return service ? [service] : []
@@ -502,7 +508,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
               databaseConnected={connectedDatabases.has(instance?.id ?? '')} healthError={serviceHealth.error} audit={audit} onAudit={onAudit}
               recoveryPhase={recovery && recovery.target_id === instance?.id ? recovery.phase : undefined}>
               {active && stackId && vpcId && instance && !vm && demoWorkload && <FailoverDemo
-                key={stackId + ':' + vpcId + ':' + instance.id + ':' + demoWorkload} stackId={stackId} vpcId={vpcId} nodeId={instance.id} workload={demoWorkload} onObservation={setDemo}
+                key={stackId + ':' + vpcId + ':' + instance.id + ':' + demoWorkload} stackId={stackId} vpcId={vpcId} nodeId={instance.id} workload={demoWorkload} onObservation={setDemo} onPrimary={setPrimary}
                 busy={terraformBusy || terraformActive || applyPending || planPending || serviceBusy} />}
             </InstanceDetails>
             {active && instance && !witness && <Fragment key={instance.id}>
@@ -550,7 +556,7 @@ function StackMonitoring({ infrastructure, zones, hasVpc, failed }: {
   </section>
 }
 
-function InventorySummary({ localCount, health, services }: { localCount: number; health: ResourceStatus[]; services: ResourceStatus[] }) {
+function InventorySummary({ localCount, health, services }: { localCount: number; health: NodeStatus[]; services: NodeStatus[] }) {
   const total = health.length
 
   return (
@@ -565,10 +571,11 @@ function InventorySummary({ localCount, health, services }: { localCount: number
   )
 }
 
-function SummaryCheck({ title, icon, checks }: { title: string; icon: ReactNode; checks: ResourceStatus[] }) {
+function SummaryCheck({ title, icon, checks }: { title: string; icon: ReactNode; checks: NodeStatus[] }) {
   const good = checks.filter(({ tone }) => tone === 'good').length
-  const status: ResourceStatus = checks.find(({ tone }) => tone === 'bad')
-    ?? (good && good === checks.length ? { label: '전체 확인', tone: 'good' } : { label: '일부 또는 전체 확인 대기', tone: 'muted' })
+  const failed = checks.find(({ tone }) => tone === 'bad')
+  const status: ResourceStatus = failed ? { ...failed, tone: 'bad' }
+    : good && good === checks.length ? { label: '전체 확인', tone: 'good' } : { label: '일부 또는 전체 확인 대기', tone: 'muted' }
   return <section className="stat">
     <h2>{icon}{title}</h2>
     <div className="console-summary-reading"><strong>{good} / {checks.length}</strong><ResourceMark status={status} /></div>

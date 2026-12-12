@@ -18,7 +18,7 @@ const guidance: Record<string, OperationGuidance> = {
   origin_denied: { reason: '현재 주소에서 보낸 요청이 거부됐습니다.', next: '팀에 등록된 관리 화면 주소로 접속한 뒤 다시 시도하세요.' },
   state_busy: busy,
   service_busy: serviceBusy,
-  failover_demo_busy: { reason: '이 VPC에서 장애 시연이 진행 중입니다.', next: '시연한 서버의 상세에서 복구를 확인한 뒤 다시 누르세요.' },
+  failover_demo_busy: { reason: '이 VPC에서 모의 장애가 진행 중입니다.', next: '시연한 서버의 상세에서 복구를 확인한 뒤 다시 누르세요.' },
   deployment_busy: serviceBusy,
   telegram_invalid: { reason: 'Telegram 설정을 읽지 못했습니다.', next: '관리 VM의 deploy/.env에 봇 토큰과 숫자 채팅 ID를 함께 입력하거나 둘 다 비운 뒤 update를 실행하세요.' },
   telegram_prefix_mismatch: { reason: 'Telegram 설정을 저장할 SSM 경로가 다릅니다.', next: 'deploy/.env의 TELEGRAM_SSM_PREFIX와 Terraform의 telegram_ssm_prefix를 맞춰 주세요.' },

@@ -10,15 +10,12 @@ from contextlib import asynccontextmanager, contextmanager, suppress
 from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
-from threading import Lock
 from time import monotonic
 from typing import Any, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
-import boto3
 import psycopg
-from botocore.config import Config
 from botocore.exceptions import (
     BotoCoreError,
     ClientError,
@@ -40,6 +37,7 @@ from .auth import (
     BOOTSTRAP_FILE_VAR, initialize_console_auth, require_management_access, require_same_origin, router as auth_router,
     session_is_active,
 )
+from .aws_clients import aws_client, clear_clients
 from .aws_free_tier import router as free_tier_router
 from .aws_resource_summary import ResourceSummary, region_summary, resource_regions
 from .az_monitoring import AzMonitoring
@@ -180,24 +178,17 @@ app.include_router(ansible_router)
 app.include_router(service_logs_router)
 
 
-aws_client_lock = Lock()
-
-
-@lru_cache(maxsize=16)
-def create_aws_client(service: str, region: str):
-    return boto3.client(service, region_name=region, config=Config(
-        connect_timeout=3, read_timeout=8, retries={"mode": "standard", "total_max_attempts": 2},
-    ))
-
-
 def ec2_client(region: str):
-    with aws_client_lock:
-        return create_aws_client("ec2", region)
+    return aws_client("ec2", region)
 
 
 def elb_client(region: str):
-    with aws_client_lock:
-        return create_aws_client("elbv2", region)
+    return aws_client("elbv2", region)
+
+
+# Existing team_setup mounts call these two hooks after switching logins.
+ec2_client.cache_clear = clear_clients
+elb_client.cache_clear = clear_clients
 
 
 @lru_cache(maxsize=4)

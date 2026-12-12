@@ -39,3 +39,11 @@ test('DB recovery and primary switch are distinct', () => {
   const steps = resultSteps({ ...db, db_promoted_at: at(2), db_write: { node: peer, via: node, observed_at: at(3) }, db_replica_rejoined_at: at(4) })
   assert.deepEqual(steps.map(s => s.label), ['중지 관측', 'Primary 승격', '쓰기 확인', '복제 재합류'])
 })
+
+test('dispatch acceptance is not evidence of an outage or a leader change', () => {
+  const accepted = { phase: 'running', target: node, workload: 'db', kind: 'ec2', accepted_at: at(1), outage_at: null }
+  assert.equal(resultLabel(accepted), '중지 접수 · 상태 확인 중')
+  assert.equal(resultSteps(accepted).length, 0)
+  assert.equal(resultLabel({ ...accepted, phase: 'requested', accepted_at: null }), '요청 확인 중')
+  assert.equal(resultLabel({ ...accepted, outage_at: at(2) }), '시연 중')
+})

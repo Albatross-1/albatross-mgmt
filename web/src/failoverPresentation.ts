@@ -7,6 +7,7 @@ const phases = {
 
 // A returning node alone doesn't prove that traffic switched to another AZ.
 export function resultLabel(run: DemoRun): string {
+  if (run.phase === 'running' && run.accepted_at && !run.outage_at) return '중지 접수 · 상태 확인 중'
   if (run.phase === 'unverified' && run.outage_at) {
     if (run.workload === 'db') {
       if (run.db_primary_returned_at && !run.db_promoted_at) return '기존 Primary 복귀 · 전환 미확인'

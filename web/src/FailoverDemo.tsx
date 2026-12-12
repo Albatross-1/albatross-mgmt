@@ -16,9 +16,9 @@ export type DemoRun = { run_id: string; stack_id: string; vpc_id: string; worklo
   standby?: Node | null; db_promoted_at?: string | null; db_write?: DemoWrite | null; db_replica_rejoined_at?: string | null;
   ec2_running_at?: string | null; monitor_start_at?: string | null; monitor_zone?: string | null;
   systemd_restart_at?: string | null; db_primary_returned_at?: string | null; autonomous?: boolean;
-  outage_at: string | null; other_response: Evidence | null; recovered_response: Evidence | null; message: string | null }
+  accepted_at?: string | null; outage_at: string | null; other_response: Evidence | null; recovered_response: Evidence | null; message: string | null }
 type Run = DemoRun
-type WorkloadView = { target: Node | null; standby?: Node | null; message: string | null; run: Run | null;
+type WorkloadView = { target: Node | null; primary?: Node | null; standby?: Node | null; message: string | null; run: Run | null;
   service_enabled: boolean; ec2_enabled: boolean; ec2_message?: string | null; autonomous_recovery?: boolean }
 type View = { stack_id: string; vpc_id: string | null; scope?: FailoverScope; message?: string | null;
   workloads?: Partial<Record<Workload, WorkloadView>>; active_run?: Run | null }
@@ -42,7 +42,7 @@ async function request<T>(path: string, signal: AbortSignal, body?: object, key?
     } }),
   })
   const payload = await response.json().catch(() => null)
-  if (!response.ok) throw new DemoRequestError(payload?.detail?.message ?? '장애 시연 요청을 확인하지 못했습니다.', response.status)
+  if (!response.ok) throw new DemoRequestError(payload?.detail?.message ?? '모의 장애 요청을 확인하지 못했습니다.', response.status)
   return payload as T
 }
 
@@ -58,6 +58,9 @@ function Result({ run }: { run: Run }) {
     </span>
   </>
   return <div className="availability-drill-result" data-phase={run.phase}>
+    {run.workload === 'db' && run.db_promoted_at && run.standby && <p className="demo-promotion" role="status">
+      리더 변경 · {run.target.name} → {run.standby.name}
+    </p>}
     {steps.length || run.message ? <details>
       <summary>{status}<span className="demo-toggle">상세<ChevronDown size={15} aria-hidden="true" /></span></summary>
       <div className="demo-details">
@@ -80,8 +83,9 @@ function Target({ node, role }: { node: Node; role?: string }) {
   </p>
 }
 
-export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy, onObservation }: {
+export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy, onObservation, onPrimary }: {
   stackId: string; vpcId: string; nodeId: string; workload: Workload; busy: boolean; onObservation: (run?: DemoRun) => void
+  onPrimary: (current?: { vpc: string; selected: string; id: string }) => void
 }) {
   const base = '/api/stacks/' + encodeURIComponent(stackId) + '/failover-demo'
   const scope: FailoverScope = { vpc_id: vpcId, node_id: nodeId, workload }
@@ -111,6 +115,13 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy, onObserva
     onObservation(!loadError && run?.autonomous ? run : undefined)
     return () => onObservation(undefined)
   }, [run, loadError, onObservation])
+  const primaryId = !loadError && workload === 'db' ? candidate?.primary?.id : undefined
+  useEffect(() => {
+    if (!primaryId) return
+    onPrimary({ vpc: vpcId, selected: nodeId, id: primaryId })
+    return () => onPrimary(undefined)
+  }, [onPrimary, primaryId, nodeId, vpcId])
+
   const activeRun = scoped?.active_run ?? (isActive(run) ? run : undefined)
   const disabled = busy || isActive(activeRun) || sending || Boolean(loadError) || !scoped
 
@@ -150,7 +161,8 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy, onObserva
             } }
           })
           setLoadError('')
-          if (progress.outage_at && !current.outage_at && isActive(progress)) {
+          if (isActive(progress) && ((progress.outage_at && !current.outage_at)
+            || (progress.db_promoted_at && !current.db_promoted_at))) {
             nextFullRead = 0
             return 0
           }
@@ -181,8 +193,8 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy, onObserva
         setLoadError(error instanceof DemoRequestError && error.status === 404
           ? '시연 정보 없음 · 스택과 API 버전을 확인하세요.'
           : error instanceof Error && error.name === 'TimeoutError'
-            ? '조회 지연 · 자동 재시도 중'
-            : error instanceof Error ? error.message : '장애 시연 상태를 읽지 못했습니다.')
+            ? '상태 조회가 늦어 다시 확인 중입니다.'
+            : error instanceof Error ? error.message : '모의 장애 상태를 읽지 못했습니다.')
         nextFullRead = 0
         return idlePollInterval
       }
@@ -200,16 +212,26 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy, onObserva
     return !disabled && canStartDemo(scope, kind, candidate)
   }
 
-  function confirm(kind: Kind, button: HTMLButtonElement) {
-    setSubmitError('')
-    if (!candidate?.target || !allowed(kind)) {
-      setRequested(kind)
-      refreshStatus.current()
-      return
+  // Open immediately. Only a matching, permitted read can populate the target.
+  // Once shown, keep that selection frozen even when the DB changes leaders.
+  useEffect(() => {
+    if (!requested || selected || disabled || !dialog.current?.open || !candidate?.target) return
+    const checked = { vpc_id: vpcId, node_id: nodeId, workload }
+    if (canStartDemo(checked, requested, candidate)) {
+      setSelected({ scope: checked, kind: requested, target: candidate.target, standby: candidate.standby })
     }
-    setRequested(undefined)
+  }, [requested, selected, disabled, candidate, vpcId, nodeId, workload])
+
+  function confirm(kind: Kind, button: HTMLButtonElement) {
+    if (dialog.current?.open || mutation.current || isActive(activeRun)) return
+    setSubmitError('')
+    setRequested(kind)
     trigger.current = button
-    setSelected({ scope, kind, target: candidate.target, standby: candidate.standby })
+    if (candidate?.target && allowed(kind)) {
+      setSelected({ scope, kind, target: candidate.target, standby: candidate.standby })
+    } else if (view || loadError) {
+      refreshStatus.current()
+    }
     dialog.current?.showModal()
   }
 
@@ -234,7 +256,8 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy, onObserva
       })
     } catch (error) {
       if (error instanceof DemoRequestError && error.status < 500) pending.current = undefined
-      if (!controller.signal.aborted) setSubmitError(error instanceof Error ? error.message : '장애 시연을 요청하지 못했습니다.')
+      if (!controller.signal.aborted) setSubmitError(error instanceof DemoRequestError
+        ? error.message : '중지 요청의 접수 여부를 다시 확인합니다.')
     } finally {
       version.current++
       mutation.current = undefined
@@ -266,7 +289,7 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy, onObserva
   const changed = selected && !reviewed(selected)
   const notice = isActive(activeRun) ? (isActive(run) ? '' : '이 VPC에서 다른 시연 진행 중')
     : busy ? '인프라·서비스 작업 후 시연할 수 있습니다.'
-    : !scoped ? view?.message ?? (!loadError ? '시연 준비 확인 중' : '')
+    : !scoped ? view?.message ?? (!loadError ? '상태 확인 중' : '')
     : candidate && candidate.autonomous_recovery !== true ? '자체 복구 확인을 위해 관리 API를 업데이트하세요.'
     : candidate?.target?.id !== nodeId ? candidate?.message || scoped.message || '시연 조건 미확인'
     : ''
@@ -278,11 +301,12 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy, onObserva
   }
   const serviceReason = reason('service')
   const serverReason = reason('ec2')
-  const confirmationNotice = changed ? '대상이 바뀌었습니다. 다시 선택하세요.'
+  const confirmationNotice = requested && !selected ? reason(requested)
+    : changed ? '대상이 바뀌었습니다. 다시 선택하세요.'
     : selected && !allowed(selected.kind) ? reason(selected.kind) : ''
   return <section className="node-failover-demo" aria-labelledby={dialogId + '-heading'}>
     <div className="demo-heading">
-      <h3 id={dialogId + '-heading'} ref={heading} tabIndex={-1}>장애 시연 <span className="demo-target">{services[workload]}</span></h3>
+      <h3 id={dialogId + '-heading'} ref={heading} tabIndex={-1}>모의 장애</h3>
       <button type="button" className="demo-refresh" disabled={sending}
         onClick={() => refreshStatus.current()}>다시 확인</button>
     </div>
@@ -300,21 +324,18 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy, onObserva
         {serviceReason && <p className="demo-block" role="status"><strong>서비스 중지</strong> · {serviceReason}</p>}
         {serverReason && <p className="demo-block" role="status"><strong>서버 중지</strong> · {serverReason}</p>}
       </>)}
-    {requested && !sending && !isActive(activeRun) && !loadError && !submitError && <p className="demo-block subtle" role="status">
-      {allowed(requested) ? `${actionLabels[requested]} 준비 완료 · 다시 눌러 확인하세요.`
-        : '상태만 조회했습니다. 중지 요청은 보내지 않았습니다.'}
-    </p>}
     <p role="alert" className="demo-block subtle" hidden={!submitError && !loadError}>{submitError || loadError}</p>
-    {sending && <p className="demo-block subtle" role="status">요청 확인 중</p>}
-    {run && <Result key={run.run_id} run={run} />}
+    {sending && <p className="demo-block subtle" role="status">중지 요청 전송 중</p>}
+    {!sending && run && <Result key={run.run_id} run={run} />}
     <dialog ref={dialog} className="console-terraform-dialog demo-confirm" role="alertdialog"
       onKeyDown={(event) => { if (event.key === 'Escape') event.stopPropagation() }}
       aria-labelledby={dialogId} aria-describedby={dialogId + '-description'} onClose={() => {
+        setRequested(undefined)
         setSelected(undefined)
         if (trigger.current?.disabled) heading.current?.focus()
         else trigger.current?.focus()
       }}>
-      <h3 id={dialogId}>{selected ? actionLabels[selected.kind] : '장애 시연'}</h3>
+      <h3 id={dialogId}>{requested ? actionLabels[requested] : '모의 장애'}</h3>
       <div className="demo-confirm-body" id={dialogId + '-description'}>{selected && <>
         <div>
           <Target node={selected.target} role={selected.standby ? 'Primary' : undefined} />
@@ -329,7 +350,7 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy, onObserva
           <span>{selected.scope.workload === 'db' && '연결과 트랜잭션이 끊길 수 있습니다. '}자동 복구는 보장되지 않습니다.</span>
         </p>
       </>}</div>
-      <p className="demo-confirm-block" role="status">{confirmationNotice}</p>
+      <p className="demo-confirm-block" data-checking={!view && !loadError && !busy} role="status">{confirmationNotice}</p>
       <div className="inventory-actions">
         <button type="button" className="btn btn-outline ops-button" autoFocus onClick={() => dialog.current?.close()}>취소</button>
         <button type="button" className="btn btn-danger ops-button"
