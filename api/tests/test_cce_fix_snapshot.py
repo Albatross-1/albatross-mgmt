@@ -8,6 +8,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from app.audit_api import fetch_selection
+from app.audit_models import FixDescription
 from app.audit_runner import AuditSettings, FIX_HELPER, FIX_INDEX, FIX_PIN
 from app.audit_source import RepositorySelection
 
@@ -29,6 +30,25 @@ def metadata(code, consent=None):
         "command_template": [*command, "--apply", *([consent] if consent else [])],
         "rollback_command": [*command, "--rollback", "--backup-id", "<backup_id>"],
     }
+
+
+class GuideMetadataTest(TestCase):
+    def test_validated_platform_commands_survive_api_serialization(self):
+        guide = metadata("U-15")
+        guide.update(mode="manual", guide_only=True, command_template=["sudoedit", "/etc/example"],
+                     rollback_command=["sudo", "cp", "/root/backup", "/etc/example"],
+                     platform_commands=[{
+                         "platform": "Debian/Ubuntu",
+                         "command_template": ["sudoedit", "/etc/debian-example"],
+                         "rollback_command": ["sudo", "cp", "/root/backup", "/etc/debian-example"],
+                     }])
+        description = FixDescription.model_validate(fix.describe(guide, "U-15"))
+        self.assertEqual(description.model_dump()["platform_commands"], guide["platform_commands"])
+        with self.assertRaisesRegex(ValueError, "안내 전용"):
+            fix.arguments({"metadata": guide, "code": "U-15"})
+        guide["platform_commands"][0]["command_template"] = ["sudoedit", "<unknown>"]
+        with self.assertRaisesRegex(ValueError, "입력값"):
+            fix.describe(guide, "U-15")
 
 
 class SnapshotTest(TestCase):

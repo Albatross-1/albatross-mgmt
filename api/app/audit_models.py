@@ -78,6 +78,12 @@ class FixInput(BaseModel):
     required: bool
 
 
+class FixPlatformCommands(BaseModel):
+    platform: str
+    command_template: list[str]
+    rollback_command: list[str]
+
+
 class FixDescription(BaseModel):
     mode: Literal["auto", "manual"]
     description: str
@@ -87,6 +93,7 @@ class FixDescription(BaseModel):
     command_template: list[str]
     rollback_command: list[str]
     inputs: list[FixInput]
+    platform_commands: list[FixPlatformCommands] = Field(default_factory=list)
 
 
 class ChangeEvidence(BaseModel):
