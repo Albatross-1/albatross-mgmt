@@ -35,7 +35,7 @@ Terraform은 네트워크와 서버만 만듭니다. Nginx, API 앱, PostgreSQL,
 
 - **SSH 공개 키:** 팀 설치 프로그램이 만든 `/opt/albatross/team-terraform.pub`를 자동으로 찾습니다.
 - **ALB 접속 허용 IP:** 관리 VM의 개인 입력 파일에 `edge_ipv4_cidrs`로 적습니다. 비워 두면 ALB 접속이 모두 닫힙니다.
-- **Telegram 알림(선택):** Amazon 구성과 같은 Parameter Store 경로 `/albatross-amazon/telegram/bot-token`, `/albatross-amazon/telegram/chat-id`를 읽습니다. Amazon 구성용으로 이미 값을 넣었다면 따로 준비할 것이 없습니다. 값은 모니터링 서버가 처음 켜질 때 한 번 읽으므로, 값을 넣기 전에 만든 스택은 다시 구성해야 알림이 켜집니다. 알림에 서버 이름이 들어가서 같은 채팅방에서도 어느 스택인지 구분됩니다. 경로는 `telegram_ssm_prefix`로 바꿀 수 있습니다.
+- **Telegram 알림(선택)** · [VM의 두 환경변수](../../docs/operations/team-install.md#telegram-알림-설정)를 설정하면 새 모니터링 서버를 만들 때 관리 API가 SSM에 저장합니다. Amazon과 같은 계정·리전에서 기본 경로 `/albatross-amazon/telegram`을 공유합니다. 이미 SSM에 등록했다면 두 변수를 비워 둡니다. 기존 서버는 첫 부팅 이후 새 값을 자동으로 읽지 않습니다.
 
 새 DB 백업 버킷 이름은 `team.auto.tfvars`의 `albatross-db` 접두사로 시작합니다. 웹에서 VPC를 지워도 버킷은 남습니다. 같은 스택을 다시 구성하면 그 버킷을 이어 씁니다. [DB 백업 운영 가이드](../../ansible/docs/db-operations.md#patroni의-s3-백업)
 

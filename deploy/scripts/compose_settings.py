@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
+from uuid import uuid4
 
 
 ASSIGNMENT = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
@@ -106,6 +107,33 @@ def write_private(path, content):
             temporary.unlink(missing_ok=True)
 
 
+def sync_telegram_file(path, settings):
+    """Only the API sees this existing read-only directory. Never render secrets in Compose."""
+    target = ops_path(path, settings) / "secrets/console-auth/telegram.json"
+    token = value(settings.get("TELEGRAM_BOT_TOKEN", "")).strip()
+    chat = value(settings.get("TELEGRAM_CHAT_ID", "")).strip()
+    if not token and not chat and not target.exists():
+        return
+    payload = {"token": token, "chat": chat, "prefix": value(settings.get("TELEGRAM_SSM_PREFIX", "")).strip()}
+    if target.is_symlink() or target.parent.is_symlink() or target.parent.parent.is_symlink():
+        raise ValueError("Telegram 설정 파일의 경로를 확인하세요.")
+    if target.exists():
+        try:
+            current = json.loads(target.read_text(encoding="utf-8"))
+            if not isinstance(current, dict) or not current.pop("generation", None) or current.keys() != payload.keys():
+                raise ValueError
+        except ValueError:
+            raise ValueError("기존 telegram.json이 자동 생성 파일인지 확인하세요.") from None
+        if not token and not chat:
+            target.unlink()
+            return
+        if current == payload and target.stat().st_mode & 0o777 == 0o600:
+            return
+    if token or chat:
+        # Bind approval to a random generation, never a digest of the secret.
+        write_private(target, json.dumps({**payload, "generation": str(uuid4())}))
+
+
 def write_changes(path, old, changes, remove=()):
     updated = [line for line in old.splitlines()
                if not ((match := ASSIGNMENT.fullmatch(line)) and (match[1] in changes or match[1] in remove))]
@@ -202,6 +230,8 @@ def main():
         changes = aws_profile_change(path, settings)
         if args.runtime_defaults:
             changes.update(monitoring_mount_change(settings))
+            if not args.check:
+                sync_telegram_file(path, settings)
         if changes and not args.check:
             write_changes(path, old, changes)
         print(len(changes))

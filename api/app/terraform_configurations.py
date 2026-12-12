@@ -49,6 +49,7 @@ class ConfigurationPlan(BaseModel):
     status: Literal["planning", "ready", "no_changes", "failed"]
     changes: list[PlannedResourceChange] = Field(default_factory=list)
     blocked_changes: list[BlockedResourceChange] = Field(default_factory=list)
+    telegram_sync: bool = False
     expires_at: AwareDatetime | None = None
     error: str | None = None
 
@@ -63,6 +64,7 @@ class SavedConfigurationPlan(BaseModel):
     preview: ConfigurationPlan
     state: StateFingerprint
     isolated: bool = False
+    telegram_generation: UUID | None = None
     retained_backup_bucket: str | None = None
 
 

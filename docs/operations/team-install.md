@@ -33,6 +33,12 @@ Windows의 8080 포트를 이미 쓰고 있다면 포워딩의 첫 번째 포트
 
 기존 VM은 같은 프로젝트 이름과 운영 디렉터리를 유지합니다. [개인 복구와 이미지 핀](team-deploy.md) · [외부 Terraform·Ansible 설정](lifecycle.md) · [CCE 준비](cce-audit.md)
 
+### Telegram 알림 설정
+
+`target-v2-amazon`과 `target-v2-ubuntu`에서 Grafana 장애·복구 알림을 받으려면 모니터링 서버를 만들기 전에 관리 VM의 `deploy/.env`에 `TELEGRAM_BOT_TOKEN`과 `TELEGRAM_CHAT_ID`를 입력합니다. `update`는 VM에 설정을 준비하고, 새 모니터링 서버를 만드는 계획을 승인하면 관리 API가 SSM에 저장합니다.
+
+[기존 VM 업데이트, 채팅 ID 입력, SSM 권한과 알림 확인 방법](../../deploy/README.md)
+
 ### 3. 내 AWS 계정 연결
 
 홈, 운영 현황, AWS 비용 중 하나에서 **AWS 로그인**을 누릅니다. 연결 팝업에서 공식 AWS 로그인과 필요한 MFA를 마치면 원래 보고 있던 화면의 AWS 정보가 갱신됩니다. 팝업을 차단한 브라우저에서는 같은 탭으로 진행할 수 있습니다. 연결이 만료되면 같은 버튼으로 다시 로그인합니다.

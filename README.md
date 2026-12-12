@@ -53,6 +53,8 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8080:127.0.0.1:8080 mgmt-test
 
 ### 3. AWS 연결과 Terraform Plan
 
+Grafana 알림을 받으려면 새 모니터링 서버를 만들기 전에 [텔레그램 설정 안내](deploy/README.md)를 따라 관리 VM의 `deploy/.env`에 봇 토큰과 채팅 ID를 입력하고 `update`를 실행하세요. 기존 SSM 값을 그대로 쓰려면 두 칸을 비워 둡니다.
+
 1. 관리 화면에서 **AWS 로그인**을 눌러 본인 AWS 계정으로 로그인하고 필요한 MFA를 마칩니다.
 2. **운영 현황 → VPC 추가 → 새 VPC**에서 이름과 리전을 입력하고 Terraform 구성을 선택합니다. 서울(`ap-northeast-2`)에서 확인할 때는 `target-v2-ubuntu`를 선택했습니다. 기존 스택이 있으면 해당 스택을 선택합니다.
 3. **인프라 구성 → 계획 확인**에서 추가·변경·삭제 건수를 봅니다. Plan 확인은 여기서 끝입니다. **승인하고 적용**을 눌러야 실제 AWS 반영이 시작됩니다.

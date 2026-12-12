@@ -14,6 +14,7 @@ export type TerraformConfigurations = { configurations: Configuration[]; active_
 export type TerraformConfigurationPlan = Omit<TerraformPlan, 'status'> & {
   configuration_id: string
   status: TerraformPlan['status'] | 'no_changes'
+  telegram_sync?: boolean
   blocked_changes?: { address: string; action: string }[]
 }
 type ReviewedPlan = TerraformPlan | TerraformConfigurationPlan

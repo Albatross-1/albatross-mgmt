@@ -96,6 +96,12 @@
 - 팀 Compose의 `worktree`는 두 창이 공유하는 읽기·쓰기 마운트의 스택 폴더다. 웹에서 저장한 파일은 다음 Plan 생성 시 포함된다. 등록 변수와 state는 기존 운영 경로에서 읽는다.
 - 개인 VM에서 Ansible 작업 트리를 명시적으로 켜면 같은 배포 엔드포인트가 요청할 때의 소스를 실행 기록에 고정한다. 호스트 워커는 일치하는 스냅샷으로 가동하고, 주기 점검은 설치된 커밋의 프로브를 사용한다. 고정 지문을 사용하는 기존 배포는 기존 흐름을 유지한다.
 
+### 모니터링 서버 생성 시 Telegram 설정
+
+- V2 Amazon·Ubuntu의 루트 `aws_instance.monitoring` 생성이 포함된 구성 Plan에 VM 설정이 있으면 `telegram_sync: true`를 반환한다. 입력한 두 값은 API의 전용 파일에서만 읽고 Plan, 실행 환경, 실행 기록과 로그에 전달하지 않는다. Terraform은 `telegram_ssm_prefix` 경로를 `sensitive`로 표시한다.
+- 승인한 구성과 상태를 확인한 다음 Terraform 실행 전에 같은 프로필과 리전으로 SSM 두 값을 비교해 달라진 값만 저장한다. 승인 뒤 설정이 바뀌면 재승인을 요구한다. 계획 확인, 변경 없음, 삭제, 다른 구성에서는 쓰지 않는다. 기존 SSM을 쓸 때는 API가 접근하지 않는다.
+- 오류 코드는 `telegram_invalid`, `telegram_prefix_mismatch`, `telegram_changed`, `telegram_sync_failed`로 제한한다. 외부 예외 원문과 실제 경로는 사용자 응답에서 제외한다.
+
 ## Ansible 배포와 복원 진행
 
 ### 등록 스택의 Ansible 서비스 배포
