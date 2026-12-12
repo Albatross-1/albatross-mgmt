@@ -48,6 +48,32 @@ def bundle_paths(code, libraries):
             *(f"fix/{file}" for file, codes in DEPENDENCIES.items() if code in codes))
 
 
+def validate_guide(document):
+    variants = document.get("platform_commands", [])
+    if (document["mode"] != "manual" or document["requires_consent"]
+            or not isinstance(variants, list)):
+        raise ValueError("CCE 수동 안내 메타데이터가 올바르지 않습니다.")
+    inputs = {item["name"] for item in document["inputs"]}
+    platforms = set()
+    placeholders = set()
+    for variant in variants:
+        platform = variant.get("platform") if isinstance(variant, dict) else None
+        if not isinstance(platform, str) or not platform.strip() or platform in platforms:
+            raise ValueError("CCE 배포판별 안내를 확인하세요.")
+        platforms.add(platform)
+    for variant in [document, *variants]:
+        for key in ("command_template", "rollback_command"):
+            argv = variant.get(key)
+            if not isinstance(argv, list) or not argv or not all(
+                isinstance(arg, str) and arg.strip() and not any(ch in arg for ch in "\r\n\0")
+                for arg in argv
+            ):
+                raise ValueError("CCE 수동 명령 템플릿이 올바르지 않습니다.")
+            placeholders.update(re.findall(r"<([^<>]+)>", " ".join(argv)))
+    if placeholders != inputs or len(inputs) != len(document["inputs"]):
+        raise ValueError("CCE 수동 명령의 입력값을 확인하세요.")
+
+
 def describe(document, code):
     if (not isinstance(document, dict) or document.get("schema_version") != 1
             or document.get("contract_version") != 2 or document.get("code") != code
@@ -65,6 +91,12 @@ def describe(document, code):
                 or not all(isinstance(item.get(key), str) and item[key] for key in ("name", "format", "description"))
                 or "example" not in item):
             raise ValueError("CCE 입력 메타데이터가 올바르지 않습니다.")
+    guide_only = document.get("guide_only", False)
+    if type(guide_only) is not bool or (not guide_only and "platform_commands" in document):
+        raise ValueError("CCE 안내 전용 표시가 올바르지 않습니다.")
+    if guide_only:
+        validate_guide(document)
+        return document
     script = f"fix/{check_name(code)}-fix.sh"
     command = ["sudo", script, "--apply", *([flag] if flag else [])]
     for item in document["inputs"]:
@@ -147,6 +179,8 @@ def stage(repo, sha, code, destination):
 
 def arguments(request):
     metadata = describe(request["metadata"], request["code"])
+    if metadata.get("guide_only"):
+        raise ValueError("안내 전용 항목입니다. --describe의 수동 조치 명령을 확인하세요.")
     operation = request["operation"]
     if operation not in ("dry-run", "apply", "rollback"):
         raise ValueError("CCE fix 작업 모드를 확인하세요.")

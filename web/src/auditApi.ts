@@ -31,6 +31,7 @@ export type FixDescription = {
   requires_consent: boolean
   command_template: string[]
   rollback_command: string[]
+  platform_commands?: { platform: string; command_template: string[]; rollback_command: string[] }[]
   inputs: { name: string; format: string; description: string; example: unknown; required: boolean }[]
 }
 export type FixResult = {

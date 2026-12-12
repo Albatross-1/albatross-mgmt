@@ -18,9 +18,11 @@ Linux 기본 점검은 설치된 systemd 유닛을 확인해 Unix·Nginx·Postgr
 
 ## UNIX 항목 조치
 
-관리 앱은 승인한 CCE-UNIX SHA에서 점검과 조치 스크립트를 함께 동기화합니다. UNIX 보고서는 계약 v2와 유효한 `--describe`를 확인한 항목에 Ansible 명령을 표시합니다. `remediate-kisa.yml`은 대상 한 대에 선택한 fix와 같은 SHA의 점검 파일을 임시로 복사합니다.
+관리 앱은 승인한 CCE-UNIX SHA에서 점검과 조치 스크립트를 함께 동기화합니다. UNIX 보고서는 계약 v2와 `--describe` 메타데이터를 확인한 항목에 조치 실행 또는 수동 안내를 표시합니다. `remediate-kisa.yml`은 실행할 fix와 같은 SHA의 점검 파일을 대상 한 대에 임시로 복사합니다.
 
 기본은 미리보기입니다. `kisa_apply=true`로 적용하고 `kisa_rollback=true`와 `kisa_backup_id`로 백업을 복구합니다. SSH·인증·shadow에 영향을 주는 항목에는 운영자 동의가 필요합니다. [UNIX 명령과 기존 백업 복구](../docs/cce-remediation.md)
+
+안내 전용 항목은 콘솔에서 대상 배포판에 맞는 적용·복구 명령을 확인할 수 있습니다. 운영자가 원본을 보관하고 명령을 직접 실행합니다. `remediate-kisa.yml`은 안내 전용 항목의 작업 요청을 거부합니다.
 
 ## 팀 점검 스크립트 등록
 
