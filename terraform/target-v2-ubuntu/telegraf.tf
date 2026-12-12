@@ -22,12 +22,14 @@ locals {
   }
 
   node_user_data = "#cloud-config\n${yamlencode({
+    timezone    = "Asia/Seoul"
     write_files = local.telegraf_boot_files
     runcmd      = local.telegraf_start
   })}"
 
   workload_user_data = {
     for name, node in var.instances : name => "#cloud-config\n${yamlencode({
+      timezone = "Asia/Seoul"
       write_files = concat(local.telegraf_boot_files, [
         {
           path        = "/opt/albatross/telegraf-service-health.sh"
