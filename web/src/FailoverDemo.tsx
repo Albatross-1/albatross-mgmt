@@ -1,4 +1,6 @@
+import { ChevronDown, CircleCheck, CircleHelp, CircleX, Clock3, TriangleAlert } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
+import { resultLabel, resultSteps } from './failoverPresentation'
 import { canStartDemo, sameFailoverScope } from './failoverScope'
 import type { DemoAction as Kind, FailoverScope, Workload } from './failoverScope'
 import { formatTime } from './time'
@@ -27,10 +29,6 @@ const services = { web: 'Nginx', api: 'FastAPI', db: 'PostgreSQL' }
 const actionLabels: Record<Kind, string> = { service: '모의 서비스 중지', ec2: '모의 서버 중지' }
 const isActive = (run?: Run | null) => run?.phase === 'requested' || run?.phase === 'running' || run?.phase === 'restoring'
 const idlePollInterval = 5_000
-const phases: Record<Phase, string> = {
-  requested: 'AWS 요청 확인 중', running: '시연 중', restoring: '복구 확인 중',
-  completed: '장애 전환 및 복구 확인', unverified: '관측 결과 확인 필요', failed: '시연 실패',
-}
 
 class DemoRequestError extends Error {
   constructor(message: string, readonly status: number) { super(message) }
@@ -48,32 +46,38 @@ async function request<T>(path: string, signal: AbortSignal, body?: object, key?
   return payload as T
 }
 
-function Observation({ label, evidence }: { label: string; evidence: Evidence }) {
-  return <p>{label} · {evidence.node.name} ({evidence.node.zone}) · HTTP {evidence.http_status} ·{' '}
-    <time dateTime={evidence.requested_at}>{formatTime(Date.parse(evidence.requested_at))} KST</time>
-  </p>
-}
-
-function EvidenceTime({ at }: { at: string }) {
-  return <time dateTime={at}>{formatTime(Date.parse(at))} KST</time>
-}
-
 function Result({ run }: { run: Run }) {
-  const workload = run.workload ?? 'web'
-  return <div className="availability-drill-result" aria-label={`${workloadNames[workload]} 시연 관측 결과`}>
-    <p role="status"><strong>{actionLabels[run.kind]} · {phases[run.phase]}</strong></p>
-    {run.message && <p>{run.message}</p>}
-    {run.outage_at && <p>중지 관측 · {run.target.name} · <EvidenceTime at={run.outage_at} /></p>}
-    {run.other_response && <Observation label="다른 AZ 응답" evidence={run.other_response} />}
-    {run.db_promoted_at && run.standby && <p>새 Primary 승격 · {run.standby.name} · <EvidenceTime at={run.db_promoted_at} /></p>}
-    {run.db_write && <p>Writer 쓰기 확인 · {run.db_write.node.name} · {run.db_write.via.name} 경유 · <EvidenceTime at={run.db_write.observed_at} /></p>}
-    {run.systemd_restart_at && <p>systemd 재시작 확인 · <EvidenceTime at={run.systemd_restart_at} /></p>}
-    {run.monitor_start_at && <p>모니터링 서버가 EC2 시작 요청 · {run.monitor_zone} · <EvidenceTime at={run.monitor_start_at} /></p>}
-    {run.db_primary_returned_at && <p>기존 Primary 쓰기·복제 확인 · <EvidenceTime at={run.db_primary_returned_at} /></p>}
-    {run.ec2_running_at && <p>EC2 재기동 · {run.target.name} · <EvidenceTime at={run.ec2_running_at} /></p>}
-    {run.db_replica_rejoined_at && <p>기존 DB 복제 재합류 · {run.target.name} · <EvidenceTime at={run.db_replica_rejoined_at} /></p>}
-    {run.recovered_response && <Observation label={`원래 ${workloadNames[workload]} 응답 복귀`} evidence={run.recovered_response} />}
+  const steps = resultSteps(run)
+  const icon = run.phase === 'completed' ? <CircleCheck /> : run.phase === 'failed' ? <CircleX />
+    : run.phase === 'unverified' ? <CircleHelp /> : <Clock3 />
+  const status = <>
+    <span className="demo-result-icon" aria-hidden="true">{icon}</span>
+    <span className="demo-result-title" role="status">
+      <span>{run.kind === 'service' ? '서비스 중지' : '서버 중지'}</span>
+      <strong>{resultLabel(run)}</strong>
+    </span>
+  </>
+  return <div className="availability-drill-result" data-phase={run.phase}>
+    {steps.length || run.message ? <details>
+      <summary>{status}<span className="demo-toggle">상세<ChevronDown size={15} aria-hidden="true" /></span></summary>
+      <div className="demo-details">
+        {run.message && <p>{run.message}</p>}
+        {steps.length > 0 && <ol aria-label="시연 기록">
+          {steps.map(({ at, label, note }) => <li key={label}>
+            <time dateTime={at}>{formatTime(Date.parse(at))} KST</time>
+            <span>{label}{note && <small>{note}</small>}</span>
+          </li>)}
+        </ol>}
+      </div>
+    </details> : <div className="demo-progress">{status}</div>}
   </div>
+}
+
+function Target({ node, role }: { node: Node; role?: string }) {
+  return <p className="demo-confirm-target">
+    {role && <span>{role}</span>}<strong>{node.name}</strong>
+    <span>{node.zone}</span><code>{node.id}</code>
+  </p>
 }
 
 export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy, onObservation }: {
@@ -155,11 +159,11 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy, onObserva
         const data = await request<View>(details, signal)
         if (obsolete()) return idlePollInterval
         if (data?.stack_id !== stackId || (data.vpc_id !== null && data.vpc_id !== vpcId)) {
-          throw new Error('현재 VPC의 시연 대상을 다시 확인하세요.')
+          throw new Error('VPC와 대상을 다시 확인하세요.')
         }
-        if (!data.scope) throw new Error('선택한 서버의 시연 상태를 확인하려면 관리 API를 업데이트하세요.')
+        if (!data.scope) throw new Error('관리 API를 업데이트하세요.')
         if (!sameFailoverScope(data.scope, { vpc_id: vpcId, node_id: nodeId, workload })) {
-          throw new Error('선택한 서버와 시연 조회 결과가 다릅니다. 서버를 다시 선택하세요.')
+          throw new Error('조회 대상이 다릅니다. 서버를 다시 선택하세요.')
         }
         setView(data)
         setLoadError('')
@@ -175,9 +179,9 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy, onObserva
       } catch (error) {
         if (obsolete()) return idlePollInterval
         setLoadError(error instanceof DemoRequestError && error.status === 404
-          ? '선택한 서버의 시연 정보를 찾지 못했습니다. 스택과 관리 API 버전을 확인하세요.'
+          ? '시연 정보 없음 · 스택과 API 버전을 확인하세요.'
           : error instanceof Error && error.name === 'TimeoutError'
-            ? '시연 준비 상태 조회가 지연되고 있습니다. AWS 연결을 확인하세요.'
+            ? '조회 지연 · 자동 재시도 중'
             : error instanceof Error ? error.message : '장애 시연 상태를 읽지 못했습니다.')
         nextFullRead = 0
         return idlePollInterval
@@ -260,47 +264,50 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy, onObserva
   }
 
   const changed = selected && !reviewed(selected)
-  const notice = isActive(activeRun) ? (isActive(run) ? '' : '이 VPC에서 다른 시연이 진행 중입니다.')
-    : busy ? '인프라 또는 예시 서비스 작업이 끝난 뒤 시연할 수 있습니다.'
-    : !scoped ? view?.message ?? (!loadError ? '선택한 서버의 시연 가능 여부를 확인 중입니다.' : '')
-    : candidate && candidate.autonomous_recovery !== true ? '관리 API를 자체 복구 관측을 지원하는 버전으로 업데이트하세요.'
-    : candidate?.target?.id !== nodeId ? candidate?.message || scoped.message || '선택한 EC2의 시연 조건을 확인하지 못했습니다.'
+  const notice = isActive(activeRun) ? (isActive(run) ? '' : '이 VPC에서 다른 시연 진행 중')
+    : busy ? '인프라·서비스 작업 후 시연할 수 있습니다.'
+    : !scoped ? view?.message ?? (!loadError ? '시연 준비 확인 중' : '')
+    : candidate && candidate.autonomous_recovery !== true ? '자체 복구 확인을 위해 관리 API를 업데이트하세요.'
+    : candidate?.target?.id !== nodeId ? candidate?.message || scoped.message || '시연 조건 미확인'
     : ''
   const reason = (kind: Kind) => {
     if (loadError || notice) return loadError || notice
     if (allowed(kind)) return ''
     return (kind === 'ec2' ? candidate?.ec2_message : candidate?.message)
-      || candidate?.message || '대상 서버와 자동 복구 설정을 확인하세요.'
+      || candidate?.message || '대상과 복구 설정을 확인하세요.'
   }
-  const confirmationNotice = changed ? '시연 대상이 변경됐습니다. 창을 닫고 새 대상을 확인하세요.'
+  const serviceReason = reason('service')
+  const serverReason = reason('ec2')
+  const confirmationNotice = changed ? '대상이 바뀌었습니다. 다시 선택하세요.'
     : selected && !allowed(selected.kind) ? reason(selected.kind) : ''
   return <section className="node-failover-demo" aria-labelledby={dialogId + '-heading'}>
     <div className="demo-heading">
-      <h3 id={dialogId + '-heading'} ref={heading} tabIndex={-1}>장애 시연</h3>
+      <h3 id={dialogId + '-heading'} ref={heading} tabIndex={-1}>장애 시연 <span className="demo-target">{services[workload]}</span></h3>
       <button type="button" className="demo-refresh" disabled={sending}
         onClick={() => refreshStatus.current()}>다시 확인</button>
     </div>
-    <p className="demo-target">{services[workload]} · <code>{nodeId}</code></p>
-    <div className="inventory-actions">
+    <div className="inventory-actions demo-actions">
       {(['service', 'ec2'] as const).map((kind) => <button key={kind} type="button" className="btn btn-outline ops-button"
         aria-haspopup="dialog" disabled={sending || isActive(activeRun)}
         data-ready={allowed(kind)} onClick={(event) => confirm(kind, event.currentTarget)}>
         {actionLabels[kind]}
       </button>)}
     </div>
-    <p className="subtle" role="status" hidden={!notice}>{notice}</p>
-    {!notice && !loadError && !sending && !isActive(activeRun) && (['service', 'ec2'] as const).map((kind) =>
-      !allowed(kind) && <p key={kind} className="demo-block" role="status">
-        <strong>{kind === 'service' ? '서비스' : '서버'} 중지</strong> · {reason(kind)}
-      </p>)}
-    {requested && !sending && !isActive(activeRun) && <p className="subtle" role="status">
-      {allowed(requested) ? `${actionLabels[requested]} 준비가 끝났습니다. 버튼을 다시 눌러 대상을 확인하세요.`
-        : `${actionLabels[requested]} 준비 상태를 다시 조회했습니다. 중지 요청은 보내지 않았습니다.`}
+    <p className="demo-block subtle" role="status" hidden={!notice || !!loadError}>{notice}</p>
+    {!notice && !loadError && !sending && !isActive(activeRun) && (serviceReason && serviceReason === serverReason
+      ? <p className="demo-block" role="status">{serviceReason}</p>
+      : <>
+        {serviceReason && <p className="demo-block" role="status"><strong>서비스 중지</strong> · {serviceReason}</p>}
+        {serverReason && <p className="demo-block" role="status"><strong>서버 중지</strong> · {serverReason}</p>}
+      </>)}
+    {requested && !sending && !isActive(activeRun) && !loadError && !submitError && <p className="demo-block subtle" role="status">
+      {allowed(requested) ? `${actionLabels[requested]} 준비 완료 · 다시 눌러 확인하세요.`
+        : '상태만 조회했습니다. 중지 요청은 보내지 않았습니다.'}
     </p>}
-    <p role="alert" className="subtle" hidden={!submitError && !loadError}>{submitError || loadError}</p>
-    {sending && <p className="subtle" role="status">{phases.requested}</p>}
-    {run && <Result run={run} />}
-    <dialog ref={dialog} className="console-terraform-dialog" role="alertdialog"
+    <p role="alert" className="demo-block subtle" hidden={!submitError && !loadError}>{submitError || loadError}</p>
+    {sending && <p className="demo-block subtle" role="status">요청 확인 중</p>}
+    {run && <Result key={run.run_id} run={run} />}
+    <dialog ref={dialog} className="console-terraform-dialog demo-confirm" role="alertdialog"
       onKeyDown={(event) => { if (event.key === 'Escape') event.stopPropagation() }}
       aria-labelledby={dialogId} aria-describedby={dialogId + '-description'} onClose={() => {
         setSelected(undefined)
@@ -308,17 +315,21 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy, onObserva
         else trigger.current?.focus()
       }}>
       <h3 id={dialogId}>{selected ? actionLabels[selected.kind] : '장애 시연'}</h3>
-      <div id={dialogId + '-description'}>{selected && <>
-        <p><strong>{selected.target.name}</strong> · {selected.target.zone} · <code>{selected.target.id}</code></p>
-        {selected.standby && <p>전환 대상 Standby · {selected.standby.name} · {selected.standby.zone} · <code>{selected.standby.id}</code></p>}
+      <div className="demo-confirm-body" id={dialogId + '-description'}>{selected && <>
+        <div>
+          <Target node={selected.target} role={selected.standby ? 'Primary' : undefined} />
+          {selected.standby && <Target node={selected.standby} role="Standby" />}
+        </div>
         <p>{selected.kind === 'ec2'
-          ? '선택한 EC2 한 대를 중지합니다. 모니터링 서버가 중지를 감지해 같은 EC2를 다시 켜는지 확인합니다.'
+          ? 'EC2 중지 후 모니터링 서버가 재기동을 시도합니다.'
           : selected.scope.workload === 'db'
-            ? '현재 Primary의 PostgreSQL을 비정상 종료합니다. 연결과 진행 중인 트랜잭션이 끊길 수 있습니다. Patroni의 역할 결정과 쓰기·복제 복구를 확인합니다.'
-            : `선택한 EC2의 ${services[selected.scope.workload]} 프로세스를 비정상 종료합니다. systemd 재시작과 실제 응답 복귀를 확인합니다.`}</p>
-        <p>콘솔은 복구를 예약하거나 실행하지 않습니다. 자체 복구에 실패하면 중지가 계속될 수 있습니다.</p>
+            ? 'PostgreSQL 강제 종료 후 Patroni가 복구를 시도합니다.'
+            : `${services[selected.scope.workload]} 강제 종료 후 systemd가 재시작을 시도합니다.`}</p>
+        <p className="demo-warning"><TriangleAlert size={15} aria-hidden="true" />
+          <span>{selected.scope.workload === 'db' && '연결과 트랜잭션이 끊길 수 있습니다. '}자동 복구는 보장되지 않습니다.</span>
+        </p>
       </>}</div>
-      <p role="status">{confirmationNotice}</p>
+      <p className="demo-confirm-block" role="status">{confirmationNotice}</p>
       <div className="inventory-actions">
         <button type="button" className="btn btn-outline ops-button" autoFocus onClick={() => dialog.current?.close()}>취소</button>
         <button type="button" className="btn btn-danger ops-button"

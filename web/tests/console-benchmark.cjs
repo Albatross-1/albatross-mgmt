@@ -94,13 +94,13 @@ async function failover(page) {
   const confirmation = panel.getByRole('alertdialog')
   await panel.getByRole('button', { name: '모의 서비스 중지', exact: true }).click({ timeout })
   await confirmation.waitFor()
-  assert.match(await confirmation.innerText(), /systemd 재시작/)
+  assert.match(await confirmation.innerText(), /Nginx 강제 종료 후 systemd가 재시작을 시도/)
   assert.doesNotMatch(await confirmation.innerText(), /[0-9]+(분|초) 뒤|자동 시작을 예약/)
   await confirmation.getByRole('button', { name: '취소' }).click()
   assert.equal(posts.length, 0)
   await panel.getByRole('button', { name: '모의 서버 중지', exact: true }).click({ timeout })
   await confirmation.waitFor()
-  assert.match(await confirmation.innerText(), /모니터링 서버가 중지를 감지해 같은 EC2/)
+  assert.match(await confirmation.innerText(), /EC2 중지 후 모니터링 서버가 재기동을 시도/)
   await startMarks(page)
   const accepted = page.waitForResponse((response) =>
     response.request().method() === 'POST' && response.url().endsWith('/failover-demo'), { timeout })
@@ -109,13 +109,19 @@ async function failover(page) {
   assert.equal(response.status(), 202, (await response.text()).slice(0, 240))
   const requestMs = Math.round(response.request().timing().responseEnd)
   const result = '.availability-drill-result'
-  const [progress, stopped, alternate] = await Promise.all([
-    paint(page, result, '시연 중'), paint(page, result, '중지 관측'), paint(page, result, '다른 AZ 응답'),
+  const progress = await paint(page, result, '시연 중')
+  const details = panel.locator(result + ' details')
+  await details.waitFor()
+  assert.equal(await details.evaluate(el => el.open), false)
+  await details.locator('summary').click()
+  assert.equal(await details.evaluate(el => el.open), true)
+  const [stopped, alternate] = await Promise.all([
+    paint(page, result + ' .demo-details', '중지 관측'), paint(page, result + ' .demo-details', '다른 AZ 응답'),
   ])
   assert.equal(await panel.getByRole('button', { name: '지금 복구' }).count(), 0)
-  const monitorStart = await paint(page, result, '모니터링 서버가 EC2 시작 요청')
+  const monitorStart = await paint(page, result, '모니터링 서버의 EC2 시작 요청')
   const [resumed, recovered, finish] = await Promise.all([
-    paint(page, result, 'EC2 재기동'), paint(page, result, '응답 복귀'), paint(page, result, '장애 전환 및 복구 확인'),
+    paint(page, result, 'EC2 재기동'), paint(page, result, '응답 복귀'), paint(page, result, '전환·복구 확인'),
   ])
   await page.locator('.node-status-line').filter({ hasText: '시연 · 응답 복귀' }).first().waitFor()
   page.off('request', capture)
