@@ -3,6 +3,10 @@ import { ArrowLeft, ArrowRight, ChevronDown, Database, FileText, ShieldCheck } f
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ReportSections } from '../../AppShell'
+import { RecoveryTimeline } from '../recovery/RecoveryTimeline'
+import { useRecoveryQuery } from '../recovery/ManualRecoveryControl'
+import { recoveryPath } from '../recovery/manualRecovery'
+import type { History } from '../recovery/recoveryReport'
 import { IncidentActivity } from './IncidentActivity'
 import type { ManagedStack } from '../stacks/stackScope'
 import { cceUnavailable, duration, eventDurations, getIncident, incidentDate, incidentHref, incidentStages, incidentState, listIncidents, objectiveStatus } from './incidentData'
@@ -198,6 +202,10 @@ function CurrentCce({ detail }: { detail: IncidentDetail }) {
 
 export function Incidents({ id, report, stackSelector, stack }: { id?: string; report: boolean; stackSelector?: ReactNode; stack?: ManagedStack }) {
   const { list, detail, error } = useIncidents(id)
+  const [selected, select] = useState('')
+  const managed = stack && (stack.vpc_id || stack.configuration_id || stack.vpc_mode === 'new')
+  const recovery = useRecoveryQuery<History>(managed ? recoveryPath(stack.stack_id) + '/runs' : undefined)
+  const history = stack?.vpc_id && stack.vpc_id !== recovery.data?.vpc ? undefined : recovery.data
   const incident = detail?.incident
   const state = incident && incidentState(incident)
   return (
@@ -212,7 +220,10 @@ export function Incidents({ id, report, stackSelector, stack }: { id?: string; r
         </div>}
       </header>
       {stackSelector}
-      {!report && stack && <IncidentActivity stack={stack} incidents={list ?? (error ? [] : undefined)} />}
+      {stack && <RecoveryTimeline key={stack.stack_id} stack={stack} report={report}
+        selected={selected} select={select} history={history} error={recovery.error} />}
+      {!report && stack && <IncidentActivity stack={stack} incidents={list ?? (error ? [] : undefined)}
+        runs={history?.runs ?? []} select={select} recoveryPending={Boolean(managed && !history && !recovery.error)} />}
       {report && <ReportSections incident />}
       {(incident || Boolean(list?.length)) && <div className="incident-toolbar">
         {list && <IncidentSelect items={list} id={id || incident?.id} report={report} />}

@@ -163,6 +163,11 @@ def secure_directory(path, mode=0o700):
 def release_files(source):
     values = {}
     additional = ("api/app/stack_state.py",) if (source / "api/app/stack_state.py").is_file() else ()
+    # Original releases do not contain service recovery. Load both files together
+    # when staging a release that includes the extension.
+    recovery = ("api/app/recovery_policy.py", "deploy/scripts/example-service-recovery.yml")
+    if any((source / name).exists() for name in recovery):
+        additional += recovery
     for name in (*RUNTIME_FILES, *additional):
         path = source / name
         if path.resolve(strict=True) != path:
@@ -212,7 +217,7 @@ def check_image(docker, image, uid):
         "--tmpfs", "/tmp:rw,nosuid,nodev,mode=1777,size=32m", "--cap-drop", "ALL",
         "--security-opt", "no-new-privileges", "--user", uid, "--env", "HOME=/tmp",
         "--entrypoint", "/bin/sh", image, "-ec", "command -v ssh >/dev/null && ansible-playbook --version",
-    ], "릴리스 이미지에서 Ansible과 SSH 클라이언트를 실행할 수 없습니다.")
+    ], "릴리스 이미지에서 Ansible과 SSH 클라이언트를 실행할 수 없습니다.", timeout=90)
 
 
 @contextmanager
@@ -226,7 +231,16 @@ def idle_workspace(path, lock=False):
         with closing(sqlite3.connect(database.resolve().as_uri() + f"?mode={mode}", uri=True, timeout=2)) as connection:
             if lock:
                 connection.execute("BEGIN IMMEDIATE")
-            if connection.execute("SELECT 1 FROM deployments WHERE status IN ('queued', 'running') LIMIT 1").fetchone():
+            deployments = connection.execute(
+                "SELECT 1 FROM deployments WHERE status IN ('queued', 'running') LIMIT 1"
+            ).fetchone()
+            recovery_schema = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='recovery_runs'"
+            ).fetchone()
+            recovery = recovery_schema and connection.execute(
+                "SELECT 1 FROM recovery_runs WHERE status IN ('queued', 'auto_queued', 'running') LIMIT 1"
+            ).fetchone()
+            if deployments or recovery:
                 raise Busy("Ansible 작업이 대기 중이거나 실행 중입니다. 완료 후 다시 업데이트하세요.")
             yield
     except sqlite3.OperationalError as error:

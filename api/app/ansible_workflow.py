@@ -5,7 +5,7 @@ import json
 import re
 import sqlite3
 from contextlib import closing, contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -31,6 +31,10 @@ OPTIONAL_DEPLOYMENT_FILES = (
     "roles/example_web/files/albatross-nginx-runtime.conf",
 )
 RUNNING = ("queued", "running")
+RECOVERY_QUEUE_AGE = timedelta(minutes=2)
+AUTO_RECOVERY_COOLDOWN = timedelta(minutes=5)
+AUTO_RECOVERY_WINDOW = timedelta(hours=1)
+AUTO_RECOVERY_LIMIT = 3
 REVISION = re.compile(r"[0-9a-f]{64}")
 PUBLIC_PATH = re.compile(r"[a-zA-Z0-9_./-]{1,180}")
 PRIVATE_PART = re.compile(r"(?:^|[./_-])(?:secrets?|vault|private|credentials|inventory|known_hosts|id_rsa|id_ed25519)(?:[./_-]|$)", re.I)
@@ -146,6 +150,41 @@ class DeploymentStore:
                 stack TEXT PRIMARY KEY, state_digest TEXT NOT NULL, observed_at TEXT NOT NULL,
                 vpc TEXT, state TEXT NOT NULL, code TEXT NOT NULL
             )""")
+            connection.execute("""CREATE TABLE IF NOT EXISTS recovery_runs (
+                run_id TEXT PRIMARY KEY, stack TEXT NOT NULL, request TEXT NOT NULL,
+                account TEXT NOT NULL, vpc TEXT NOT NULL, instance_id TEXT NOT NULL,
+                role TEXT NOT NULL, action TEXT NOT NULL, status TEXT NOT NULL,
+                state_digest TEXT NOT NULL, targets TEXT NOT NULL, evidence TEXT NOT NULL,
+                created_at TEXT NOT NULL, updated_at TEXT NOT NULL, code TEXT NOT NULL,
+                UNIQUE(stack, request)
+            )""")
+            connection.execute("""CREATE INDEX IF NOT EXISTS recovery_runs_stack
+                ON recovery_runs(stack, created_at DESC)""")
+            recovery_columns = {row["name"] for row in connection.execute("PRAGMA table_info(recovery_runs)")}
+            if "trigger_kind" not in recovery_columns:
+                connection.execute("ALTER TABLE recovery_runs ADD COLUMN trigger_kind TEXT NOT NULL DEFAULT 'manual'")
+            if "policy_revision" not in recovery_columns:
+                connection.execute("ALTER TABLE recovery_runs ADD COLUMN policy_revision INTEGER")
+            connection.execute("""CREATE TABLE IF NOT EXISTS recovery_events (
+                run_id TEXT NOT NULL, at TEXT NOT NULL, code TEXT NOT NULL
+            )""")
+            connection.execute("""CREATE INDEX IF NOT EXISTS recovery_event_run ON recovery_events(run_id)""")
+            connection.execute("""CREATE TRIGGER IF NOT EXISTS recovery_event_insert AFTER INSERT ON recovery_runs
+                BEGIN INSERT INTO recovery_events VALUES (NEW.run_id, NEW.created_at, NEW.code); END""")
+            connection.execute("""CREATE TRIGGER IF NOT EXISTS recovery_event_change AFTER UPDATE OF code ON recovery_runs
+                WHEN NEW.code <> OLD.code
+                BEGIN INSERT INTO recovery_events VALUES (NEW.run_id, NEW.updated_at, NEW.code); END""")
+            connection.execute("""CREATE TABLE IF NOT EXISTS recovery_workers (
+                stack TEXT PRIMARY KEY, observed_at TEXT NOT NULL
+            )""")
+            connection.execute("""CREATE TABLE IF NOT EXISTS auto_recovery_workers (
+                stack TEXT PRIMARY KEY, observed_at TEXT NOT NULL
+            )""")
+            connection.execute("""CREATE TABLE IF NOT EXISTS recovery_policies (
+                stack TEXT NOT NULL, vpc TEXT NOT NULL, instance_id TEXT NOT NULL,
+                auto_restart INTEGER NOT NULL, maintenance INTEGER NOT NULL, revision INTEGER NOT NULL,
+                PRIMARY KEY (stack, vpc, instance_id)
+            )""")
 
     @contextmanager
     def transaction(self, write=False):
@@ -180,6 +219,182 @@ class DeploymentStore:
             row = connection.execute("SELECT * FROM deployments WHERE stack=? AND status IN (?, ?)",
                                      (stack, *RUNNING)).fetchone()
         return self.response(row) if row else None
+
+    @staticmethod
+    def _expire_recovery(connection):
+        cutoff = (datetime.now(UTC) - RECOVERY_QUEUE_AGE).isoformat()
+        connection.execute("""UPDATE recovery_runs SET status='failed', code='queue_expired', updated_at=?
+            WHERE status IN ('queued', 'auto_queued') AND created_at<?""", (now(), cutoff))
+
+    @staticmethod
+    def _recovery_busy(connection, stack):
+        return connection.execute("""SELECT 1 FROM recovery_runs
+            WHERE stack=? AND status IN ('queued', 'auto_queued', 'running') LIMIT 1""", (stack,)).fetchone() is not None
+
+    def recovery_busy(self, stack):
+        with self.transaction(write=True) as connection:
+            self._expire_recovery(connection)
+            return self._recovery_busy(connection, stack)
+
+    def recovery_heartbeat(self, stacks, *, automatic=False):
+        timestamp = now()
+        rows = [(stack, timestamp) for stack in stacks]
+        with self.transaction(write=True) as connection:
+            connection.execute("DELETE FROM recovery_workers")
+            connection.executemany("INSERT INTO recovery_workers VALUES (?, ?)", rows)
+            connection.execute("DELETE FROM auto_recovery_workers")
+            if automatic:
+                connection.executemany("INSERT INTO auto_recovery_workers VALUES (?, ?)", rows)
+
+    def recovery_available(self, stack, *, automatic=False):
+        table = ("recovery_workers JOIN auto_recovery_workers USING (stack, observed_at)"
+                 if automatic else "recovery_workers")
+        with self.transaction() as connection:
+            worker = connection.execute(f"SELECT observed_at FROM {table} WHERE stack=?", (stack,)).fetchone()
+        return bool(worker and timedelta(0) <= datetime.now(UTC) - datetime.fromisoformat(worker[0])
+                    <= timedelta(seconds=30))
+
+    def recovery_policy(self, stack, vpc, instance_id):
+        with self.transaction() as connection:
+            row = connection.execute("""SELECT auto_restart, maintenance, revision FROM recovery_policies
+                WHERE stack=? AND vpc=? AND instance_id=?""", (stack, vpc, instance_id)).fetchone()
+            return dict(row) if row else dict(auto_restart=False, maintenance=False, revision=0)
+
+    def set_recovery_policy(self, stack, vpc, instance_id, *, auto_restart, maintenance):
+        with self.transaction(write=True) as connection:
+            changed = connection.execute("""INSERT INTO recovery_policies VALUES (?, ?, ?, ?, ?, 1)
+                ON CONFLICT (stack, vpc, instance_id) DO UPDATE SET
+                    auto_restart=excluded.auto_restart, maintenance=excluded.maintenance, revision=recovery_policies.revision+1
+                WHERE recovery_policies.auto_restart<>excluded.auto_restart
+                    OR recovery_policies.maintenance<>excluded.maintenance""",
+                                         (stack, vpc, instance_id, auto_restart, maintenance)).rowcount
+            if changed:
+                connection.execute("""UPDATE recovery_runs SET status='failed', code=?, updated_at=?
+                    WHERE stack=? AND vpc=? AND instance_id=? AND status='auto_queued'""",
+                                   ("maintenance_active" if maintenance else "auto_policy_changed", now(), stack, vpc, instance_id))
+
+    def automatic_recovery_targets(self):
+        with self.transaction() as connection:
+            return connection.execute("""SELECT stack, vpc, instance_id, revision FROM recovery_policies
+                WHERE auto_restart=1 AND maintenance=0 ORDER BY stack, vpc, instance_id""").fetchall()
+
+    def recovery_intent(self, stack, vpc):
+        with self.transaction() as connection:
+            latest = connection.execute("""SELECT action, status, vpc FROM deployments
+                WHERE stack=? ORDER BY rowid DESC LIMIT 1""", (stack,)).fetchone()
+        if latest and latest["action"] == "stop":
+            return "stopped"
+        if latest and (latest["action"], latest["status"], latest["vpc"]) == ("start", "succeeded", vpc):
+            return "running"
+        return "unknown"
+
+    def recovery_run(self, stack, run_id):
+        with self.transaction(write=True) as connection:
+            self._expire_recovery(connection)
+            row = connection.execute("SELECT * FROM recovery_runs WHERE stack=? AND run_id=?",
+                                     (stack, run_id)).fetchone()
+        return dict(row) if row else None
+
+    def restart_counts(self, stack, vpc, instance_id):
+        # Count only confirmed service changes, including runs outside the recent list.
+        with self.transaction() as connection:
+            rows = connection.execute("""SELECT trigger_kind, COUNT(*) AS total FROM recovery_runs
+                WHERE stack=? AND vpc=? AND instance_id=? AND status='succeeded'
+                AND action IN ('restart_nginx', 'restart_fastapi') AND code='service_recovered'
+                GROUP BY trigger_kind""", (stack, vpc, instance_id)).fetchall()
+        return {"automatic": 0, "manual": 0, **{row["trigger_kind"]: row["total"] for row in rows}}
+
+    def recovery_summary(self, stack, vpc):
+        """Aggregate the entire VPC history, independently of the recent list limit."""
+        with self.transaction() as connection:
+            row = connection.execute("""
+                SELECT COUNT(*) AS total,
+                    COUNT(CASE WHEN status='succeeded' THEN 1 END) AS succeeded,
+                    COUNT(CASE WHEN status='failed' THEN 1 END) AS failed,
+                    COUNT(CASE WHEN status='verification_required' THEN 1 END) AS unverified,
+                    AVG(CASE WHEN status='succeeded' AND updated_at >= created_at THEN
+                        CAST(strftime('%s', substr(updated_at,1,19)) AS INTEGER)
+                        - CAST(strftime('%s', substr(created_at,1,19)) AS INTEGER) END) AS mean_seconds
+                FROM recovery_runs WHERE stack=? AND vpc=?""", (stack, vpc)).fetchone()
+        return dict(row)
+
+    def recovery_events(self, run_id):
+        with self.transaction() as connection:
+            return [dict(row) for row in connection.execute(
+                "SELECT at, code FROM recovery_events WHERE run_id=? ORDER BY rowid", (run_id,))]
+
+    def recent_recovery(self, stack, instance_id=None, *, vpc=None):
+        with self.transaction(write=True) as connection:
+            self._expire_recovery(connection)
+            rows = connection.execute("""SELECT * FROM recovery_runs
+                WHERE stack=? AND (? IS NULL OR instance_id=?) AND (? IS NULL OR vpc=?)
+                ORDER BY rowid DESC LIMIT 12""", (stack, instance_id, instance_id, vpc, vpc)).fetchall()
+        return [dict(row) for row in rows]
+
+    @staticmethod
+    def _recovery_replay(connection, stack, request, instance_id, action):
+        row = connection.execute("SELECT * FROM recovery_runs WHERE stack=? AND request=?",
+                                 (stack, request)).fetchone()
+        if row and (row["instance_id"], row["action"]) != (instance_id, action):
+            raise WorkflowError("idempotency_conflict")
+        return dict(row) if row else None
+
+    def recovery_replay(self, stack, request, instance_id, action):
+        with self.transaction(write=True) as connection:
+            self._expire_recovery(connection)
+            return self._recovery_replay(connection, stack, request, instance_id, action)
+
+    def submit_recovery(self, stack, request, instance_id, action, *, account, vpc, role, state_digest, targets, evidence,
+                        policy_revision=None):
+        with self.transaction(write=True) as connection:
+            self._expire_recovery(connection)
+            if prior := self._recovery_replay(connection, stack, request, instance_id, action):
+                return prior
+            if self._recovery_busy(connection, stack) or connection.execute(
+                "SELECT 1 FROM deployments WHERE stack=? AND status IN ('queued', 'running')", (stack,),
+            ).fetchone():
+                raise WorkflowError("deployment_busy")
+            if connection.execute("""SELECT 1 FROM recovery_runs WHERE account=? AND vpc=? AND instance_id=?
+                AND status IN ('queued', 'auto_queued', 'running')""", (account, vpc, instance_id)).fetchone():
+                raise WorkflowError("deployment_busy")
+            trigger, status = "manual", "queued"
+            if policy_revision is not None:
+                # Older workers only claim 'queued' jobs during a rolling update or rollback.
+                trigger, status = "automatic", "auto_queued"
+                if not connection.execute("""SELECT 1 FROM recovery_policies WHERE stack=? AND vpc=? AND instance_id=?
+                    AND auto_restart=1 AND maintenance=0 AND revision=?""",
+                                          (stack, vpc, instance_id, policy_revision)).fetchone():
+                    raise WorkflowError("auto_policy_changed")
+                current = datetime.now(UTC)
+                count, last = connection.execute("""SELECT COUNT(*), MAX(created_at) FROM recovery_runs
+                    WHERE account=? AND vpc=? AND instance_id=? AND trigger_kind='automatic' AND created_at>=?""",
+                                                 (account, vpc, instance_id, (current - AUTO_RECOVERY_WINDOW).isoformat())).fetchone()
+                if count >= AUTO_RECOVERY_LIMIT or (last and last > (current - AUTO_RECOVERY_COOLDOWN).isoformat()):
+                    raise WorkflowError("auto_cooldown")
+            run_id, timestamp = str(uuid4()), now()
+            connection.execute("""INSERT INTO recovery_runs (run_id, stack, request, account, vpc, instance_id,
+                role, action, status, state_digest, targets, evidence, created_at, updated_at, code, trigger_kind, policy_revision)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)""",
+                               (run_id, stack, request, account, vpc, instance_id, role, action, status, state_digest,
+                                encode(targets), encode(evidence), timestamp, timestamp, trigger, policy_revision))
+            return dict(connection.execute("SELECT * FROM recovery_runs WHERE run_id=?", (run_id,)).fetchone())
+
+    def claim_recovery(self, stack):
+        with self.transaction(write=True) as connection:
+            self._expire_recovery(connection)
+            row = connection.execute("""SELECT * FROM recovery_runs WHERE stack=? AND status IN ('queued', 'auto_queued')
+                AND NOT EXISTS (SELECT 1 FROM recovery_runs WHERE stack=? AND status='running')
+                ORDER BY rowid LIMIT 1""", (stack, stack)).fetchone()
+            if row is None:
+                return None
+            connection.execute("""UPDATE recovery_runs SET status='running', code='preflight', updated_at=?
+                WHERE run_id=?""", (now(), row["run_id"]))
+            return dict(row)
+
+    def record_recovery(self, run_id, code, status="running"):
+        with self.transaction(write=True) as connection:
+            connection.execute("""UPDATE recovery_runs SET code=?, status=?, updated_at=?
+                WHERE run_id=? AND status='running'""", (code, status, now(), run_id))
 
     def has_successful_start(self, stack, excluding):
         # A completed start can have created database credentials. A stop cannot.
@@ -217,7 +432,8 @@ class DeploymentStore:
                     raise WorkflowError("invalid_retry")
             current = connection.execute(
                 "SELECT id FROM deployments WHERE stack=? AND status IN (?, ?)", (stack, *RUNNING)).fetchone()
-            if current:
+            self._expire_recovery(connection)
+            if current or self._recovery_busy(connection, stack):
                 raise WorkflowError("deployment_busy")
             timestamp = now()
             ident = str(uuid4())
@@ -267,11 +483,16 @@ class DeploymentStore:
                 run["source_files"] = json.loads(claimed["source_files"])
             return run
 
-    def record(self, ident, step, status, code, *, vpc=None, vpn=None, finished=None):
+    def record(self, ident, step, status, code, *, vpc=None, vpn=None, finished=None, recovery_nodes=()):
         with self.transaction(write=True) as connection:
             row = connection.execute("SELECT * FROM deployments WHERE id=? AND status='running'", (ident,)).fetchone()
             if row is None:
                 return
+            if finished == "succeeded" and row["action"] == "start" and row["vpc"]:
+                # A later deployment must respect each operator's opt-out and maintenance flag.
+                connection.executemany("""INSERT OR IGNORE INTO recovery_policies
+                    (stack, vpc, instance_id, auto_restart, maintenance, revision) VALUES (?, ?, ?, 1, 0, 1)""",
+                    [(row["stack"], row["vpc"], node) for node in recovery_nodes])
             events = json.loads(row["events"])
             observed = now()
             events.append({"seq": len(events) + 1, "step": step, "status": status, "code": code, "observed_at": observed})
@@ -281,7 +502,9 @@ class DeploymentStore:
                 (encode(events), observed, finished or "running", vpc, vpn, finished, ident))
 
     def interrupted(self):
-        with self.transaction() as connection:
+        with self.transaction(write=True) as connection:
             rows = connection.execute("SELECT id FROM deployments WHERE status='running'").fetchall()
+            connection.execute("""UPDATE recovery_runs SET status='verification_required',
+                code='worker_interrupted', updated_at=? WHERE status='running'""", (now(),))
         for row in rows:
             self.record(row["id"], "deployment", "failed", "worker_interrupted", finished="failed")

@@ -22,6 +22,16 @@ export function runningServiceNames(node: Pick<AwsInstance, 'id' | 'state'>, obs
     .map(({ name }) => name))
 }
 
+// Only used for labels. Eligibility for probes and audits still requires a healthy response.
+export function displayServiceNames(node: Pick<AwsInstance, 'id' | 'state' | 'role'>, observations: readonly ServiceObservation[] = []) {
+  const running = runningServiceNames(node, observations)
+  const expected = node.role === 'web' ? 'nginx' : node.role === 'api' ? 'fastapi' : undefined
+  if (!expected || node.state !== 'running') return running
+  const down = observations.some(row => row.node_id === node.id && row.kind === 'service'
+    && row.state === 'unhealthy' && row.name.trim().toLowerCase() === expected)
+  return down ? serviceNames([...running, expected]) : running
+}
+
 export function webNodesFirst<T extends Pick<AwsInstance, 'id'>>(nodes: readonly T[], services: ReadonlyMap<string, readonly string[]>) {
   const web = (node: T) => Number(services.get(node.id)?.includes('NGINX') ?? false)
   return [...nodes].sort((first, second) => web(second) - web(first))

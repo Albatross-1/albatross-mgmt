@@ -44,7 +44,8 @@ from .inventory import (
 )
 from .management_host import ManagementHostMetrics, ManagementHostSampler
 from .observations.aws_inventory import observe_vpc_inventory
-from .observations.routes import observe_nginx_recovery, router as observations_router
+from .observations.routes import observe_nginx_recovery, router as observations_router, service_health
+from .recovery_api import make_router as make_recovery_router, observe_service_recovery
 from .observations.settings import monitoring_directory
 from .operations import OperationRuns, read_operation_runs
 from .recovery_status import WATCH_FILENAME, RecoveryStatus, RecoveryWatch, read_recovery_status, read_recovery_watch
@@ -88,6 +89,7 @@ async def lifespan(app: FastAPI):
         yield
         return
     observers = [asyncio.create_task(observe_failover_demos(demo_catalog, elb_client, ec2_client))]
+    observers.append(asyncio.create_task(observe_service_recovery(ec2_client, recovery_health, recovery_traffic)))
     if monitoring_directory():
         observers.append(asyncio.create_task(observe_nginx_recovery()))
     if os.getenv("MGMT_STACKS_FILE") or all(traffic_probe_settings()):
@@ -192,7 +194,16 @@ def fresh_demo_catalog(stack: StackConfig) -> tuple[AwsInventory, list[Edge]]:
     return inventory, discover_edges(elb_client(stack.region), vpc.id) if vpc else []
 
 
+def recovery_health(stack):
+    return service_health(Response(), stack)
+
+
+def recovery_traffic(stack):
+    return snapshot(elb_client(stack.region), *demo_catalog(stack), "", "", "")
+
+
 app.include_router(make_failover_demo_router(demo_catalog, fresh_demo_catalog, ec2_client, elb_client))
+app.include_router(make_recovery_router(ec2_client, recovery_health, recovery_traffic))
 
 
 @lru_cache(maxsize=8)
