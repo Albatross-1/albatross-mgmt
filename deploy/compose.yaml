@@ -124,6 +124,7 @@ services: # 기본 5개 서비스와 선택 프로필
       MGMT_AUTH_BOOTSTRAP_PASSWORD_FILE: /run/secrets/console-auth/initial-password # 초기 비밀번호는 VM 파일에서 읽습니다.
       MGMT_AUTH_INTERNAL_TOKEN_FILE: /run/secrets/console-metrics-token # 내부 지표 요청용 토큰 파일
       MGMT_TEAM_AWS_SIGNIN_REGION: "${MGMT_TEAM_AWS_SIGNIN_REGION:-us-east-1}" # AWS 로그인 엔드포인트 리전
+      MGMT_CCE_BASELINE_FILE: "${MGMT_CCE_BASELINE_FILE:-/etc/albatross/cce-baseline.json}" # CCE-DBMS 조치 요청에 필요한 기준값 확인. worker와 같은 파일
       MGMT_TEAM_EDGE_IPV4_CIDRS: "${MGMT_TEAM_EDGE_IPV4_CIDRS:-}" # 팀 Terraform에 넘기는 ALB 접속 허용 IPv4 CIDR
       MGMT_AWS_PROJECT: "${MGMT_AWS_PROJECT:-}" # 단일 환경의 기본 AWS Project 태그
       MGMT_DB_RECOVERY_STATUS_FILE: /etc/albatross/database-recovery-status.json # 단일 환경의 DB 복구 상태 파일

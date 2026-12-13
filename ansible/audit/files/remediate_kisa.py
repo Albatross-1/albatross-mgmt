@@ -20,9 +20,6 @@ from kisa_controls import (
     nginx_configuration,
     nginx_directives,
     nginx_settings,
-    postgres_observations,
-    postgres_passwords,
-    postgres_query,
     supported_linux,
     web_observations,
 )
@@ -133,54 +130,9 @@ def nginx_change(control, apply, expected_plan=None):
     return {**outcome(control, True, before, after, "구문 검사와 reload 후 선택한 설정을 검증했습니다."), **plan}
 
 
-def wait_postgres(mode):
-    if postgres_query(read_command, "SELECT pg_reload_conf()") != ["t"]:
-        raise ValueError("PostgreSQL 설정 reload에 실패했습니다.")
-    for _ in range(10):
-        if postgres_query(read_command, "SHOW password_encryption") == [mode]:
-            return
-        time.sleep(0.25)
-    raise ValueError("PostgreSQL 설정 reload 후 기본값을 검증하지 못했습니다.")
-
-
-def postgres_change(apply):
-    control = "D-08"
-    mode, weak = postgres_passwords(read_command)
-    before = ("pass" if mode == "scram-sha-256" and not weak else "fail", f"기본값 {mode} · SCRAM이 아닌 비밀번호 {weak}개")
-    if mode == "scram-sha-256":
-        message = "기존 계정의 비밀번호를 승인된 절차로 재발급하세요." if weak else "SCRAM 설정 기준을 충족합니다."
-        return outcome(control, False, before, before, message)
-    if not apply:
-        return outcome(control, False, before, None, "신규 비밀번호의 기본값을 SCRAM-SHA-256으로 변경할 수 있습니다.")
-    if postgres_query(read_command, "SELECT pg_is_in_recovery()") != ["f"]:
-        raise ValueError("대기 모드 클러스터에서는 설정을 자동 변경하지 않습니다.")
-    prior = postgres_query(
-        read_command,
-        "SELECT setting FROM pg_file_settings WHERE name = 'password_encryption' "
-        "AND sourcefile = current_setting('data_directory') || '/postgresql.auto.conf'",
-    )
-    if prior not in ([], ["md5"], ["scram-sha-256"]):
-        raise ValueError("클러스터의 기존 password_encryption 설정을 확인하세요.")
-    postgres_query(read_command, "ALTER SYSTEM SET password_encryption TO 'scram-sha-256'")
-    try:
-        wait_postgres("scram-sha-256")
-        after = postgres_observations(read_command)[control]
-        if after[0] == "unknown":
-            raise ValueError("변경 후 비밀번호 저장 방식 재확인에 실패했습니다.")
-    except ValueError:
-        restore = f"SET password_encryption TO '{prior[0]}'" if prior else "RESET password_encryption"
-        postgres_query(read_command, f"ALTER SYSTEM {restore}")
-        wait_postgres(mode)
-        raise
-    message = "기본값 적용 완료. 기존 비밀번호가 남으면 계정별 재발급이 필요합니다."
-    return outcome(control, True, before, after, message)
-
-
 def remediate(control, apply, expected_plan=None):
     if control in NGINX_CONTROLS:
         return nginx_change(control, apply, expected_plan)
-    if control == "D-08":
-        return postgres_change(apply)
     raise ValueError(f"조치가 구현되지 않은 항목입니다: {control}")
 
 

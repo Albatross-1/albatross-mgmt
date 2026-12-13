@@ -1,4 +1,4 @@
-"""Materialize reviewed CCE-UNIX fixes on the controller."""
+"""Materialize reviewed CCE-UNIX and CCE-DBMS fixes on the controller."""
 
 import argparse
 import json
@@ -10,8 +10,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 PIN = Path(__file__).with_name("cce_unix_revision.txt")
+DBMS_PIN = Path(__file__).with_name("cce_dbms_revision.txt")
 REMOTE = "https://github.com/Albatross-1/CCE-UNIX.git"
-CODE = re.compile(r"U-[0-9]{2}|linux\.auditd\.service")
+DBMS_REMOTE = "https://github.com/Albatross-1/CCE-DBMS.git"
+CODE = re.compile(r"[UD]-[0-9]{2}|linux\.auditd\.service")
 SHA = re.compile(r"[0-9a-f]{40}")
 BACKUP_ID = re.compile(r"[0-9]{8}T[0-9]{6}Z\.[A-Za-z0-9]{8}")
 CONSENT = {"--accept-access-impact", "--accept-shadow-group-impact"}
@@ -25,7 +27,11 @@ DEPENDENCIES = {
     "fix_uid_options.sh": {"U-05", "U-10"},
     "fix_metadata.sh": {"U-16", "U-18", "U-19", "U-20", "U-21", "U-22", "U-29", "U-37"},
     "fix_auditd_state.py": {"linux.auditd.service"},
+    "fix_pg.sh": {"D-02", "D-03", "D-08", "D-14", "D-26"},
+    "fix_pg.py": {"D-02", "D-03", "D-08", "D-14", "D-26"},
 }
+# --describe에는 동의가 없다고 나오지만 계획 내용에 따라 동의를 요구하는 항목.
+CONDITIONAL_CONSENT = {"D-26"}
 
 
 def run(argv, *, cwd=None):
@@ -35,6 +41,10 @@ def run(argv, *, cwd=None):
 
 def git(root, *args):
     return run(["git", "--no-replace-objects", "-c", f"safe.directory={root.resolve()}", "-C", str(root), *args])
+
+
+def is_dbms(code):
+    return code.startswith("D-")
 
 
 def check_name(code):
@@ -131,20 +141,21 @@ def inspect(root, code):
     return describe(json.loads(run(["/bin/bash", fix, "--describe"], cwd=root)), code)
 
 
-def approved(sha):
-    if not SHA.fullmatch(sha) or sha != PIN.read_text().splitlines()[0]:
-        raise ValueError("승인된 CCE-UNIX SHA를 지정하세요.")
+def approved(sha, dbms=False):
+    if not SHA.fullmatch(sha) or sha != (DBMS_PIN if dbms else PIN).read_text().splitlines()[0]:
+        raise ValueError(f"승인된 {'CCE-DBMS' if dbms else 'CCE-UNIX'} SHA를 지정하세요.")
 
 
-def index(repo, sha):
-    approved(sha)
+def index(repo, sha, dbms=False):
+    approved(sha, dbms)
+    pattern = re.compile(r"fix/(D-[0-9]{2})-fix\.sh" if dbms else r"fix/(U-[0-9]{2}|auditd)-fix\.sh")
     files = blobs(repo, sha)
     libraries = tuple(path for path in files if LIBRARY.fullmatch(path))
     entries = {}
     with TemporaryDirectory(prefix="cce-fix-index-") as scratch:
         root = Path(scratch)
         for path in files:
-            name = re.fullmatch(r"fix/(U-[0-9]{2}|auditd)-fix\.sh", path)
+            name = pattern.fullmatch(path)
             if not name:
                 continue
             code = "linux.auditd.service" if name[1] == "auditd" else name[1]
@@ -162,15 +173,15 @@ def index(repo, sha):
 
 
 def stage(repo, sha, code, destination):
-    approved(sha)
+    approved(sha, is_dbms(code))
     if not CODE.fullmatch(code):
-        raise ValueError("CCE-UNIX 항목 코드를 확인하세요.")
+        raise ValueError("CCE 항목 코드를 확인하세요.")
     with TemporaryDirectory(prefix="cce-fix-source-") as scratch:
         if repo is None:
             repo = Path(scratch)
             git(repo, "init", "--quiet")
             git(repo, "-c", "credential.helper=", "-c", "http.extraHeader=", "fetch", "--quiet",
-                "--no-tags", "--no-recurse-submodules", "--", REMOTE, sha)
+                "--no-tags", "--no-recurse-submodules", "--", DBMS_REMOTE if is_dbms(code) else REMOTE, sha)
         files = blobs(repo, sha)
         libraries = tuple(path for path in files if LIBRARY.fullmatch(path))
         materialize(repo, files, bundle_paths(code, libraries), destination)
@@ -211,7 +222,14 @@ def arguments(request):
         raise ValueError(f"{flag} 동의가 필요합니다.")
     if operation == "apply" and flag:
         options.append(flag)
+    if operation == "apply" and not flag and request["code"] in CONDITIONAL_CONSENT:
+        accepted = [name for name, value in request["consent"].items() if value is True]
+        if set(accepted) - CONSENT:
+            raise ValueError("허용된 동의 옵션만 지정하세요.")
+        options.extend(accepted)
     inputs = request["inputs"]
+    if is_dbms(request["code"]) and inputs:
+        raise ValueError("DBMS 항목은 여기서 --role 등 입력값을 받지 않습니다. 역할을 직접 지정하려면 DB 서버에서 조치 스크립트를 실행하세요.")
     if not isinstance(inputs, dict) or inputs.keys() - (fields.keys() - {"policy-json"}):
         raise ValueError("CCE fix 설명에 있는 입력만 지정하세요.")
     for name, value in inputs.items():
@@ -237,6 +255,19 @@ def arguments(request):
     return options
 
 
+def validate_consent(data):
+    required, flag = data.get("consent_required"), data.get("consent_flag")
+    if type(required) is not bool or (flag not in CONSENT if required else flag is not None):
+        raise ValueError("CCE fix 결과의 동의 정보가 올바르지 않습니다.")
+
+
+def partial(data, rc):
+    """계획한 변경은 적용돼 롤백할 수 있지만 수동 조치가 남은 CCE-DBMS 결과."""
+    return (is_dbms(data["code"]) and rc == 1 and data["operation"] == "apply" and data["outcome"] == "incomplete"
+            and data["reason_code"] == "manual_action_required" and data["changed"]
+            and data.get("backup_id") is not None and data["rollback"] == "not_requested")
+
+
 def validate_result(data, code, operation, rc):
     if (not isinstance(data, dict) or data.get("schema_version") != 1
             or data.get("contract_version") != 2 or data.get("code") != code
@@ -254,6 +285,13 @@ def validate_result(data, code, operation, rc):
                "apply": {("no_change", False, False), ("applied", True, True)},
                "rollback": {("rolled_back", True, True)}}
     outcome = (data["outcome"], data["changed"], backup is not None)
+    if is_dbms(code):
+        # 복제되는 변경은 primary에서만 하므로 standby의 미리보기는 건너뜀으로 끝난다.
+        if data["reason_code"] == "standby_skipped":
+            success["dry-run"].add(("no_change", False, False))
+        validate_consent(data)
+        if data["outcome"] == "incomplete" and data["changed"] and not partial(data, rc):
+            raise ValueError("CCE fix 부분 적용 결과를 확인하세요.")
     if ((rc == 0 and outcome not in success.get(actual, set()))
             or (rc != 0 and data["outcome"] in {"planned", "no_change", "applied"})):
         raise ValueError("CCE fix 종료 코드와 결과가 일치하지 않습니다.")
@@ -273,6 +311,7 @@ def main():
     gather = tasks.add_parser("index")
     gather.add_argument("sha")
     gather.add_argument("repo", type=Path)
+    gather.add_argument("--dbms", action="store_true")
     select = tasks.add_parser("stage")
     select.add_argument("sha")
     select.add_argument("code")
@@ -286,7 +325,7 @@ def main():
     args = parser.parse_args()
     try:
         if args.action == "index":
-            value = index(args.repo, args.sha)
+            value = index(args.repo, args.sha, args.dbms)
         elif args.action == "stage":
             value = stage(args.repo, args.sha, args.code, args.destination)
         elif args.action == "arguments":

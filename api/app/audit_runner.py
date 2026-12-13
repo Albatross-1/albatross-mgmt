@@ -16,7 +16,10 @@ from tempfile import TemporaryDirectory
 
 from pydantic import TypeAdapter
 
-from .audit_models import AuditProgress, AuditRun, CceCheck, FixDescription, FixResult, NodeId, NodeSettings, Observation, Revision, Web16Change
+from .audit_models import (
+    AuditProgress, AuditRun, CceCheck, FixDescription, FixResult, NodeId, NodeSettings, Observation, Revision,
+    Web16Change, is_dbms,
+)
 from .audit_source import (
     AuditUnavailable, BranchSource, CceRepository, REPOSITORIES, RepositoryId,
     RepositorySelection, active_source, audit_base_revision, audit_git,
@@ -28,6 +31,8 @@ PLAYBOOK_FILES = ("audit.yml", "recheck.yml", "files/audit_node.py")
 CONTROL_CATALOG = "files/kisa_controls.json"
 FIX_INDEX = "files/cce_unix_fixes.json"
 FIX_PIN = "files/cce_unix_revision.txt"
+DBMS_FIX_INDEX = "files/cce_dbms_fixes.json"
+DBMS_FIX_PIN = "files/cce_dbms_revision.txt"
 FIX_HELPER = "files/cce_fix_snapshot.py"
 FIX_TASK = "tasks/cce-fix.yml"
 KISA_FILES = ("tasks/kisa-stage.yml", "files/kisa_controls.py", CONTROL_CATALOG)
@@ -37,6 +42,25 @@ WEB16_PLAYBOOK = "remediate-kisa.yml"
 WEB16_SCRIPT = "files/remediate_kisa.py"
 DEFAULT_AUDIT_KEY = "/run/audit-auth/node_key"
 CCE_BASELINE_ENV = "MGMT_CCE_BASELINE_FILE"
+# 값이 없으면 조치할 수 없는 CCE-DBMS 기준값.
+REQUIRED_BASELINE = {"D-02": ("allowed_roles",), "D-03": ("expiry_roles", "max_password_days"), "D-26": ("required_settings",)}
+
+
+@dataclass(frozen=True)
+class FixSource:
+    pin: str
+    index: str
+    directory: str
+
+
+FIX_SOURCES: dict[RepositoryId, FixSource] = {
+    "unix": FixSource(FIX_PIN, FIX_INDEX, "cce-unix"),
+    "dbms": FixSource(DBMS_FIX_PIN, DBMS_FIX_INDEX, "cce-dbms"),
+}
+
+
+def fix_repository(code: str) -> RepositoryId:
+    return "dbms" if is_dbms(code) else "unix"
 
 
 @dataclass(frozen=True)
@@ -68,35 +92,39 @@ class AuditSettings:
             raise AuditUnavailable("고정 커밋의 자동 점검 목록 형식을 확인하세요.") from None
         return controls
 
-    def fix_approval(self) -> RepositorySelection | None:
+    def fix_approval(self, repo_id: RepositoryId = "unix") -> RepositorySelection | None:
+        if repo_id not in FIX_SOURCES:
+            return None
+        name = REPOSITORIES[repo_id].name
         try:
-            contents = self.git("show", f"{self.audit_tree}:{FIX_PIN}").decode("ascii").splitlines()
+            contents = self.git("show", f"{self.audit_tree}:{FIX_SOURCES[repo_id].pin}").decode("ascii").splitlines()
         except AuditUnavailable:
             return None
         except UnicodeError:
-            raise AuditUnavailable("CCE-UNIX 조치 고정 SHA를 확인하세요.") from None
+            raise AuditUnavailable(f"{name} 조치 고정 SHA를 확인하세요.") from None
         if len(contents) != 2 or not re.fullmatch(r"[0-9a-f]{40}", contents[0]):
-            raise AuditUnavailable("CCE-UNIX 조치 고정 SHA와 브랜치를 확인하세요.")
+            raise AuditUnavailable(f"{name} 조치 고정 SHA와 브랜치를 확인하세요.")
         self.git("check-ref-format", f"refs/heads/{contents[1]}")
         return RepositorySelection(revision=contents[0], branch=contents[1])
 
-    def fix_pin(self) -> str | None:
-        approval = self.fix_approval()
+    def fix_pin(self, repo_id: RepositoryId = "unix") -> str | None:
+        approval = self.fix_approval(repo_id)
         return approval.revision if approval else None
 
-    def fix_index(self, sha: str) -> dict:
+    def fix_index(self, sha: str, repo_id: RepositoryId = "unix") -> dict:
         with TemporaryDirectory(prefix="albatross-cce-fix-index-") as directory:
             root = Path(directory)
             (root / Path(FIX_HELPER).name).write_bytes(self.git("show", f"{self.audit_tree}:{FIX_HELPER}"))
-            (root / Path(FIX_PIN).name).write_text(sha, encoding="ascii")
+            (root / Path(FIX_SOURCES[repo_id].pin).name).write_text(sha, encoding="ascii")
             try:
                 result = subprocess.run(
-                    [sys.executable, str(root / Path(FIX_HELPER).name), "index", sha, str(self.repo)],
+                    [sys.executable, str(root / Path(FIX_HELPER).name), "index", sha, str(self.repo),
+                     *(["--dbms"] if repo_id == "dbms" else [])],
                     capture_output=True, stdin=subprocess.DEVNULL, timeout=90, check=True,
                 )
                 return json.loads(result.stdout)
             except (OSError, ValueError, subprocess.SubprocessError):
-                raise AuditUnavailable("승인한 CCE-UNIX 조치 계약을 읽지 못했습니다.") from None
+                raise AuditUnavailable(f"승인한 {REPOSITORIES[repo_id].name} 조치 계약을 읽지 못했습니다.") from None
 
     def repository_index_entries(self, repository: CceRepository, revision: str, approved: set[bytes]) -> list[bytes]:
         listing = self.git("ls-tree", "-rz", revision, "--", "check/")
@@ -136,8 +164,9 @@ class AuditSettings:
                 f"{control['id']}.sh".encode()
                 for control in controls if control["scope"] == repository.scope and control["method"] == "automatic"
             }
-            if repo_id == "unix" and selection.revision == base.fix_pin():
-                fixes = base.fix_index(selection.revision)
+            if selection.revision == base.fix_pin(repo_id):
+                source = FIX_SOURCES[repo_id]
+                fixes = base.fix_index(selection.revision, repo_id)
                 if "linux.auditd.service" in fixes["controls"]:
                     approved.add(b"auditd.sh")
                 listing = self.git("ls-tree", "-rz", selection.revision, "--", "fix/")
@@ -146,11 +175,11 @@ class AuditSettings:
                     metadata, _, path = entry.partition(b"\t")
                     mode, kind, blob = metadata.split()
                     if path in approved_fixes and kind == b"blob" and mode in (b"100644", b"100755"):
-                        changes.append(mode + b" " + blob + b"\tfiles/cce-unix/" + path + b"\0")
+                        changes.append(mode + b" " + blob + f"\tfiles/{source.directory}/".encode() + path + b"\0")
                 content = json.dumps({"revision": fixes["revision"], "controls": fixes["controls"]},
                                      ensure_ascii=False).encode()
                 blob = self.git("hash-object", "-w", "--stdin", data=content).strip()
-                changes.append(b"100644 " + blob + b"\t" + FIX_INDEX.encode() + b"\0")
+                changes.append(b"100644 " + blob + b"\t" + source.index.encode() + b"\0")
             entries = self.repository_index_entries(repository, selection.revision, approved)
             if not entries:
                 empty_scopes.add(repository.scope)
@@ -485,8 +514,9 @@ def build_cce_archive(root: Path, scripts: list[dict], unix_support: tuple[str, 
         for name in ("audit_node.py", "cce_checks.py", "kisa_controls.py", "kisa_controls.json")
     }
     files.update({f"{script['code']}.sh": script["script"] for script in scripts})
-    if (root / FIX_INDEX).is_file():
-        files[Path(FIX_INDEX).name] = FIX_INDEX
+    for source in FIX_SOURCES.values():
+        if (root / source.index).is_file():
+            files[Path(source.index).name] = source.index
     files.update({path.removeprefix("files/checks/unix/"): path for path in unix_support})
     destination = root / "cce-stage.tar.gz"
     with tarfile.open(destination, "w:gz") as archive:
@@ -519,7 +549,8 @@ def run_playbook(
         root = Path(directory)
         web16 = playbook == WEB16_PLAYBOOK and unix_fix is None
         if unix_fix is not None:
-            files_to_archive = (*settings.web16_files(), FIX_HELPER, FIX_PIN, FIX_TASK)
+            files_to_archive = (*settings.web16_files(), FIX_HELPER,
+                                FIX_SOURCES[fix_repository(unix_fix["kisa_control"])].pin, FIX_TASK)
         else:
             files_to_archive = settings.web16_files() if web16 else settings.audit_files()
         checks = None if web16 or unix_fix is not None else settings.scan_checks()
@@ -532,8 +563,9 @@ def run_playbook(
         if checks is not None:
             unix_support = settings.unix_support_files() if any(script["scope"] == "linux" for script in scripts) else ()
             files_to_archive = (*files_to_archive, *CCE_FILES, *unix_support, *(script["script"] for script in scripts))
-            if settings.git("ls-tree", settings.audit_tree, "--", FIX_INDEX).strip():
-                files_to_archive += (FIX_INDEX,)
+            for source in FIX_SOURCES.values():
+                if settings.git("ls-tree", settings.audit_tree, "--", source.index).strip():
+                    files_to_archive += (source.index,)
         archive = settings.git("archive", "--format=tar", settings.audit_tree, *files_to_archive)
         with tarfile.open(fileobj=io.BytesIO(archive)) as files:
             files.extractall(root, filter="data")
@@ -668,18 +700,29 @@ def collect_web16_change(
     raise AuditUnavailable("WEB-16 변경과 서비스 검증 결과를 확인하지 못했습니다.")
 
 
+def missing_baseline(code: str) -> str | None:
+    """조치에 필요한 CCE-DBMS 기준값이 없으면 이유를 돌려준다. UNIX 항목에는 적용하지 않는다."""
+    if code not in REQUIRED_BASELINE:
+        return None
+    entry = cce_baseline().get(code)
+    missing = [key for key in REQUIRED_BASELINE[code] if not (isinstance(entry, dict) and entry.get(key))]
+    return f"{code} 조치에 필요한 기준값({', '.join(missing)})이 없습니다. CCE 점검 기준값 파일을 확인하세요." if missing else None
+
+
 def unix_fix_description(settings: AuditSettings, code: str) -> tuple[str, FixDescription]:
+    repo_id = fix_repository(code)
     try:
-        index = json.loads(settings.git("show", f"{settings.audit_tree}:{FIX_INDEX}"))
+        index = json.loads(settings.git("show", f"{settings.audit_tree}:{FIX_SOURCES[repo_id].index}"))
         revision = index["revision"]
-        if revision != settings.fix_pin():
+        if revision != settings.fix_pin(repo_id):
             raise ValueError
         return revision, FixDescription.model_validate(index["controls"][code])
     except (AuditUnavailable, KeyError, TypeError, ValueError):
-        raise AuditUnavailable("승인된 CCE-UNIX 조치 스냅샷을 동기화하세요.") from None
+        raise AuditUnavailable(f"승인된 {REPOSITORIES[repo_id].name} 조치 스냅샷을 동기화하세요.") from None
 
 
-def collect_unix_fix(run, node, settings, code, operation, *, consent=False, backup_id=None):
+def collect_unix_fix(run, node, settings, code, operation, *, consent=False, backup_id=None, consent_flag=None):
+    """CCE-UNIX 또는 CCE-DBMS 조치를 실행한다. consent_flag는 미리보기 계획이 요구한 조건부 동의 옵션이다."""
     revision, description = unix_fix_description(settings, code)
     if description.mode != "auto":
         raise AuditUnavailable("이 항목은 운영자가 직접 검토해야 합니다.")
@@ -692,12 +735,19 @@ def collect_unix_fix(run, node, settings, code, operation, *, consent=False, bac
                     and isinstance(args[1], str) and re.fullmatch(r"[A-Za-z0-9@._-]+(,[A-Za-z0-9@._-]+)*", args[1])):
                 raise AuditUnavailable("U-38 허용 서비스 목록을 확인하세요.")
             variables["kisa_inputs"] = {"allow-services": args[1]}
+    if is_dbms(code):
+        if operation != "rollback" and (reason := missing_baseline(code)):
+            raise AuditUnavailable(reason)
+        entry = cce_baseline().get(code)
+        if isinstance(entry, dict):
+            variables["kisa_baseline"] = {code: entry}
     if operation == "apply":
-        if description.requires_consent and not consent:
+        flag = description.consent_flag or (consent_flag if is_dbms(code) else None)
+        if (description.requires_consent or flag) and not consent:
             raise AuditUnavailable("조치 영향에 대한 명시적 동의가 필요합니다.")
         variables["kisa_apply"] = True
-        if description.consent_flag and consent:
-            variables["kisa_" + description.consent_flag[2:].replace("-", "_")] = True
+        if flag and consent:
+            variables["kisa_" + flag[2:].replace("-", "_")] = True
     elif operation == "rollback":
         variables.update(kisa_rollback=True, kisa_backup_id=backup_id)
     evidence = run_playbook(run, node, settings, WEB16_PLAYBOOK, 420, unix_fix=variables, capture_fix_failure=True)

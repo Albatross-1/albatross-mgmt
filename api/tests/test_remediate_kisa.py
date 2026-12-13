@@ -16,19 +16,15 @@ finally:
 class RemediateKisaTests(TestCase):
     def test_choices_match_supported_remediations(self):
         self.assertEqual(remediate_kisa.ACTIONABLE, (
-            "WEB-04", "WEB-16", "WEB-18", "WEB-19", "D-08",
+            "WEB-04", "WEB-16", "WEB-18", "WEB-19",
         ))
 
     def test_unsupported_controls_do_not_call_any_change_handler(self):
-        with (
-            patch.object(remediate_kisa, "nginx_change") as nginx,
-            patch.object(remediate_kisa, "postgres_change") as postgres,
-        ):
-            for code in ("U-18", "WEB-05", "D-01", "D-26"):
+        with patch.object(remediate_kisa, "nginx_change") as nginx:
+            for code in ("U-18", "WEB-05", "D-01", "D-08", "D-26"):
                 with self.subTest(code=code), self.assertRaisesRegex(ValueError, code):
                     remediate_kisa.remediate(code, True)
             nginx.assert_not_called()
-            postgres.assert_not_called()
 
     def test_guide_marks_only_implemented_remediations(self):
         remediable = tuple(code for code in CATALOG if guide_for(code)["remediable"])

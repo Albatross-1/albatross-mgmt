@@ -1,5 +1,5 @@
 ---
-- name: Stage an approved CCE-UNIX fix from the controller
+- name: Stage an approved CCE fix from the controller
   block:
     - name: Make a private controller staging directory
       ansible.builtin.tempfile:
@@ -66,6 +66,11 @@
               ('auditd' if kisa_control == 'linux.auditd.service' else kisa_control) ~ '-fix.sh']
              + (kisa_arguments.stdout | from_json) }}
         expand_argument_vars: false
+      # 기준값은 CCE-DBMS 항목에만, 선택한 코드의 값만 넘긴다. UNIX 항목에는 환경 변수를 추가하지 않는다.
+      environment: >-
+        {{ {'ALBATROSS_CCE_BASELINE': ({kisa_control: kisa_baseline[kisa_control]}
+            if kisa_control in (kisa_baseline | default({})) else {}) | to_json}
+           if kisa_control.startswith('D-') else {} }}
       check_mode: false
       register: kisa_fix_result
       failed_when: false
@@ -103,9 +108,15 @@
 
     - name: Report the CCE fix status
       ansible.builtin.debug:
-        msg: "CCE fix {{ kisa_control }} exit={{ kisa_fix_result.rc }}"
+        msg: "CCE fix {{ kisa_control }} exit={{ kisa_fix_result.rc }}{{ ' 부분 적용' if kisa_partial else '' }}"
+      vars:
+        # CCE-DBMS는 수동 조치가 남아도 적용한 변경과 백업을 유지한다. 이때는 실패로 끝내지 않는다.
+        kisa_outcome: "{{ kisa_checked_result.stdout | from_json }}"
+        kisa_partial: >-
+          {{ kisa_control.startswith('D-') and kisa_fix_result.rc == 1 and kisa_outcome.outcome == 'incomplete'
+             and kisa_outcome.changed and kisa_outcome.backup_id is not none }}
       changed_when: (kisa_checked_result.stdout | from_json).changed
-      failed_when: kisa_fix_result.rc != 0
+      failed_when: kisa_fix_result.rc != 0 and not kisa_partial
   always:
     - name: Remove the target staging directory
       ansible.builtin.file:

@@ -7,7 +7,7 @@ import psycopg
 
 from .audit_runner import AuditUnavailable, collect_report, collect_unix_fix, collect_web16_change, load_settings
 from .audit_fixes import actionable
-from .audit_models import FixResult
+from .audit_models import FixResult, is_dbms
 from .audit_store import AuditStore, PendingRun
 from .database_settings import database_dsn
 from .incidents import IncidentStore
@@ -50,6 +50,7 @@ def process_unix_fix(store: AuditStore) -> bool:
     fingerprint = job["enrollment_hash"]
     operation = job["operation"]
     result = None
+    conditional = {}
     try:
         settings, node = registered_target(run, fingerprint)
         if job["code"] == "linux.auditd.service" and not node.allow_auditd_repair:
@@ -59,11 +60,16 @@ def process_unix_fix(store: AuditStore) -> bool:
             fresh = collect_unix_fix(run, node, settings, job["code"], "preview")
             if not actionable(fresh.model_dump()) or (approved.plan, approved.before) != (fresh.plan, fresh.before):
                 raise AuditUnavailable("현재 설정이 미리보기와 다릅니다. 변경 계획을 다시 확인하세요.")
+            if is_dbms(job["code"]) and fresh.consent_required:
+                if not job["consent"]:
+                    raise AuditUnavailable("조치 영향에 대한 명시적 동의가 필요합니다.")
+                conditional = {"consent_flag": fresh.consent_flag}
             settings, node = registered_target(run, fingerprint)
         result = collect_unix_fix(run, node, settings, job["code"], operation,
-                                  consent=job["consent"], backup_id=job["backup_id"])
+                                  consent=job["consent"], backup_id=job["backup_id"], **conditional)
         expected = {"preview": {"planned"}, "apply": {"applied", "no_change", "planned"}, "rollback": {"rolled_back"}}
-        if result.outcome not in expected[operation]:
+        accepted = (operation == "preview" and result.standby_skipped) or (operation == "apply" and result.partial)
+        if result.outcome not in expected[operation] and not accepted:
             raise AuditUnavailable(result.message or f"CCE 조치 결과 {result.outcome}")
         registered_target(run, fingerprint)
     except AuditUnavailable as exc:
@@ -75,7 +81,7 @@ def process_unix_fix(store: AuditStore) -> bool:
         store.fixes.finish(job, result)
         if operation != "preview":
             try:
-                store.enqueue({run.node_id: node}, run.revision, audit_scope="linux")
+                store.enqueue({run.node_id: node}, run.revision, audit_scope=run.audit_scope)
             except PendingRun:
                 pass
     return True

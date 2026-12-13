@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from psycopg.types.json import Jsonb
 
-from .audit_models import AuditRun, FixJob
+from .audit_models import AuditRun, FixJob, is_dbms
 
 FIX_SCHEMA = """
 CREATE TABLE IF NOT EXISTS albatross_audit_fix (
@@ -146,5 +146,6 @@ class FixStore:
     @staticmethod
     def audit_run(job):
         return AuditRun(id=job["source_id"], node_id=job["node_id"], node_name=job["node_name"],
-                        revision=job["revision"], kind="scan", state="succeeded", audit_scope="linux",
+                        revision=job["revision"], kind="scan", state="succeeded",
+                        audit_scope="postgresql" if is_dbms(job["code"]) else "linux",
                         requested_at=job["requested_at"], started_at=None, finished_at=None, error=None)

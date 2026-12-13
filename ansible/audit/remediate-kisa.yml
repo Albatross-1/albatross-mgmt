@@ -9,8 +9,8 @@
       ansible.builtin.assert:
         that:
           - ansible_play_hosts_all | length == 1
-          - kisa_control | default('') is match('^(U-[0-9]{2}|WEB-(04|16|18|19)|D-08|linux\.auditd\.service)$')
-          - not (kisa_rollback | default(false) | bool) or (kisa_control | default('')).startswith('U-') or kisa_control == 'linux.auditd.service'
+          - kisa_control | default('') is match('^(U-[0-9]{2}|D-[0-9]{2}|WEB-(04|16|18|19)|linux\.auditd\.service)$')
+          - not (kisa_rollback | default(false) | bool) or (kisa_control | default('')) is match('^[UD]-') or kisa_control == 'linux.auditd.service'
           - not (kisa_rollback | default(false) | bool) or not (kisa_apply | default(false) | bool)
         fail_msg: "인벤토리에서 --limit으로 호스트 한 대를 선택하고 kisa_control을 지정하세요."
 
@@ -19,17 +19,17 @@
         gather_subset: ['!all', '!min', distribution]
       when: kisa_control == 'U-18'
 
-    - name: Run the approved CCE-UNIX fix
+    - name: Run the approved CCE-UNIX or CCE-DBMS fix
       ansible.builtin.include_tasks: tasks/cce-fix.yml
       vars:
         kisa_operation: >-
           {{ 'dry-run' if ansible_check_mode else
              ('rollback' if kisa_rollback | default(false) | bool else
               ('apply' if kisa_apply | default(false) | bool else 'dry-run')) }}
-      when: kisa_control.startswith('U-') or kisa_control == 'linux.auditd.service'
+      when: kisa_control is match('^[UD]-') or kisa_control == 'linux.auditd.service'
 
-    - name: Run the selected WEB or DB control
-      when: not kisa_control.startswith('U-') and kisa_control != 'linux.auditd.service'
+    - name: Run the selected WEB control
+      when: kisa_control.startswith('WEB-')
       block:
         - name: Stage the assessment and corrective scripts in private
           ansible.builtin.include_tasks: tasks/kisa-stage.yml

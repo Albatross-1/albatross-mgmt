@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { getFixJob, requestFixJob } from './auditApi'
 import type { FixDescription, FixJob } from './auditApi'
 import { FixConfirm } from './FixConfirm'
+import { fixNeedsConsent, fixNodeNotice, fixOutcomeNotice } from './fixPresentation.ts'
 import type { ReportRow } from '../reports/reportDocument'
 
 function CopyCommand({ label, argv }: { label: string; argv: string[] }) {
@@ -97,9 +98,11 @@ export function LiveUnixFixAction({ row, fix, reportId, nodeName, busy, reloadRu
     return () => { controller.abort(); window.clearTimeout(timer) }
   }, [node, code, refresh, reloadRuns])
 
+  const needsConsent = fixNeedsConsent(code, fix, job?.preview)
+
   async function submit(operation: FixJob['operation'], consent = false) {
     if (operation !== 'preview' && !job) return
-    if (operation === 'apply' && fix.requires_consent && !consent) return
+    if (operation === 'apply' && needsConsent && !consent) return
     setAction(operation)
     setError(undefined)
     try {
@@ -119,17 +122,24 @@ export function LiveUnixFixAction({ row, fix, reportId, nodeName, busy, reloadRu
   const preview = job?.source_id === reportId && job.state === 'ready' ? job.preview : null
   const actionable = Boolean(preview?.plan.length && preview.before?.status === 'fail')
   const result = job?.result
+  const nodeNotice = fixNodeNotice(code)
+  const messageClass = code.startsWith('D-') ? 'fix-message-lines' : undefined
+  const previewNotice = fixOutcomeNotice(code, preview)
+  const resultNotice = job?.operation === 'apply' && !pending ? fixOutcomeNotice(code, result) : undefined
   if (row.status !== 'fail' && !job) return null
   return <section className="web16-action" aria-label={`${code} 조치 실행`}>
+    {nodeNotice && <p className="subtle">{nodeNotice}</p>}
     {preview && <div className="web16-plan">
-      <h4>변경 계획</h4>
+      <h4>변경 계획{previewNotice && ` · ${previewNotice.label}`}</h4>
+      {previewNotice && <p>{previewNotice.message}</p>}
       {preview.plan.length ? <ul>{preview.plan.map((line, i) => <li key={i}>{line}</li>)}</ul> : <p>예정된 변경이 없습니다.</p>}
-      {preview.message && <p>{preview.message}</p>}
+      {preview.message && <p className={messageClass}>{preview.message}</p>}
     </div>}
     {result && <div className="web16-plan" role="status">
-      <h4>{job?.operation === 'rollback' && !pending ? '롤백 결과' : '적용 결과'}</h4>
+      <h4>{job?.operation === 'rollback' && !pending ? '롤백 결과' : '적용 결과'}{resultNotice && ` · ${resultNotice.label}`}</h4>
+      {resultNotice && <p>{resultNotice.message}</p>}
       {result.after && <p>재점검 {statusLabels[result.after.status]} · {result.after.evidence}</p>}
-      {result.message && <p>{result.message}</p>}
+      {result.message && <p className={messageClass}>{result.message}</p>}
       {job?.backup_id && <p>백업 ID <code>{job.backup_id}</code></p>}
     </div>}
     {progress && <p className="subtle" role="status">{progressLabels[progress]}</p>}
@@ -137,10 +147,11 @@ export function LiveUnixFixAction({ row, fix, reportId, nodeName, busy, reloadRu
     <div className="button-group">
       {row.status === 'fail' && !job?.backup_id && <button type="button" className="btn btn-outline ops-button" disabled={disabled}
         onClick={() => void submit('preview')}><FileSearch size={16} aria-hidden="true" />{preview ? '계획 다시 확인' : '조치 실행'}</button>}
-      {actionable && <FixConfirm title={`${code} 적용 및 재점검`} consent={fix.requires_consent} disabled={disabled}
+      {actionable && <FixConfirm title={`${code} 적용 및 재점검`} consent={needsConsent} disabled={disabled}
         trigger={<><Wrench size={16} aria-hidden="true" />적용 및 재점검</>} onConfirm={(accepted) => void submit('apply', accepted)}>
         <p><strong>{nodeName}</strong> · {fix.description}</p>
         <p>{fix.impact}</p>
+        {nodeNotice && <p>{nodeNotice}</p>}
       </FixConfirm>}
       {job?.backup_id && <FixConfirm title={`${code} 롤백`} disabled={disabled}
         trigger={<><RotateCcw size={16} aria-hidden="true" />롤백</>} onConfirm={() => void submit('rollback')}>

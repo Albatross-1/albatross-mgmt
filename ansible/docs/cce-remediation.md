@@ -33,7 +33,36 @@ U-01·03·06을 적용하려면 영향을 확인한 뒤 `kisa_accept_access_impa
 
 수동 항목은 대상과 입력값을 확인하고 `kisa_manual_confirm=true`를 전달한 뒤 적용합니다. 입력값은 `kisa_inputs`에 넣습니다. U-10은 예를 들어 `-e '{"kisa_inputs":{"account":["alice:1101"]}}'`로 대상과 새 UID를 지정합니다.
 
-`recheck.yml`은 점검만 실행합니다. 관리 워커가 `target` 인벤토리와 `albatross_cce_archive`, `albatross_report_path`를 준비합니다. auditd를 수정하려면 `kisa_control=linux.auditd.service`를 지정해 조치 플레이북을 사용하세요. WEB-16의 확인한 계획 적용과 나머지 WEB·DBMS 단일 조치는 기존 실행기를 사용합니다.
+`recheck.yml`은 점검만 실행합니다. 관리 워커가 `target` 인벤토리와 `albatross_cce_archive`, `albatross_report_path`를 준비합니다. auditd를 수정하려면 `kisa_control=linux.auditd.service`를 지정해 조치 플레이북을 사용하세요. WEB-16의 확인한 계획 적용과 나머지 WEB 단일 조치는 기존 실행기를 사용합니다.
+
+## PostgreSQL 항목 조치 (CCE-DBMS)
+
+D 항목도 같은 방식으로 조치합니다. 관리 앱은 [CCE-DBMS 고정 SHA 파일](../audit/files/cce_dbms_revision.txt)에 적힌 커밋에서 `check/`와 `fix/`를 함께 가져옵니다. CCE-DBMS `main`이 바뀌어도 이 파일의 SHA를 올리기 전에는 기존 커밋을 사용합니다.
+
+| 항목 | 콘솔 동작 | 실행할 서버 | 필요한 기준값 | 동의 |
+|---|---|---|---|---|
+| D-02 | 허용 목록에 없는 로그인 역할 잠금 | primary | `allowed_roles` | 항상 |
+| D-03 | 지정한 역할에 비밀번호 만료일 설정 | primary | `expiry_roles`, `max_password_days` | 항상 |
+| D-08 | `password_encryption`을 SCRAM으로 변경 | primary와 standby 각각 | 없음 | 없음 |
+| D-14 | 주요 파일 권한 축소 | primary와 standby 각각 | 없음 | 없음 |
+| D-26 | 감사 로그 설정 적용 | primary와 standby 각각 | `required_settings` | 미리보기 계획이 요구할 때 |
+| D-01·04·06·10·11·20·25 | 수동 조치 안내 | 안내에 표시 | 없음 | 없음 |
+
+- 기준값: 점검과 같은 [기준값 파일](../audit/README.md#점검-기준값인자)에서 해당 항목의 값만 서버로 보냅니다. 필요한 값이 없거나 비어 있으면 API가 미리보기와 적용을 `422`로 거부합니다. 롤백에는 기준값이 필요 없습니다. UNIX 항목의 기준값은 조치에 넘기지 않으며, U-38의 허용 서비스 목록만 예외입니다.
+- 건너뜀: D-02와 D-03을 standby에서 실행하면 아무것도 바꾸지 않고 건너뜀으로 표시합니다. primary 서버의 보고서에서 다시 실행하세요.
+- 부분 적용: 자동으로 바꿀 수 있는 설정을 적용했지만 수동 조치가 남은 상태입니다. 실패가 아니며 백업 ID로 롤백할 수 있습니다. 재점검에서는 남은 항목 때문에 취약으로 나올 수 있습니다.
+- 역할 직접 지정: 콘솔과 플레이북은 `--role`을 받지 않습니다. 접속 세션이 있는 역할을 잠그려면 영향을 확인한 뒤 DB 서버에서 CCE-DBMS 조치 스크립트를 직접 실행하세요.
+
+D-02를 실행하기 전에 기준값 `allowed_roles`에 앱 계정 `albatross_app`이 있는지 확인하세요. 빠져 있으면 접속 세션이 없는 순간에 앱 계정이 잠금 대상이 될 수 있습니다.
+
+플레이북을 직접 실행할 때는 기준값을 `kisa_baseline`으로 넘깁니다. D-26에서 동의가 필요하면 `kisa_accept_access_impact=true`도 지정합니다.
+
+```sh
+CCE_SHA=$(head -n 1 files/cce_dbms_revision.txt)
+ansible-playbook -i deployment.json remediate-kisa.yml --limit db-a \
+  -e kisa_control=D-26 -e "kisa_cce_sha=$CCE_SHA" \
+  -e '{"kisa_baseline":{"D-26":{"required_settings":{"log_connections":"on"}}}}'
+```
 
 ## 기존 백업 복구
 

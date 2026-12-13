@@ -39,6 +39,10 @@ export type FixDescription = {
 }
 export type FixResult = {
   outcome: string
+  reason_code?: string | null
+  consent_required?: boolean
+  consent_flag?: string | null
+  backup_id?: string | null
   plan: string[]
   changed: boolean
   message: string

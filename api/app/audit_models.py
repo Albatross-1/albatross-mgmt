@@ -66,8 +66,13 @@ class CceCheck(BaseModel):
     script: str | None = None
 
 
-FixCode = Annotated[str, StringConstraints(pattern=r"^(U-[0-9]{2}|linux\.auditd\.service)$")]
+FixCode = Annotated[str, StringConstraints(pattern=r"^([UD]-[0-9]{2}|linux\.auditd\.service)$")]
+ConsentFlag = Literal["--accept-access-impact", "--accept-shadow-group-impact"]
 BackupId = Annotated[str, StringConstraints(pattern=r"^[0-9]{8}T[0-9]{6}Z\.[A-Za-z0-9]{8}$")]
+
+
+def is_dbms(code: str) -> bool:
+    return code.startswith("D-")
 
 
 class FixInput(BaseModel):
@@ -89,7 +94,7 @@ class FixDescription(BaseModel):
     description: str
     impact: str
     requires_consent: bool
-    consent_flag: Literal["--accept-access-impact", "--accept-shadow-group-impact"] | None
+    consent_flag: ConsentFlag | None
     command_template: list[str]
     rollback_command: list[str]
     inputs: list[FixInput]
@@ -113,6 +118,20 @@ class FixResult(BaseModel):
     message: str
     before: ChangeEvidence | None
     after: ChangeEvidence | None
+    reason_code: str | None = None
+    # CCE-DBMS만 내보낸다. 동의가 필요한지는 미리보기 계획에 따라 달라질 수 있다(D-26).
+    consent_required: bool = False
+    consent_flag: ConsentFlag | None = None
+
+    @property
+    def partial(self) -> bool:
+        """수동 조치가 남았지만 적용한 변경과 백업을 유지하는 CCE-DBMS 결과."""
+        return (is_dbms(self.code) and self.outcome == "incomplete" and self.reason_code == "manual_action_required"
+                and self.changed and self.backup_id is not None and self.rollback == "not_requested")
+
+    @property
+    def standby_skipped(self) -> bool:
+        return is_dbms(self.code) and self.outcome == "no_change" and self.reason_code == "standby_skipped"
 
 
 class FixJob(BaseModel):

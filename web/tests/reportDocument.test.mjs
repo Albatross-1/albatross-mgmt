@@ -52,3 +52,10 @@ test('UNIX remediation commands carry only a validated snapshot SHA', () => {
   assert.equal(remedyCommand({ ...row, guide: { remediable: true, fix_revision: 'bad; argument' } }), undefined)
   assert.match(remedyCommand({ ...row, code: 'linux.auditd.service' }, true), /kisa_control=linux\.auditd\.service .* -e kisa_apply=true$/)
 })
+
+test('DBMS remediation commands need the CCE-DBMS snapshot SHA', () => {
+  const sha = 'b'.repeat(40)
+  const row = { code: 'D-08', assetId: 'db-a', guide: { remediable: true, fix_revision: sha } }
+  assert.equal(remedyCommand(row), `ansible-playbook -i deployment.json remediate-kisa.yml --limit 'db-a' -e kisa_control=D-08 -e kisa_cce_sha=${sha}`)
+  assert.equal(remedyCommand({ ...row, guide: { remediable: true } }), undefined)
+})

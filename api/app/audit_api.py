@@ -5,8 +5,8 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from .audit_models import AuditDetail, AuditRun, AuditTarget, CceCheck, FixCode, FixJob, NodeId, ScanScope, ScopeOption, StartScans, Web16Plan
-from .audit_runner import AuditSettings, AuditUnavailable, load_settings, unix_fix_description
+from .audit_models import AuditDetail, AuditRun, AuditTarget, CceCheck, FixCode, FixJob, NodeId, ScanScope, ScopeOption, StartScans, Web16Plan, is_dbms
+from .audit_runner import FIX_SOURCES, AuditSettings, AuditUnavailable, load_settings, missing_baseline, unix_fix_description
 from .audit_source import (
     BRANCH_PREFIX, PUBLIC_GIT_OPTIONS, REPOSITORIES, AuditSourceBusy, BranchIndex, BranchSource,
     RepositoryId, RepositorySelection, active_source, discover_branches, external_repositories_enabled, publish_source,
@@ -138,7 +138,7 @@ def catalog(request: Request, settings: Settings) -> Catalog:
 
 def fetch_selection(settings: AuditSettings, repo_id: RepositoryId, branch: str, tip: str,
                     *, timeout: int) -> RepositorySelection:
-    approval = settings.fix_approval() if repo_id == "unix" else None
+    approval = settings.fix_approval(repo_id)
     if approval and branch == approval.branch:
         pin = approval.revision
         try:
@@ -238,9 +238,11 @@ def sync_catalog(request: Request, settings: Settings, body: SyncCatalog | None 
             request.app.state.audit_branch_index = indexes
             if automatic:
                 branches = dict.fromkeys(indexes, "main")
-                approval = replace(settings, revision=settings.base_revision, source=None).fix_approval()
-                if approval and "unix" in indexes:
-                    branches["unix"] = approval.branch
+                base = replace(settings, revision=settings.base_revision, source=None)
+                for repo_id in FIX_SOURCES:
+                    approval = base.fix_approval(repo_id)
+                    if approval and repo_id in indexes:
+                        branches[repo_id] = approval.branch
             elif body.repository is not None and body.repository in indexes:
                 branches = {body.repository: body.branch}
             else:
@@ -400,6 +402,13 @@ def queue_unix_fix(settings, node_id, code, operation, **options):
         raise HTTPException(409, "이 노드에는 감사 서비스 조치가 승인되어 있지 않습니다.")
     if operation == "apply" and description.requires_consent and not options.get("consent"):
         raise HTTPException(422, "조치 영향에 대한 명시적 동의가 필요합니다.")
+    if is_dbms(code) and operation != "rollback":
+        if reason := missing_baseline(code):
+            raise HTTPException(422, reason)
+        if operation == "apply" and not options.get("consent"):
+            job = store().fixes.get(node_id, node.fingerprint(), settings.revision, code)
+            if job and job.preview and job.preview.consent_required:
+                raise HTTPException(422, "조치 영향에 대한 명시적 동의가 필요합니다.")
     try:
         return store().fixes.queue(node_id, node, settings.revision, code, operation, **options)
     except StaleFix as exc:

@@ -184,6 +184,7 @@
   .report-mobile-list strong { font-size: .8125rem; font-weight: 550; }
 }
 .fix-consent { display: flex; align-items: start; gap: 8px; margin: 12px 0; }
+.fix-message-lines { white-space: pre-line; overflow-wrap: anywhere; }
 .web16-plan ul { padding-inline-start: 20px; margin-block: 8px; overflow-wrap: anywhere; }
 .unix-manual-fix summary { cursor: pointer; font-weight: 600; }
 .unix-manual-fix[open] summary { margin-bottom: 12px; }

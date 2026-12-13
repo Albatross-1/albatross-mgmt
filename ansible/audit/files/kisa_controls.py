@@ -30,11 +30,18 @@ NGINX_CONTROLS = {
     "WEB-18": "dav_methods",
     "WEB-19": "ssi",
 }
-LEGACY_SERVICE_CONTROLS = (*NGINX_CONTROLS, "D-08")
-try:
-    FIX_INDEX = json.loads(Path(__file__).with_name("cce_unix_fixes.json").read_text(encoding="utf-8"))
-except FileNotFoundError:
-    FIX_INDEX = {"controls": {}}
+LEGACY_SERVICE_CONTROLS = tuple(NGINX_CONTROLS)
+
+
+def load_fix_index(name):
+    try:
+        return json.loads(Path(__file__).with_name(name).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {"controls": {}}
+
+
+FIX_INDEX = load_fix_index("cce_unix_fixes.json")
+DBMS_FIX_INDEX = load_fix_index("cce_dbms_fixes.json")
 
 NGINX_MAIN = Path("/etc/nginx/nginx.conf")
 POSTGRESQL_UNIT = re.compile(r"(?:postgresql(?:-[0-9]+|@[\w.-]*)?|patroni(?:@[\w.-]*)?)\.service")
@@ -75,11 +82,12 @@ def describe(code, scope, status, evidence, assessment):
 
 def guide_for(code):
     entry = CATALOG[code]
-    fix = FIX_INDEX["controls"].get(code)
+    index = DBMS_FIX_INDEX if code.startswith("D-") else FIX_INDEX
+    fix = index["controls"].get(code)
     return {
         "edition": 2026 if entry.get("page") else None,
         "remediable": fix is not None or code in LEGACY_SERVICE_CONTROLS,
-        **({"fix_revision": FIX_INDEX["revision"], "fix": fix} if fix is not None else {}),
+        **({"fix_revision": index["revision"], "fix": fix} if fix is not None else {}),
         **{key: entry[key] for key in ("category", "check", "remediation", "method")},
         **{key: entry[key] for key in ("page", "severity", "script") if key in entry},
     }

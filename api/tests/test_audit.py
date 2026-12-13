@@ -238,6 +238,94 @@ class AuditIntegrationTests(TestCase):
             self.assertIsNone(self.client.get(path).json()["backup_id"])
             self.assertEqual(execute.call_args.kwargs["backup_id"], backup)
 
+    def dbms_scan(self, code):
+        run_id = self.queue_scan(scope="postgresql")
+        report = Observation.model_validate({
+            "audit_scope": "postgresql",
+            "platform": {"id": "ubuntu", "version": "24.04", "label": "Ubuntu 24.04"},
+            "services": [{"name": "PostgreSQL", "unit": "patroni.service"}],
+            "findings": [{"code": code, "scope": "PostgreSQL", "title": "DB 설정", "status": "fail", "evidence": "기준 미충족"}],
+        })
+        self.finish_scan(report)
+        return run_id, report
+
+    @staticmethod
+    def dbms_description(code):
+        return FixDescription(
+            mode="auto", description="DB 조치", impact="영향", requires_consent=False, consent_flag=None, inputs=[],
+            command_template=["sudo", f"fix/{code}-fix.sh", "--apply"],
+            rollback_command=["sudo", f"fix/{code}-fix.sh", "--rollback", "--backup-id", "<backup_id>"],
+        )
+
+    def test_dbms_partial_fix_needs_baseline_and_planned_consent_and_can_roll_back(self):
+        self.ready_catalog()
+        run_id, report = self.dbms_scan("D-26")
+        failure = {"status": "fail", "evidence": "기준 미충족"}
+        backup = "20261211T000000Z.aA012345"
+        flag = "--accept-access-impact"
+        preview = FixResult.model_validate({
+            "code": "D-26", "contract_version": 2, "operation": "dry-run", "outcome": "planned", "reason_code": "dry_run",
+            "changed": False, "backup_id": None, "rollback": "not_requested", "plan": ["log_statement: none -> ddl"],
+            "message": "", "before": failure, "after": None, "consent_required": True, "consent_flag": flag,
+        })
+        partial = preview.model_copy(update={
+            "operation": "apply", "outcome": "incomplete", "reason_code": "manual_action_required", "changed": True,
+            "backup_id": backup, "after": preview.before,
+        })
+        rolled = partial.model_copy(update={"operation": "rollback", "outcome": "rolled_back", "rollback": "restored"})
+        path = f"{API}/fixes/{NODE}/D-26"
+        baseline = {"D-26": {"required_settings": {"log_statement": "ddl"}}}
+        with patch("app.audit_api.unix_fix_description", return_value=(self.revision, self.dbms_description("D-26"))), \
+                patch("app.audit_runner.cce_baseline", return_value={}) as values, \
+                patch("app.audit_worker.collect_unix_fix", side_effect=[preview, preview, partial, rolled]) as execute:
+            missing = self.client.post(path + "/preview", json={"source_id": run_id})
+            self.assertEqual(missing.status_code, 422, missing.text)
+            self.assertIn("required_settings", missing.text)
+            values.return_value = baseline
+            self.assertEqual(self.client.post(path + "/preview", json={"source_id": run_id}).status_code, 202)
+            self.assertTrue(process_one(self.store))
+            job = self.client.get(path).json()
+            self.assertEqual((job["state"], job["preview"]["consent_required"]), ("ready", True))
+
+            confirm = {"job_id": job["id"], "source_id": run_id}
+            refused = self.client.post(path + "/apply", json=confirm)
+            self.assertEqual(refused.status_code, 422, refused.text)
+            self.assertIn("동의", refused.text)
+            self.assertEqual(self.client.post(path + "/apply", json={**confirm, "consent": True}).status_code, 202)
+            self.assertTrue(process_one(self.store))
+            self.assertEqual(execute.call_args.kwargs, {"consent": True, "backup_id": None, "consent_flag": flag})
+            job = self.client.get(path).json()
+            self.assertEqual((job["state"], job["error"], job["backup_id"]), ("succeeded", None, backup))
+            self.assertEqual(job["result"]["outcome"], "incomplete")
+            self.assertEqual(self.finish_scan(report).audit_scope, "postgresql")
+
+            values.return_value = {}
+            self.assertEqual(self.client.post(path + "/rollback", json={"job_id": job["id"]}).status_code, 202)
+            self.assertTrue(process_one(self.store))
+            job = self.client.get(path).json()
+            self.assertEqual((job["state"], job["backup_id"]), ("succeeded", None))
+            self.assertNotIn("consent_flag", execute.call_args.kwargs)
+
+    def test_dbms_standby_preview_is_skipped_without_an_applicable_plan(self):
+        self.ready_catalog()
+        run_id, _ = self.dbms_scan("D-02")
+        skipped = FixResult.model_validate({
+            "code": "D-02", "contract_version": 2, "operation": "dry-run", "outcome": "no_change",
+            "reason_code": "standby_skipped", "changed": False, "backup_id": None, "rollback": "not_requested",
+            "plan": [], "message": "[건너뜀]", "before": {"status": "fail", "evidence": "기준 미충족"}, "after": None,
+            "consent_required": True, "consent_flag": "--accept-access-impact",
+        })
+        path = f"{API}/fixes/{NODE}/D-02"
+        with patch("app.audit_api.unix_fix_description", return_value=(self.revision, self.dbms_description("D-02"))), \
+                patch("app.audit_runner.cce_baseline", return_value={"D-02": {"allowed_roles": ["postgres"]}}), \
+                patch("app.audit_worker.collect_unix_fix", return_value=skipped):
+            self.assertEqual(self.client.post(path + "/preview", json={"source_id": run_id}).status_code, 202)
+            self.assertTrue(process_one(self.store))
+            job = self.client.get(path).json()
+            self.assertEqual((job["state"], job["error"], job["preview"]["reason_code"]), ("ready", None, "standby_skipped"))
+            apply = self.client.post(path + "/apply", json={"job_id": job["id"], "source_id": run_id, "consent": True})
+            self.assertEqual(apply.status_code, 409, apply.text)
+
     def test_rechecks_replace_the_current_result_and_keep_other_scopes(self):
         self.assertFalse(self.client.get(f"{API}/catalog").json()["ready"])
         self.assertEqual(self.client.post(f"{API}/runs", json={"node_ids": [NODE]}).status_code, 409)
