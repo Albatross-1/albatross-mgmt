@@ -1,0 +1,63 @@
+.operation-toast-stack {
+  position: fixed;
+  z-index: 12;
+  inset-block-start: calc(var(--operation-header-height, var(--header-height)) + 16px);
+  inset-inline-end: max(20px, env(safe-area-inset-right));
+  inline-size: min(320px, calc(100% - 40px));
+  max-block-size: calc(100dvh - var(--operation-header-height, var(--header-height)) - 32px);
+  display: grid;
+  gap: 8px;
+  padding: 2px;
+  overflow: auto;
+  pointer-events: none;
+}
+.operation-toast {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+  min-block-size: 60px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 2px 8px rgb(45 26 54 / .12);
+  pointer-events: auto;
+  animation: operation-toast-enter 160ms ease-out both;
+}
+.operation-toast[data-leaving] { animation: operation-toast-exit 120ms ease-out both; }
+.operation-toast-mark {
+  display: grid;
+  place-items: center;
+  inline-size: 28px;
+  block-size: 28px;
+  border-radius: 50%;
+  color: var(--blue-dark);
+  background: var(--blue-bg);
+}
+.operation-toast[data-status="success"] .operation-toast-mark { color: var(--good); background: var(--good-bg); }
+.operation-toast[data-status="error"] .operation-toast-mark { color: var(--bad); background: var(--bad-bg); }
+.operation-toast-copy { display: grid; gap: 2px; align-self: center; overflow-wrap: anywhere; }
+.operation-toast-copy strong { font-size: .88rem; }
+.operation-toast-copy span { color: var(--muted); font-size: .76rem; }
+.operation-toast-copy progress { inline-size: 100%; block-size: 6px; margin-block-start: 5px; accent-color: var(--blue); }
+.operation-toast-close, .operation-toast-details {
+  min-block-size: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+}
+.operation-toast-close { display: grid; place-items: center; inline-size: 32px; color: var(--muted); }
+.operation-toast-details { justify-self: start; padding: 0 4px; color: var(--blue-dark); font-size: .77rem; font-weight: 650; }
+.operation-toast-close:hover, .operation-toast-details:hover { background: var(--surface-soft); }
+.operation-toast-stack button:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+@keyframes operation-toast-enter { from { opacity: 0; } }
+@keyframes operation-toast-exit { to { opacity: 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes operation-toast-enter { from { opacity: 0; transform: translateX(8px); } }
+  @keyframes operation-toast-exit { to { opacity: 0; transform: translateX(4px); } }
+}
+@media (max-width: 540px) {
+  .operation-toast-stack { inset-inline: 12px; inline-size: min(320px, calc(100% - 24px)); margin-inline-start: auto; }
+}

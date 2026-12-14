@@ -1,8 +1,8 @@
 import { usePageVisible } from '../../observations/visibility'
-import { idleRefreshMs, startPolling } from '../../observations/polling'
+import { idleRefreshMs } from '../../observations/polling'
 import { jsonPost, requestJson } from '../../api/client.ts'
 import { scopedApi } from '../stacks/stackScope'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 export type AuditTarget = { id: string; name: string; allow_auditd_repair: boolean }
 export type CceScope = 'linux' | 'nginx' | 'postgresql'
@@ -146,9 +146,18 @@ function post<T>(path: string, body: object = {}, signal?: AbortSignal) {
 export const getCatalog = (signal: AbortSignal) => auditRequest<Catalog>('/catalog', { signal })
 export const syncCatalog = (source?: { repository: CceRepository['id']; branch: string }, signal?: AbortSignal) =>
   post<Catalog>('/catalog/sync', source ?? {}, signal)
-export const startScans = (nodeIds: string[], scope: ScanScope = 'auto') => post<AuditRun[]>('/runs', {
-  node_ids: nodeIds, ...(scope === 'auto' ? {} : { audit_scope: scope }),
-})
+export const getAuditRuns = (signal: AbortSignal) => auditRequest<AuditRun[]>('/runs', { signal })
+
+export function scanRequest(scope: ScanScope, active: () => boolean) {
+  const path = scopedApi('/api/audit/runs')
+  return (nodeIds: string[]) => {
+    if (!active() || path !== scopedApi('/api/audit/runs')) throw new Error('선택한 VPC가 변경됐습니다.')
+    return requestJson<AuditRun[]>(path, '점검 API에 연결하지 못했습니다.', jsonPost({
+      node_ids: nodeIds, ...(scope === 'auto' ? {} : { audit_scope: scope }),
+    }))
+  }
+}
+
 export const getAuditReport = (id: string, signal: AbortSignal) => auditRequest<AuditDetail>(`/runs/${encodeURIComponent(id)}`, { signal })
 export const requestRepair = (id: string) => post<AuditRun>(`/runs/${encodeURIComponent(id)}/repair`)
 export const requestRecheck = (id: string) => post<AuditRun>(`/runs/${encodeURIComponent(id)}/recheck`)
@@ -232,22 +241,4 @@ export function useAuditCatalog(active: boolean, syncOnEntry = false, scope?: st
       setRequest((previous) => previous + 1)
     },
   }
-}
-
-export function useAuditRuns() {
-  const [state, setState] = useState<{ runs?: AuditRun[]; error?: string }>({})
-  const [refresh, setRefresh] = useState(0)
-  useEffect(() => startPolling(async (signal) => {
-    try {
-      const runs = await auditRequest<AuditRun[]>('/runs', { signal })
-      if (signal.aborted) return
-      setState({ runs })
-      return runs.some(pendingRun) ? 2_000 : idleRefreshMs
-    } catch (error) {
-      if (!signal.aborted) setState({ error: error instanceof Error ? error.message : '점검 상태를 조회하지 못했습니다.' })
-      return idleRefreshMs
-    }
-  }).stop, [refresh])
-  const reload = useCallback(() => setRefresh((value) => value + 1), [])
-  return { ...state, reload }
 }

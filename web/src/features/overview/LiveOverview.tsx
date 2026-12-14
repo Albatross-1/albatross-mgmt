@@ -19,7 +19,12 @@ import type { ResourceSelection } from './ArchitectureMap'
 import { OverviewWorkbench } from './OverviewWorkbench'
 import { ServerMetrics } from '../monitoring/ServerMetrics'
 import { TerraformProgress, terraformProgressStatus, useExpectedTopology, useTerraformRun, useTerraformVerificationDeadline } from '../terraform/TerraformProgress'
-import { applyProgress, terraformRunActive } from '../terraform/terraformProgressState'
+import { applyProgress, terraformFinishedAt, terraformRunActive, terraformVerificationWindow } from '../terraform/terraformProgressState'
+import type { TerraformRun } from '../terraform/terraformProgressState'
+import { navigate } from '../../AppShell'
+import { useOperationToasts } from '../../shared/operationToasts'
+import { terraformActionLabel, terraformOutcome } from '../../shared/operationJobNotices'
+import type { TerraformAction } from '../../shared/operationJobNotices'
 import { TerraformActions } from '../terraform/TerraformActions'
 import { TerraformSourceControl } from '../terraform/TerraformSourceControl'
 import type { ManagedStack } from '../stacks/stackScope'
@@ -33,6 +38,7 @@ import type { DeploymentObservation, MonitoringObservation, NodeStatus, NodeStat
 import { NodeStatusList } from './TopologyNodeCard'
 import { useOperationRuns } from '../ansible/OperationRunsPanel'
 import { InfrastructureConsole } from '../../InfrastructureConsole'
+import type { DestroyConsoleUpdate } from '../../InfrastructureConsole'
 import { AnsibleDeployment } from '../ansible/AnsibleDeployment'
 import { operationGuidance } from '../../operationGuidance'
 import type { OperationGuidance } from '../../operationGuidance'
@@ -50,7 +56,7 @@ import { useNginxRecovery } from '../incidents/nginxRecovery'
 import type { NginxNode } from '../incidents/nginxRecovery'
 import { useAlbTraffic } from '../../observations/trafficData'
 import type { AlbTarget, TrafficSnapshot } from '../../observations/trafficData'
-import { useVmwareInventory } from '../../observations/vmwareInventory'
+import type { useVmwareInventory } from '../../observations/vmwareInventory'
 import { ResourceMark, WorkloadMark } from '../../components/visuals'
 import type { ResourceStatus, Tone } from '../../components/visuals'
 import { runningServiceNames, serviceNames } from './workloadIdentity'
@@ -248,15 +254,14 @@ function InstanceDetails({ instance, subnet, local, statuses, requests, children
 type InventoryState = { inventory?: AwsInventory; loading: boolean; error?: string }
 type OverviewHeaderState = { stackId?: string; awsVersion: number; inventory?: AwsInventory; loading: boolean }
 type LiveOverviewProps = {
+  vmware: ReturnType<typeof useVmwareInventory>
   active: boolean; stack?: ManagedStack; renderStackSelector: (inventory?: AwsInventory, refresh?: ReactNode) => ReactNode
   onAudit: (id: string, scope?: AuditScope) => void
   awsAvailable: boolean; awsVersion: number; awsNotice: ReactNode; operationPrerequisite?: OperationGuidance
 }
 
-export function LiveOverview({ active, stack, renderStackSelector, onAudit, awsAvailable, awsVersion, awsNotice, operationPrerequisite }: LiveOverviewProps) {
+export function LiveOverview({ vmware, active, stack, renderStackSelector, onAudit, awsAvailable, awsVersion, awsNotice, operationPrerequisite }: LiveOverviewProps) {
   const stackId = stack?.stack_id
-  // The management VM belongs to the console, independent of the selected AWS stack.
-  const vmware = useVmwareInventory(active)
   const [refreshRequest, setRefreshRequest] = useState(0)
   const [header, setHeader] = useState<OverviewHeaderState>()
   const current = awsAvailable && header?.stackId === stackId && header?.awsVersion === awsVersion ? header : undefined
@@ -297,7 +302,6 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit, awsA
 const emptyInventory: InventoryState = { loading: true }
 
 function LiveOverviewContent({ vmware, active, stack, onAudit, awsAvailable, awsVersion, operationPrerequisite, refreshRequest, onHeaderChange }: Omit<LiveOverviewProps, 'renderStackSelector' | 'awsNotice'> & {
-  vmware: ReturnType<typeof useVmwareInventory>
   refreshRequest: number; onHeaderChange: (state: OverviewHeaderState) => void
 }) {
   const stackId = stack?.stack_id
@@ -312,22 +316,31 @@ function LiveOverviewContent({ vmware, active, stack, onAudit, awsAvailable, aws
   const [serviceBusy, setServiceBusy] = useState(false)
   const [deployment, setDeployment] = useState<DeploymentObservation>()
   const [consoleRequest, setConsoleRequest] = useState(0)
+  const [ownedTerraform, setOwnedTerraform] = useState<{ id: string; action: TerraformAction }>()
+  const [destroyUpdate, setDestroyUpdate] = useState<DestroyConsoleUpdate>()
+  const [detailsRequest, setDetailsRequest] = useState<{ kind: 'terraform' | 'service'; runId: string }>()
+  const notify = useOperationToasts()
   const vpcId = state.inventory?.vpc?.id
   const requestActivity = useRequestActivity(active && awsAvailable, stackId, vpcId, awsVersion, refreshRequest)
   const requestsFor = (node: AwsInstance) => nodeRequestActivity(requestActivity?.snapshot, node, requestActivity?.recentNodes, requestActivity?.failed)
 
   const terraformAvailable = stack?.terraform_available !== false
-  const terraform = useTerraformRun(stackId, active && awsAvailable && terraformAvailable, refreshRequest)
+  const terraform = useTerraformRun(stackId, (active || Boolean(ownedTerraform)) && awsAvailable && terraformAvailable,
+    refreshRequest, ownedTerraform?.id)
+  const ownedRun = ownedTerraform && terraform.run?.run_id === ownedTerraform.id ? terraform.run : undefined
+  const verifyInBackground = ownedTerraform?.action === 'apply' && ownedRun?.status === 'succeeded'
+    && Date.now() < terraformFinishedAt(ownedRun) + terraformVerificationWindow
+  const readInfrastructure = active || verifyInBackground
   // Resolve the inventory and first run summary before reading the same topology twice.
   const knownScope = Boolean(state.inventory || state.error) && terraform.loaded
-  const expected = useExpectedTopology(stackId, active && awsAvailable && terraformAvailable && knownScope,
+  const expected = useExpectedTopology(stackId, readInfrastructure && awsAvailable && terraformAvailable && knownScope,
     terraform.run, refreshRequest, vpcId)
   const terraformActive = terraformRunActive(terraform.run)
   useTerraformVerificationDeadline(terraform.run)
   const supportsAlbProbes = stack?.alb_probes_configured !== false
   const traffic = useAlbTraffic(active && (supportsAlbProbes || !terraformAvailable) ? vpcId : undefined, refreshRequest,
     { stackId, includeProbes: supportsAlbProbes })
-  const albStructure = useAlbTraffic(active && terraformAvailable ? vpcId : undefined, refreshRequest, { stackId, includeProbes: false })
+  const albStructure = useAlbTraffic(readInfrastructure && terraformAvailable ? vpcId : undefined, refreshRequest, { stackId, includeProbes: false })
   const mapTraffic = albStructure.snapshot ?? traffic.snapshot
   const trafficSnapshot = traffic.snapshot
   const progress = applyProgress({ stackId, inventory: state.inventory, traffic: albStructure.snapshot,
@@ -337,7 +350,7 @@ function LiveOverviewContent({ vmware, active, stack, onAudit, awsAvailable, aws
     { planning: planPending, requesting: applyPending, disconnected: terraform.error })
   const working = !terraform.error && (applyPending || terraformActive || progress.verification === 'waiting')
   useEffect(() => {
-    if (!active || !awsAvailable) return
+    if (!readInfrastructure || !awsAvailable) return
     function update(updateValue: (previous: InventoryState) => InventoryState) {
       setCache((previous) => ({ version: awsVersion, value: updateValue(previous?.version === awsVersion ? previous.value : emptyInventory) }))
     }
@@ -354,7 +367,68 @@ function LiveOverviewContent({ vmware, active, stack, onAudit, awsAvailable, aws
       }
       return provisioningPollInterval
     }).stop
-  }, [active, awsAvailable, awsVersion, refreshRequest, stackId])
+  }, [readInfrastructure, awsAvailable, awsVersion, refreshRequest, stackId])
+
+  const viewTerraformConsole = () => setConsoleRequest((previous) => previous + 1)
+
+  function acceptTerraform(run: TerraformRun, action: TerraformAction) {
+    terraform.track(run)
+    setOwnedTerraform({ id: run.run_id, action })
+    notify({ id: 'terraform:' + run.run_id, title: terraformActionLabel[action] + ' 접수',
+      subtitle: stack?.display_name, status: 'pending' })
+  }
+
+  const openOperationDetails = useCallback((kind: 'terraform' | 'service', runId: string) => {
+    setDetailsRequest({ kind, runId })
+    navigate('overview')
+  }, [])
+
+  useEffect(() => {
+    if (!active || !detailsRequest) return
+    const frame = window.requestAnimationFrame(() => {
+      const runId = CSS.escape(detailsRequest.runId)
+      const exact = detailsRequest.kind === 'terraform'
+        ? document.querySelector<HTMLDetailsElement>(`details[data-terraform-run-id="${runId}"]`)
+        : document.querySelector<HTMLDetailsElement>(`.ansible-deployment [data-run-id="${runId}"] details, .ansible-deployment details[data-run-id="${runId}"]`)
+      if (exact) {
+        exact.open = true
+        exact.querySelector('summary')?.focus()
+      } else if (detailsRequest.kind === 'terraform') {
+        setConsoleRequest((previous) => previous + 1)
+      } else {
+        const history = document.querySelector<HTMLDetailsElement>('.ansible-deployment .deployment-history')
+        if (history) {
+          history.open = true
+          history.querySelector('summary')?.focus()
+        }
+      }
+      setDetailsRequest(undefined)
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [active, detailsRequest])
+
+  const recordDestroyUpdate = useCallback((next: DestroyConsoleUpdate) => {
+    setDestroyUpdate((previous) => previous?.runId === next.runId
+      && (previous.outcome === 'no_changes' || previous.outcome === next.outcome) ? previous : next)
+  }, [])
+  const pendingDestroyResult = ownedTerraform?.action === 'destroy' && ownedRun?.status === 'succeeded'
+    && ownedRun.run_id !== destroyUpdate?.runId ? ownedRun.run_id : undefined
+  useEffect(() => {
+    if (!pendingDestroyResult) return
+    // On installations without a retained SSE event, keep the proven successful result.
+    const timer = window.setTimeout(() => recordDestroyUpdate({ runId: pendingDestroyResult, outcome: 'finished' }), 1_500)
+    return () => window.clearTimeout(timer)
+  }, [pendingDestroyResult, recordDestroyUpdate])
+
+  useEffect(() => {
+    if (!ownedTerraform || !ownedRun) return
+    const noChanges = ownedRun.run_id === destroyUpdate?.runId ? destroyUpdate.outcome === 'no_changes' : undefined
+    const outcome = terraformOutcome(ownedRun, ownedTerraform.action, progress.verification, noChanges)
+    if (!outcome) return
+    notify({ ...outcome, id: 'terraform:' + ownedRun.run_id, subtitle: stack?.display_name,
+      onDetails: outcome.status === 'error' ? () => openOperationDetails('terraform', ownedRun.run_id) : undefined })
+    setOwnedTerraform(undefined)
+  }, [destroyUpdate, notify, openOperationDetails, ownedRun, ownedTerraform, progress.verification, stack?.display_name])
 
   const { inventory, loading, error } = state
   const completedDestroy = progress.operation === 'destroy' && terraform.run?.status === 'succeeded' ? terraform.run.run_id : undefined
@@ -497,8 +571,8 @@ function LiveOverviewContent({ vmware, active, stack, onAudit, awsAvailable, aws
         controls={awsAvailable && terraformAvailable && stack && <TerraformSourceControl key={stack.stack_id} stack={stack} active={active} />}
         actions={<TerraformActions key={stack?.stack_id} stack={stack} refresh={refreshRequest} active={active} run={terraform.run} serviceBusy={serviceBusy}
           prerequisite={operationPrerequisite ?? (terraformAvailable ? undefined : operationGuidance('stack_observation_only'))}
-          onRun={terraform.track} onApplyPending={setApplyPending} onPlanningChange={setPlanPending} onBusyChange={setTerraformBusy}
-          onViewConsole={() => setConsoleRequest((previous) => previous + 1)} />} />
+          onRun={acceptTerraform} onApplyPending={setApplyPending} onPlanningChange={setPlanPending} onBusyChange={setTerraformBusy}
+          onViewConsole={viewTerraformConsole} />} />
       {awsAvailable && (inventory || error) && <StackMonitoring infrastructure={infrastructure} zones={zones}
         hasVpc={Boolean(inventory?.vpc)} failed={Boolean(serviceHealth.error)} />}
       {inventory?.vpc && !provisioning && <InventorySummary
@@ -547,8 +621,10 @@ function LiveOverviewContent({ vmware, active, stack, onAudit, awsAvailable, aws
       )}
       <div className="console-observation-grid">
         {stackId && <InfrastructureConsole key={'infrastructure-console:' + stackId} stackId={stackId}
-          active={active} openRequest={consoleRequest} />}
-        <AnsibleDeployment key={vpcId ?? ''} stackId={stackId} active={active} prerequisite={deploymentPrerequisite}
+          active={active} openRequest={consoleRequest} watchDestroyRun={ownedTerraform?.action === 'destroy' ? ownedTerraform.id : undefined}
+          onDestroyUpdate={recordDestroyUpdate} />}
+        <AnsibleDeployment key={vpcId ?? ''} stackId={stackId} vpcId={vpcId} subtitle={stack?.display_name} active={active} prerequisite={deploymentPrerequisite}
+          onViewRun={(runId) => openOperationDetails('service', runId)}
           refresh={refreshRequest} observationOnly={!terraformAvailable}
           terraformBusy={terraformBusy || terraformActive || applyPending} onBusyChange={setServiceBusy} onObservation={setDeployment} />
         {awsAvailable && !stackId && provisioning && <ProvisioningPanel key={inventory?.vpc?.id} inventory={inventory} services={observedServices} healthAt={serviceHealth.collectedAt} />}

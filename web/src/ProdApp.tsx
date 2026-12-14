@@ -1,11 +1,14 @@
-import { Fragment, lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import type { ReactNode } from 'react'
 import { AppShell, navigate, useRoute } from './AppShell'
 import { AwsLoginNotice, useAwsConnection } from './features/auth/AwsLoginNotice'
 import { AwsPricingPanel } from './features/home/AwsPricingPanel'
 import type { AuditScope } from './features/audit/auditApi'
+import { useVmwareInventory } from './observations/vmwareInventory'
 import type { AwsInventory } from './observations/awsInventory'
 import { LiveAudit } from './features/audit/LiveAudit'
+import { AuditRunsProvider } from './features/audit/AuditRunsProvider'
+import { OperationToastProvider } from './shared/operationToasts'
 import { LiveOverview } from './features/overview/LiveOverview'
 import { ManagementHome } from './features/home/ManagementHome'
 import { Incidents } from './features/incidents/Incidents'
@@ -36,7 +39,9 @@ export default function ProdApp({ account }: { account: ReactNode }) {
     : directory.error ? 'directory_unavailable' : 'stack_unselected')
     : !aws.available ? operationGuidance(aws.status === 'checking' ? 'loading'
       : aws.status === 'unavailable' ? 'aws_check_failed' : 'aws_login_required') : undefined
-  const views = <ManagementViews stack={directory.active} renderSelector={renderSelector} operationPrerequisite={operationPrerequisite}
+  const ready = !directory.loading && !directory.error
+  const managementVisible = page === 'overview' || (ready && page !== 'home' && page !== 'costs')
+  const views = <ManagementViews visible={managementVisible} stack={directory.active} renderSelector={renderSelector} operationPrerequisite={operationPrerequisite}
     awsAvailable={aws.available && (Boolean(directory.active) || !directory.registryAvailable && !directory.loading && !directory.error)}
     awsVersion={aws.version}
     awsNotice={<>{awsNotice}{directory.error && <p role="alert" className="panel-body subtle">{directory.error}{' '}
@@ -50,24 +55,27 @@ export default function ProdApp({ account }: { account: ReactNode }) {
         {awsNotice}
         <AwsPricingPanel />
       </div>
-      : page === 'overview' ? views
-      : directory.loading ? <p className="panel-body subtle" role="status">AWS 환경 목록을 불러오는 중입니다.</p>
-      : directory.error ? <section className="card panel live-waiting" role="alert">
-        <p>{directory.error}</p>
-        <button type="button" className="btn btn-outline ops-button" onClick={() => directory.refresh()}>다시 불러오기</button>
-      </section> : views}
+      : !managementVisible && (directory.loading ? <p className="panel-body subtle" role="status">AWS 환경 목록을 불러오는 중입니다.</p>
+        : <section className="card panel live-waiting" role="alert">
+          <p>{directory.error}</p>
+          <button type="button" className="btn btn-outline ops-button" onClick={() => directory.refresh()}>다시 불러오기</button>
+        </section>)}
+    {views}
   </AppShell>
 }
 
-function ManagementViews({ stack, renderSelector, awsAvailable, awsVersion, awsNotice, operationPrerequisite }: {
-  stack?: ManagedStack; renderSelector: (inventory?: AwsInventory, refresh?: ReactNode) => ReactNode
+function ManagementViews({ visible, stack, renderSelector, awsAvailable, awsVersion, awsNotice, operationPrerequisite }: {
+  visible: boolean; stack?: ManagedStack; renderSelector: (inventory?: AwsInventory, refresh?: ReactNode) => ReactNode
   awsAvailable: boolean; awsVersion: number; awsNotice: ReactNode; operationPrerequisite?: OperationGuidance
 }) {
   const { page, incidentReport, incidentId } = useRoute('home')
+  // The host list is shared across VPCs. Only the operation trackers belong to the selected stack.
+  const vmware = useVmwareInventory(visible && page === 'overview')
   const stackId = stack?.stack_id
+  const scope = JSON.stringify([stackId, stack?.vpc_id])
   const [selection, setSelection] = useState<{ stackId?: string; audit?: { nodeId: string; scope: AuditScope }; reportNodeId?: string }>({ stackId })
   if (selection.stackId !== stackId) setSelection({ stackId })
-  const stackSelector = page === 'overview' ? null : renderSelector()
+  const stackSelector = !visible || page === 'overview' ? null : renderSelector()
 
   function openAudit(nodeId: string, scope: AuditScope = 'auto') {
     setSelection((previous) => ({ ...previous, audit: { nodeId, scope } }))
@@ -84,16 +92,16 @@ function ManagementViews({ stack, renderSelector, awsAvailable, awsVersion, awsN
   }
 
   return (
-    <>
-      <div hidden={page !== 'overview'}>
-        <LiveOverview active={page === 'overview'} stack={stack} renderStackSelector={renderSelector} onAudit={openAudit}
-          awsAvailable={awsAvailable} awsVersion={awsVersion} operationPrerequisite={operationPrerequisite}
-          awsNotice={page === 'overview' ? awsNotice : null} />
-      </div>
-      <Fragment key={stackId ?? ''}>
-        {page === 'audit' && <LiveAudit stackSelector={stackSelector} nodeId={selection.audit?.nodeId} initialScope={selection.audit?.scope} onReport={openReport} />}
-        {(page === 'incidents' || incidentReport) && <Incidents stackSelector={stackSelector} stack={stack} id={incidentId} report={incidentReport} />}
-        {page === 'reports' && !incidentReport && (
+    <OperationToastProvider key={scope}>
+      <AuditRunsProvider active={visible && (page === 'audit' || page === 'reports' && !incidentReport)}>
+        <div hidden={!visible || page !== 'overview'}>
+          <LiveOverview vmware={vmware} active={visible && page === 'overview'} stack={stack} renderStackSelector={renderSelector} onAudit={openAudit}
+            awsAvailable={awsAvailable} awsVersion={awsVersion} operationPrerequisite={operationPrerequisite}
+            awsNotice={page === 'overview' ? awsNotice : null} />
+        </div>
+        {visible && page === 'audit' && <LiveAudit stackSelector={stackSelector} nodeId={selection.audit?.nodeId} initialScope={selection.audit?.scope} onReport={openReport} />}
+        {visible && (page === 'incidents' || incidentReport) && <Incidents stackSelector={stackSelector} stack={stack} id={incidentId} report={incidentReport} />}
+        {visible && page === 'reports' && !incidentReport && (
           <div className="page report-page">
             <header className="page-heading"><h1 tabIndex={-1}>점검 보고서</h1></header>
             {stackSelector}
@@ -102,7 +110,7 @@ function ManagementViews({ stack, renderSelector, awsAvailable, awsVersion, awsN
             </Suspense>
           </div>
         )}
-      </Fragment>
-    </>
+      </AuditRunsProvider>
+    </OperationToastProvider>
   )
 }
