@@ -9,6 +9,7 @@ import type { AwsInventory } from './observations/awsInventory'
 import { LiveAudit } from './features/audit/LiveAudit'
 import { AuditRunsProvider } from './features/audit/AuditRunsProvider'
 import { OperationToastProvider } from './shared/operationToasts'
+import { OperationToastSoundProvider } from './shared/operationToastSoundSettings'
 import { LiveOverview } from './features/overview/LiveOverview'
 import { ManagementHome } from './features/home/ManagementHome'
 import { Incidents } from './features/incidents/Incidents'
@@ -46,7 +47,7 @@ export default function ProdApp({ account }: { account: ReactNode }) {
     awsVersion={aws.version}
     awsNotice={<>{awsNotice}{directory.error && <p role="alert" className="panel-body subtle">{directory.error}{' '}
       <button type="button" className="btn btn-text ops-button" onClick={() => directory.refresh()}>다시 불러오기</button></p>}</>} />
-  return <AppShell page={page} environment="prod" account={account}>
+  return <OperationToastSoundProvider><AppShell page={page} environment="prod" account={account}>
     {page === 'home' ? <ManagementHome stacks={directory.stacks} directoryLoading={directory.loading} directoryError={directory.error}
       awsNotice={awsNotice} awsAvailable={aws.available} awsVersion={aws.version}
       onSelectStack={(id) => { directory.select(id); navigate('overview') }} />
@@ -61,7 +62,7 @@ export default function ProdApp({ account }: { account: ReactNode }) {
           <button type="button" className="btn btn-outline ops-button" onClick={() => directory.refresh()}>다시 불러오기</button>
         </section>)}
     {views}
-  </AppShell>
+  </AppShell></OperationToastSoundProvider>
 }
 
 function ManagementViews({ visible, stack, renderSelector, awsAvailable, awsVersion, awsNotice, operationPrerequisite }: {

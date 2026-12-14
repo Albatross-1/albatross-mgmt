@@ -10,7 +10,7 @@ export type OperationToast = {
 type State = {
   cards: OperationToast[]
   seen: ReadonlyMap<string, OperationToast['status']>
-  announcement?: { text: string; sequence: number }
+  announcement?: { text: string; sequence: number; status: OperationToast['status'] }
 }
 
 export const emptyOperationToasts: State = { cards: [], seen: new Map() }
@@ -37,7 +37,7 @@ export function updateOperationToasts(state: State, action: Action): State {
   const seen = new Map(state.seen)
   seen.set(toast.id, toast.status)
   return { cards, seen, announcement: { text: [toast.title, toast.subtitle].filter(Boolean).join('. '),
-    sequence: (state.announcement?.sequence ?? 0) + 1 } }
+    status: toast.status, sequence: (state.announcement?.sequence ?? 0) + 1 } }
 }
 
 export function operationToastLifetime(toast: OperationToast) {

@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import type { ReactNode } from 'react'
 import { emptyOperationToasts, operationToastLifetime, updateOperationToasts } from './operationToastState'
 import type { OperationToast } from './operationToastState'
+import { useOperationToastSound } from './operationToastSoundSettings'
 import './operationToasts.css'
 
 const ToastContext = createContext<(toast: OperationToast) => void>(() => {})
@@ -15,6 +16,15 @@ export function useOperationToasts() {
 
 export function OperationToastProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(updateOperationToasts, emptyOperationToasts)
+  const { play } = useOperationToastSound()
+  const announcement = state.announcement
+  const lastAnnouncement = useRef(0)
+  useEffect(() => {
+    if (!announcement || announcement.sequence <= lastAnnouncement.current) return
+    lastAnnouncement.current = announcement.sequence
+    play(announcement.status)
+  }, [announcement, play])
+
   const mounted = useRef(false)
   const viewport = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {

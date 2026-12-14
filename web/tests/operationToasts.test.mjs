@@ -13,6 +13,7 @@ const withProgress = (completed) => ({ ...pending, subtitle: completed + '/3', p
 test('updates a running task in place, announces status once and ignores delayed or duplicate results', () => {
   const first = publish(withProgress(0))
   assert.equal(first.announcement.sequence, 1)
+  assert.equal(first.announcement.status, 'pending')
   assert.equal(publish(withProgress(0), first), first)
   const next = publish(withProgress(2), first)
   assert.equal(next.cards.length, 1)
@@ -21,6 +22,7 @@ test('updates a running task in place, announces status once and ignores delayed
   const complete = publish(success, next)
   assert.deepEqual(complete.cards, [success])
   assert.equal(complete.announcement.sequence, 2)
+  assert.equal(complete.announcement.status, 'success')
   assert.equal(publish(withProgress(3), complete), complete)
   assert.equal(publish(error, complete), complete)
   assert.equal(dismiss(pending, complete), complete)
@@ -32,6 +34,7 @@ test('a closed or expired progress notification stays closed until a result arri
   assert.equal(publish(withProgress(2), closed), closed)
   const failed = publish(error, closed)
   assert.deepEqual(failed.cards, [error])
+  assert.equal(failed.announcement.status, 'error')
   const dismissed = dismiss(error, failed)
   assert.equal(publish(error, dismissed), dismissed)
   assert.deepEqual(emptyOperationToasts.cards, [])

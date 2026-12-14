@@ -23,7 +23,7 @@
 
 .account-control { font-family: Salesforce-Sans, system-ui, -apple-system, sans-serif; }
 
-.account-trigger, .account-close, .account-logout {
+.account-trigger, .account-close, .account-logout, .account-sound-toggle {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -37,13 +37,13 @@
   font-weight: 650;
 }
 
-.account-trigger:focus-visible, .account-close:focus-visible, .account-logout:focus-visible {
+.account-trigger:focus-visible, .account-close:focus-visible, .account-logout:focus-visible, .account-sound-toggle:focus-visible {
   outline: 2px solid var(--blue);
   outline-offset: 2px;
 }
 
 @media (hover: hover) {
-  .account-trigger:hover, .account-close:hover, .account-logout:hover { background: var(--blue-bg); }
+  .account-trigger:hover, .account-close:hover, .account-logout:hover, .account-sound-toggle:hover { background: var(--blue-bg); }
 }
 
 .account-dialog {
@@ -81,6 +81,10 @@
 .account-error, .account-notice { margin: 12px 0 0; font-size: .875rem; }
 .account-error { color: #a1292d; }
 .account-notice { color: var(--good); }
+.account-sound-toggle { display: flex; width: 100%; text-align: start; }
+.account-sound-toggle svg { flex: none; }
+.account-sound-toggle span { margin-inline-start: auto; color: var(--muted); font-size: .8rem; }
+.account-sound-toggle[aria-checked="true"] span { color: var(--blue-dark); }
 .account-dialog footer { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 16px; }
 
 .password-recovery-trigger {
