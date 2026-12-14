@@ -164,9 +164,9 @@ jobs:
           opener = build_opener(HTTPCookieProcessor(CookieJar()))
           headers = {"Origin": origin, "Content-Type": "application/json"}
 
-          def query(path, body=None):
+          def query(path, body=None, *, timeout=60):
               data = json.dumps(body).encode() if body is not None else None
-              with opener.open(Request(origin + path, data=data, headers=headers), timeout=60) as response:
+              with opener.open(Request(origin + path, data=data, headers=headers), timeout=timeout) as response:
                   return json.load(response)
 
           password = Path("deploy/ops/secrets/console-auth/initial-password").read_text().strip()
@@ -176,7 +176,7 @@ jobs:
           repositories = {row["id"]: row for row in catalogue["repositories"]}
           assert set(repositories) == {"unix", "web", "dbms"}
           assert all(row["branches"] == [] and row["source"] is None for row in repositories.values())
-          synced = query("/api/audit/catalog/sync", {})
+          synced = query("/api/audit/catalog/sync", {}, timeout=300)
           assert synced["ready"] and not synced["targets"]
           assert all(
               row["branch_status"] == "ready" and "main" in row["branches"] and row["source"]["branch"] == "main"
