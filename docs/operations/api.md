@@ -206,9 +206,10 @@ CCE의 POST 요청은 `Content-Type: application/json`을 사용합니다. 입�
 | GET | `/api/audit/runs/{run_id}` | 작업 상태와 저장된 결과 조회. 완료 결과의 `report.findings`에 현재 판정과 `checked_at` 포함 |
 | POST | `/api/audit/runs/{run_id}/recheck` | 현재 결과의 최근 점검 범위를 다시 실행. `202`와 새 작업 반환 |
 | POST | `/api/audit/runs/{run_id}/repair` | 승인된 노드의 취약한 auditd 설정을 조치하고 재점검. `202`와 새 작업 반환 |
-| POST | `/api/audit/runs/{run_id}/web16-plan` | 최신 Nginx `WEB-16` 취약 결과의 변경 계획 조회 작업을 등록. `202`와 계획 ID 반환 |
-| GET | `/api/audit/runs/{run_id}/web16-plan` | 계획 상태, 수정 대상과 근거 또는 실행 오류 조회 |
-| POST | `/api/audit/runs/{run_id}/web16-plan/{plan_id}/apply` | 확인한 계획을 적용하고 같은 노드의 Nginx를 재점검. `202`와 새 작업 반환 |
+| GET | `/api/audit/fixes/{node_id}/{code}` | 항목별 조치 상태와 백업 ID 조회 |
+| POST | `/api/audit/fixes/{node_id}/{code}/preview` | 최신 취약 결과의 변경 계획 조회 |
+| POST | `/api/audit/fixes/{node_id}/{code}/apply` | 확인한 계획 적용 후 재점검 |
+| POST | `/api/audit/fixes/{node_id}/{code}/rollback` | 백업 복원 후 재점검 |
 
 `audit_scope`는 `auto`, `linux`, `nginx`, `postgresql` 중 하나입니다. 기본값 `auto`에서는 Ansible이 각 노드에서 확인한 OS와 설치 서비스 기준으로 적용 항목을 정합니다. `node_ids`는 한 번에 1개에서 10개까지 받습니다. AWS 노드의 ID는 Terraform이 반환한 EC2 인스턴스 ID입니다.
 
@@ -398,7 +399,7 @@ AWS 결과의 식별자는 Terraform에서 받은 EC2 인스턴스 ID입니다. 
 
 관리 DB는 서버별 최신 완료 결과 한 건을 유지합니다. 전체 점검은 전체 결과를 갱신하고, 서비스별 점검은 같은 등록과 점검 커밋에서 해당 범위의 판정만 교체합니다. 항목마다 점검 시각을 기록합니다. 최근 실행이 실패하면 화면에서 실패와 마지막 완료 결과를 함께 확인할 수 있습니다. 감사 서비스 자동 조치는 저장된 현재 결과의 취약 판정과 등록된 권한을 확인한 뒤 감사 서비스가 포함된 범위를 다시 점검합니다.
 
-Nginx `WEB-16` 변경 계획은 고정 Git 커밋에 관리 화면용 `remediate-kisa.yml`과 스크립트가 포함되면 사용할 수 있습니다. 워커는 계획 조회 시 설정을 읽고, 적용 시 노드 등록·점검 커밋·현재 점검 ID와 설정 지문을 검증합니다. Nginx 재점검이 완료되면 같은 노드의 최신 보고서를 갱신합니다. `report.findings[].assessment`의 `automatic`, `manual`, `not_applicable`, `error` 값은 판정 방식을 나타냅니다. 기존 결과의 `assessment`는 비어 있을 수 있습니다.
+Nginx WEB-04·16·18·19는 승인된 CCE-WEB 커밋으로 항목별 조치 API를 사용합니다. `report.findings[].assessment`의 `automatic`, `manual`, `not_applicable`, `error` 값은 판정 방식을 나타냅니다. 기존 결과의 `assessment`는 비어 있을 수 있습니다.
 
 기존 비교용 보고서가 있는 DB에서 초기화 명령을 실행하면 서버별 최신 결과로 정리됩니다. 같은 등록과 커밋에서 점검한 범위별 판정은 최신 결과에 반영됩니다.
 

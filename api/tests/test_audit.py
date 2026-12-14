@@ -14,9 +14,9 @@ from psycopg import sql
 from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
 
-from app.audit_models import AuditProgress, FindingGuide, FixDescription, FixResult, NodeSettings, Observation, Web16Change
-from app.audit_runner import CCE_FILES, KISA_FILES, WEB16_PLAYBOOK, WEB16_SCRIPT, AuditUnavailable
-from app.audit_store import AuditStore, web16_fails
+from app.audit_models import AuditProgress, FindingGuide, FixDescription, FixResult, NodeSettings, Observation
+from app.audit_runner import CCE_FILES, KISA_FILES, AuditUnavailable
+from app.audit_store import AuditStore
 from app.audit_worker import process_one
 from app.main import app
 from tests import isolate_management_endpoint
@@ -58,15 +58,14 @@ class FindingGuideTests(TestCase):
     def test_web16_uses_remediation_flag_and_accepts_older_guides(self):
         report = observation().model_dump()
         guide = report["findings"][1]["guide"]
-        self.assertTrue(web16_fails(report))
+        self.assertTrue(FindingGuide.model_validate(guide).remediable)
 
         del guide["remediable"]
         self.assertTrue(FindingGuide.model_validate(guide).script)
         self.assertFalse(FindingGuide.model_validate(guide).remediable)
-        self.assertFalse(web16_fails(report))
 
         guide.update(script=False, remediable=True)
-        self.assertTrue(web16_fails(report))
+        self.assertTrue(FindingGuide.model_validate(guide).remediable)
 
 
 @skipUnless(TEST_DSN, "Set ALBATROSS_AUDIT_TEST_DSN to an isolated PostgreSQL database")
@@ -84,11 +83,10 @@ class AuditIntegrationTests(TestCase):
         cls.addClassCleanup(folder.cleanup)
         cls.source = Path(folder.name)
         cls.git(cls.source, "init", "-q")
-        for name in ("audit.yml", "recheck.yml", "files/audit_node.py", *KISA_FILES, *CCE_FILES, WEB16_PLAYBOOK, WEB16_SCRIPT):
+        for name in ("audit.yml", "recheck.yml", "files/audit_node.py", *KISA_FILES, *CCE_FILES):
             file = cls.source / name
             file.parent.mkdir(exist_ok=True)
-            marker = {WEB16_PLAYBOOK: "albatross_change_path", WEB16_SCRIPT: "--expected-plan"}.get(name, "catalog")
-            file.write_text(f"# immutable {marker} fixture\n", encoding="utf-8")
+            file.write_text("# immutable catalog fixture\n", encoding="utf-8")
         controls = [
             {"id": "U-16", "scope": "linux", "title": "Unix 설정", "method": "automatic", "built_in": True},
             {"id": "WEB-16", "scope": "nginx", "title": "Web 설정", "method": "automatic"},
@@ -250,9 +248,9 @@ class AuditIntegrationTests(TestCase):
         return run_id, report
 
     @staticmethod
-    def dbms_description(code):
+    def fix_description(code):
         return FixDescription(
-            mode="auto", description="DB 조치", impact="영향", requires_consent=False, consent_flag=None, inputs=[],
+            mode="auto", description="항목 조치", impact="영향", requires_consent=False, consent_flag=None, inputs=[],
             command_template=["sudo", f"fix/{code}-fix.sh", "--apply"],
             rollback_command=["sudo", f"fix/{code}-fix.sh", "--rollback", "--backup-id", "<backup_id>"],
         )
@@ -275,7 +273,7 @@ class AuditIntegrationTests(TestCase):
         rolled = partial.model_copy(update={"operation": "rollback", "outcome": "rolled_back", "rollback": "restored"})
         path = f"{API}/fixes/{NODE}/D-26"
         baseline = {"D-26": {"required_settings": {"log_statement": "ddl"}}}
-        with patch("app.audit_api.unix_fix_description", return_value=(self.revision, self.dbms_description("D-26"))), \
+        with patch("app.audit_api.unix_fix_description", return_value=(self.revision, self.fix_description("D-26"))), \
                 patch("app.audit_runner.cce_baseline", return_value={}) as values, \
                 patch("app.audit_worker.collect_unix_fix", side_effect=[preview, preview, partial, rolled]) as execute:
             missing = self.client.post(path + "/preview", json={"source_id": run_id})
@@ -316,7 +314,7 @@ class AuditIntegrationTests(TestCase):
             "consent_required": True, "consent_flag": "--accept-access-impact",
         })
         path = f"{API}/fixes/{NODE}/D-02"
-        with patch("app.audit_api.unix_fix_description", return_value=(self.revision, self.dbms_description("D-02"))), \
+        with patch("app.audit_api.unix_fix_description", return_value=(self.revision, self.fix_description("D-02"))), \
                 patch("app.audit_runner.cce_baseline", return_value={"D-02": {"allowed_roles": ["postgres"]}}), \
                 patch("app.audit_worker.collect_unix_fix", return_value=skipped):
             self.assertEqual(self.client.post(path + "/preview", json={"source_id": run_id}).status_code, 202)
@@ -377,62 +375,23 @@ class AuditIntegrationTests(TestCase):
             rows = connection.execute("SELECT id, state FROM albatross_audit_run").fetchall()
         self.assertEqual([(str(row["id"]), row["state"]) for row in rows], [(repair_id, "succeeded")])
 
-    def test_web16_change_is_single_use_and_replaces_only_current_scope(self):
+    def test_web16_uses_shared_fix_queue_on_nginx_host(self):
         self.ready_catalog()
-        self.assertTrue(self.client.get(f"{API}/catalog").json()["web16_ready"])
         source = self.queue_scan()
         self.finish_scan(observation())
-        path = f"{API}/runs/{source}/web16-plan"
-        self.assertIsNone(self.client.get(path).json())
-        preview = Web16Change.model_validate({
-            "control": "WEB-16", "file": "/etc/nginx/nginx.conf", "directive": "server_tokens off;", "edits": 1,
-            "plan_hash": "a" * 64, "changed": False, "before": {"status": "fail", "evidence": "버전 표시"},
-            "after": None, "message": "설정 1건 변경 예정",
-        })
-
-        def plan():
-            queued = self.client.post(path, json={})
-            self.assertEqual(queued.status_code, 202, queued.text)
-            plan_id = queued.json()["id"]
-            self.assertEqual(self.client.post(path, json={}).json()["id"], plan_id)
-            apply_path = f"{path}/{plan_id}/apply"
-            self.assertEqual(self.client.post(apply_path, json={}).status_code, 409)
-            with patch("app.audit_worker.collect_web16_change", return_value=preview) as read:
-                self.assertTrue(process_one(self.store))
-                self.assertEqual(read.call_args.kwargs, {})
-            self.assertEqual(self.client.get(path).json()["state"], "ready")
-            return apply_path
-
-        apply_path = plan()
-        first = self.client.post(apply_path, json={})
-        self.assertEqual(first.status_code, 202, first.text)
-        self.assertEqual(self.client.post(apply_path, json={}).status_code, 409)
-        with (
-            patch("app.audit_worker.collect_web16_change", side_effect=AuditUnavailable("승인한 설정이 변경되었습니다.")) as apply,
-            patch("app.audit_worker.collect_report") as scan,
-        ):
+        path = f"{API}/fixes/{NODE}/WEB-16"
+        preview = FixResult(code="WEB-16", contract_version=2, operation="dry-run", outcome="planned",
+                            changed=False, backup_id=None, rollback="not_requested", plan=["server_tokens off"],
+                            message="", before={"status": "fail", "evidence": "server_tokens on"}, after=None)
+        description = self.fix_description("WEB-16")
+        with patch("app.audit_api.unix_fix_description", return_value=(self.revision, description)), \
+                patch("app.audit_worker.collect_unix_fix", return_value=preview) as execute:
+            request = self.client.post(path + "/preview", json={"source_id": source})
+            self.assertEqual(request.status_code, 202, request.text)
             self.assertTrue(process_one(self.store))
-            self.assertEqual(apply.call_args.kwargs, {"expected_plan": preview.plan_hash})
-            scan.assert_not_called()
-        self.assertEqual(self.report(first.json()["id"])["state"], "failed")
-        original = self.report(source)["report"]["findings"]
-
-        renewed = plan()
-        self.assertNotEqual(renewed, apply_path)
-        accepted = self.client.post(renewed, json={})
-        self.assertEqual(accepted.status_code, 202, accepted.text)
-        job = accepted.json()
-        self.assertEqual(job["audit_scope"], "nginx")
-        with patch("app.audit_worker.collect_web16_change", return_value=preview) as apply:
-            self.finish_scan(observation("nginx", nginx_passes=True))
-            self.assertEqual(apply.call_args.kwargs, {"expected_plan": preview.plan_hash})
-        self.assertEqual(self.client.get(path).status_code, 404)
-        latest = {item["code"]: item for item in self.report(job["id"])["report"]["findings"]}
-        self.assertEqual(latest["WEB-16"]["status"], "pass")
-        self.assertEqual(latest["linux.auditd.service"], original[0])
-        self.assertEqual([item["id"] for item in self.client.get(f"{API}/runs").json()], [job["id"]])
-        with self.store.connect() as connection:
-            self.assertEqual(connection.execute("SELECT count(*) AS total FROM albatross_web16_plan").fetchone()["total"], 0)
+            run = execute.call_args.args[0]
+            self.assertEqual((run.node_id, run.audit_scope), (NODE, "nginx"))
+            self.assertEqual(self.client.get(path).json()["preview"]["code"], "WEB-16")
 
     def test_ec2_replacement_with_same_name_and_ip_cannot_reuse_a_result(self):
         self.ready_catalog()

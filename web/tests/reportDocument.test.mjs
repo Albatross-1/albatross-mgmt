@@ -28,9 +28,9 @@ test('remediation labels and commands use the remediation flag', () => {
 })
 
 test('an inventory selector with pattern syntax cannot become a copied command', () => {
-  const row = { code: 'WEB-16', assetId: 'web:secondary', guide: { remediable: true } }
+  const row = { code: 'WEB-16', assetId: 'web:secondary', guide: { remediable: true, fix_revision: 'b'.repeat(40) } }
   assert.equal(remedyCommand(row, true), undefined)
-  assert.match(remedyCommand({ ...row, assetId: 'web-01' }, true), /--limit 'web-01' -e kisa_control=WEB-16 -e kisa_apply=true$/)
+  assert.match(remedyCommand({ ...row, assetId: 'web-01' }, true), /--limit 'web-01' -e kisa_control=WEB-16 -e kisa_cce_sha=b{40} -e kisa_apply=true$/)
 })
 
 test('journald-only U-21 is counted separately from unknown findings', () => {

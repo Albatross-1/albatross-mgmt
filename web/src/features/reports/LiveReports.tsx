@@ -7,7 +7,6 @@ import type { AuditDetail, AuditScope } from '../audit/auditApi'
 import { ReportDownloadButtons } from './ReportDownloadButtons'
 import { savedReport } from './reportDocument'
 import { LiveUnixFixAction, ManualFixAction } from '../audit/UnixFixAction'
-import { LiveWeb16Action } from '../audit/Web16Action'
 
 export function LiveReports({ preferredNodeId, onSelect, onAuditRequested }: {
   preferredNodeId?: string
@@ -46,7 +45,6 @@ export function LiveReports({ preferredNodeId, onSelect, onAuditRequested }: {
   const canRecheck = currentCatalog && catalogHasChecks(catalog, selected.audit_scope)
   const canRepair = currentCatalog && target.allow_auditd_repair &&
     selected.report?.findings.some(({ status, remedy, guide }) => status === 'fail' && remedy === 'enable_auditd' && !guide?.fix)
-  const canPlanWeb16 = target && catalog?.web16_ready && catalog.revision === selected?.revision
 
   async function submit(kind: 'repair' | 'recheck') {
     if (!selected) return
@@ -89,13 +87,11 @@ export function LiveReports({ preferredNodeId, onSelect, onAuditRequested }: {
         renderFix={(row) => {
           const fix = row.guide?.fix
           if (!fix || !row.guide?.fix_revision) return undefined
-          if (fix.mode === 'manual') return row.status === 'fail' ? <ManualFixAction fix={fix} candidates={row.fix_candidates} /> : undefined
+          if (fix.mode === 'manual') return row.status === 'fail' || row.code.startsWith('WEB-') ? <ManualFixAction fix={fix} candidates={row.fix_candidates} /> : undefined
           if (catalog?.revision !== selected.revision || !target || (row.code === 'linux.auditd.service' && !target.allow_auditd_repair)) return undefined
           return <LiveUnixFixAction row={row} fix={fix} reportId={report.id} nodeName={selected.node_name}
             busy={Boolean(hasPendingRun || action || selected.id !== selectedId)} reloadRuns={jobs.reload} />
-        }}
-        renderWeb16={(row) => row.guide?.remediable && canPlanWeb16 ? <LiveWeb16Action reportId={report.id}
-          nodeName={selected.node_name} evidence={row.evidence} busy={Boolean(hasPendingRun || action)} latestAttempt={latestAttempt} reloadRuns={jobs.reload} /> : undefined} /> : !loadError && (
+        }} /> : !loadError && (
         <section className="card panel"><p className="panel-body subtle" role="status">
           {selectedId ? '점검 결과 조회 중' : jobs.runs ? '완료된 점검 없음' : '보고서 조회 중'}
         </p></section>

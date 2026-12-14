@@ -33,7 +33,11 @@ U-01·03·06을 적용하려면 영향을 확인한 뒤 `kisa_accept_access_impa
 
 수동 항목은 대상과 입력값을 확인하고 `kisa_manual_confirm=true`를 전달한 뒤 적용합니다. 입력값은 `kisa_inputs`에 넣습니다. U-10은 예를 들어 `-e '{"kisa_inputs":{"account":["alice:1101"]}}'`로 대상과 새 UID를 지정합니다.
 
-`recheck.yml`은 점검만 실행합니다. 관리 워커가 `target` 인벤토리와 `albatross_cce_archive`, `albatross_report_path`를 준비합니다. auditd를 수정하려면 `kisa_control=linux.auditd.service`를 지정해 조치 플레이북을 사용하세요. WEB-16의 확인한 계획 적용과 나머지 WEB 단일 조치는 기존 실행기를 사용합니다.
+`recheck.yml`은 점검만 실행합니다. 관리 워커가 `target` 인벤토리와 `albatross_cce_archive`, `albatross_report_path`를 준비합니다. auditd를 수정하려면 `kisa_control=linux.auditd.service`를 지정해 조치 플레이북을 사용하세요.
+
+## Nginx 항목 조치 (CCE-WEB)
+
+[CCE-WEB 고정 SHA](../audit/files/cce_web_revision.txt)의 점검 파일과 조치 스크립트, `fix/remediation_guides.json`을 함께 사용합니다. 콘솔에서 Nginx를 점검한 호스트의 WEB-04·16·18·19 변경 계획을 확인하고 적용하거나 백업으로 롤백할 수 있습니다. WEB-18·19는 서비스 영향에 대한 동의가 필요합니다. 적용과 롤백 후 같은 호스트의 Nginx를 재점검합니다. 나머지 항목은 수동 조치 안내를 제공합니다.
 
 ## PostgreSQL 항목 조치 (CCE-DBMS)
 

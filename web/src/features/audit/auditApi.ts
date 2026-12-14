@@ -34,6 +34,7 @@ export type FixDescription = {
   requires_consent: boolean
   command_template: string[]
   rollback_command: string[]
+  web_commands?: string[]
   platform_commands?: { platform: string; command_template: string[]; rollback_command: string[] }[]
   inputs: { name: string; format: string; description: string; example: unknown; required: boolean }[]
 }
@@ -112,13 +113,6 @@ export type Web16Change = {
   message: string
 }
 
-export type Web16Plan = {
-  id: string
-  state: 'queued' | 'running' | 'ready' | 'failed' | 'used'
-  change: Web16Change | null
-  error: string | null
-}
-
 export const pendingRun = (run: AuditRun) => run.state === 'queued' || run.state === 'running'
 
 export const auditScopeLabels = { auto: '서버별 자동 선택', linux: 'Unix', nginx: 'Web · Nginx', postgresql: 'DB · PostgreSQL' } satisfies Record<ScanScope, string>
@@ -158,11 +152,6 @@ export const startScans = (nodeIds: string[], scope: ScanScope = 'auto') => post
 export const getAuditReport = (id: string, signal: AbortSignal) => auditRequest<AuditDetail>(`/runs/${encodeURIComponent(id)}`, { signal })
 export const requestRepair = (id: string) => post<AuditRun>(`/runs/${encodeURIComponent(id)}/repair`)
 export const requestRecheck = (id: string) => post<AuditRun>(`/runs/${encodeURIComponent(id)}/recheck`)
-const web16Path = (id: string) => `/runs/${encodeURIComponent(id)}/web16-plan`
-export const getWeb16Plan = (id: string, signal: AbortSignal) => auditRequest<Web16Plan | null>(web16Path(id), { signal })
-export const requestWeb16Plan = (id: string) => post<Web16Plan>(web16Path(id))
-export const applyWeb16Plan = (id: string, planId: string) => post<AuditRun>(`${web16Path(id)}/${encodeURIComponent(planId)}/apply`)
-
 const fixPath = (node: string, code: string) => `/fixes/${encodeURIComponent(node)}/${encodeURIComponent(code)}`
 export const getFixJob = (node: string, code: string, signal: AbortSignal) =>
   auditRequest<FixJob | null>(fixPath(node, code), { signal })
