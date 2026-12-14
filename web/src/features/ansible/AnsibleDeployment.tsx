@@ -1,11 +1,13 @@
 import { ApiError, jsonPost, requestJson } from '../../api/client.ts'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useId, useRef, useState } from 'react'
 import { Play, Square } from 'lucide-react'
 import { formatTime } from '../../utils/time'
 import { OperationFeedback } from '../../components/OperationFeedback'
 import { idleRefreshMs, startPolling } from '../../observations/polling'
 import { operationGuidance } from '../../operationGuidance'
 import type { OperationGuidance } from '../../operationGuidance'
+import { serviceOutcome } from '../../shared/operationJobNotices'
+import { useOperationToasts } from '../../shared/operationToasts'
 
 import { DeploymentRuns, stageDetails } from './DeploymentRunDetails'
 import type { Action, Deployment } from './DeploymentRunDetails'
@@ -46,15 +48,18 @@ function serviceIssue(error: unknown, action?: Action): OperationGuidance {
     ? operationGuidance(serviceReasonCode(error.reasonCode ?? error.code, action), error.message, error.status, fallback) : fallback
 }
 
-export function AnsibleDeployment({ stackId, refresh, active, prerequisite, observationOnly, terraformBusy, onBusyChange, onObservation }: {
-  stackId?: string; refresh: number; active: boolean; prerequisite?: OperationGuidance; observationOnly: boolean
+export function AnsibleDeployment({ stackId, vpcId, subtitle, refresh, active, prerequisite, observationOnly, terraformBusy, onBusyChange, onObservation, onViewRun }: {
+  stackId?: string; vpcId?: string; subtitle?: string; refresh: number; active: boolean; prerequisite?: OperationGuidance; observationOnly: boolean
   terraformBusy: boolean; onBusyChange: (busy: boolean) => void
-  onObservation: (value: DeploymentObservation | undefined) => void
+  onObservation: (value: DeploymentObservation | undefined) => void; onViewRun: (runId: string) => void
 }) {
   const base = stackId && '/api/stacks/' + encodeURIComponent(stackId) + '/ansible/deployments'
   const enabledScope = active && !prerequisite && Boolean(base)
   const storage = 'albatross-ansible-release-deployment:' + stackId
   const title = useId()
+  const notify = useOperationToasts()
+  const [ownedRun, setOwnedRun] = useState<string>()
+  const pollEnabled = (active || Boolean(ownedRun)) && !prerequisite && Boolean(base)
   const submitRequest = useRef<AbortController | undefined>(undefined)
   const pending = useRef<Partial<Record<Action, SubmitRequest>>>({})
   const responseVersion = useRef(0)
@@ -68,7 +73,20 @@ export function AnsibleDeployment({ stackId, refresh, active, prerequisite, obse
   const [requestError, setRequestError] = useState<OperationGuidance>()
   const [loadError, setLoadError] = useState<OperationGuidance>()
   const [submitting, setSubmitting] = useState(false)
+  const finishOwned = useEffectEvent((ready: Deployment) => {
+    if (ready.run_id !== ownedRun || ready.stack_id !== stackId || (ready.vpc_id && ready.vpc_id !== vpcId)) return
+    const outcome = serviceOutcome(ready)
+    if (!outcome) return
+    notify({ ...outcome, id: 'service:' + ready.run_id, subtitle,
+      onDetails: outcome.status === 'error' ? () => onViewRun(ready.run_id) : undefined })
+    if (!active) setRuns((previous) => previous.map((item) => item.run_id === ready.run_id ? ready : item))
+    setOwnedRun(undefined)
+  })
   const run = runs[0]
+  useEffect(() => () => submitRequest.current?.abort(), [])
+  useEffect(() => {
+    if (run) finishOwned(run)
+  }, [ownedRun, run])
   const working = isWorking(run)
   const ownBusy = submitting || working
   const commonBlock = prerequisite ?? (!stackId ? operationGuidance('stack_unselected')
@@ -101,7 +119,7 @@ export function AnsibleDeployment({ stackId, refresh, active, prerequisite, obse
   }, [enabledScope, lifecycle, loadError, onObservation, ownBusy, stoppingVpc])
 
   useEffect(() => {
-    if (!enabledScope || !base) {
+    if (!pollEnabled || !base) {
       setLifecycle(undefined)
       setLoadError(undefined)
       return
@@ -124,6 +142,7 @@ export function AnsibleDeployment({ stackId, refresh, active, prerequisite, obse
             setLoadError(undefined)
             return activePollMs
           }
+          finishOwned(deployment)
           // The history and the verified lifecycle need to advance together.
           activeRun.current = undefined
           return 0
@@ -156,9 +175,8 @@ export function AnsibleDeployment({ stackId, refresh, active, prerequisite, obse
       poll.stop()
       refreshStatus.current = () => {}
       activeRun.current = undefined
-      submitRequest.current?.abort()
     }
-  }, [base, enabledScope, stackId])
+  }, [base, pollEnabled, stackId])
 
   const lastRefresh = useRef({ refresh, terraformBusy, enabledScope })
   useEffect(() => {
@@ -201,12 +219,15 @@ export function AnsibleDeployment({ stackId, refresh, active, prerequisite, obse
     setSubmitting(true)
     try {
       const result = await api<Deployment>(base, controller.signal, { action, retry_of: request.retry_of }, request.id)
-      if (result.stack_id !== stackId) throw new Error('Deployment scope changed')
+      if (!result.run_id || result.stack_id !== stackId || result.action !== action
+        || (result.vpc_id && result.vpc_id !== vpcId)) throw new Error('Deployment scope changed')
       clearPending(action)
       if (!controller.signal.aborted) {
         activeRun.current = isWorking(result) ? result.run_id : undefined
         if (latest && latest.run_id !== result.run_id) setPreviousCount((count) => Math.min(19, count + 1))
+        setOwnedRun(result.run_id)
         setRuns([result])
+        notify({ id: 'service:' + result.run_id, title: actionLabels[action] + ' 접수', subtitle, status: 'pending' })
       }
     } catch (error) {
       if (error instanceof ApiError && error.status < 500) clearPending(action)

@@ -9,6 +9,7 @@ import { postTerraform as post, readTerraform as read, TerraformRequestError } f
 import { TerraformPlanControl } from './TerraformPlanControl'
 import type { TerraformRun } from './terraformProgressState'
 import { terraformRunActive } from './terraformProgressState'
+import type { TerraformAction } from '../../shared/operationJobNotices'
 import { destroyBackupErrors, failedDestroyBackup, skipBackupRequest } from './destroyBackup'
 import type { DatabaseBackup } from '../../observations/databaseBackup'
 import { requestJson } from '../../api/client.ts'
@@ -47,7 +48,7 @@ export const executionErrors: Record<string, string> = {
 }
 
 export function TerraformActions({ stack, refresh, active, prerequisite, run, serviceBusy, onRun, onApplyPending, onPlanningChange, onBusyChange, onViewConsole }: {
-  stack?: ManagedStack; refresh: number; active: boolean; prerequisite?: OperationGuidance; run?: TerraformRun; onRun: (run: TerraformRun) => void
+  stack?: ManagedStack; refresh: number; active: boolean; prerequisite?: OperationGuidance; run?: TerraformRun; onRun: (run: TerraformRun, action: TerraformAction) => void
   onApplyPending: (pending: boolean) => void; onPlanningChange: (pending: boolean) => void
   serviceBusy: boolean; onBusyChange: (busy: boolean) => void; onViewConsole: () => void
 }) {
@@ -199,7 +200,7 @@ export function TerraformActions({ stack, refresh, active, prerequisite, run, se
       const destroyRun = await post<TerraformRun>(root + '/destroy', body, signal)
       if (controller.signal.aborted) return
       if (!destroyRun.run_id || destroyRun.stack_id !== stack.stack_id) throw new Error('선택한 스택의 삭제 실행을 확인하지 못했습니다.')
-      onRun(destroyRun)
+      onRun(destroyRun, 'destroy')
       onViewConsole()
     } catch (error) {
       if (controller.signal.aborted) return
@@ -226,7 +227,7 @@ export function TerraformActions({ stack, refresh, active, prerequisite, run, se
     <div className="console-terraform-action-buttons">
       {stack && root ? <TerraformPlanControl key={stack.stack_id} root={root} stack={stack} active={enabledScope}
         block={commonBlock} variableEditing={execution?.variable_editing_enabled === true}
-        onRun={onRun} onApplyPending={onApplyPending} onPlanningChange={onPlanningChange} onBusyChange={setPlanBusy} onViewConsole={onViewConsole}
+        onRun={(applied) => onRun(applied, 'apply')} onApplyPending={onApplyPending} onPlanningChange={onPlanningChange} onBusyChange={setPlanBusy} onViewConsole={onViewConsole}
         onExecutionBlocked={refreshExecution} onTrigger={(open) => review('apply', open)}
         onReviewChange={(open) => { planOpen.current = open }} />
         : <button type="button" className="btn btn-solid ops-button" onClick={() => setSelectedFeedback('apply')}>인프라 구성</button>}

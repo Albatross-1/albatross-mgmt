@@ -16,6 +16,7 @@ import { TerraformConfigurationSelect } from './TerraformConfigurationSelect'
 import { OperationFeedback } from '../../components/OperationFeedback'
 import { operationGuidance } from '../../operationGuidance'
 import type { OperationGuidance } from '../../operationGuidance'
+import { useOperationToasts } from '../../shared/operationToasts'
 
 type Mode = 'configuration' | 'variables'
 type ReviewedPlan = TerraformPlan | TerraformConfigurationPlan
@@ -35,6 +36,7 @@ export function TerraformPlanControl({ root, stack, active, block, variableEditi
   onTrigger: (open: () => void) => void; onReviewChange: (open: boolean) => void
 }) {
   const visible = usePageVisible()
+  const notify = useOperationToasts()
   const enabled = !block
   const dialog = useRef<HTMLDialogElement>(null)
   const request = useRef<AbortController | null>(null)
@@ -54,6 +56,11 @@ export function TerraformPlanControl({ root, stack, active, block, variableEditi
   const [planError, setPlanError] = useState('')
   const pendingPlan = plan?.status === 'planning' ? plan.plan_id : undefined
   const deadline = planDeadline(plan)
+  const unchangedPlanId = plan?.status === 'no_changes' ? plan.plan_id : undefined
+  useEffect(() => {
+    if (unchangedPlanId) notify({ id: 'terraform-plan:' + unchangedPlanId, title: '인프라 변경 없음',
+      subtitle: stack.display_name, status: 'success' })
+  }, [notify, stack.display_name, unchangedPlanId])
   const useCatalog = mode === 'configuration'
   const planRoute = root + (useCatalog ? '/configuration-plans' : '/plans')
   const busy = Boolean(running || pendingPlan)

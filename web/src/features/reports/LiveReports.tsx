@@ -2,7 +2,8 @@ import { ChevronDown, RefreshCw, Wrench } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { AuditReportSheet } from './AuditReportSheet'
 import { ReportSections } from '../../AppShell'
-import { auditScopeLabel, catalogHasChecks, getAuditReport, pendingRun, requestRecheck, requestRepair, useAuditCatalog, useAuditRuns } from '../audit/auditApi'
+import { auditScopeLabel, catalogHasChecks, getAuditReport, pendingRun, requestRecheck, requestRepair, useAuditCatalog } from '../audit/auditApi'
+import { useAuditRuns } from '../audit/AuditRunsProvider'
 import type { AuditDetail, AuditScope } from '../audit/auditApi'
 import { ReportDownloadButtons } from './ReportDownloadButtons'
 import { savedReport } from './reportDocument'
@@ -54,6 +55,7 @@ export function LiveReports({ preferredNodeId, onSelect, onAuditRequested }: {
     try {
       const request = kind === 'repair' ? requestRepair : requestRecheck
       const run = await request(selected.id)
+      jobs.track([run])
       onAuditRequested(run.node_id, run.audit_scope)
     } catch (error) {
       setActionError(error instanceof Error ? error.message : '점검 작업을 요청하지 못했습니다.')

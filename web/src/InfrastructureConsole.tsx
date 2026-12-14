@@ -51,8 +51,11 @@ function ConsoleRows({ entries }: { entries: ConsoleEntry[] }) {
   </ol>
 }
 
-export function InfrastructureConsole({ stackId, active, openRequest = 0 }: {
+export type DestroyConsoleUpdate = { runId: string; outcome: 'no_changes' | 'finished' }
+
+export function InfrastructureConsole({ stackId, active, openRequest = 0, watchDestroyRun, onDestroyUpdate }: {
   stackId: string; active: boolean; openRequest?: number
+  watchDestroyRun?: string; onDestroyUpdate?: (update: DestroyConsoleUpdate) => void
 }) {
   const panelId = useId()
   const [expanded, setExpanded] = useState(false)
@@ -75,7 +78,7 @@ export function InfrastructureConsole({ stackId, active, openRequest = 0 }: {
   }, [active, openRequest])
 
   useEffect(() => {
-    if (!active || !expanded) return
+    if (!(active && expanded) && !watchDestroyRun) return
     let source: EventSource | undefined
     function close() {
       source?.close()
@@ -120,7 +123,17 @@ export function InfrastructureConsole({ stackId, active, openRequest = 0 }: {
       document.removeEventListener('visibilitychange', updateVisibility)
       close()
     }
-  }, [active, expanded, stackId])
+  }, [active, expanded, stackId, watchDestroyRun])
+
+  useEffect(() => {
+    if (!watchDestroyRun || !onDestroyUpdate) return
+    const records = entries.filter((entry) => entry.run_id === watchDestroyRun && entry.tool === 'terraform')
+    if (records.some((entry) => entry.kind === 'log' && entry.stream === 'stdout' && entry.text === '삭제 대상 없음')) {
+      onDestroyUpdate({ runId: watchDestroyRun, outcome: 'no_changes' })
+    } else if (records.some((entry) => entry.kind === 'run' && entry.status === 'succeeded')) {
+      onDestroyUpdate({ runId: watchDestroyRun, outcome: 'finished' })
+    }
+  }, [entries, onDestroyUpdate, watchDestroyRun])
 
   useLayoutEffect(() => {
     if (expanded && following && log.current) log.current.scrollTop = log.current.scrollHeight

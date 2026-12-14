@@ -68,7 +68,7 @@ export function useExpectedTopology(stackId: string | undefined, active: boolean
     ? { topology: record?.topology, error: record?.error } : {}
 }
 
-export function useTerraformRun(stackId: string | undefined, active: boolean, refresh = 0) {
+export function useTerraformRun(stackId: string | undefined, active: boolean, refresh = 0, followRunId?: string) {
   const visible = usePageVisible()
   const [loadedStack, setLoadedStack] = useState<string>()
   const [result, setResult] = useState<{ run?: TerraformRun; error?: boolean }>({})
@@ -85,9 +85,22 @@ export function useTerraformRun(stackId: string | undefined, active: boolean, re
       let summary: TerraformRun | undefined
       try {
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])
+        if (followRunId) {
+          const detail = await managementFetch(root + '/' + encodeURIComponent(followRunId), { signal })
+          if (detail.ok) {
+            const body = await detail.json()
+            const run: TerraformRun = body?.run ?? body
+            if (run?.run_id !== followRunId || run?.stack_id !== stackId || !Array.isArray(run.events)) throw new Error('Terraform 단계 응답 오류')
+            if (!controller.signal.aborted && trackedRun.current === requestedRun) setResult({ run })
+            if (terraformRunActive(run) && !controller.signal.aborted) timer = window.setTimeout(load, 5000)
+            return
+          }
+          if (detail.status !== 404 && detail.status !== 405) throw new Error('Terraform 단계 조회 실패')
+        }
         // The API puts queued/running work first. Keep full lookup for explicit run links.
         const path = await managementFetch(preferredRun ? root : root + '?limit=1', { signal })
         if (path.status === 404 || path.status === 405) {
+          if (followRunId) throw new Error('Terraform 실행 조회 실패')
           if (!controller.signal.aborted && trackedRun.current === requestedRun) setResult({})
           return
         }
@@ -97,8 +110,10 @@ export function useTerraformRun(stackId: string | undefined, active: boolean, re
         const scoped = (payload.runs as TerraformRun[]).filter((item) => item.stack_id === stackId)
         const preferred = scoped.find((item) => item.run_id === preferredRun)
         const latest = scoped[0]
-        summary = scoped.find(terraformRunActive)
-          ?? (preferred && latest && Date.parse(preferred.updated_at) >= Date.parse(latest.updated_at) ? preferred : latest)
+        summary = followRunId ? scoped.find((item) => item.run_id === followRunId)
+          : scoped.find(terraformRunActive)
+            ?? (preferred && latest && Date.parse(preferred.updated_at) >= Date.parse(latest.updated_at) ? preferred : latest)
+        if (followRunId && !summary) throw new Error('Terraform 실행을 아직 확인하지 못했습니다.')
         let run = summary
         if (completed && summary && !summary.events && sameCompletedRun(summary, completed)) {
           run = completed
@@ -123,7 +138,7 @@ export function useTerraformRun(stackId: string | undefined, active: boolean, re
     }
     void load()
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [active, visible, requestedRun, stackId, refresh])
+  }, [active, visible, requestedRun, stackId, refresh, followRunId])
   return { ...result, loaded: loadedStack === stackId, track: (run: TerraformRun) => {
     if (run.stack_id !== stackId) return
     trackedRun.current = run.run_id
@@ -232,7 +247,7 @@ export function TerraformProgress({ inventory, run, progress = applyProgress({ i
           })}
         </ol>
       </> : null}
-      {run && <details className="detail-disclosure console-run-events">
+      {run && <details className="detail-disclosure console-run-events" data-terraform-run-id={run.run_id}>
         <summary>실행 기록</summary>
         <p><code>{run.run_id}</code> · <time dateTime={run.updated_at}>{formatTime(Date.parse(run.updated_at))} KST</time></p>
         <ol>{[...run.events ?? []].sort((a, b) => b.seq - a.seq).slice(0, 12).map((event) =>

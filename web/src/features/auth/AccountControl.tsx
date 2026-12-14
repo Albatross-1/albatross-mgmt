@@ -1,14 +1,17 @@
 import { Dialog } from '../../components/Dialog'
-import { LogOut, UserRound, X } from 'lucide-react'
+import { LogOut, UserRound, Volume2, VolumeX, X } from 'lucide-react'
 import { useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { AuthError, changePassword } from './authApi'
+import { useOperationToastSound } from '../../shared/operationToastSoundSettings'
 
 export function AccountControl({ username, logout, onPasswordChanged }: {
   username: string
   logout: () => Promise<void>
   onPasswordChanged: () => void
 }) {
+  const sounds = useOperationToastSound()
+  const SoundIcon = sounds.enabled ? Volume2 : VolumeX
   const dialog = useRef<HTMLDialogElement>(null)
   const form = useRef<HTMLFormElement>(null)
   const [busy, setBusy] = useState<'password' | 'logout'>()
@@ -92,6 +95,11 @@ export function AccountControl({ username, logout, onPasswordChanged }: {
       {error && <p className="account-error" role="alert">{error}</p>}
       {notice && <p className="account-notice" role="status">{notice}</p>}
       <footer>
+        <button type="button" className="account-sound-toggle" role="switch" aria-checked={sounds.enabled}
+          onClick={() => sounds.setEnabled(!sounds.enabled)}>
+          <SoundIcon size={17} aria-hidden="true" /> Notification sounds
+          <span aria-hidden="true">{sounds.enabled ? 'On' : 'Off'}</span>
+        </button>
         <button type="button" className="account-logout" disabled={Boolean(busy)} onClick={signOut}>
           <LogOut size={17} aria-hidden="true" /> {busy === 'logout' ? 'Signing out…' : 'Sign out'}
         </button>
