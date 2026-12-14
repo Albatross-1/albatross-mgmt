@@ -54,6 +54,8 @@ class FixSource:
     directory: str
 
 
+FixIndexCache = dict[tuple[RepositoryId, str], dict]
+
 FIX_SOURCES: dict[RepositoryId, FixSource] = {
     "unix": FixSource(FIX_PIN, FIX_INDEX, "cce-unix"),
     "web": FixSource(WEB_FIX_PIN, WEB_FIX_INDEX, "cce-web"),
@@ -152,7 +154,10 @@ class AuditSettings:
                 helpers.append(record)
         return entries + helpers if entries else []
 
-    def assemble_checks(self, selections: dict[RepositoryId, RepositorySelection]) -> str:
+    def assemble_checks(self, selections: dict[RepositoryId, RepositorySelection], *,
+                        fix_indexes: FixIndexCache | None = None) -> str:
+        if fix_indexes is None:
+            fix_indexes = {}
         base = replace(self, revision=self.base_revision, source=None)
         base_tree = self.git("rev-parse", "--verify", f"{base.audit_tree}^{{tree}}").decode("ascii").strip()
         controls = base.controls()
@@ -170,7 +175,10 @@ class AuditSettings:
             }
             if selection.revision == base.fix_pin(repo_id):
                 source = FIX_SOURCES[repo_id]
-                fixes = base.fix_index(selection.revision, repo_id)
+                key = (repo_id, selection.revision)
+                if key not in fix_indexes:
+                    fix_indexes[key] = base.fix_index(selection.revision, repo_id)
+                fixes = fix_indexes[key]
                 if "linux.auditd.service" in fixes["controls"]:
                     approved.add(b"auditd.sh")
                 listing = self.git("ls-tree", "-rz", selection.revision, "--", "fix/")

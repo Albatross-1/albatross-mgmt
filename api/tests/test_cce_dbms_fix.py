@@ -274,8 +274,13 @@ class SnapshotTest(RepositoryFixture):
         self.assertIsNone(settings.fix_approval("web"))
         unix, dbms = (RepositorySelection(branch="main", revision=sha) for sha in (self.unix_sha, self.dbms_sha))
         self.assertEqual(settings.fix_approval("dbms"), dbms)
-        alone = settings.assemble_checks({"unix": unix})
-        both = settings.assemble_checks({"unix": unix, "dbms": dbms})
+        indexes = {}
+        with patch.object(AuditSettings, "fix_index", wraps=settings.fix_index) as build:
+            alone = settings.assemble_checks({"unix": unix}, fix_indexes=indexes)
+            both = settings.assemble_checks({"unix": unix, "dbms": dbms}, fix_indexes=indexes)
+            self.assertEqual(build.call_count, 2)
+            settings.assemble_checks({"unix": unix})
+            self.assertEqual(build.call_count, 3)
         unix_index = settings.git("show", f"{both}:{FIX_INDEX}")
         self.assertEqual(unix_index, settings.git("show", f"{alone}:{FIX_INDEX}"))
         self.assertEqual(json.loads(unix_index), {"revision": self.unix_sha, "controls": self.unix_controls})

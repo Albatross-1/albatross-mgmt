@@ -415,6 +415,7 @@ html:has(.console-overview) { scrollbar-gutter: stable; }
 .console-plan-variables small { color: var(--muted); grid-column: 1 / -1; }
 .console-plan-configuration { display: grid; gap: 6px; margin: 12px 0; }
 .console-plan-configuration label { font-weight: 650; }
+.console-plan-configuration input,
 .console-plan-configuration select {
   width: 100%;
   min-height: 42px;
