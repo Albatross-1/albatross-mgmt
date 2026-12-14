@@ -1,12 +1,11 @@
 import type { FixDescription, FixResult } from './auditApi'
 
-const isDbms = (code: string) => code.startsWith('D-')
 const primaryOnly = new Set(['D-02', 'D-03'])
 const everyNode = new Set(['D-08', 'D-14', 'D-26'])
 
 /** 항목 설명이 항상 동의를 요구하거나, CCE-DBMS 미리보기 계획이 이번 변경에 동의를 요구하는지 확인한다. */
 export function fixNeedsConsent(code: string, fix: FixDescription, preview?: FixResult | null) {
-  return fix.requires_consent || (isDbms(code) && preview?.consent_required === true)
+  return fix.requires_consent || (code === 'D-26' && preview?.consent_required === true)
 }
 
 export function fixNodeNotice(code: string) {
@@ -15,7 +14,7 @@ export function fixNodeNotice(code: string) {
 }
 
 export function fixOutcomeNotice(code: string, result?: FixResult | null) {
-  if (!result || !isDbms(code)) return
+  if (!result || !(primaryOnly.has(code) || everyNode.has(code))) return
   if (result.outcome === 'no_change' && result.reason_code === 'standby_skipped') {
     return { label: '건너뜀', message: 'standby 노드라 변경하지 않았습니다. primary 서버의 보고서에서 실행하세요.' }
   }

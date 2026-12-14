@@ -1,10 +1,11 @@
 from datetime import datetime
 from hashlib import sha256
 from ipaddress import IPv4Address
+from shlex import join
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints, model_validator
 
 NodeId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
 Revision = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}$")]
@@ -89,6 +90,12 @@ class FixPlatformCommands(BaseModel):
     rollback_command: list[str]
 
 
+class FixCommand(BaseModel):
+    kind: Literal["apply", "rollback", "reference", "describe"]
+    text: str
+    platform: str | None = None
+
+
 class FixDescription(BaseModel):
     mode: Literal["auto", "manual"]
     description: str
@@ -98,8 +105,27 @@ class FixDescription(BaseModel):
     command_template: list[str]
     rollback_command: list[str]
     inputs: list[FixInput]
-    web_commands: list[str] = Field(default_factory=list)
+    commands: list[FixCommand] = Field(default_factory=list)
+    web_commands: list[str] = Field(default_factory=list, exclude=True)
     platform_commands: list[FixPlatformCommands] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def collect_commands(self):
+        # Older reports only have platform_commands or web_commands.
+        if not self.commands:
+            self.commands = [FixCommand(kind="reference", text=line) for line in self.web_commands]
+            for variant in self.platform_commands:
+                self.commands.extend([
+                    FixCommand(kind="apply", text=join(variant.command_template), platform=variant.platform),
+                    FixCommand(kind="rollback", text=join(variant.rollback_command), platform=variant.platform),
+                ])
+        if not any(item.platform is None and item.kind in ("apply", "describe") for item in self.commands):
+            self.commands[:0] = [
+                FixCommand(kind="describe" if "--describe" in self.command_template else "apply",
+                           text=join(self.command_template)),
+                FixCommand(kind="rollback", text=join(self.rollback_command)),
+            ]
+        return self
 
 
 class ChangeEvidence(BaseModel):
