@@ -95,10 +95,17 @@
 .report-table-scroll th { font-weight: 600; }
 .report-inspector { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(300px, 1fr); align-items: start; }
 .report-list { display: grid; padding: 16px; gap: 10px; }
-.report-list-filters { display: flex; gap: 8px; flex-wrap: wrap; }
+.report-list-filters { display: flex; gap: 8px; flex-wrap: wrap; color-scheme: only light; }
 .report-list-filters :is(input, select) { min-height: 44px; }
+.report-list-filters :is(.form-control, .form-select) {
+  color: var(--ink);
+  background-color: var(--paper);
+  border-radius: 8px;
+  font-size: .875rem;
+}
+.report-list-filters :is(.form-control, .form-select):not(:focus) { border-color: var(--line); }
 .report-list-filters .form-control { padding-left: 35px; }
-.report-list-filters .form-select { color: var(--ink); background-color: var(--paper); border-color: var(--line); border-radius: 8px; font-size: .875rem; }
+.report-list-filters .form-control::placeholder { color: var(--muted); opacity: 1; }
 .report-search { flex: 1 0 170px; min-width: 0; position: relative; }
 .report-search svg { position: absolute; top: 14px; left: 12px; color: var(--muted); pointer-events: none; }
 .report-list-head { display: flex; gap: 8px; align-items: center; min-height: 30px; }
@@ -183,13 +190,17 @@
   .report-mobile-list code { color: var(--muted); font-size: .75rem; }
   .report-mobile-list strong { font-size: .8125rem; font-weight: 550; }
 }
+dialog:is(.fix-dialog, .report-action-dialog) {
+  color-scheme: only light;
+  color: var(--ink);
+  background-color: var(--paper);
+}
 dialog.fix-dialog {
   width: min(540px, calc(100% - 32px));
   max-width: none;
   max-height: calc(100dvh - 32px);
   padding: 0;
   overflow-wrap: anywhere;
-  background: var(--paper);
 }
 .fix-dialog-head, .fix-dialog-body, .fix-dialog-actions { padding: 16px 20px; }
 .fix-dialog-head { border-bottom: 1px solid var(--line); }
