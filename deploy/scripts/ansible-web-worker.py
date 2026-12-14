@@ -37,6 +37,7 @@ SERVICE_STEPS = ("postgresql", "fastapi", "nginx")
 SERVICE_TARGETS = {"postgresql": ("db:db_restore", 5432), "fastapi": ("api", 8000), "nginx": ("web", 80)}
 CALLBACK_STEPS = ("preflight", "prepare_hosts", "telegraf", "scap", *SERVICE_STEPS, "initial_backup")
 SERVICE_OPERATION_TIMEOUT = 8 * 60
+APP_PLAYBOOK = "/opt/albatross/image-deploy/delivery/deploy.yml"
 # 서비스 중지 전 DB 백업에 따로 주는 시간. 위의 작업 시간에서 빼지 않는다.
 STOP_BACKUP_TIMEOUT = 5 * 60
 DB_ROLES = {"db", "db_standby"}
@@ -759,10 +760,15 @@ class Worker:
         mounts = [
             (inventory, "/runtime/deployment.json"), (known_hosts, "/runtime/known-hosts"),
             (stack.config["ssh_key"], "/credentials/ssh"), (root / "progress", "/runtime/progress", True),
-            (probes / "callback_plugins", "/trusted/callback_plugins"),
-            (probes / "verify-example-deployment.yml", "/trusted/verify.yml"),
-            (SCRIPTS / "example-service-lifecycle.yml", "/trusted/lifecycle.yml"),
         ]
+        if dispatch == APP_PLAYBOOK:
+            mounts.append((root / "delivery.json", "/runtime/delivery.json"))
+        else:
+            mounts.extend([
+                (probes / "callback_plugins", "/trusted/callback_plugins"),
+                (probes / "verify-example-deployment.yml", "/trusted/verify.yml"),
+                (SCRIPTS / "example-service-lifecycle.yml", "/trusted/lifecycle.yml"),
+            ])
         patroni_probe = probes / "tasks" / "read-patroni-db-role.yml"
         if patroni_probe.is_file():
             mounts.append((patroni_probe, "/trusted/tasks/read-patroni-db-role.yml"))
@@ -1294,6 +1300,57 @@ class Worker:
             self.service(run, stack, root, unit, "stop", db, patroni=patroni)
             record(step, "succeeded", "stop_verified")
 
+    def deliver_app(self, run, stack, root, checkpoint):
+        role = run["action"].removeprefix("update_")
+        revision = run["source_revision"]
+        if role not in ("web", "api") or not re.fullmatch("[a-f0-9]{40}", revision):
+            raise Blocked("source_changed")
+        checkpoint("terraform", "running", "terraform_check")
+        state, outputs, vpc, _ = stack.outputs()
+        if (run["vpc_id"] != vpc or hashlib.sha256(state).hexdigest() != run["state_digest"]
+                or not stack.config.get("web_binding")):
+            raise Blocked("terraform_state_changed")
+        # Only open SSM and mount SSH for the selected service. No DB, Vault, or start play.
+        targets, stopped = stack.inventory(outputs, vpc, root)
+        selected = {node: pair for node, pair in targets.items() if pair[1] == role}
+        if not selected or stopped.intersection(selected):
+            raise Blocked("ec2_stopped")
+        checkpoint("inventory", "succeeded", "inventory_verified")
+        checkpoint("source", "running", "release_download")
+        try:
+            asset = self.releases.PrivateReleaseAssets({"public": True}).for_role(role, revision)
+        except self.releases.ReleaseError as exc:
+            raise Blocked(str(exc)) from None
+        manifest = root / "delivery.json"
+        manifest.write_text(json.dumps(asset), encoding="utf-8")
+        manifest.chmod(0o400)
+        os.chown(manifest, *(int(part) for part in self.uid.split(":")))
+        materialize(root / "source", {})
+        (root / "progress").mkdir()
+        os.chown(root / "progress", *(int(part) for part in self.uid.split(":")))
+        with stack.connections(vpc, selected, root) as ports:
+            inventory = root / "deployment.json"
+            hosts = json.loads(inventory.read_bytes())["all"]["children"][role]["hosts"]
+            if set(hosts) != set(selected) or set(ports) != set(selected) or stack.state() != state:
+                raise Blocked("inventory_mismatch")
+            limited = {}
+            for node, host in hosts.items():
+                limited[node] = {key: host[key] for key in (
+                    "ansible_host", "ansible_user", "ansible_private_key_file", "ansible_ssh_common_args")}
+                limited[node]["ansible_port"] = ports[node]
+                limited[node]["ansible_ssh_common_args"] += " -o HostName=127.0.0.1"
+            inventory.write_text(json.dumps({"all": {"children": {role: {"hosts": limited}}}}), encoding="utf-8")
+            checkpoint(role, "running", "release_install")
+            result = self.exec_playbook(run, stack, root, APP_PLAYBOOK, variables={
+                "delivery_id": run["run_id"], "delivery_role": role, "delivery_revision": revision, "delivery_hosts": sorted(limited),
+                "delivery_os": {"Amazon": "Amazon Linux", "Ubuntu": "Ubuntu"}[stack.config["distribution"]],
+            })
+            if result:
+                raise Blocked("release_failed")
+            if stack.state() != state:
+                raise Blocked("terraform_state_changed")
+            checkpoint(role, "succeeded", "release_verified")
+
     def deploy(self, run):
         deadline = time.monotonic() + SERVICE_OPERATION_TIMEOUT
         ident = run["run_id"]
@@ -1324,14 +1381,25 @@ class Worker:
             record(event_step, status, code, **scope)
 
         try:
+            delivery = run["source_kind"] == "app"
             worktree = getattr(self, "worktree", False)
-            if worktree:
+            if delivery:
+                verified = run["action"] in ("update_web", "update_api")
+            elif worktree:
                 files = run.get("source_files")
                 verified = (run["source_kind"] == "worktree" and isinstance(files, dict)
                             and digest(files) == run["source_revision"])
             else:
                 verified = run["source_kind"] == "release" and run["source_revision"] == self.revision
             if not verified:
+                raise Blocked("source_changed")
+            if delivery:
+                with stack.reserve(wait=12), TemporaryDirectory(prefix="albatross-app-") as temporary:
+                    self.deliver_app(run, stack, Path(temporary), checkpoint)
+                    record("deployment", "succeeded", "release_verified", finished="succeeded")
+                spool.append("run", tool="ansible", run_id=ident, status="succeeded", exit_code=0)
+                return
+            if run["action"] not in ("start", "stop"):
                 raise Blocked("source_changed")
             with stack.reserve(wait=12), TemporaryDirectory(prefix="albatross-deploy-") as temporary:
                 root = Path(temporary)

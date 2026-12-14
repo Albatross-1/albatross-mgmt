@@ -430,6 +430,14 @@ class DeploymentStore:
                 connection.execute("ALTER TABLE deployments ADD COLUMN state_digest TEXT")
             if "source_files" not in columns:
                 connection.execute("ALTER TABLE deployments ADD COLUMN source_files TEXT")
+            connection.execute("""CREATE TABLE IF NOT EXISTS app_releases (
+                stack TEXT NOT NULL, vpc TEXT NOT NULL, role TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL DEFAULT 0,
+                current TEXT, previous TEXT, latest TEXT, attempted TEXT, checked TEXT,
+                reason TEXT, PRIMARY KEY(stack,vpc,role)
+            )""")
+            connection.execute("""CREATE INDEX IF NOT EXISTS delivery_history
+                ON deployments(stack, vpc, source_kind, started DESC)""")
             connection.execute("""CREATE TABLE IF NOT EXISTS service_observations (
                 stack TEXT PRIMARY KEY, state_digest TEXT NOT NULL, observed_at TEXT NOT NULL,
                 vpc TEXT, state TEXT NOT NULL, code TEXT NOT NULL
@@ -736,7 +744,7 @@ class DeploymentStore:
             if run_id:
                 row = connection.execute("SELECT * FROM deployments WHERE stack=? AND id=?", (stack, run_id)).fetchone()
                 return self.response(row)
-            rows = connection.execute("SELECT * FROM deployments WHERE stack=? ORDER BY rowid DESC LIMIT 20",
+            rows = connection.execute("SELECT * FROM deployments WHERE stack=? AND source_kind!='app' ORDER BY rowid DESC LIMIT 20",
                                       (stack,)).fetchall()
             return [self.response(row) for row in rows]
 
@@ -746,7 +754,7 @@ class DeploymentStore:
         with self.transaction() as connection:
             row = connection.execute("""
                 WITH recent AS (
-                    SELECT rowid AS seq FROM deployments WHERE stack=? ORDER BY rowid DESC LIMIT 20
+                    SELECT rowid AS seq FROM deployments WHERE stack=? AND source_kind!='app' ORDER BY rowid DESC LIMIT 20
                 )
                 SELECT stack, id, revision, source_kind, retry_of, status, action, started, updated,
                        vpc, vpn, events, (SELECT count(*) FROM recent) - 1 AS previous_count
@@ -772,6 +780,14 @@ class DeploymentStore:
             row = connection.execute("SELECT * FROM deployments WHERE id=? AND status='running'", (ident,)).fetchone()
             if row is None:
                 return
+            if finished and row["source_kind"] == "app":
+                scope = (row["stack"], row["vpc"], row["action"].removeprefix("update_"))
+                if finished == "succeeded":
+                    connection.execute("""UPDATE app_releases SET previous=current, current=?, reason=NULL,
+                        version=version+1 WHERE stack=? AND vpc=? AND role=?""", (row["revision"], *scope))
+                else:
+                    connection.execute("""UPDATE app_releases SET reason=?, version=version+1
+                        WHERE stack=? AND vpc=? AND role=?""", (code, *scope))
             if finished == "succeeded" and row["action"] == "start" and row["vpc"]:
                 # A later deployment must respect each operator's opt-out and maintenance flag.
                 connection.executemany("""INSERT OR IGNORE INTO recovery_policies

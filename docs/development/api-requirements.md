@@ -195,3 +195,9 @@ Ansible 배포 목록은 요청마다 한 번 읽는다. 실행 직전에는 스
 ## VPC 목록 표시 설정
 
 `PATCH /api/stacks/{stack_id}/visibility`는 관리 세션과 동일 출처에서 `{"hidden": true}` 또는 `{"hidden": false}`를 받는다. `GET /api/stacks`는 표시 중인 `stacks`와 숨긴 항목이 있을 때의 `hidden_stacks`를 반환한다. 숨김 설정은 관리 VM의 VPC 목록에 적용한다. Terraform 등록과 실행 이력은 기존 스택 ID로 조회한다.
+
+## 예시 앱 자동 배포
+
+관리 API의 기존 Ansible 배포 조회에 워커가 등록한 VPC의 delivery를 포함한다. apps는 web과 api의 활성 여부, 설정 버전, 최근 적용·이전·최신 빌드와 대기 사유를 담고 history는 같은 스택과 VPC의 최근 앱 작업 10건만 담는다.
+
+로그인과 동일 출처 확인을 거친 POST /api/stacks/{stack_id}/ansible/releases는 vpc_id, role, operation(enable, disable, rollback), version만 받는다. 저장소·명령·호스트·커밋은 클라이언트가 정하지 않는다. 설정은 기본 꺼짐이며 VPC 교체 시 승계하지 않는다. 기존 Terraform·서비스·복구 작업과 겹치지 않게 큐와 실행 잠금을 공유한다. 중지한 서비스나 DB를 변경하지 않는다. 배포 실패 시 같은 커밋을 반복 실행하지 않는다.

@@ -9,6 +9,8 @@ import type { OperationGuidance } from '../../operationGuidance'
 import { serviceOutcome } from '../../shared/operationJobNotices'
 import { useOperationToasts } from '../../shared/operationToasts'
 
+import { AppDeliveryPanel } from './AppDeliveryPanel'
+import type { Delivery } from './appDelivery'
 import { DeploymentRuns, stageDetails } from './DeploymentRunDetails'
 import type { Action, Deployment } from './DeploymentRunDetails'
 import type { DeploymentObservation } from '../monitoring/monitoringStatus'
@@ -18,11 +20,11 @@ type Lifecycle = DeploymentObservation & {
   can_start: boolean; can_stop: boolean
   start_block_code?: string | null; stop_block_code?: string | null
 }
-type DeploymentList = { stack_id: string; previous_count?: number; source_revision: string; runs: Deployment[]; lifecycle: Lifecycle }
+type DeploymentList = { delivery?: Delivery; stack_id: string; previous_count?: number; source_revision: string; runs: Deployment[]; lifecycle: Lifecycle }
 type SubmitRequest = { id: string; retry_of: string | null }
 
 const lifecycleLabels: Record<string, string> = {
-  absent: '가동 대상 없음', not_deployed: '가동 준비 완료', stopped: '중지 확인', running: '가동 중',
+  updating: '앱 배포 중', absent: '가동 대상 없음', not_deployed: '가동 준비 완료', stopped: '중지 확인', running: '가동 중',
   partial: '일부 서비스만 가동', unknown: '배포 대상 확인 중', starting: '가동 실행 중', stopping: '중지 실행 중',
 }
 async function api<T>(path: string, signal: AbortSignal, body?: object, key?: string): Promise<T> {
@@ -65,6 +67,7 @@ export function AnsibleDeployment({ stackId, vpcId, subtitle, refresh, active, p
   const responseVersion = useRef(0)
   const activeRun = useRef<string | undefined>(undefined)
   const refreshStatus = useRef<() => void>(() => {})
+  const [delivery, setDelivery] = useState<Delivery>()
   const [release, setRelease] = useState<string>()
   const [runs, setRuns] = useState<Deployment[]>([])
   const [previousCount, setPreviousCount] = useState(0)
@@ -120,6 +123,7 @@ export function AnsibleDeployment({ stackId, vpcId, subtitle, refresh, active, p
 
   useEffect(() => {
     if (!pollEnabled || !base) {
+      setDelivery(undefined)
       setLifecycle(undefined)
       setLoadError(undefined)
       return
@@ -156,6 +160,7 @@ export function AnsibleDeployment({ stackId, vpcId, subtitle, refresh, active, p
         const latest = deployments.runs[0]
         activeRun.current = isWorking(latest) ? latest.run_id : undefined
         setRelease(deployments.source_revision)
+        setDelivery(deployments.delivery)
         setRuns(deployments.runs)
         setLifecycle(deployments.lifecycle)
         setLoadError(undefined)
@@ -272,6 +277,14 @@ export function AnsibleDeployment({ stackId, vpcId, subtitle, refresh, active, p
       {lifecycle?.observed_at && <> · <time dateTime={lifecycle.observed_at}>{formatTime(Date.parse(lifecycle.observed_at))} KST</time></>}
       {reason && !prerequisite && <p>{reason}</p>}
     </div>
+    {enabledScope && stackId && vpcId && delivery?.vpc_id === vpcId &&
+      <AppDeliveryPanel key={stackId + ':' + vpcId} stackId={stackId} view={delivery} subtitle={subtitle}
+        busy={Boolean(ownBusy || terraformBusy || loadError)}
+        onChange={next => {
+          responseVersion.current++
+          setDelivery(next)
+          refreshStatus.current()
+        }} />}
     {enabledScope && base && release && <DeploymentRuns key={run?.run_id} runs={runs} registeredRevision={release}
       endpoint={base} previousCount={previousCount} currentVpcId={lifecycle?.vpc_id} />}
   </section>

@@ -121,3 +121,11 @@ MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update
 | `terraform/`, `ansible/` | [Amazon Linux 2023 V2](terraform/target-v2-amazon/README.md) · [Ubuntu 24.04 V2](terraform/target-v2-ubuntu/README.md) · [서비스 배포와 점검](docs/operations/lifecycle.md) |
 
 [개발 변경 확인](docs/operations/team-install.md#개발-변경-확인) · [GitHub Actions 관리 서버 검사](.github/workflows/ci.yml)
+
+## 예시 Web과 FastAPI 자동 배포
+
+관리 VM을 한 번 업데이트한 뒤 **운영 현황 → VPC 선택 → 예시 서비스 → GitHub 자동 배포**에서 Web과 FastAPI를 각각 켭니다. 처음에는 둘 다 꺼져 있습니다.
+
+켜면 가동 중인 서버에 최신 빌드부터 적용합니다. 이후 [example-fe](https://github.com/Albatross-1/example-fe)나 [example-be](https://github.com/Albatross-1/example-be)의 main에 병합하면 빌드가 끝난 서비스만 바뀝니다. 관리 콘솔을 다시 업데이트할 필요는 없습니다.
+
+다른 팀원도 자신의 VM에서 원하는 VPC에 한 번 켜야 합니다. [배포 확인과 복구 방법](deploy/README.md#예시-서비스-자동-배포)을 참고하세요.

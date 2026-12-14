@@ -10,6 +10,7 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict
 
 from .ansible_workflow import WorkflowError, checkout_source, digest
+from .deployments.releases import release_view, running_state, set_policy
 from .failover_demo_state import demo_active
 from .service_lifecycle import READY, current_observation, terraform_state
 from .deployments.context import DeploymentUnavailable, deployment_context, resolve_source
@@ -30,6 +31,8 @@ ERRORS = {
     "service_not_ready": (409, "Terraform 구성과 등록된 배포 대상의 준비 상태를 확인한 뒤 시도하세요."),
     "credentials_missing": (409, "이 VPC를 가동하는 데 필요한 VM의 SSH 키와 애플리케이션 Vault를 확인하세요."),
     "origin_denied": (403, "등록된 관리 화면에서 요청하세요."),
+    "release_changed": (409, "대상 VPC나 배포 설정이 바뀌었습니다. 새로고침 후 다시 확인하세요."),
+    "release_waiting": (409, "이전 버전으로 복구하려면 먼저 서비스를 가동하고 응답을 확인하세요."),
     "invalid_request": (422, "Ansible 요청의 형식을 확인하세요."),
     "source_unavailable": (503, "VM의 Ansible 작업 트리 또는 deploy.yml을 읽을 수 없습니다."),
 }
@@ -174,6 +177,35 @@ def deploy(stack_id: str, body: Deployment, request_id: Annotated[UUID, Header(a
         raise failure("service_not_ready", reason_code="observation_failed") from None
 
 
+class ReleasePolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    vpc_id: str
+    role: Literal["web", "api"]
+    operation: Literal["enable", "disable", "rollback"]
+    version: int
+
+
+@router.post("/releases", dependencies=[Depends(same_origin)])
+def update_release(stack_id: str, body: ReleasePolicy):
+    stack = selected_stack(stack_id)
+    context = workflow(stack)
+    if not context.source.vpc_id or context.source.vpc_id != body.vpc_id:
+        raise failure("release_changed")
+    try:
+        runner = load_runner(stack)
+        with runner.reserve():
+            if selected_stack(stack_id) != stack or resolve_source(stack) != context.source:
+                raise failure("release_changed")
+            state = (running_state(context.store, stack, body.vpc_id, runner)
+                     if body.operation == "rollback" else None)
+            set_policy(context.store, stack_id, body.vpc_id, body.role, body.version, body.operation, state)
+        return release_view(context.store, stack_id, body.vpc_id)
+    except WorkflowError as exc:
+        raise failure(exc.code) from None
+    except (ExecutionError, DeploymentUnavailable, OSError, sqlite3.Error, psycopg.Error, ValueError):
+        raise failure("service_not_ready") from None
+
+
 @router.get("/deployments")
 def deployments(stack_id: str, latest_only: bool = False):
     stack = selected_stack(stack_id)
@@ -204,6 +236,7 @@ def deployments(stack_id: str, latest_only: bool = False):
         except (OSError, ValueError, sqlite3.Error, psycopg.Error):
             execution_block = "observation_failed"
     state = observation["state"] if observation else "unknown"
+    delivering = work and work.get("source_kind") == "app"
     common_block = "deployment_busy" if work else execution_block
     start_block = common_block or observation_block_code(observation, "start")
     stop_block = common_block or observation_block_code(observation, "stop")
@@ -220,8 +253,10 @@ def deployments(stack_id: str, latest_only: bool = False):
     return {
         "stack_id": stack_id, "source_revision": revision, "runs": runs,
         **({"previous_count": previous_count} if latest_only else {}),
+        **({"delivery": release_view(store, stack_id, source.vpc_id)} if source.vpc_id else {}),
         "lifecycle": {
-            "state": ("starting" if work["action"] == "start" else "stopping") if work else state,
+            "state": "updating" if delivering else (
+                ("starting" if work["action"] == "start" else "stopping") if work else state),
             "code": code,
             "observed_at": observation["observed_at"] if observation else None,
             "vpc_id": observation["vpc"] if observation else None,

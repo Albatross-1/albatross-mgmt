@@ -1,0 +1,16 @@
+---
+- name: 전환 중 오류가 나면 복구할 서버 기록
+  ansible.builtin.set_fact:
+    activated: "{{ activated + [node] }}"
+
+- name: 서비스가 가동 중인 서버만 전환하고 새 버전 확인
+  ansible.builtin.command:
+    argv: "{{ helper + ['activate'] + node_args }}"
+  become: true
+  delegate_to: "{{ node }}"
+  register: switched
+  ignore_unreachable: true
+
+- name: 전환 중 연결이 끊기면 후속 서버의 배포 중단
+  ansible.builtin.assert:
+    that: switched.rc | default(1) == 0

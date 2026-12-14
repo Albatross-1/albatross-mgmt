@@ -72,3 +72,7 @@ DB를 선택하면 `workloads.db.primary`에 Writer의 `/primary` 상태 검사�
 ## 서비스 복구 API
 
 로그인한 사용자는 `/api/stacks/{stack_id}/recovery`에서 대상과 이력을 조회합니다. 설정 변경과 실행 요청에는 동일 출처 검사를 적용합니다. 자동 감지는 운영 환경의 관리 API가 맡고 호스트 워커가 대상 한 대를 다시 검증한 뒤 작업을 실행합니다. [요청 경로와 복구 조건](../docs/operations/service-recovery.md)
+
+## 예시 앱 배포
+
+운영 API의 `app/deployments/releases.py`가 자동 배포를 켠 Web과 FastAPI만 조회합니다. 현재 VPC와 최근 가동 관측이 일치할 때 기존 배포 큐에 넣습니다. 호스트 워커가 실제 대상과 상태를 다시 확인하고 API 이미지에 포함된 `deploy/delivery/deploy.yml`을 실행합니다. [운영 절차](../deploy/README.md#예시-서비스-자동-배포)

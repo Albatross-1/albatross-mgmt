@@ -9,3 +9,7 @@ deploy/*
 !deploy/entrypoint.sh
 !deploy/cce-audit.bundle
 !Dockerfile
+
+!deploy/delivery/
+!deploy/delivery/**
+deploy/delivery/**/__pycache__/
