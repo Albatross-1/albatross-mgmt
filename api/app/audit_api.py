@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from .audit_models import AuditDetail, AuditRun, AuditTarget, CceCheck, FixCode, FixJob, NodeId, ScanScope, ScopeOption, StartScans, is_dbms
-from .audit_runner import FIX_SOURCES, AuditSettings, AuditUnavailable, load_settings, missing_baseline, unix_fix_description
+from .audit_runner import FIX_SOURCES, AuditSettings, AuditUnavailable, FixIndexCache, load_settings, missing_baseline, unix_fix_description
 from .audit_source import (
     BRANCH_PREFIX, PUBLIC_GIT_OPTIONS, REPOSITORIES, AuditSourceBusy, BranchIndex, BranchSource,
     RepositoryId, RepositorySelection, active_source, discover_branches, external_repositories_enabled, publish_source,
@@ -158,8 +158,9 @@ def fetch_selection(settings: AuditSettings, repo_id: RepositoryId, branch: str,
     return RepositorySelection(branch=branch, revision=tip)
 
 
-def with_selections(settings: AuditSettings, selections: dict[RepositoryId, RepositorySelection]) -> AuditSettings:
-    revision = settings.assemble_checks(selections)
+def with_selections(settings: AuditSettings, selections: dict[RepositoryId, RepositorySelection],
+                    fix_indexes: FixIndexCache) -> AuditSettings:
+    revision = settings.assemble_checks(selections, fix_indexes=fix_indexes)
     source = BranchSource(revision=revision, base_revision=settings.base_revision, selections=selections)
     return replace(settings, revision=revision, source=source)
 
@@ -171,6 +172,8 @@ def apply_repository_sync(settings: AuditSettings, indexes: dict[RepositoryId, B
     original = current.selections if current else {}
     selections = original
     candidate = replace(settings, revision=current_revision, source=current)
+    # Each candidate includes earlier repositories. Reuse their approved indexes only within this sync.
+    fix_indexes: FixIndexCache = {}
     for repo_id, branch in branches.items():
         repository, index = REPOSITORIES[repo_id], indexes[repo_id]
         if index.status == "unavailable":
@@ -185,8 +188,10 @@ def apply_repository_sync(settings: AuditSettings, indexes: dict[RepositoryId, B
             continue
         try:
             selection = fetch_selection(settings, repo_id, branch, tip, timeout=20 if automatic else 45)
+            if selection == selections.get(repo_id):
+                continue
             updated = selections | {repo_id: selection}
-            prepared = with_selections(settings, updated)
+            prepared = with_selections(settings, updated, fix_indexes)
             if prepared.scan_checks() is None:
                 raise AuditUnavailable("CCE 점검을 실행할 관리 앱 파일을 확인하세요.")
         except AuditUnavailable:
