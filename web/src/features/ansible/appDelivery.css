@@ -1,0 +1,27 @@
+.app-delivery {
+  border-block-start: 1px solid var(--line);
+  padding: 16px 20px;
+  display: grid;
+  gap: 8px;
+  font-size: .9rem;
+}
+.app-delivery-row { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; }
+.app-delivery summary { cursor: pointer; padding-block: 6px; width: fit-content; }
+.app-delivery .btn { min-height: 32px; padding: 4px 10px; }
+.app-follow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: transparent;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 650;
+  padding: 6px 0;
+  min-width: 118px;
+}
+.app-follow > span { display: flex; width: 34px; background: #687383; border-radius: 12px; padding: 3px; }
+.app-follow > span::before { content: ''; background: white; width: 14px; height: 14px; border-radius: 50%; }
+.app-follow[aria-checked="true"] > span { background: #0f62fe; justify-content: flex-end; }
+.app-follow:disabled { cursor: wait; opacity: .65; }

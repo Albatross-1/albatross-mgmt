@@ -18,12 +18,17 @@ from urllib.request import urlopen
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
+# Keep the old standalone receiver usable with its original sibling files.
+TOOLS = Path(__file__).with_name("install-node.py").parent
+if not (TOOLS / "install-node.py").is_file():
+    TOOLS = Path(__file__).resolve().parents[3] / "api/deploy/delivery/files"
+sys.path.insert(0, str(TOOLS))
 from release_archive import MAX_BYTES, unpack
 
 
 WORKER_ENV = Path("/etc/albatross/ansible-web.env")
-INSTALLER = Path(__file__).with_name("install-node.py")
-ARCHIVE = Path(__file__).with_name("release_archive.py")
+INSTALLER = TOOLS / "install-node.py"
+ARCHIVE = TOOLS / "release_archive.py"
 ISSUER = "https://token.actions.githubusercontent.com"
 REPOSITORIES = {
     "web": ("Albatross-1/example-fe", "1471434278"),

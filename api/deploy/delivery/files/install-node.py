@@ -15,19 +15,9 @@ from urllib.request import urlopen
 
 SERVICE = {"web": "nginx.service", "api": "fastapi.service"}
 DOCUMENT_ROOT = Path("/var/www/albatross")
-NGINX = Path("/etc/nginx/nginx.conf")
 API_ENV = "/etc/albatross/example-api.env"
 API_ROOT = Path("/opt/albatross-api-releases")
 OVERRIDE = Path("/etc/systemd/system/fastapi.service.d/40-albatross-release.conf")
-SITE_LOCATION = "        location / {"
-HTML_LOCATION = """        location = /index.html {
-            add_header Cache-Control "no-store" always;
-            add_header X-Albatross-Node "__NODE_HASH__" always;
-            etag off;
-            if_modified_since off;
-        }
-
-"""
 
 
 def run(*args, timeout=90):
@@ -110,13 +100,6 @@ def prepare_web(payload, work, revision, address, distribution, node):
             raise ValueError("HTML metadata")
         index = index.replace(marker, value)
     (work / "index.html").write_text(index)
-    config = NGINX.read_text()
-    location = HTML_LOCATION.replace("__NODE_HASH__", hashlib.sha256(node.encode()).hexdigest()[:24])
-    if location not in config:
-        if config.count(SITE_LOCATION) != 1:
-            raise ValueError("Nginx configuration")
-        (work / "nginx.conf").write_text(config.replace(SITE_LOCATION, location + SITE_LOCATION))
-        run("/usr/sbin/nginx", "-t", "-c", str(work / "nginx.conf"))
     # Every node receives the fingerprinted assets before any node advertises them.
     for source in sorted((payload / "assets").iterdir()):
         if not fingerprinted(source.relative_to(payload)):
@@ -142,32 +125,14 @@ def public_files(payload):
 
 
 def activate_web(payload, work, revision, node):
-    if (work / "nginx.conf").exists():
-        write(NGINX, (work / "nginx.conf").read_bytes())
-        run("systemctl", "reload", SERVICE["web"])
     for source, relative in public_files(payload):
         target = DOCUMENT_ROOT / relative
         target.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
         write(target, source.read_bytes())
     write(DOCUMENT_ROOT / "index.html", (work / "index.html").read_bytes())
-    node_hash = hashlib.sha256(node.encode()).hexdigest()[:24]
-    evidence = ("HTTP",)
-    for _ in range(20):
-        try:
-            headers, html = response(80, "/login")
-        except OSError:
-            evidence = ("HTTP",)
-        else:
-            evidence = tuple(name for name, matches in (
-                ("release", revision.encode() in html),
-                ("cache", headers["Cache-Control"] == "no-store"),
-                ("node", headers["X-Albatross-Node"] == node_hash),
-            ) if not matches)
-            if not evidence:
-                return
-        # Reload is asynchronous and an earlier worker can answer until it drains.
-        time.sleep(0.5)
-    raise ValueError("Nginx login verification: " + ", ".join(evidence))
+    _, html = response(80, "/login")
+    if html != (work / "index.html").read_bytes() or revision.encode() not in html:
+        raise ValueError("Nginx login verification: release")
 
 
 def api_command(release, port):
@@ -175,7 +140,22 @@ def api_command(release, port):
             "--host", "0.0.0.0" if port == 8000 else "127.0.0.1", "--port", str(port)]
 
 
+def migrations(root):
+    # The original Ansible installation normalises this historical UUID migration.
+    versions = root / "app/alembic/versions"
+    contents = {}
+    for file in versions.glob("*.py"):
+        source = file.read_text()
+        if file.name.startswith("d98dd8ec85a3_"):
+            source = source.replace("uuid_generate_v4()", "gen_random_uuid()")
+            source = source.replace("""    op.execute('CREATE EXTENSION IF NOT EXISTS "uuid-ossp"')\n""", "")
+        contents[file.name] = source
+    return contents
+
+
 def prepare_api(payload, release, revision, node):
+    if migrations(payload) != migrations(Path("/opt/albatross-api")):
+        raise ValueError("database migration required")
     if not (release / ".verified").exists():
         if release.exists():
             shutil.rmtree(release)
@@ -185,7 +165,7 @@ def prepare_api(payload, release, revision, node):
         shutil.chown(release, user="albatross-api")
         run("runuser", "-u", "albatross-api", "--", "env", "UV_NO_PROGRESS=1",
             "/usr/local/bin/albatross-uv", "sync", "--locked", "--no-dev",
-            "--directory", str(release), timeout=720)
+            "--directory", str(release), timeout=150)
         shutil.chown(release, user="root")
     unit = f"albatross-api-check-{revision[:12]}.service"
     try:
@@ -209,7 +189,7 @@ def activate_api(release, revision, node):
     override = (
         f"[Service]\nWorkingDirectory={release}\n"
         f"Environment=ALBATROSS_RELEASE={revision}\nExecStart=\n"
-        f"ExecStart=/usr/bin/env ALBATROSS_NODE_ID={node} {' '.join(api_command(release, 8000))}\n"
+        f"ExecStart=/usr/bin/env ALBATROSS_RELEASE={revision} ALBATROSS_NODE_ID={node} {' '.join(api_command(release, 8000))}\n"
     )
     write(OVERRIDE, override.encode())
     run("systemctl", "daemon-reload")
@@ -233,7 +213,7 @@ def original_files(role, payload):
     if role == "api":
         return [OVERRIDE]
     public = [DOCUMENT_ROOT / relative for _, relative in public_files(payload)]
-    return [NGINX, DOCUMENT_ROOT / "index.html", *public]
+    return [DOCUMENT_ROOT / "index.html", *public]
 
 
 def backup(payload, role, work):
@@ -252,9 +232,7 @@ def rollback(role, work, node):
             write(path, previous.read_bytes())
         elif i == 0 or role == "web":
             path.unlink(missing_ok=True)
-    if role == "web":
-        run("systemctl", "reload", SERVICE[role])
-    else:
+    if role == "api":
         run("systemctl", "daemon-reload")
         run("systemctl", "try-restart", SERVICE[role])
     check_health(role, node)
