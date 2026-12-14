@@ -100,7 +100,7 @@ function ManagementViews({ visible, stack, renderSelector, awsAvailable, awsVers
             awsAvailable={awsAvailable} awsVersion={awsVersion} operationPrerequisite={operationPrerequisite}
             awsNotice={page === 'overview' ? awsNotice : null} />
         </div>
-        {visible && page === 'audit' && <LiveAudit stackSelector={stackSelector} nodeId={selection.audit?.nodeId} initialScope={selection.audit?.scope} onReport={openReport} />}
+        {visible && page === 'audit' && <LiveAudit stackSelector={stackSelector} stack={stack} nodeId={selection.audit?.nodeId} initialScope={selection.audit?.scope} onReport={openReport} />}
         {visible && (page === 'incidents' || incidentReport) && <Incidents stackSelector={stackSelector} stack={stack} id={incidentId} report={incidentReport} />}
         {visible && page === 'reports' && !incidentReport && (
           <div className="page report-page">

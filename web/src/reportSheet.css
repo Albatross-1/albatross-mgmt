@@ -183,7 +183,59 @@
   .report-mobile-list code { color: var(--muted); font-size: .75rem; }
   .report-mobile-list strong { font-size: .8125rem; font-weight: 550; }
 }
-.fix-consent { display: flex; align-items: start; gap: 8px; margin: 12px 0; }
+dialog.fix-dialog {
+  width: min(540px, calc(100% - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  overflow-wrap: anywhere;
+  background: var(--paper);
+}
+.fix-dialog-head, .fix-dialog-body, .fix-dialog-actions { padding: 16px 20px; }
+.fix-dialog-head { border-bottom: 1px solid var(--line); }
+.fix-dialog > h2, .fix-dialog > p, .fix-dialog > .fix-consent { margin-inline: 20px; }
+.fix-dialog > h2 { margin-top: 16px; }
+.fix-dialog > .button-group { padding: 16px 20px; }
+.fix-dialog-head p, .fix-dialog-body p { margin: 0; }
+.fix-dialog-head p { margin-top: 4px; }
+.fix-dialog-body { display: grid; gap: 12px; }
+.fix-dialog-body h3 { margin: 0 0 6px; font-size: .9375rem; font-weight: 650; }
+.fix-dialog-body .web16-plan p + p, .fix-impact p + p { margin-top: 5px; }
+.fix-dialog-actions { border-top: 1px solid var(--line); }
+.fix-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-soft);
+  font-size: .875rem;
+}
+.fix-status.blue { color: var(--blue-dark); }
+.fix-status.good { color: var(--good); }
+.fix-status.bad, .fix-dialog .web16-error { color: var(--bad); }
+.fix-consent {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 10px;
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-soft);
+  color: var(--ink);
+  font-size: .875rem;
+  line-height: 20px;
+  cursor: pointer;
+}
+.fix-consent input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--blue); }
+@media (prefers-reduced-motion: no-preference) {
+  .fix-dialog[open] { animation: fix-dialog-in 170ms ease-out both; }
+}
+@keyframes fix-dialog-in { from { opacity: 0; translate: 0 5px; } }
+
 .fix-message-lines { white-space: pre-line; overflow-wrap: anywhere; }
 .web16-plan ul { padding-inline-start: 20px; margin-block: 8px; overflow-wrap: anywhere; }
 .unix-manual-fix summary { cursor: pointer; font-weight: 600; }

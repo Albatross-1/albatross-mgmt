@@ -12,6 +12,7 @@ type Jobs = {
   runs?: AuditRun[]
   error?: string
   reload: () => void
+  followReport: (node: string, report: string) => void
   scan: (ids: string[], scope: ScanScope) => Promise<string | undefined>
   track: (runs: AuditRun[], total?: number) => void
 }
@@ -40,11 +41,20 @@ export function AuditRunsProvider({ active, children }: { active: boolean; child
   const notify = useOperationToasts()
   const batches = useRef(new Map<string, AuditBatch>())
   const mounted = useRef(false)
+  const reportUpdates = useRef(new Map<string, { source: string; until: number }>())
   const [tracking, setTracking] = useState(false)
   const [state, setState] = useState<Pick<Jobs, 'runs' | 'error'>>({})
   const [refresh, setRefresh] = useState(0)
-  const enabled = active || tracking
+  const [followingReport, setFollowingReport] = useState(false)
+  const enabled = active || tracking || followingReport
   const reload = useCallback(() => setRefresh((value) => value + 1), [])
+
+  const followReport = useCallback((node: string, source: string) => {
+    if (!mounted.current) return
+    reportUpdates.current.set(node, { source, until: Date.now() + 20_000 })
+    setFollowingReport(true)
+    reload()
+  }, [reload])
 
   useLayoutEffect(() => {
     mounted.current = true
@@ -65,13 +75,16 @@ export function AuditRunsProvider({ active, children }: { active: boolean; child
     }
     return startPolling(async (signal) => {
       let runs: AuditRun[]
+      const updates = reportUpdates.current
+      for (const [node, { until }] of updates) if (until <= Date.now()) updates.delete(node)
       try {
         runs = await getAuditRuns(AbortSignal.any([signal, AbortSignal.timeout(15_000)]))
       } catch (error) {
         if (signal.aborted) return
         setState((previous) => ({ ...previous, error: error instanceof Error ? error.message : '점검 상태를 조회하지 못했습니다.' }))
         for (const batch of batches.current.values()) publish(batch, true)
-        return batches.current.size ? 5_000 : idleRefreshMs
+        setFollowingReport(updates.size > 0)
+        return batches.current.size || updates.size ? 5_000 : idleRefreshMs
       }
       if (signal.aborted) return
       setState({ runs })
@@ -80,7 +93,12 @@ export function AuditRunsProvider({ active, children }: { active: boolean; child
         for (const batch of batches.current.values()) publish(updateBatch(batch, byId))
         setTracking(batches.current.size > 0)
       }
-      return batches.current.size || runs.some(pendingRun) ? 2_000 : idleRefreshMs
+      for (const [node, { source }] of updates) {
+        const latest = runs.find((run) => run.node_id === node)
+        if (latest?.state === 'succeeded' && latest.id !== source) updates.delete(node)
+      }
+      setFollowingReport(updates.size > 0)
+      return batches.current.size || updates.size || runs.some(pendingRun) ? 2_000 : idleRefreshMs
     }).stop
   }, [enabled, refresh, publish])
 
@@ -99,5 +117,5 @@ export function AuditRunsProvider({ active, children }: { active: boolean; child
     return result.error
   }
 
-  return <Runs.Provider value={{ ...state, reload, scan, track }}>{children}</Runs.Provider>
+  return <Runs.Provider value={{ ...state, reload, scan, track, followReport }}>{children}</Runs.Provider>
 }

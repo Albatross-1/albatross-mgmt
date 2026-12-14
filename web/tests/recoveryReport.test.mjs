@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { recoveryReport, seconds, summaryFigures } from '../src/features/recovery/recoveryReport.ts'
+import { recoveryReport, recoveryRunsByServer, seconds, summaryFigures } from '../src/features/recovery/recoveryReport.ts'
 import { recoveryRunLabel } from '../src/features/recovery/manualRecovery.ts'
 
 const stamps = ['52:53.800', '52:54.500', '52:56.800', '53:03.900', '53:15.600', '53:30.400']
@@ -69,4 +69,17 @@ test('summary denominator excludes pending work and includes results requiring v
   assert.deepEqual(summaryFigures(summary), { pending: 2, rate: '84.6%', mean: '31.6초' })
   assert.deepEqual(summaryFigures({ total: 1, succeeded: 0, failed: 0, unverified: 0, mean_seconds: null }),
     { pending: 1, rate: '—', mean: '—' })
+})
+
+
+test('server recovery groups use EC2 IDs and keep latest and failed runs under their own server', () => {
+  const later = '2026-12-13T18:00:00+09:00'
+  const newest = { ...run, run_id: 'two', created_at: later, status: 'failed', evidence: undefined }
+  const differentServer = { ...run, run_id: 'other', instance_id: 'i-other', status: 'verification_required' }
+  const [first, second] = recoveryRunsByServer([run, differentServer, newest])
+  assert.equal(first.name, 'api-a')
+  assert.equal(second.name, 'api-a')
+  assert.deepEqual(first.runs.map(({ run_id }) => run_id), ['two', 'sample'])
+  assert.deepEqual(second.runs.map(({ run_id }) => run_id), ['other'])
+  assert.deepEqual([first.failed, second.failed], [1, 0])
 })

@@ -6,7 +6,11 @@ import { auditStages as stages } from './auditBatch'
 import { AuditCheckList, AuditScopeTags } from './AuditCheckPlan'
 import { auditScopeLabel, catalogHasChecks, pendingRun, selectedCceScopes, syncCatalog, useAuditCatalog } from './auditApi'
 import type { AuditRun, AuditScope, CceRepository, CceScope, ScanScope } from './auditApi'
-import { useServiceHealth } from '../../observations/serviceHealth'
+import { healthForVpc, useServiceHealth } from '../../observations/serviceHealth'
+import { fetchAwsInventory } from '../../observations/awsInventory'
+import { startPolling } from '../../observations/polling'
+import type { ManagedStack } from '../stacks/stackScope'
+import { auditTargetsForScope } from './auditTargets.ts'
 import { formatDateTime } from '../../utils/time'
 import { StatusMark } from '../../components/visuals'
 import type { Tone } from '../../components/visuals'
@@ -20,18 +24,42 @@ const states = {
 
 const repositoryScopes = { unix: 'linux', web: 'nginx', dbms: 'postgresql' } satisfies Record<CceRepository['id'], CceScope>
 
-export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onReport }: {
-  stackSelector?: ReactNode; nodeId?: string; initialScope?: AuditScope; onReport: (nodeId: string) => void
+export function LiveAudit({ stackSelector, stack, nodeId, initialScope = 'auto', onReport }: {
+  stackSelector?: ReactNode; stack?: ManagedStack; nodeId?: string; initialScope?: AuditScope; onReport: (nodeId: string) => void
 }) {
   const { catalog, error: catalogError, syncing, syncError, reload: reloadCatalog } = useAuditCatalog(true, true)
   const [operation, setOperation] = useState<'sync' | 'scan'>()
   const [error, setError] = useState<string>()
   const [repositoryChoice, setRepositoryChoice] = useState<CceRepository['id']>('unix')
   const [branchDraft, setBranchDraft] = useState<string>()
-  const [selected, setSelected] = useState<string[]>(nodeId ? [nodeId] : [])
+  const [picked, setSelected] = useState<string[]>(nodeId ? [nodeId] : [])
   const [scope, setScope] = useState<ScanScope>(initialScope === 'fastapi' ? 'auto' : initialScope)
   const jobs = useAuditRuns()
-  const { servicesByNode } = useServiceHealth(Boolean(catalog?.targets.length))
+  const { servicesByNode, error: serviceError } = healthForVpc(useServiceHealth(Boolean(catalog?.targets.length), stack?.stack_id), stack?.vpc_id ?? undefined)
+  const serviceScope = scope === 'nginx' || scope === 'postgresql'
+  const [inventory, setInventory] = useState<{ roles: Map<string, string>; error?: true }>()
+  const stackId = stack?.stack_id
+  const vpcId = stack?.vpc_id
+
+  useEffect(() => {
+    if (!serviceScope || !stackId) return
+    return startPolling(async (signal) => {
+      try {
+        const next = await fetchAwsInventory(AbortSignal.any([signal, AbortSignal.timeout(15_000)]), stackId)
+        if (signal.aborted) return
+        if ((next.stack_id && next.stack_id !== stackId) || (vpcId && next.vpc?.id !== vpcId)) {
+          setInventory((previous) => ({ roles: previous?.roles ?? new Map(), error: true }))
+          return 15_000
+        }
+        setInventory({ roles: new Map(next.instances.flatMap(({ id, role }) => role ? [[id, role]] : [])) })
+        return 30_000
+      } catch {
+        if (signal.aborted) return
+        setInventory((previous) => ({ roles: previous?.roles ?? new Map(), error: true }))
+        return 15_000
+      }
+    }).stop
+  }, [serviceScope, stackId, vpcId])
 
   useEffect(() => {
     if (catalog) setSelected((previous) => previous.filter((id) => catalog.targets.some((target) => target.id === id)))
@@ -44,7 +72,12 @@ export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onRepo
   }
   const completedNodes = new Set(runs.filter(({ state }) => state === 'succeeded').map(({ node_id }) => node_id))
   const busyNodes = new Set(runs.filter(pendingRun).map((run) => run.node_id))
-  const available = (catalog?.targets ?? []).filter(({ id }) => !busyNodes.has(id)).map(({ id }) => id)
+  const targets = catalog?.targets ?? []
+  const roles = inventory?.roles ?? new Map<string, string>()
+  const visibleTargets = auditTargetsForScope(targets, scope, roles, servicesByNode)
+  const visibleIds = new Set(visibleTargets.map(({ id }) => id))
+  const selected = picked.filter((id) => visibleIds.has(id))
+  const available = visibleTargets.filter(({ id }) => !busyNodes.has(id)).map(({ id }) => id)
   const clearSelection = selected.length > 0 && available.every((id) => selected.includes(id))
   const missingNode = nodeId && catalog && !catalog.targets.some(({ id }) => id === nodeId)
   const validScope = scope === 'auto' || Boolean(catalog?.scopes?.some(({ id }) => id === scope))
@@ -76,7 +109,7 @@ export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onRepo
   }
 
   const plannedScopes = new Set(selected.flatMap(targetScopes))
-  const plannedChecks = (catalog?.checks ?? []).filter((check) => !selected.length || plannedScopes.has(check.scope))
+  const plannedChecks = (catalog?.checks ?? []).filter((check) => selected.length ? plannedScopes.has(check.scope) : scope === 'auto' || check.scope === scope)
 
   async function sync() {
     setError(undefined)
@@ -93,6 +126,7 @@ export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onRepo
   }
 
   async function scan() {
+    if (!scopeAvailable || !selected.length || selected.some((id) => busyNodes.has(id)) || busy) return
     setError(undefined)
     setOperation('scan')
     try {
@@ -157,23 +191,28 @@ export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onRepo
               <label htmlFor="audit-scope">점검 범위</label>
               <span className="select-wrap"><select id="audit-scope" className="form-control" value={scope} disabled={busy} onChange={(event) => {
                 const next = catalog.scopes?.find(({ id }) => id === event.target.value)
-                if (next) setScope(next.id)
+                if (next) {
+                  const eligible = new Set(auditTargetsForScope(targets, next.id, roles, servicesByNode).map(({ id }) => id))
+                  setSelected((previous) => previous.filter((id) => eligible.has(id)))
+                  setScope(next.id)
+                  setError(undefined)
+                }
               }}>
                 {!validScope && <option value={scope} disabled>점검 범위를 다시 선택하세요</option>}
                 {catalog.scopes.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
               </select><ChevronDown size={16} aria-hidden="true" /></span>
             </div> : null}
             {scope === 'auto' && <p className="audit-scope-hint subtle">Unix는 기본 점검입니다. Nginx·PostgreSQL의 점검 여부는 서버에 접속한 뒤 확인합니다.</p>}
-            {Boolean(catalog?.targets.length) && <div className="targets-toolbar">
+            {visibleTargets.length > 0 && <div className="targets-toolbar">
               <button className="btn btn-text ops-button" type="button" disabled={busy || (!available.length && !selected.length)}
                 onClick={() => setSelected(clearSelection ? [] : available)}>
                 {clearSelection ? '선택 해제' : '전체 선택'}
               </button>
-              {available.length !== catalog?.targets.length && <span className="subtle">진행 중인 서버 제외</span>}
+              {available.length !== visibleTargets.length && <span className="subtle">진행 중인 서버 제외</span>}
             </div>}
-            {catalog?.targets.length ? (
+            {visibleTargets.length ? (
               <ul className="targets-list" aria-label="등록된 점검 대상">
-                {catalog.targets.map((target) => {
+                {visibleTargets.map((target) => {
                   const checked = selected.includes(target.id)
                   return (
                     <li key={target.id}>
@@ -189,7 +228,11 @@ export function LiveAudit({ stackSelector, nodeId, initialScope = 'auto', onRepo
                   )
                 })}
               </ul>
-            ) : <p className="panel-body subtle">등록된 점검 대상 없음</p>}
+            ) : <p className="panel-body subtle" role="status">{!catalog ? '점검 대상 조회 중'
+              : !targets.length ? '등록된 점검 대상 없음'
+                : stackId && !inventory ? '서버 역할 확인 중'
+                  : inventory?.error && serviceError ? '서버 역할을 확인하지 못했습니다.'
+                    : '이 범위에 확인된 대상 서버가 없습니다.'}</p>}
             <AuditCheckList checks={plannedChecks} label={selected.length ? '선택한 서버의 기본 점검 항목' : '동기화된 점검 항목'} />
             <footer className="run-controls">
               {emptyScope && !busy && !syncError && <p className="subtle" role="status">이 범위에 실행할 점검 항목이 없습니다.</p>}
