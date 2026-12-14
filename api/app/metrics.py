@@ -83,6 +83,8 @@ class ServiceObservation(BaseModel):
     name: str
     state: Literal["healthy", "unhealthy", "unknown"]
     kind: CheckKind = "service"
+    # Internal only. A Prometheus instant vector carries the query time, not the scrape time.
+    sample_at: float | None = Field(default=None, exclude=True)
 
 
 class ServiceSnapshot(BaseModel):
@@ -247,32 +249,53 @@ def node_metrics(
     )
 
 
+def _service_samples(url, selector, vector_query, with_sample_time, **params):
+    # A short range selector returns raw samples in the same round trip.
+    # Keep the ordinary dashboard on its smaller instant-vector response.
+    query = f"{selector}[{MAX_HEALTH_AGE_SECONDS}s]" if with_sample_time else vector_query
+    result_type = "matrix" if with_sample_time else "vector"
+    rows = query_prometheus(url, "query", result_type, {"query": query, "limit": MAX_SERIES + 1, **params})
+    if len(rows) > MAX_SERIES:
+        raise ValueError("Too many service checks")
+    for row in rows:
+        if with_sample_time:
+            if not row.get("values"):
+                continue
+            stamp, value = row["values"][-1]
+            if not math.isfinite(stamp) or stamp <= 0:
+                continue
+        else:
+            stamp, value = None, row["value"][1]
+        yield row["metric"], float(value), stamp
+
+
 def service_observations(
     url: str, node_label: str, project_label: str, project: str, metric: str, service_label: str,
+    *, with_sample_time: bool = False,
 ) -> ServiceSnapshot:
     collected_at = datetime.now(UTC)
     project_value = json.dumps(project, ensure_ascii=False)
     selector = f'{metric}{{{project_label}={project_value},{node_label}!="",{service_label}!=""}}'
     query = f"{selector} and (time() - timestamp({selector}) <= {MAX_HEALTH_AGE_SECONDS})"
-    results = query_prometheus(url, "query", "vector", {
-        "query": query, "time": int(collected_at.timestamp()), "limit": MAX_SERIES + 1,
-    })
-    if len(results) > MAX_SERIES:
-        raise ValueError("Too many service checks in this project")
     readings: dict[tuple[str, str, CheckKind], set[float]] = {}
-    for entry in results:
-        labels = entry["metric"]
+    stamps = {}
+    for labels, value, stamp in _service_samples(url, selector, query, with_sample_time,
+                                                  time=int(collected_at.timestamp())):
         node_id, name = labels.get(node_label), labels.get(service_label)
         if labels.get(project_label) != project or labels.get("__name__") != metric or not node_id or not name:
             continue
         kind: CheckKind = "collector" if labels.get("check_kind") == "collector" else "service"
-        readings.setdefault((node_id, name, kind), set()).add(float(entry["value"][1]))
+        key = (node_id, name, kind)
+        if with_sample_time:
+            # Ambiguous series must not qualify as two consecutive scrapes.
+            stamps[key] = stamp if key not in readings else None
+        readings.setdefault(key, set()).add(value)
 
     services = [
         ServiceObservation(
             node_id=node_id, name=name,
             state="unhealthy" if 0 in values else "healthy" if values == {1} else "unknown",
-            kind=kind,
+            kind=kind, sample_at=stamps.get((node_id, name, kind)),
         )
         for (node_id, name, kind), values in sorted(readings.items())
     ]
@@ -281,17 +304,15 @@ def service_observations(
 
 def local_service_observations(
     endpoint: UnixQuery, node_label: str, project_label: str, project: str, az: str, node_ids: set[str],
+    *, with_sample_time: bool = False,
 ) -> list[ServiceObservation]:
     nodes = "|".join(re.escape(node_id) for node_id in sorted(node_ids))
     selector = f'{{{node_label}=~{json.dumps(nodes)},{local_labels(project_label, project, az)}}}'
     query = f"{fresh_metric('up' + selector)} or {fresh_metric('service_health' + selector)}"
-    results = query_prometheus(endpoint, "query", "vector", {"query": query, "limit": MAX_SERIES + 1})
-    if len(results) > MAX_SERIES:
-        raise ValueError("Too many service checks in this Availability Zone")
-
+    raw = '{__name__=~"up|service_health",' + selector[1:]
     readings: dict[tuple[str, str, CheckKind], set[float]] = {}
-    for entry in results:
-        labels = entry["metric"]
+    stamps = {}
+    for labels, value, stamp in _service_samples(endpoint, raw, query, with_sample_time):
         node_id = labels.get(node_label)
         if node_id not in node_ids or not matches_labels(labels, project_label, project, az):
             continue
@@ -302,10 +323,14 @@ def local_service_observations(
             name, kind = labels["service"], "service"
         else:
             continue
-        readings.setdefault((node_id, name, kind), set()).add(float(entry["value"][1]))
+        key = (node_id, name, kind)
+        if with_sample_time:
+            # Ambiguous series must not qualify as two consecutive scrapes.
+            stamps[key] = stamp if key not in readings else None
+        readings.setdefault(key, set()).add(value)
 
     services = [
-        ServiceObservation(node_id=node, name=name, kind=kind,
+        ServiceObservation(node_id=node, name=name, kind=kind, sample_at=stamps.get((node, name, kind)),
                            state="healthy" if readings == {1} else "unhealthy" if readings == {0} else "unknown")
         for (node, name, kind), readings in sorted(readings.items())
     ]

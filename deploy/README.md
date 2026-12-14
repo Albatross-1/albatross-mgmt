@@ -55,3 +55,7 @@ MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update
 - 두 값을 모두 비우면 기존 SSM 설정을 사용합니다. SSM에도 값이 없으면 알림 없이 설치합니다. 인프라를 삭제해도 두 파라미터는 남습니다.
 - 계획 확인 중 입력 오류가 뜨면 두 항목을 모두 입력했는지, 채팅 ID가 숫자 5~20자리인지 확인하세요. 고친 뒤 `update`를 실행하고 새 계획을 확인합니다.
 - 관리 계정에는 해당 파라미터의 `ssm:GetParameters`와 `ssm:PutParameter` 권한이 필요합니다. 읽기나 저장에 실패하면 Terraform 적용을 시작하지 않습니다. 두 값 중 하나만 저장됐을 수 있으니 권한을 확인한 뒤 새 계획으로 다시 시도하세요.
+
+## 서비스 복구 워커
+
+배포와 복구가 끝나면 기존 `update` 명령으로 관리 API와 호스트 워커를 함께 갱신하세요. 워커는 `ansible_workflow.py`의 복구 규칙과 `example-service-lifecycle.yml`의 `recovery` 태그를 사용합니다. 별도로 복사할 파일은 없습니다. [서비스 복구 확인 방법](../docs/operations/service-recovery.md)

@@ -701,8 +701,8 @@ def make_router(catalog, fresh_catalog, ec2, elb):
                 if store.active_for(stack_id, body.vpc_id):
                     raise DemoUnavailable("이 VPC에서 다른 장애 시연이 진행 중입니다.")
                 tasks = service_store(stack_id, web_managed=bool(stack.terraform_lineage))
-                if tasks and tasks.active(stack_id):
-                    raise DemoUnavailable("서비스 가동 또는 중지가 진행 중입니다.")
+                if tasks and (tasks.active(stack_id) or tasks.recovery_busy(stack_id)):
+                    raise DemoUnavailable("서비스 가동·중지 또는 복구 작업이 진행 중입니다.")
                 resolved = resolve_selection(stack, config, body, fresh_catalog, ec2, elb)
                 route = resolved.route
                 standby = demo_node(route.standby) if isinstance(route, DatabaseRoute) else None

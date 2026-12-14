@@ -72,14 +72,15 @@ class AzMonitoring:
         return MetricsSnapshot(collected_at=datetime.now(UTC), series=[], stack_id=self.routes.stack_id,
                                monitoring=with_zone(az, status or AWAITING))
 
-    def services_for_zone(self, az: str, node_ids: set[str]) -> tuple[MonitoringStatus, list[ServiceObservation]]:
+    def services_for_zone(self, az: str, node_ids: set[str], *, with_sample_time: bool = False) -> tuple[MonitoringStatus, list[ServiceObservation]]:
         status, endpoint = self.routes.zone(az, monitor_ids=self.monitor_ids(az))
         if endpoint is None:
             return status, []
         if not node_ids:
             return AWAITING, []
         try:
-            rows = local_service_observations(endpoint, self.node_label, self.project_label, self.project, az, node_ids)
+            rows = local_service_observations(endpoint, self.node_label, self.project_label, self.project, az, node_ids,
+                                              with_sample_time=with_sample_time)
         except QUERY_ERRORS as exc:
             return query_error(exc), []
         if any(row.state != "unknown" for row in rows):
@@ -96,7 +97,7 @@ class AzMonitoring:
             return query_error(exc), []
         return (OBSERVED if any(row.state != "unknown" for row in rows) else AWAITING), rows
 
-    def services(self, instances: list[Instance]) -> ServiceSnapshot:
+    def services(self, instances: list[Instance], *, with_sample_time: bool = False) -> ServiceSnapshot:
         zones: dict[str, set[str]] = {}
         az_status: dict[str, MonitoringStatus] = {}
         node_status: dict[str, NodeMonitoringStatus] = {}
@@ -118,7 +119,8 @@ class AzMonitoring:
                     ids.add(node.id)
 
         with ThreadPoolExecutor(max_workers=4) as pool:
-            jobs = {az: pool.submit(self.services_for_zone, az, ids) for az, ids in zones.items()}
+            jobs = {az: pool.submit(self.services_for_zone, az, ids, with_sample_time=with_sample_time)
+                    for az, ids in zones.items()}
             monitor_jobs = [(node, pool.submit(self.monitor_for_zone, node)) for node in monitors]
             services = []
             for az, job in jobs.items():

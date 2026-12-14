@@ -94,21 +94,28 @@ def metrics(node_id: str, response: Response, stack: StackSelection,
 
 @router.get("/api/metrics/service-health", response_model=ServiceSnapshot)
 def service_health(response: Response, stack: StackSelection) -> ServiceSnapshot:
+    no_cache(response)
+    return read_service_health(stack)
+
+
+def read_service_health(stack: StackConfig | None, *, with_sample_time: bool = False) -> ServiceSnapshot:
     if mode() != "prod":
         raise error(409, "METRICS_DISABLED", "서비스 헬스체크는 prod 환경에서 연결됩니다.")
-    no_cache(response)
     directory = monitoring_directory()
     if directory:
         monitor, nodes = scoped_az_monitoring(directory, stack)
         if monitor is None:
             return ServiceSnapshot(collected_at=datetime.now(UTC), services=[], stack_id=stack.stack_id,
                                    az_status={}, node_status={})
-        return monitor.services(nodes).model_copy(update={"vpc_id": monitor.routes.vpc_id})
+        if with_sample_time:
+            nodes = [node for node in nodes if node.role in {"web", "api"}]
+        return monitor.services(nodes, with_sample_time=with_sample_time).model_copy(update={"vpc_id": monitor.routes.vpc_id})
 
     url, node_label, project_label, project = prometheus_scope(stack)
     metric, service_label = service_labels(node_label, project_label)
     try:
-        snapshot = service_observations(url, node_label, project_label, project, metric, service_label)
+        snapshot = service_observations(url, node_label, project_label, project, metric, service_label,
+                                        with_sample_time=with_sample_time)
     except (OSError, ValueError, TypeError, LookupError) as exc:
         logger.warning("Prometheus service query failed with %s", type(exc).__name__)
         raise error(502, "HEALTH_QUERY_FAILED", "Prometheus에서 서비스 상태를 불러오지 못했습니다.") from None

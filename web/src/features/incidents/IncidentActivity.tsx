@@ -2,6 +2,8 @@ import { Activity, Check, TriangleAlert } from 'lucide-react'
 import { DemoObservation, useDemoHistory } from './FailoverHistory'
 import { incidentHref, incidentState } from './incidentData'
 import type { Incident } from './incidentData'
+import { recoveryRunLabel, type RecoveryRun } from '../recovery/manualRecovery'
+import { statusText } from '../recovery/recoveryReport'
 import { useNginxRecovery } from './nginxRecovery'
 import type { NginxRecoveryEvent } from './nginxRecovery'
 import type { ManagedStack } from '../stacks/stackScope'
@@ -49,11 +51,32 @@ function DatabaseIncident({ incident }: { incident: Incident }) {
   </li>
 }
 
-export function IncidentActivity({ stack, incidents }: { stack: ManagedStack; incidents?: Incident[] }) {
+function ServiceActivity({ run, select }: { run: RecoveryRun; select: (id: string) => void }) {
+  const Icon = run.status === 'succeeded' ? Check : run.status === 'failed' ? TriangleAlert : Activity
+  return <li className="availability-row">
+    <span className={'alert-icon ' + (run.status === 'succeeded' ? 'good' : run.status === 'failed' ? 'bad' : 'blue')}><Icon size={19} /></span>
+    <div className="availability-event">
+      <div className="availability-event-title">
+        <button type="button" className="sr-link" onClick={() => {
+          select(run.run_id)
+          document.getElementById('sr-detail')?.scrollIntoView({ block: 'start' })
+        }}>{recoveryRunLabel(run)}</button>
+        <span className="availability-event-target">{run.evidence?.server_name || run.instance_id}</span>
+      </div>
+      <small>{statusText[run.status]} · Albatross · {run.instance_id}</small>
+    </div>
+    <time className="mono" dateTime={run.created_at}>{formatDateTimeWithSeconds(Date.parse(run.created_at))}</time>
+  </li>
+}
+
+export function IncidentActivity({ stack, incidents, runs, select, recoveryPending }: {
+  stack: ManagedStack; incidents?: Incident[]; runs: RecoveryRun[]; select: (id: string) => void; recoveryPending: boolean
+}) {
   const vpcId = stack.vpc_id ?? undefined
   const demos = useDemoHistory(stack.stack_id, vpcId)
   const nginx = useNginxRecovery(stack.stack_id, vpcId)
   const rows = [
+    ...runs.map(event => ({ type: 'service' as const, at: Date.parse(event.created_at), event })),
     ...demos.events.map((event) => ({ type: 'demo' as const, at: Date.parse(event.observed_at), event })),
     ...nginx.events.map((event) => ({ type: 'nginx' as const, at: Date.parse(event.observed_at), event })),
     ...(incidents ?? []).map((event) => ({ type: 'incident' as const, at: Date.parse(event.outage_at ?? event.detected_at), event })),
@@ -66,10 +89,11 @@ export function IncidentActivity({ stack, incidents }: { stack: ManagedStack; in
       {rows.length ? <ol className="availability-list" aria-label="장애·복구 기록">
         {rows.map(({ type, event }) => type === 'demo'
           ? <DemoObservation key={event.run_id + ':' + event.kind} event={event} currentVpcId={stack.vpc_id} />
+          : type === 'service' ? <ServiceActivity key={'service:' + event.run_id} run={event} select={select} />
           : type === 'nginx' ? <NginxRecoveryObservation key={'nginx:' + event.id} event={event} />
             : <DatabaseIncident key={'incident:' + event.id} incident={event} />)}
       </ol> : !demos.error && !nginx.error && <p className="subtle" role="status">
-        {demos.loading || !incidents ? '장애 기록을 불러오는 중입니다.' : '저장된 장애 기록이 없습니다.'}
+        {recoveryPending || demos.loading || !incidents ? '장애 기록을 불러오는 중입니다.' : '저장된 장애 기록이 없습니다.'}
       </p>}
     </div>
   </section>

@@ -1,9 +1,12 @@
+from datetime import UTC, datetime, timedelta
 import importlib.util
 import json
 import os
 from pathlib import Path
 import sqlite3
 import stat
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase, mock, skipUnless
@@ -70,6 +73,41 @@ class RolloutTests(TestCase):
     def assert_original(self):
         self.assertEqual([self.environment.read_bytes(), self.config.read_bytes()], self.old)
         self.assertEqual(self.permissions, [stat.S_IMODE(p.stat().st_mode) for p in (self.environment, self.config)])
+
+    def test_previous_updater_file_list_can_load_new_worker_with_recovery(self):
+        # Existing checkouts stage exactly this allowlist, independently of the release helper.
+        legacy = (
+            "deploy/scripts/ansible-web-worker.py", "deploy/scripts/ssm-transport.py",
+            "deploy/scripts/github-release-assets.py", "deploy/scripts/web-deploy-ansible.cfg",
+            "deploy/scripts/example-service-lifecycle.yml", "deploy/sync-terraform.py", "deploy/ssh_enrollment.py",
+            "api/app/__init__.py", "api/app/ansible_workflow.py", "api/app/deployment_console.py", "api/app/stack_state.py",
+        )
+        source = SCRIPT.parents[2]
+        staged = self.root / "legacy"
+        for name in legacy:
+            target = staged / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((source / name).read_bytes())
+        subprocess.run([
+            sys.executable, "-IB", "-c",
+            "import runpy,sys; sys.path[:0]=['api','deploy']; "
+            "worker=runpy.run_path(sys.argv[1]); assert hasattr(worker['Worker'], 'recover')",
+            runtime.WORKER_PATH,
+        ], check=True, cwd=staged)
+        playbook = (staged / "deploy/scripts/example-service-lifecycle.yml").read_text(encoding="utf-8")
+        self.assertIn("tags: [never, recovery]", playbook)
+        self.assertIn("recovery-result.json", playbook)
+
+    def test_failed_import_does_not_poison_version_directory_for_retry(self):
+        destination = self.rollout.releases / self.args.version
+        self.command.side_effect = runtime.RolloutError("import failed")
+        with self.assertRaises(runtime.RolloutError):
+            self.rollout.prepare()
+        self.assertFalse(destination.exists())
+        self.assert_original()
+        self.command.side_effect = None
+        self.rollout.prepare()
+        self.assertTrue((destination / runtime.WORKER_PATH).exists())
 
     def test_pins_image_and_worker_source_without_rewriting_registration(self):
         self.rollout.prepare()
@@ -236,6 +274,29 @@ class RolloutTests(TestCase):
             self.rollout.apply()
         self.assertEqual(self.commands_for_service(), [])
         self.assert_original()
+
+    def test_update_ignores_only_expired_unclaimed_recoveries_on_both_idle_checks(self):
+        self.create_deployment("succeeded")
+        database = self.workspace / "workspace.sqlite3"
+        now = datetime.now(UTC)
+        expired = (now - timedelta(minutes=3)).isoformat()
+        fresh = (now - timedelta(seconds=10)).isoformat()
+        with sqlite3.connect(database) as db:
+            db.execute("CREATE TABLE recovery_runs (status TEXT, created_at TEXT)")
+            db.executemany("INSERT INTO recovery_runs VALUES (?, ?)", [("queued", expired), ("auto_queued", expired)])
+        self.rollout.prepare()
+        for state, stamp in (("queued", fresh), ("auto_queued", fresh), ("running", expired)):
+            with self.subTest(state=state):
+                with sqlite3.connect(database) as db:
+                    db.execute("INSERT INTO recovery_runs VALUES (?, ?)", (state, stamp))
+                for lock in (False, True):
+                    with self.assertRaises(runtime.Busy), runtime.idle_workspace(self.workspace, lock=lock):
+                        self.fail("Active recovery must prevent worker update")
+                with sqlite3.connect(database) as db:
+                    db.execute("DELETE FROM recovery_runs WHERE rowid>2")
+        self.rollout.apply()
+        with sqlite3.connect(database) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM recovery_runs").fetchone()[0], 2)
 
     def test_restores_files_when_new_worker_fails_to_start(self):
         self.rollout.prepare()

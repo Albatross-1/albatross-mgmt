@@ -362,6 +362,7 @@ class AnsibleNoChangeTest(TestCase):
                 worker = module.Worker.__new__(module.Worker)
                 stack = Mock()
                 stack.id = "amazon"
+                stack.config = {"web_binding": True}
                 stack.reserve.return_value = nullcontext()
                 stack.state.return_value = b"state"
                 worker.stacks = {stack.id: stack}
@@ -374,7 +375,12 @@ class AnsibleNoChangeTest(TestCase):
                     (root / "source/deploy-observability.yml").touch()
                     (root / "source/tasks/telegraf-nginx-log-access.yml").touch()
                     (root / "deployment.json").write_text('{"all":{"children":{}}}')
-                    return nullcontext((b"state", {}, "database", set()))
+                    targets = {
+                        "web-a": ("10.0.1.10", "web"),
+                        "api-a": ("10.0.1.11", "api"),
+                        "db-a": ("10.0.1.12", "db"),
+                    }
+                    return nullcontext((b"state", targets, "database", set()))
 
                 worker.prepare = prepare
                 worker.exec_playbook = Mock(return_value=0)
@@ -395,7 +401,10 @@ class AnsibleNoChangeTest(TestCase):
                 worker.exec_playbook.assert_not_called()
                 worker.service.assert_not_called()
                 self.assertEqual(worker.verify_services.call_count, int(action == "start"))
-                worker.workspace.record.assert_any_call(run_id, "deployment", "succeeded", outcome, finished="succeeded")
+                worker.workspace.record.assert_any_call(
+                    run_id, "deployment", "succeeded", outcome, finished="succeeded",
+                    recovery_nodes=["web-a", "api-a"] if action == "start" else [],
+                )
 
     def test_checkout_start_uses_frozen_sources_on_already_installed_stopped_stack(self):
         path = Path(__file__).resolve().parents[2] / "deploy" / "scripts" / "ansible-web-worker.py"

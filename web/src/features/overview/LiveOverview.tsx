@@ -1,3 +1,5 @@
+import { ManualRecoveryControl } from '../recovery/ManualRecoveryControl'
+import { recoveryActionForDetails } from '../recovery/manualRecovery'
 import { Activity, ChevronDown, Cloud, ExternalLink, RefreshCw, Server, ShieldCheck, TriangleAlert } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
@@ -226,8 +228,8 @@ function InstanceDetails({ instance, subnet, local, statuses, requests, children
                 })}</ul>
               )}
               {nginx && <dl className="console-detail-checks">
-                <div><dt>Nginx 자동 재시작 횟수</dt><dd>{nginx.restarts}회</dd></div>
-                <div><dt>마지막 재시작</dt><dd>{nginx.last_restart_at
+                <div><dt>Linux 자동 재시작 (systemd)</dt><dd>{nginx.restarts}회</dd></div>
+                <div><dt>Linux 재시작 관측 시각</dt><dd>{nginx.last_restart_at
                   ? <time dateTime={nginx.last_restart_at}>{formatDateTimeWithSeconds(Date.parse(nginx.last_restart_at))}</time>
                   : '관측 기록 없음'}</dd></div>
                 <div><dt>Nginx 표본 시각</dt><dd><time dateTime={nginx.observed_at}>{formatDateTimeWithSeconds(Date.parse(nginx.observed_at))}</time></dd></div>
@@ -427,6 +429,7 @@ function LiveOverviewContent({ vmware, active, stack, onAudit, awsAvailable, aws
   const selectedId = selection?.kind === 'node' ? selection.id : undefined
   const vm = vmware.nodes.find(({ id }) => id === selectedId)
   const instance = vm ?? inventory?.instances.find(({ id }) => id === selectedId)
+  const recoveryAction = instance && recoveryActionForDetails(instance.role, instance.state)
   const witness = instance && isMonitoringWitness(instance)
   const role = instance?.role
   const demoWorkload: Workload | undefined = role === 'web' || role === 'api' || role === 'db' ? role
@@ -434,8 +437,12 @@ function LiveOverviewContent({ vmware, active, stack, onAudit, awsAvailable, aws
   const nginxRecovery = useNginxRecovery(active && !vm && role === 'web' ? stackId : undefined, vpcId)
   const audit = useAuditCatalog(active && Boolean(instance) && !witness, false, JSON.stringify([vpcId, selectedId, refreshRequest]))
   const selectedSubnet = inventory?.subnets.find(({ id }) => id === instance?.subnet_id)
-  const workloads = serviceNamesByNode.get(instance?.id ?? '') ?? []
   const nodeServices = observedServices.get(instance?.id ?? '') ?? []
+  const workloads = serviceNamesByNode.get(instance?.id ?? '') ?? []
+  const demoHealth = instance && (role === 'web' || role === 'api')
+    ? [instance.state, ...nodeServices.filter(row => row.kind === 'service').map(row => row.state).sort(),
+        ...(targetsByNode.get(instance.id) ?? []).map(row => row.state).sort()].join('|')
+    : undefined
   const matchingNames = instance?.name
     ? [...(inventory?.instances ?? []), ...vmware.nodes].filter(({ name }) => name === instance.name)
     : []
@@ -516,8 +523,12 @@ function LiveOverviewContent({ vmware, active, stack, onAudit, awsAvailable, aws
               databaseCheck={databaseChecks.get(instance?.id ?? '')}
               databaseConnected={connectedDatabases.has(instance?.id ?? '')} healthError={serviceHealth.error} audit={audit} onAudit={onAudit}
               recoveryPhase={recovery && recovery.target_id === instance?.id ? recovery.phase : undefined}>
+              {active && stackId && vpcId && instance && !vm && recoveryAction &&
+                <ManualRecoveryControl key={stackId + ':' + vpcId + ':' + instance.id}
+                  stackId={stackId} vpc={vpcId} instanceId={instance.id} name={instance.name ?? instance.id}
+                  fallbackAction={recoveryAction} servicePolicy={instance.role === 'web' || instance.role === 'api'} />}
               {active && stackId && vpcId && instance && !vm && demoWorkload && <FailoverDemo
-                key={stackId + ':' + vpcId + ':' + instance.id + ':' + demoWorkload} stackId={stackId} vpcId={vpcId} nodeId={instance.id} workload={demoWorkload} onObservation={setDemo} onPrimary={setPrimary}
+                key={stackId + ':' + vpcId + ':' + instance.id + ':' + demoWorkload} stackId={stackId} vpcId={vpcId} nodeId={instance.id} workload={demoWorkload} healthKey={demoHealth} onObservation={setDemo} onPrimary={setPrimary}
                 busy={terraformBusy || terraformActive || applyPending || planPending || serviceBusy} />}
             </InstanceDetails>
             {active && instance && !witness && <Fragment key={instance.id}>

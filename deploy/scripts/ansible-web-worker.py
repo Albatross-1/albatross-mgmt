@@ -21,7 +21,10 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from app.ansible_workflow import DeploymentStore, WorkflowError, digest, pinned_source
+from app.ansible_workflow import (
+    INSTANCE_ID, DeploymentStore, WorkflowError, action_allowed, digest, ec2_checks_ok, manual_start_allowed,
+    pinned_source, scoped_instance,
+)
 from app.deployment_console import ConsoleSpool, DashboardConsole, relay_command, spool_path
 from app.stack_state import WORKER_INDEX, read_state, web_rows, web_state_root, web_state_scope
 
@@ -255,7 +258,7 @@ class Stack:
                 return active[0]
         raise Blocked("database_target_unavailable")
 
-    def inventory(self, outputs, vpc, root, *, action="observe"):
+    def inventory(self, outputs, vpc, root, *, action="observe", only=None):
         try:
             files = self.worker.sync.deployment_files(outputs, self.worker.ops, include_loki=action == "start")
             inventory = json.loads(files["deployment.json"])
@@ -282,7 +285,15 @@ class Stack:
                     targets[node_id] = (address, role)
         except (AttributeError, KeyError, TypeError, ValueError):
             raise Blocked("inventory_configuration_invalid") from None
-        stopped = self.stopped_targets(targets, vpc)
+        if only is None:
+            stopped = self.stopped_targets(targets, vpc)
+        else:
+            if only not in targets:
+                raise Blocked("target_unregistered")
+            targets = {only: targets[only]}
+            stopped = set()
+            for group in groups.values():
+                group["hosts"] = {ident: host for ident, host in group["hosts"].items() if ident == only}
         if stopped and action == "start":
             raise Blocked("ec2_stopped")
         for group in groups.values():
@@ -1216,7 +1227,10 @@ class Worker:
                     remaining_playbook_time(deadline)
                 self.workspace.observe(stack.id, hashlib.sha256(state).hexdigest(), run["vpc_id"],
                                        service_state, "ec2_stopped" if stopped else "services_observed")
-                record("deployment", "succeeded", outcome, finished="succeeded")
+                recovery_nodes = []
+                if stack.config.get("web_binding") and run["action"] == "start":
+                    recovery_nodes = [node for node, (_, role) in targets.items() if role in {"web", "api"}]
+                record("deployment", "succeeded", outcome, finished="succeeded", recovery_nodes=recovery_nodes)
                 if outcome != "deployment_succeeded":
                     display = "이미 가동 중 · 서비스 변경 없음" if outcome == "already_running" else "이미 중지됨 · 변경 없음"
                     spool.append("log", tool="ansible", run_id=ident, stream="stdout", text=display)
@@ -1229,6 +1243,172 @@ class Worker:
             record(step, "failed", failure, finished="failed")
         spool.append("run", tool="ansible", run_id=ident, status="failed" if failure else "succeeded",
                      exit_code=1 if failure else 0)
+
+    @staticmethod
+    def recovery_instance(stack, run, private_ip):
+        result = stack.aws("ec2", "describe-instances", "--instance-ids", run["instance_id"])
+        scoped = scoped_instance(result, run["instance_id"], run["account"], run["vpc"], stack.project,
+                                 private_ip=private_ip)
+        if not scoped or scoped[1] != run["role"]:
+            raise Blocked("target_unregistered")
+        return scoped
+
+    @staticmethod
+    def wait_for_recovery(check, timeout, code):
+        deadline = time.monotonic() + timeout
+        while True:
+            if check():
+                return
+            if time.monotonic() >= deadline:
+                raise Blocked(code)
+            time.sleep(4)
+
+    def recover_ec2(self, stack, run, private_ip, record):
+        state, _, tags = self.recovery_instance(stack, run, private_ip)
+        if not manual_start_allowed(tags):
+            raise Blocked("manual_start_disabled")
+        instance_id = run["instance_id"]
+        if state == "stopped":
+            record("ec2_start_requested")
+            stack.aws("ec2", "start-instances", "--instance-ids", instance_id)
+        elif state not in {"pending", "running"}:
+            raise Blocked("ec2_state_changing")
+        record("ec2_checks_pending")
+        self.wait_for_recovery(
+            lambda: ec2_checks_ok(stack.aws("ec2", "describe-instance-status", "--instance-ids", instance_id), instance_id),
+            240, "ec2_checks_timeout",
+        )
+        return "ec2_started" if state == "stopped" else "ec2_already_starting"
+
+    @staticmethod
+    def recovery_target_state(stack, target):
+        result = stack.aws("elbv2", "describe-target-health", "--target-group-arn", target["arn"],
+                           "--targets", f"Id={target['id']},Port={target['port']}")
+        matches = [item["TargetHealth"] for item in result.get("TargetHealthDescriptions", [])
+                   if item.get("Target", {}).get("Id") == target["id"]
+                   and item.get("Target", {}).get("Port") == target["port"]]
+        return matches[0].get("State") if len(matches) == 1 else None
+
+    @classmethod
+    def recovery_targets_healthy(cls, stack, targets):
+        return bool(targets) and all(cls.recovery_target_state(stack, target) == "healthy" for target in targets)
+
+    @classmethod
+    def check_recovery_targets(cls, stack, run, private_ip, targets):
+        # ELB may still return deregistered targets as unused or draining.
+        for target in targets:
+            if (target["id"] not in {run["instance_id"], private_ip}
+                    or target["port"] != (80 if run["role"] == "web" else 8000)):
+                raise Blocked("target_changed")
+            state = cls.recovery_target_state(stack, target)
+            if state not in {"healthy", "unhealthy"}:
+                raise Blocked("target_changed")
+            if run["trigger_kind"] == "automatic" and state != "unhealthy":
+                raise Blocked("target_changed")
+
+    def recover_service(self, stack, run, outputs, private_ip, record):
+        instance_id, vpc, role = run["instance_id"], run["vpc"], run["role"]
+        if self.recovery_instance(stack, run, private_ip)[0] != "running":
+            raise Blocked("ec2_state_changing")
+        target_groups = json.loads(run["targets"])
+        if not target_groups:
+            raise Blocked("target_health_unavailable")
+        if not Path(stack.config["ssh_key"]).is_file():
+            raise Blocked("credentials_missing")
+        try:
+            probes = self.probes if self.worktree else pinned_source(self.source, self.revision)
+        except WorkflowError as exc:
+            raise Blocked(exc.code) from None
+        record("connecting")
+        with TemporaryDirectory(prefix="albatross-recovery-") as temporary:
+            root = Path(temporary)
+            materialize(root / "probes", probes)
+            (root / "source").mkdir()
+            progress = root / "progress"
+            progress.mkdir()
+            os.chown(progress, *(int(part) for part in self.uid.split(":")))
+            targets, _ = stack.inventory(outputs, vpc, root, action="recover", only=instance_id)
+            if targets[instance_id] != (private_ip, role):
+                raise Blocked("target_unregistered")
+            with stack.connections(vpc, targets, root) as ports:
+                if ports:
+                    path = root / "deployment.json"
+                    inventory = json.loads(path.read_bytes())
+                    host = inventory["all"]["children"][role]["hosts"][instance_id]
+                    host["ansible_port"] = ports[instance_id]
+                    host["ansible_ssh_common_args"] += " -o HostName=127.0.0.1"
+                    path.write_text(json.dumps(inventory), encoding="utf-8")
+                if self.exec_playbook(run, stack, root, "/trusted/verify.yml", tag="identity") != 0:
+                    raise Blocked("ssh_or_os_unverified")
+                if (hashlib.sha256(stack.state()).hexdigest() != run["state_digest"]
+                        or self.recovery_instance(stack, run, private_ip)[0] != "running"):
+                    raise Blocked("target_changed")
+                if not ec2_checks_ok(stack.aws("ec2", "describe-instance-status", "--instance-ids", instance_id), instance_id):
+                    raise Blocked("ec2_checks_unhealthy")
+                self.check_recovery_targets(stack, run, private_ip, target_groups)
+                record("service_check")
+                result = self.exec_playbook(run, stack, root, "/trusted/lifecycle.yml", tag="recovery", variables={
+                    "lifecycle_hosts": "all", "lifecycle_action": "recover",
+                    "recovery_role": role, "recovery_instance": instance_id,
+                    "recovery_automatic": run["trigger_kind"] == "automatic",
+                })
+                report = progress / "recovery-result.json"
+                if not report.is_file():
+                    raise Blocked("service_result_unknown")
+                outcome = json.loads(report.read_bytes())["code"]
+                if result != 0 or outcome not in {"already_healthy", "service_recovered"}:
+                    raise Blocked(outcome if outcome in {
+                        "unit_unavailable", "service_state_changing", "nginx_config_invalid", "database_not_ready",
+                        "service_http_failed", "service_command_failed",
+                    } else "service_result_unknown")
+        record("target_health_pending")
+        self.wait_for_recovery(
+            lambda: self.recovery_targets_healthy(stack, target_groups), 120, "target_health_timeout",
+        )
+        return outcome
+
+    def recover(self, run):
+        stack = self.stacks[run["stack"]]
+        run_id = run["run_id"]
+        stage = "preflight"
+
+        def record(code):
+            nonlocal stage
+            self.workspace.record_recovery(run_id, code)
+            stage = code
+
+        try:
+            if not INSTANCE_ID.fullmatch(run["instance_id"]) or not action_allowed(run["role"], run["action"]):
+                raise Blocked("target_unregistered")
+            with stack.reserve(wait=12):
+                if run["trigger_kind"] == "automatic":
+                    policy = self.workspace.recovery_policy(stack.id, run["vpc"], run["instance_id"])
+                    if policy["maintenance"]:
+                        raise Blocked("maintenance_active")
+                    if (run["action"] == "start_ec2" or not policy["auto_restart"]
+                            or policy["revision"] != run["policy_revision"]):
+                        raise Blocked("auto_policy_changed")
+                state, outputs, vpc, _ = stack.outputs()
+                hosts = outputs["deployment_inventory"]["value"]["all"]["children"][run["role"]]["hosts"]
+                if (vpc != run["vpc"] or hashlib.sha256(state).hexdigest() != run["state_digest"]
+                        or run["instance_id"] not in hosts):
+                    raise Blocked("target_changed")
+                if self.workspace.recovery_intent(stack.id, vpc) != "running":
+                    raise Blocked("intent_changed")
+                if stack.aws("sts", "get-caller-identity").get("Account") != run["account"]:
+                    raise Blocked("target_unregistered")
+                private_ip = hosts[run["instance_id"]]["ansible_host"]
+                if run["action"] == "start_ec2":
+                    code = self.recover_ec2(stack, run, private_ip, record)
+                else:
+                    code = self.recover_service(stack, run, outputs, private_ip, record)
+                self.workspace.record_recovery(run_id, code, "succeeded")
+        except (Blocked, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+            code = str(exc) if isinstance(exc, Blocked) else "observation_failed"
+            uncertain = (code in {"service_result_unknown", "ec2_checks_timeout", "target_health_timeout", "ansible_timeout"}
+                         or (stage in {"ec2_start_requested", "ec2_checks_pending", "service_check", "target_health_pending"}
+                             and code in {"aws_lookup_failed", "observation_failed"}))
+            self.workspace.record_recovery(run_id, code, "verification_required" if uncertain else "failed")
 
     def observe(self, stack):
         run = {"run_id": str(uuid4())}
@@ -1257,7 +1437,8 @@ class Worker:
             service_state, code = "unknown", "observation_failed"
         try:
             with stack.reserve():
-                if stack.state() == state and not self.workspace.active(stack.id):
+                if (stack.state() == state and not self.workspace.active(stack.id)
+                        and not self.workspace.recovery_busy(stack.id)):
                     self.workspace.observe(stack.id, hashlib.sha256(state).hexdigest(), run.get("vpc_id"),
                                            service_state, code)
         except (Blocked, OSError, ValueError):
@@ -1293,6 +1474,7 @@ def main():
             while not stopped:
                 if time.monotonic() >= next_refresh:
                     worker.refresh_stacks(jobs)
+                    worker.workspace.recovery_heartbeat(worker.stacks, automatic=True)
                     next_refresh = time.monotonic() + 5
                 for name in jobs.keys() - worker.stacks.keys():
                     if jobs[name].done():
@@ -1311,6 +1493,9 @@ def main():
                             next_observation[name] = time.monotonic() + 30
                     if run := worker.workspace.claim_deployment(name):
                         jobs[name] = pool.submit(worker.deploy, run)
+                        next_observation[name] = 0
+                    elif run := worker.workspace.claim_recovery(name):
+                        jobs[name] = pool.submit(worker.recover, run)
                         next_observation[name] = 0
                     elif time.monotonic() >= next_observation.get(name, 0):
                         jobs[name] = pool.submit(worker.observe, stack)

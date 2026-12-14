@@ -43,7 +43,7 @@ def guard_terraform(runner: TerraformExecutor, *, destroy: bool = False):
     try:
         if demo_active(stack_id):
             raise ExecutionError("failover_demo_busy")
-        if store is not None and store.active(stack_id):
+        if store is not None and (store.active(stack_id) or store.recovery_busy(stack_id)):
             raise ExecutionError("service_busy")
     except (OSError, SQLiteError, ValueError, psycopg.Error):
         raise ExecutionError("service_state_unavailable") from None

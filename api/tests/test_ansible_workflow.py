@@ -168,7 +168,7 @@ class DeploymentStoreTests(unittest.TestCase):
         (root / "deploy.yml").write_text("# current checkout\n", encoding="utf-8")
         role = root / "roles/monitoring/tasks/main.yml"
         role.parent.mkdir(parents=True)
-        role.write_text("# first edit\n", encoding="utf-8")
+        role.write_text("# first edit\n", encoding="utf-8", newline="\n")
         (root / "inventory.yml").write_text("exclude this", encoding="utf-8")
         store = DeploymentStore(root)
         source = checkout_source(root)
@@ -176,7 +176,7 @@ class DeploymentStoreTests(unittest.TestCase):
         key = str(uuid4())
         result = store.submit("amazon", key, digest(source), None, source_files=source)
         self.assertNotIn("source_files", result)
-        role.write_text("# later edit\n", encoding="utf-8")
+        role.write_text("# later edit\n", encoding="utf-8", newline="\n")
         edited = checkout_source(root)
         self.assertNotEqual(digest(source), digest(edited))
         self.assertEqual(store.submit("amazon", key, digest(edited), None, source_files=edited), result)

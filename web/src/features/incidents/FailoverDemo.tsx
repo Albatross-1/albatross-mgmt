@@ -77,7 +77,8 @@ function Target({ node, role }: { node: Node; role?: string }) {
   </p>
 }
 
-export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy, onObservation, onPrimary }: {
+export function FailoverDemo({ stackId, vpcId, nodeId, workload, healthKey, busy, onObservation, onPrimary }: {
+  healthKey?: string
   stackId: string; vpcId: string; nodeId: string; workload: Workload; busy: boolean; onObservation: (run?: DemoRun) => void
   onPrimary: (current?: { vpc: string; selected: string; id: string }) => void
 }) {
@@ -189,7 +190,8 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy, onObserva
           setSubmitError('')
         }
         if (isActive(observedRun.current)) return detailAvailable ? operationPollInterval : reviewPollMs
-        return isActive(data.active_run) || dialog.current?.open ? reviewPollMs : undefined
+        return isActive(data.active_run) || dialog.current?.open ? reviewPollMs
+          : workload === 'db' ? undefined : idleRefreshMs
       } catch (error) {
         if (obsolete()) return reviewPollMs
         setChecking(false)
@@ -211,6 +213,14 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, busy, onObserva
       mutation.current?.abort()
     }
   }, [base, details, stackId, vpcId, nodeId, workload])
+
+  // Re-read eligibility after a health transition. Never mutate a frozen demo selection.
+  const lastHealth = useRef(healthKey)
+  useEffect(() => {
+    if (requested || sending || lastHealth.current === healthKey) return
+    lastHealth.current = healthKey
+    refreshStatus.current()
+  }, [healthKey, requested, sending])
 
   function allowed(kind: Kind) {
     return !disabled && canStartDemo(scope, kind, candidate)

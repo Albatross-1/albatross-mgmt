@@ -140,7 +140,7 @@ def deploy(stack_id: str, body: Deployment, request_id: Annotated[UUID, Header(a
         with runner.reserve():
             if prior := store.replay(stack_id, request_key, retry_of, body.action):
                 return prior
-            if store.active(stack_id):
+            if store.active(stack_id) or store.recovery_busy(stack_id):
                 raise WorkflowError("deployment_busy")
             if demo_active(stack_id):
                 raise WorkflowError("failover_demo_busy")
@@ -193,6 +193,8 @@ def deployments(stack_id: str, latest_only: bool = False):
             with runner.reserve():
                 if demo_active(stack_id):
                     raise ExecutionError("failover_demo_busy")
+                if store.recovery_busy(stack_id):
+                    raise ExecutionError("deployment_busy")
                 state = terraform_state(runner)
                 observation = current_observation(
                     store, stack_id, state.digest, source.vpc_id or runner.target.bound_vpc_id,

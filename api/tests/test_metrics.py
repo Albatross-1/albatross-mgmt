@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, quote, urlsplit
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.metrics import local_service_observations, service_observations
 from tests import isolate_management_endpoint
 
 
@@ -112,6 +113,31 @@ class MetricsTests(TestCase):
             response = self.client.get("/api/metrics/nodes/i-01")
             self.assertEqual(response.status_code, 502)
             self.assertNotIn("private upstream", response.text)
+
+    def test_recovery_uses_original_scrape_time_without_exposing_it_on_dashboard(self):
+        stamp = time() - 12
+        labels = {"__name__": "service_health", "stack": "team", "node": "i-01", "service": "Nginx",
+                  "az": "zone-a", "job": "telegraf"}
+        check = {"metric": labels, "values": [[stamp - 15, "1"], [stamp, "0"]]}
+        collector = {"metric": {**labels, "__name__": "up"}, "values": [[stamp + 3, "1"]]}
+        with patch("app.metrics.query_prometheus", return_value=[check]) as query:
+            result = service_observations("server", "node", "stack", "team", "service_health", "service",
+                                          with_sample_time=True)
+            self.assertEqual(query.call_args.args[1:3], ("query", "matrix"))
+            self.assertTrue(query.call_args.args[3]["query"].endswith("[45s]"))
+            [service] = result.services
+            self.assertEqual((service.state, service.sample_at), ("unhealthy", stamp))
+            self.assertNotIn("sample_at", result.model_dump()["services"][0])
+            query.return_value = [check, collector]
+            rows = local_service_observations("server", "node", "stack", "team", "zone-a", {"i-01"},
+                                              with_sample_time=True)
+            self.assertEqual(query.call_args.args[1:3], ("query", "matrix"))
+            self.assertIn('__name__=~"up|service_health"', query.call_args.args[3]["query"])
+            self.assertEqual([row.sample_at for row in rows if row.kind == "service"], [stamp])
+            query.return_value = [check, check, collector]
+            rows = local_service_observations("server", "node", "stack", "team", "zone-a", {"i-01"},
+                                              with_sample_time=True)
+            self.assertEqual([row.sample_at for row in rows if row.kind == "service"], [None])
 
     def test_service_health_reads_named_checks_and_filters_project(self):
         env = {**self.env, "MGMT_PROMETHEUS_HEALTH_METRIC": "checks_ready", "MGMT_PROMETHEUS_SERVICE_LABEL": "app_label"}
