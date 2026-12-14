@@ -32,10 +32,7 @@ export type FixDescription = {
   description: string
   impact: string
   requires_consent: boolean
-  command_template: string[]
-  rollback_command: string[]
-  web_commands?: string[]
-  platform_commands?: { platform: string; command_template: string[]; rollback_command: string[] }[]
+  commands: { kind: 'apply' | 'rollback' | 'reference' | 'describe'; text: string; platform?: string | null }[]
   inputs: { name: string; format: string; description: string; example: unknown; required: boolean }[]
 }
 export type FixResult = {

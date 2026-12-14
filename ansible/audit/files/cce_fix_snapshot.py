@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -87,6 +88,15 @@ def validate_guide(document):
         raise ValueError("CCE 수동 명령의 입력값을 확인하세요.")
 
 
+def display_commands(document, references=()):
+    """Keep the validated argv for execution and expose copyable commands for the console."""
+    commands = [{"kind": "reference", "text": line} for line in references]
+    for variant in document.get("platform_commands", []):
+        for kind, key in (("apply", "command_template"), ("rollback", "rollback_command")):
+            commands.append({"kind": kind, "platform": variant["platform"], "text": shlex.join(variant[key])})
+    return {**document, "commands": commands} if commands else document
+
+
 def describe(document, code):
     if (not isinstance(document, dict) or document.get("schema_version") != 1
             or document.get("contract_version") != 2 or document.get("code") != code
@@ -96,6 +106,8 @@ def describe(document, code):
             or type(document.get("requires_consent")) is not bool
             or not isinstance(document.get("inputs"), list)):
         raise ValueError("유효한 CCE fix 설명이 없습니다.")
+    document = document.copy()
+    document.pop("commands", None)
     flag = document.get("consent_flag")
     if (document["requires_consent"] and flag not in CONSENT) or (not document["requires_consent"] and flag is not None):
         raise ValueError("CCE 동의 메타데이터가 올바르지 않습니다.")
@@ -114,18 +126,16 @@ def describe(document, code):
                 or document.get("rollback_command") != [*script, "--rollback", "--backup-id", "<backup_id>"]):
             raise ValueError("CCE-WEB 명령 템플릿이 올바르지 않습니다.")
         # WEB supplies display strings, not per-platform argv templates.
-        document = document.copy()
-        commands = document.pop("platform_commands", [])
-        if not isinstance(commands, list) or not all(isinstance(item, str) for item in commands):
+        references = document.pop("web_commands", [])
+        commands = document.pop("platform_commands", references)
+        if not isinstance(commands, list) or not all(isinstance(item, str) and item.strip() for item in commands):
             raise ValueError("CCE-WEB 안내 명령을 확인하세요.")
-        if commands:
-            document["web_commands"] = commands
-        return document
+        return display_commands(document, commands)
     if type(guide_only) is not bool or (not guide_only and "platform_commands" in document):
         raise ValueError("CCE 안내 전용 표시가 올바르지 않습니다.")
     if guide_only:
         validate_guide(document)
-        return document
+        return display_commands(document)
     script = f"fix/{check_name(code)}-fix.sh"
     command = ["sudo", script, "--apply", *([flag] if flag else [])]
     for item in document["inputs"]:

@@ -249,9 +249,20 @@ dialog.fix-dialog {
 
 .fix-message-lines { white-space: pre-line; overflow-wrap: anywhere; }
 .web16-plan ul { padding-inline-start: 20px; margin-block: 8px; overflow-wrap: anywhere; }
-.unix-manual-fix summary { cursor: pointer; font-weight: 600; }
-.unix-manual-fix[open] summary { margin-bottom: 12px; }
-.unix-manual-fix h4:not(:first-child) { margin-top: 12px; }
-.unix-manual-fix table { width: 100%; margin-block: 12px; font-size: .8125rem; overflow-wrap: anywhere; }
-.unix-manual-fix caption { caption-side: top; text-align: start; color: var(--muted); }
-.unix-manual-fix td, .unix-manual-fix th { padding: 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.fix-mode {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--ink);
+  font-size: .8125rem;
+  font-weight: 600;
+}
+.fix-dialog-body > * { min-width: 0; }
+.fix-dialog-body .report-command-row code { white-space: pre-wrap; }
+.fix-inputs { width: 100%; table-layout: fixed; font-size: .8125rem; overflow-wrap: anywhere; }
+.fix-inputs caption { caption-side: top; text-align: start; font-size: .9375rem; font-weight: 650; color: var(--ink); }
+.fix-inputs td, .fix-inputs th { padding: 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.fix-inputs th:last-child { width: 4rem; }
