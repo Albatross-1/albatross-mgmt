@@ -88,11 +88,15 @@
         url: http://127.0.0.1:8000/api/v1/utils/db-readiness/
         use_proxy: false
         status_code: 200
+        timeout: 10
       register: albatross_database
-      failed_when: >-
-        albatross_database.status | default(-1) != 200
-        or albatross_database.x_albatross_node | default('') != (albatross_node_id | hash('sha256'))[:24]
-        or albatross_database.x_albatross_database | default('') != (hostvars[writer].ansible_host | hash('sha256'))[:24]
+      # DB가 떠 있어도 내부 NLB가 새 Primary를 정상으로 판정할 때까지 API의 DB 연결은 실패한다.
+      until: >-
+        albatross_database.status | default(-1) == 200
+        and albatross_database.x_albatross_node | default('') == (albatross_node_id | hash('sha256'))[:24]
+        and albatross_database.x_albatross_database | default('') == (hostvars[writer].ansible_host | hash('sha256'))[:24]
+      retries: 24
+      delay: 5
 
 - name: 등록된 웹 인스턴스별 Nginx 응답 확인
   hosts: web

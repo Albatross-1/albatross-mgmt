@@ -57,50 +57,69 @@ ansible-playbook -i /path/to/deployment.json ansible/deployment/backup-db.yml \
 | 상태 | 처리 |
 | --- | --- |
 | state에 DB EC2가 없음, PostgreSQL 설치 전, 백업 서비스와 앱 DB가 모두 없음 | 백업 없이 삭제하고 실행 기록에 이유를 남김 |
-| DB EC2가 한 대라도 실행 중이 아님, SSM 끊김, PostgreSQL 중지 | 삭제 중단. 서버나 서비스를 켠 뒤 다시 삭제 |
+| 서비스 중지 뒤 모든 DB가 꺼져 있음(PostgreSQL 중지 또는 EC2 중지) | 아래 조건을 만족하면 [중지 시점 백업](#서비스-중지-시점의-백업)으로 삭제, 아니면 삭제 중단 |
+| DB 중 일부만 꺼져 있음, SSM 끊김 | 삭제 중단. 서버나 서비스를 켠 뒤 다시 삭제 |
 | 앱 DB는 있지만 백업 서비스가 없음 | 삭제 중단. 서비스 가동을 다시 실행 |
 | S3 백업 꺼짐, 버킷 없음, 권한 오류, 업로드 실패, 시간 초과, Primary 없음 | 삭제 중단, 이유 표시 |
 
-**서비스가 켜진 상태에서 삭제하세요.** 서비스 중지는 DB도 멈추므로 중지한 뒤 삭제하면 백업이 실패합니다. 백업을 시작한 뒤에 쓴 데이터는 복원되지 않을 수 있습니다.
+서비스가 켜져 있으면 삭제 직전에 새로 백업합니다. 백업을 시작한 뒤에 쓴 데이터는 복원되지 않을 수 있습니다.
 
 Terraform 삭제가 중간에 실패해 다시 삭제하면 새 백업부터 시도합니다. 새 백업이 실패하면 직전 삭제에서 확인한 백업을 사용합니다. 그 뒤에 구성 적용, 서비스 가동, 서버 복구 작업이 없었고 백업이 S3에 남아 있어야 합니다.
 
 백업이 실패한 삭제 기록이 마지막 실행이면 콘솔에 **백업 없이 삭제**가 나타납니다. 확인창에서 마지막 성공 백업 시각을 보고 스택 이름을 입력해야 실행됩니다. 관리 DB의 실행 기록에 실패 이유와 실패한 실행 ID가 남습니다.
 
-관리 VM의 AWS 계정에는 `ec2:DescribeInstances`, `ssm:DescribeInstanceInformation`, `ssm:SendCommand`(`AWS-RunShellScript` 문서와 DB EC2), `ssm:GetCommandInvocation`, 백업 버킷의 `s3:ListBucket`과 `s3:GetObject` 권한이 필요합니다.
+### 서비스 중지 시점의 백업
+
+Patroni 스택에서 **서비스 중지**를 누르면 호스트 워커가 Nginx, FastAPI, DB 백업, Patroni 순서로 처리합니다. FastAPI를 먼저 멈춰 새 쓰기를 막고, 삭제 직전 백업과 같은 방법으로 백업을 실행하고 S3에서 확인합니다. 백업에는 최대 5분을 쓰며 서비스 작업의 8분 제한에서 빼지 않습니다. 단일 DB 스택은 백업 없이 전과 같이 중지합니다.
+
+백업이 실패해도 중지는 계속합니다. 서비스 카드와 콘솔에 `중지 전 백업 실패: <이유>`가 나오며, 이 상태로는 인프라 삭제가 막힙니다. 서비스를 가동한 뒤 다시 중지하세요. S3 백업을 끈 스택과 앱 DB가 없는 스택은 건너뜀으로 표시합니다.
+
+모든 DB가 꺼진 상태에서 삭제하면 관리 API가 다음 조건을 확인합니다. 모두 맞으면 콘솔에 `중지 시점 백업 사용 · <백업 ID> · <시각>`을 남기고 삭제합니다.
+
+- 마지막 서비스 작업이 중지이고 그 중지에서 백업이 성공했습니다. 이미 중지된 스택을 다시 중지하면 앞선 백업을 유지합니다. FastAPI가 계속 멈춰 있었다면 실패한 중지를 다시 실행할 때도 같습니다.
+- 백업한 뒤 구성 적용, 서비스 가동, 서버 복구 작업이 없었습니다. 실패한 적용과 가동도 있었던 것으로 봅니다.
+- 백업한 뒤 DB EC2를 다시 켠 적이 없습니다. EC2를 켜면 서비스가 자동으로 시작되어 새 데이터가 생길 수 있습니다.
+- 매니페스트와 덤프가 S3에 있고 크기가 같습니다.
+
+조건이 맞지 않으면 콘솔에 `중지 시점 백업을 쓸 수 없음: <이유>`를 남기고 삭제를 중단합니다. 실행 중인 EC2의 SSM이 끊겨 있으면 DB가 꺼졌는지 알 수 없으므로 이 백업을 쓰지 않습니다.
+
+### 필요한 권한
+
+삭제와 서비스 중지에 쓰는 관리 VM의 AWS 계정에는 `ec2:DescribeInstances`, `ssm:DescribeInstanceInformation`, `ssm:SendCommand`(`AWS-RunShellScript` 문서와 DB EC2), `ssm:GetCommandInvocation`, 백업 버킷의 `s3:ListBucket`과 `s3:GetObject` 권한이 필요합니다.
 
 ## 삭제와 재구성의 실서버 확인 순서
 
 실습 데이터만 있는 스택에서 진행합니다.
 
-1. **코드 준비**: 관리 VM의 체크아웃을 확인할 브랜치로 바꾸고 저장소 루트에서 작업 트리의 Ansible을 쓰도록 등록합니다.
+1. **코드 준비**: 중지 시점 백업은 관리 API와 웹 이미지, 호스트 워커에 나뉘어 있습니다. 로컬 이미지나 Ansible 작업 트리만 바꾸면 워커는 이전 버전으로 남습니다. 새 릴리스 파일을 등록하되 `team-version`은 그대로 두고, 확인할 VM에서만 버전을 지정해 업데이트합니다. `NEW_VERSION`은 실제 버전으로 바꿉니다.
 
    ```sh
-   MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update --ansible-source=worktree
+   MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update --ansible-source=release NEW_VERSION
    ```
 
-   삭제 직전 백업은 관리 API와 웹 이미지에 들어 있습니다. 이 기능이 포함된 릴리스가 나오기 전에는 [로컬 이미지로 확인하는 절차](../../docs/operations/team-deploy.md#테스트-vm에서-로컬-이미지-확인)를 따릅니다. 예시의 API 이미지와 함께 `../web`도 빌드하고 핀 파일에 `MGMT_FE_IMAGE`를 추가합니다.
+   확인이 끝나면 `team-version`을 올립니다. 그 전에는 다른 팀원의 VM에 적용되지 않습니다.
 
 2. **데이터 생성**: 예시 웹에서 새 계정으로 가입해 로그인하고 아이템을 두 개 이상 만듭니다. 계정 이메일, 아이템 제목, 만든 시각을 적어 둡니다. 비밀번호는 기록에 남기지 않습니다. 관리 화면의 S3 백업 상세에서 버킷 이름도 적어 둡니다.
-3. **자동 백업과 인프라 삭제**: 서비스가 켜진 상태에서 콘솔의 **인프라 삭제**를 실행합니다. 확인창에 서비스 상태와 백업 이후의 쓰기에 관한 안내가 나오는지 봅니다. 인프라 콘솔 로그에 `DB 백업 실행 중`, `DB 백업 확인 · <백업 ID> · <시각>`이 차례로 나오고, 그 뒤에 Terraform 삭제가 시작되어야 합니다. 시각이 2번의 생성 시각보다 늦은지 확인하고 백업 ID를 적습니다.
+3. **서비스 중지와 백업 ID 확인**: **서비스 중지**를 누릅니다. 콘솔에 FastAPI 중지, `DB 백업 실행 중`, `중지 전 DB 백업 확인 · <백업 ID> · <시각>`, PostgreSQL 중지가 차례로 나와야 합니다. 서비스 카드에도 같은 ID가 있는지 보고 적어 둡니다. 시각은 2번의 아이템 생성 시각보다 늦어야 합니다.
 
-   백업이 실패하면 삭제가 시작되지 않습니다. 화면의 이유를 해결한 뒤 다시 삭제합니다. 이 확인에서는 **백업 없이 삭제**를 쓰지 않습니다. 백업만 따로 실행해 원인을 확인하려면 아래 ID와 리전을 실제 값으로 바꿉니다.
-
-   ```sh
-   command_id=$(aws ssm send-command --region REGION --instance-ids DB_A_ID DB_C_ID \
-     --document-name AWS-RunShellScript \
-     --parameters 'commands=["systemctl start albatross-db-backup.service"]' \
-     --query Command.CommandId --output text)
-   aws ssm list-command-invocations --region REGION --command-id "$command_id" \
-     --query 'CommandInvocations[].[InstanceId,Status]' --output table
-   ```
-
-4. **삭제 결과 확인**: 완료 화면에 **삭제 전 DB 백업 · 완료**와 3번의 백업 ID, **DB 백업 보존**이 나오는지 확인합니다.
+   `중지 전 백업 실패`가 나오면 삭제하지 않습니다. 표시된 이유를 해결한 뒤 서비스를 가동하고 다시 중지합니다.
+4. **인프라 삭제**: 서비스가 중지된 상태에서 **인프라 삭제**를 실행합니다. 콘솔에 `중지 시점 백업 사용 · <백업 ID> · <시각>`이 나온 뒤 Terraform 삭제가 시작되어야 합니다. ID는 3번과 같아야 합니다. 완료 화면에서 **삭제 전 DB 백업 · 중지 시점 백업 사용**과 **DB 백업 보존**도 확인합니다. 이 확인에서는 **백업 없이 삭제**를 쓰지 않습니다.
 5. **재구성**: 같은 스택 카드에서 같은 구성으로 계획을 만듭니다. 콘솔에 `DB 백업 S3 재사용 예정`과 2번의 버킷 이름이 나오면 적용합니다. 다른 버킷을 새로 만드는 계획이면 적용하지 않습니다.
 6. **서비스 가동**: **서비스 가동**을 누릅니다. 콘솔의 `앱 DB 복원 결과 표시`에서 `status`가 `restored`, `backup_id`가 3번의 값인지 확인합니다.
 7. **로그인과 아이템 확인**: 2번의 계정과 기존 비밀번호로 로그인합니다. 아이템 수와 제목을 비교하고, 새 아이템을 하나 만들어 쓰기도 확인합니다.
-8. **재배포 후 유지 확인**: **서비스 중지 → 서비스 가동**을 실행합니다. 작업 트리 모드에서는 배포 플레이북이 다시 실행됩니다. `status`가 `database_exists`이고 7번에서 만든 아이템까지 남아 있는지 확인합니다.
-9. **마무리**: 팀 릴리스의 플레이북으로 돌아가려면 1번 명령에 `--ansible-source=release`를 지정합니다. 이 기능이 들어간 릴리스가 나오기 전에는 되돌린 플레이북이 자동 복원을 하지 않습니다.
+8. **다시 가동할 때의 DB 연결 확인**: **서비스 중지 → 서비스 가동**을 이어서 실행합니다. 한 번에 성공하고 7번에서 만든 아이템까지 남아 있어야 합니다. 내부 NLB가 Primary를 다시 정상으로 판정할 때까지 FastAPI의 DB 확인이 2분가량 재시도할 수 있습니다.
+9. **켜진 상태에서 삭제할 때의 백업**: 스택을 정리할 차례라면 서비스가 켜진 상태에서 삭제합니다. 콘솔에 `DB 백업 확인 · <새 백업 ID> · <시각>`이 나온 뒤 삭제가 시작되는지 확인합니다.
+
+백업만 따로 실행해 실패 원인을 확인하려면 서비스가 켜진 상태에서 아래 ID와 리전을 실제 값으로 바꿉니다.
+
+```sh
+command_id=$(aws ssm send-command --region REGION --instance-ids DB_A_ID DB_C_ID \
+  --document-name AWS-RunShellScript \
+  --parameters 'commands=["systemctl start albatross-db-backup.service"]' \
+  --query Command.CommandId --output text)
+aws ssm list-command-invocations --region REGION --command-id "$command_id" \
+  --query 'CommandInvocations[].[InstanceId,Status]' --output table
+```
 
 복원이 실패하면 콘솔의 이유를 확인한 뒤 다시 가동합니다. 앱 DB가 만들어지지 않았다면 같은 확인부터 다시 시작합니다. `AccessDenied`는 최신 Terraform 구성이 적용되지 않았을 때 나올 수 있으므로 **인프라 구성**에서 DB 역할의 S3 읽기 정책 추가를 적용하세요.
 

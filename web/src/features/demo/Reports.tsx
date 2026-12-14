@@ -80,7 +80,7 @@ export function Reports({ nodes, remediationNodeId, reports, selectedId, onSelec
               change={plannedReport === report.id ? web16.plan : undefined} busy={busy}
               progress={web16Running ? 'WEB-16 적용 및 재점검 중' : undefined}
               onPlan={() => setPlannedReport(report.id)} onApply={() => onApplyWeb16(report, row.assetId)} /> : undefined} />
-          <Dialog ref={dialog} aria-labelledby="demo-repair-title">
+          <Dialog ref={dialog} className="report-action-dialog" aria-labelledby="demo-repair-title">
             <h2 id="demo-repair-title">조치 후 재점검</h2>
             <p><code>{remediationNodeId}</code>의 감사 서비스에 데모 조치를 적용하고 현재 점검 결과를 갱신합니다.</p>
             <form method="dialog" className="button-group">

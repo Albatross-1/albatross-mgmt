@@ -102,7 +102,7 @@ export function LiveReports({ preferredNodeId, onSelect, onAuditRequested }: {
           {selectedId ? '점검 결과 조회 중' : jobs.runs ? '완료된 점검 없음' : '보고서 조회 중'}
         </p></section>
       )}
-        <dialog ref={dialog} aria-labelledby="live-repair-title">
+        <dialog ref={dialog} className="report-action-dialog" aria-labelledby="live-repair-title">
           <h2 id="live-repair-title">감사 서비스 조치 및 재점검</h2>
           <p><strong>{selected?.node_name}</strong>의 auditd가 없으면 설치합니다. 서비스를 활성화하고 시작한 뒤 재점검합니다.</p>
           <form method="dialog" className="button-group">

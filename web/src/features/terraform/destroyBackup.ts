@@ -29,7 +29,7 @@ export type DestroyBackup =
   | { status: 'running' }
   | { status: 'failed' }
   | { status: 'skipped'; reason: string }
-  | { status: 'succeeded'; backupId: string; checkedAt?: string; previous: boolean }
+  | { status: 'succeeded'; backupId: string; checkedAt?: string; previous: boolean; atStop?: true }
 
 function isDestroy(run?: TerraformRun): run is TerraformRun {
   return run?.source === 'dashboard' && run.events?.find(({ seq }) => seq === 1)?.step === 'destroy'
@@ -45,7 +45,8 @@ export function destroyBackup(run?: TerraformRun): DestroyBackup | undefined {
   const event = lastEvent(run, 'backup_database')
   if (event?.status === 'succeeded' && event.aws_id) {
     return { status: 'succeeded', backupId: event.aws_id, checkedAt: event.observed_at,
-      previous: event.evidence === 'previous_backup_reused' }
+      previous: event.evidence === 'previous_backup_reused',
+      ...(event.evidence === 'stop_backup_reused' && { atStop: true as const }) }
   }
   if (event?.status === 'skipped') return { status: 'skipped', reason: skipReasons[event.evidence ?? ''] ?? '백업할 데이터 없음' }
   if (event?.status === 'failed') return { status: 'failed' }

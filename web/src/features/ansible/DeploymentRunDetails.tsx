@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react'
 import { requestJson } from '../../api/client.ts'
 import { usePageVisible } from '../../observations/visibility'
 import { ChevronDown, CircleSlash, Clock3, ListChecks, Package, ShieldCheck } from 'lucide-react'
-import { formatDateTime } from '../../utils/time'
+import { formatDateTime, formatDateTimeWithSeconds } from '../../utils/time'
 import { ResourceMark } from '../../components/visuals'
 import type { ResourceStatus } from '../../components/visuals'
+import { stopBackup, stopBackupNextStep, stopBackupReasons } from './stopBackup'
 import '../../consoleDisclosure.css'
 
-type Stage = { seq: number; step: string; status: string; code: string }
+type Stage = { seq: number; step: string; status: string; code: string; backup_id?: string; backup_at?: string | null }
 export type Action = 'start' | 'stop'
 export type Deployment = {
   stack_id: string
@@ -25,8 +26,16 @@ const stageLabels: Record<string, string> = {
   scap: 'OpenSCAP', postgresql: 'PostgreSQL', fastapi: 'FastAPI', nginx: 'Nginx', initial_backup: '초기 백업', logs: 'Loki 로그 수집',
   postgresql_verify: 'PostgreSQL 쿼리', fastapi_verify: 'FastAPI DB 조회', nginx_verify: 'Nginx 응답',
   postgresql_stop: 'PostgreSQL 중지', fastapi_stop: 'FastAPI 중지', nginx_stop: 'Nginx 중지',
+  stop_backup: '중지 전 DB 백업',
 }
 export const stageDetails: Record<string, string> = {
+  ...stopBackupReasons,
+  backup_running: 'DB를 멈추기 전에 S3에 백업합니다.',
+  backup_verified: 'S3에서 백업과 덤프 크기를 확인했습니다.',
+  earlier_backup_kept: '앞선 중지에서 확인한 백업을 유지합니다.',
+  backup_disabled: 'S3 백업이 꺼진 스택입니다.',
+  database_not_installed: 'PostgreSQL을 설치하기 전입니다.',
+  application_database_absent: '백업할 앱 DB가 없습니다.',
   source_changed: '등록한 버전과 실행기의 플레이북이 일치하지 않습니다.',
   source_unavailable: '등록한 플레이북을 읽을 수 없습니다.',
   source_verified: '서버에 등록된 플레이북 버전을 확인했습니다.',
@@ -131,6 +140,7 @@ function RunDetails({ run, registeredRevision, stages }: { run: Deployment; regi
         <ResourceMark status={stageMarks[stage.status] ?? waitingMark} />
         <div><strong>{stageLabels[stage.step] ?? stage.step}</strong>
           {stageDetails[stage.code] && <p>{stageDetails[stage.code]}</p>}
+          {stage.backup_id && <p><code>{stage.backup_id}</code>{stage.backup_at && <> · <RunTime at={stage.backup_at} /></>}</p>}
         </div>
       </li>)}
     </ol>}
@@ -165,6 +175,19 @@ function RunPhases({ run, stages }: { run: Deployment; stages: Stage[] }) {
   </ol>
 }
 
+function StopBackupResult({ run, current }: { run: Deployment; current: boolean }) {
+  const backup = stopBackup(run)
+  if (!backup) return null
+  if (backup.status === 'failed') return <div className="deployment-failure" role="status">
+    <strong>중지 전 백업 실패: {backup.reason}</strong>
+    {current && <p>{stopBackupNextStep}</p>}
+  </div>
+  return <p className="subtle">중지 전 DB 백업 · {backup.status === 'running' ? '진행 중'
+    : backup.status === 'skipped' ? '건너뜀 · ' + backup.reason
+    : <>{backup.earlier ? '앞선 중지의 백업 유지' : '완료'} · <code>{backup.backupId}</code>
+      {backup.at && <> · <time dateTime={backup.at}>{formatDateTimeWithSeconds(new Date(backup.at))}</time></>}</>}</p>
+}
+
 export function DeploymentRuns({ runs, registeredRevision, currentVpcId, endpoint, previousCount }: {
   endpoint: string; previousCount: number
   runs: Deployment[]; registeredRevision: string; currentVpcId?: string | null
@@ -181,7 +204,7 @@ export function DeploymentRuns({ runs, registeredRevision, currentVpcId, endpoin
   const stages = latestStages(latest.events)
   const noChangeCode = latest.action === 'start' ? 'already_running' : 'already_stopped'
   const noChange = latest.status === 'succeeded' && latest.events.some(({ code, status }) => code === noChangeCode && status !== 'failed')
-  const failures = stages.filter(({ status }) => status === 'failed')
+  const failures = stages.filter(({ step, status }) => status === 'failed' && step !== 'stop_backup')
   const failedStage = failures.find(({ code }) => code === 'ansible_failed')
     ?? failures.filter(({ step }) => step !== 'deployment').at(-1) ?? failures.at(-1)
   const previousVpc = currentVpcId && latest.vpc_id && latest.vpc_id !== currentVpcId ? latest.vpc_id : undefined
@@ -194,6 +217,7 @@ export function DeploymentRuns({ runs, registeredRevision, currentVpcId, endpoin
       </div>
       {previousVpc && <p className="subtle">실행 대상 VPC <code>{previousVpc}</code></p>}
       {noChange ? <p role="status">{stageDetails[noChangeCode]}</p> : <RunPhases run={latest} stages={stages} />}
+      <StopBackupResult run={latest} current={!previousVpc} />
       {latest.status === 'failed' && <div className="deployment-failure">
         <strong>{failedStage ? `${stageLabels[failedStage.step] ?? '배포'} 단계에서 멈췄습니다.` : '서비스 작업을 완료하지 못했습니다.'}</strong>
         <p>{stageDetails[failedStage?.code ?? ''] ?? '인프라 콘솔 로그에서 로그를 확인하세요.'}</p>

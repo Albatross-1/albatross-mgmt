@@ -5,8 +5,10 @@ import json
 import re
 import sqlite3
 from contextlib import closing, contextmanager
-from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
+from time import monotonic, sleep
 from uuid import uuid4
 
 PLAYBOOKS = (
@@ -107,6 +109,222 @@ def ec2_checks_ok(result, instance_id):
         and entry.get("InstanceStatus", {}).get("Status") == "ok"
         for entry in result.get("InstanceStatuses", [])
     )
+
+
+# DB 백업: 인프라 삭제(관리 API, boto3)와 서비스 중지(호스트 워커, AWS CLI)가 함께 쓴다.
+# 기존 VM의 업데이트 도구는 정해진 파일만 복사하므로 새 모듈로 나누지 않고 표준 라이브러리만 사용한다.
+STOP_BACKUP_STEP = "stop_backup"
+BACKUP_ID = re.compile(r"[a-f0-9]{32}")
+BUCKET_NAME = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
+KST = timezone(timedelta(hours=9))
+DELIVERY_SECONDS = 60
+PROBE_SECONDS = 60
+POLL_SECONDS = 3
+POLL_ERRORS = 5
+DENIED = {"AccessDenied", "AccessDeniedException", "UnauthorizedOperation", "403", "Forbidden"}
+MISSING_OBJECT = {"NoSuchKey", "NoSuchBucket", "404", "NotFound"}
+
+# 서비스 중지 화면과 로그에 쓰는 짧은 이유. 삭제 화면의 문구는 terraform_destroy_backup.py에 있다.
+BACKUP_REASONS = {
+    "db_server_stopped": "실행 중이 아닌 DB EC2가 있습니다.",
+    "db_ssm_offline": "DB EC2의 SSM 연결이 끊겼습니다.",
+    "db_probe_failed": "DB 서버의 PostgreSQL 상태를 확인하지 못했습니다.",
+    "db_service_stopped": "중지된 PostgreSQL이 있습니다.",
+    "backup_service_missing": "DB 서버에 백업 서비스가 없습니다.",
+    "backup_primary_missing": "쓰기 가능한 Primary DB를 한 대로 확인하지 못했습니다.",
+    "backup_bucket_missing": "이 스택의 백업 S3 버킷을 찾지 못했습니다.",
+    "backup_permission_denied": "관리 VM의 AWS 계정에 EC2·SSM 또는 백업 S3 권한이 없습니다.",
+    "backup_aws_unavailable": "AWS에 연결하지 못했습니다.",
+    "backup_upload_failed": "백업을 S3에 올리지 못했습니다.",
+    "backup_failed": "DB 서버의 백업 서비스가 실패했습니다.",
+    "backup_timeout": "백업이 제한 시간 안에 끝나지 않았습니다.",
+    "backup_unverified": "S3에서 완료된 백업을 확인하지 못했습니다.",
+    "backup_error": "백업 확인 중 오류가 발생했습니다.",
+    "stop_backup_missing": "이미 중지된 상태이고, 앞선 중지에서 확인한 백업이 없습니다.",
+}
+
+# 결과는 정해진 한 줄만 출력한다. 서비스 로그 원문은 관리 VM으로 가져오지 않는다.
+PROBE = r"""cd /
+data=/var/lib/albatross-patroni/data
+unit=no; apps=unknown; state=stopped
+[ "$(systemctl show -p LoadState albatross-db-backup.service 2>/dev/null)" = "LoadState=loaded" ] && unit=yes
+answer=$(PGHOST=/var/run/postgresql PGUSER=postgres PGCONNECT_TIMEOUT=5 timeout 15 runuser -u postgres -- psql -XwqAt --set=ON_ERROR_STOP=1 --dbname=postgres --command "SELECT CASE WHEN pg_is_in_recovery() THEN 'standby' ELSE 'primary' END || ' ' || (SELECT count(*) FROM pg_database WHERE NOT datistemplate AND datname <> 'postgres' AND datname NOT LIKE 'albatross_restore_%')" 2>/dev/null)
+case "$answer" in
+  "primary "*|"standby "*) state=${answer%% *}; apps=${answer##* } ;;
+  *) if [ ! -e "$data/PG_VERSION" ] && ! pgrep -x 'postgres|postmaster|patroni' >/dev/null 2>&1 \
+       && ! systemctl is-active --quiet patroni.service; then state=absent; fi ;;
+esac
+echo "albatross-db state=$state unit=$unit apps=$apps"
+"""
+PROBE_RESULT = re.compile(r"^albatross-db state=(absent|stopped|primary|standby) unit=(yes|no) apps=(\d+|unknown)$", re.M)
+
+BACKUP = r"""cd /
+since=$(date +%s)
+systemctl start albatross-db-backup.service
+code=$?
+journalctl --sync >/dev/null 2>&1
+log=$(journalctl -u albatross-db-backup.service --since "@$since" -o cat --no-pager 2>/dev/null)
+identity=$(printf '%s\n' "$log" | sed -n 's/^{.*"backup_id": "\([0-9a-f]\{32\}\)".*}$/\1/p' | tail -n 1)
+if [ "$code" -eq 0 ] && [ -n "$identity" ]; then echo "albatross-backup result=$identity"
+elif [ "$code" -eq 0 ] && printf '%s\n' "$log" | grep -q '"standby_skipped"'; then echo "albatross-backup result=standby"
+elif printf '%s\n' "$log" | grep -q "Command '\['aws'"; then echo "albatross-backup result=upload"
+elif printf '%s\n' "$log" | grep -qE 'lost the Primary role|safe backup role'; then echo "albatross-backup result=role"
+else echo "albatross-backup result=failed"; fi
+"""
+BACKUP_RESULT = re.compile(r"^albatross-backup result=([0-9a-f]{32}|standby|upload|role|failed)$", re.M)
+
+
+class BackupError(Exception):
+    """백업을 확인하지 못한 이유."""
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+class BackupSkipped(Exception):
+    """백업할 데이터가 없다고 확인된 경우."""
+
+
+@dataclass(frozen=True)
+class Backup:
+    backup_id: str
+    created_at: datetime | None
+
+
+def aws_backup_error(code: str | None) -> str:
+    """AWS 오류 코드를 백업 실패 코드로 바꾼다."""
+    if code in DENIED:
+        return "backup_permission_denied"
+    if code in {"InvalidInstanceID.NotFound", "InvalidInstanceID.Malformed"}:
+        return "db_server_stopped"
+    return "db_ssm_offline" if code == "InvalidInstanceId" else "backup_aws_unavailable"
+
+
+def registered_backup_bucket(state: dict, project: str, region: str) -> str | None:
+    output = (state.get("outputs", {}).get("database_recovery") or {}).get("value")
+    if not isinstance(output, dict) or (output.get("backup_project"), output.get("backup_region")) != (project, region):
+        return None
+    name = output.get("backup_bucket")
+    return name if isinstance(name, str) and BUCKET_NAME.fullmatch(name) else None
+
+
+def backups_disabled(state: dict) -> bool:
+    # 백업을 끈 구성은 다른 출력은 있지만 복구 출력과 버킷이 없다.
+    outputs = state.get("outputs") or {}
+    return bool(outputs.get("instances")) and not (outputs.get("database_recovery") or {}).get("value")
+
+
+def run_script(aws, nodes: list[str], script: str, pattern: re.Pattern, deadline: float, limit: float,
+               failure: str, *, clock=monotonic, pause=sleep) -> dict[str, re.Match]:
+    """같은 스크립트를 여러 노드에서 실행하고 약속한 결과 한 줄만 읽는다."""
+    seconds = int(min(limit, deadline - clock()))
+    if seconds < 1:
+        raise BackupError("backup_timeout")
+    command = aws.send(nodes, script, seconds)
+    # SSM이 제한 시간 종료를 알리는 시간을 조금 더 둔다.
+    end = clock() + seconds + DELIVERY_SECONDS
+    results, waiting, errors = {}, set(nodes), 0
+    while waiting:
+        if clock() >= end:
+            raise BackupError("backup_timeout")
+        pause(POLL_SECONDS)
+        for node in sorted(waiting):
+            try:
+                reply = aws.reply(command, node)
+            except BackupError as exc:
+                errors += 1
+                if exc.code == "backup_permission_denied" or errors > POLL_ERRORS:
+                    raise
+                continue
+            if reply is None or reply["Status"] in {"Pending", "InProgress", "Delayed", "Cancelling"}:
+                continue
+            if reply["Status"] == "TimedOut":
+                undelivered = reply.get("StatusDetails") in {"DeliveryTimedOut", "Delivery Timed Out"}
+                raise BackupError("db_ssm_offline" if undelivered else "backup_timeout")
+            match = pattern.search(reply.get("StandardOutputContent", "")) if reply["Status"] == "Success" else None
+            if match is None:
+                undeliverable = reply.get("StatusDetails") in {"Undeliverable", "Terminated"}
+                raise BackupError("db_ssm_offline" if undeliverable else failure)
+            results[node] = match
+            waiting.discard(node)
+    return results
+
+
+def check_database(probes: dict[str, re.Match]):
+    observed = [match.groups() for match in probes.values()]
+    installed = [row for row in observed if row[0] != "absent"]
+    if not installed:
+        raise BackupSkipped("database_not_installed")
+    if any(state == "stopped" for state, _, _ in installed):
+        raise BackupError("db_service_stopped")
+    if any(unit == "no" for _, unit, _ in installed):
+        if all(apps == "0" for _, _, apps in installed):
+            raise BackupSkipped("application_database_absent")
+        raise BackupError("backup_service_missing")
+    if sum(state == "primary" for state, _, _ in installed) != 1:
+        raise BackupError("backup_primary_missing")
+
+
+def verified_backup(aws, bucket: str, project: str, identity: str, sources: set[str] | None) -> Backup:
+    """완료 표시와 덤프가 모두 있고 크기가 맞는지 확인한다."""
+    try:
+        manifest, size = aws.stored_backup(bucket, identity)
+        created = manifest.get("created_at")
+        created = datetime.fromisoformat(created) if created is not None else None
+        valid = (manifest["schema"] == 1 and (manifest["project"], manifest["backup_id"]) == (project, identity)
+                 and (sources is None or manifest["source_instance_id"] in sources)
+                 and all(isinstance(manifest[key], str) for key in ("source_instance_id", "database", "archive_sha256"))
+                 and type(manifest["archive_bytes"]) is int and 0 < manifest["archive_bytes"] == size
+                 and (created is None or created.tzinfo is not None))
+    except (AttributeError, KeyError, TypeError, ValueError):
+        valid = False
+    if not valid:
+        raise BackupError("backup_unverified")
+    return Backup(identity, created)
+
+
+def create_backup(aws, project: str, nodes: list[str], bucket: str | None, disabled: bool, say, *, limit: float,
+                  clock=monotonic, pause=sleep) -> Backup:
+    """두 DB에서 백업 서비스를 실행하고 S3의 새 백업을 확인한다."""
+    deadline = clock() + limit
+    if {node for node, (state, _) in aws.instances(nodes).items() if state == "running"} != set(nodes):
+        raise BackupError("db_server_stopped")
+    if aws.online(nodes) != set(nodes):
+        raise BackupError("db_ssm_offline")
+    check_database(run_script(aws, nodes, PROBE, PROBE_RESULT, deadline, PROBE_SECONDS, "db_probe_failed",
+                              clock=clock, pause=pause))
+    if bucket is None:
+        raise BackupError("backup_disabled" if disabled else "backup_bucket_missing")
+    if not aws.bucket_exists(bucket):
+        raise BackupError("backup_bucket_missing")
+    say("DB 백업 실행 중")
+    results = {node: match[1] for node, match in run_script(
+        aws, nodes, BACKUP, BACKUP_RESULT, deadline, limit, "backup_failed", clock=clock, pause=pause).items()}
+    created = [(node, identity) for node, identity in results.items() if BACKUP_ID.fullmatch(identity)]
+    if not created:
+        outcomes = set(results.values())
+        raise BackupError("backup_upload_failed" if "upload" in outcomes else "backup_failed" if "failed" in outcomes
+                          else "backup_primary_missing")
+    node, identity = created[0]
+    return verified_backup(aws, bucket, project, identity, {node})
+
+
+def shown_backup(identity: str, created: datetime | None) -> str:
+    time = created.astimezone(KST).strftime("%Y-%m-%d %H:%M:%S KST") if created else "시각 미확인"
+    return f"{identity} · {time}"
+
+
+def last_stop_backup(runs: list[dict]) -> dict | None:
+    """최신순 실행에서 이어진 중지의 마지막 백업 기록을 찾는다. 가동이 있었거나 마지막 시도가 실패했으면 없다."""
+    for run in runs:
+        if run["action"] != "stop":
+            return None
+        # 이미 중지된 상태를 확인했거나 백업 전에 끝난 실행은 앞선 중지의 결과를 바꾸지 않는다.
+        if attempts := [event for event in run["events"] if event["step"] == STOP_BACKUP_STEP]:
+            found = attempts[-1]
+            return found if found["status"] == "succeeded" and BACKUP_ID.fullmatch(found.get("backup_id") or "") else None
+    return None
 
 
 class WorkflowError(ValueError):
@@ -549,7 +767,7 @@ class DeploymentStore:
                 run["source_files"] = json.loads(claimed["source_files"])
             return run
 
-    def record(self, ident, step, status, code, *, vpc=None, vpn=None, finished=None, recovery_nodes=()):
+    def record(self, ident, step, status, code, *, vpc=None, vpn=None, finished=None, recovery_nodes=(), backup=None):
         with self.transaction(write=True) as connection:
             row = connection.execute("SELECT * FROM deployments WHERE id=? AND status='running'", (ident,)).fetchone()
             if row is None:
@@ -561,7 +779,8 @@ class DeploymentStore:
                     [(row["stack"], row["vpc"], node) for node in recovery_nodes])
             events = json.loads(row["events"])
             observed = now()
-            events.append({"seq": len(events) + 1, "step": step, "status": status, "code": code, "observed_at": observed})
+            events.append({"seq": len(events) + 1, "step": step, "status": status, "code": code, "observed_at": observed,
+                           **(backup or {})})
             connection.execute(
                 """UPDATE deployments SET events=?, updated=?, status=?, vpc=coalesce(?,vpc), vpn=coalesce(?,vpn),
                    source_files=CASE WHEN ? IS NULL THEN source_files END WHERE id=?""",

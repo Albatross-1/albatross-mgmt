@@ -1,10 +1,8 @@
 """웹 인프라 삭제 직전에 Patroni DB를 S3에 백업하고, 확인된 백업이 있을 때만 삭제를 이어 간다."""
 
 import logging
-import re
 from contextlib import closing
-from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import datetime
 from sqlite3 import Error as SQLiteError
 from time import monotonic, sleep
 
@@ -12,7 +10,12 @@ import psycopg
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
-from .db_cutover import BackupManifest, read_s3_json
+from .ansible_workflow import (  # noqa: F401 - BACKUP과 BACKUP_RESULT는 이 모듈의 공개 이름으로 유지한다.
+    BACKUP, BACKUP_ID, BACKUP_RESULT, DELIVERY_SECONDS, MISSING_OBJECT, PROBE, PROBE_RESULT, PROBE_SECONDS,
+    Backup, BackupError, BackupSkipped, aws_backup_error, backups_disabled, create_backup, last_stop_backup,
+    run_script, shown_backup, verified_backup,
+)
+from .db_cutover import read_s3_json
 from .terraform_backup_retention import BackupRetention, registered_backup_bucket, retained_bucket_exists
 from .terraform_execution import SOURCE, ExecutionError, TerraformExecutor
 from .terraform_runs import TerraformRunDetail, TerraformRunStore
@@ -23,17 +26,11 @@ SKIP_STEP = "skip_backup"
 STARTED = "terraform_destroy_started"
 VERIFIED = "backup_verified"
 REUSED = "previous_backup_reused"
+STOP_REUSED = "stop_backup_reused"
 DB_ROLES = {"db", "db_standby"}
-BACKUP_ID = re.compile(r"[a-f0-9]{32}")
-KST = timezone(timedelta(hours=9))
 DOCUMENT = "AWS-RunShellScript"
-DELIVERY_SECONDS = 60
-PROBE_SECONDS = 60
 TOTAL_SECONDS = 15 * 60
-POLL_SECONDS = 3
-POLL_ERRORS = 5
 AWS_OPTIONS = Config(connect_timeout=5, read_timeout=10, retries={"mode": "standard", "total_max_attempts": 3})
-DENIED = {"AccessDenied", "AccessDeniedException", "UnauthorizedOperation", "403", "Forbidden"}
 
 MESSAGES = {
     "db_server_stopped": "DB 백업을 하지 못해 삭제를 중단했습니다. DB EC2가 실행 중이 아닙니다. EC2를 시작하고 서비스를 확인한 뒤 다시 삭제하세요.",
@@ -53,45 +50,11 @@ MESSAGES = {
     "backup_error": "DB 백업 확인 중 오류가 발생해 삭제를 중단했습니다. 관리 API 로그를 확인하세요.",
 }
 
-# 결과는 정해진 한 줄만 출력한다. 서비스 로그 원문은 관리 VM으로 가져오지 않는다.
-PROBE = r"""cd /
-data=/var/lib/albatross-patroni/data
-unit=no; apps=unknown; state=stopped
-[ "$(systemctl show -p LoadState albatross-db-backup.service 2>/dev/null)" = "LoadState=loaded" ] && unit=yes
-answer=$(PGHOST=/var/run/postgresql PGUSER=postgres PGCONNECT_TIMEOUT=5 timeout 15 runuser -u postgres -- psql -XwqAt --set=ON_ERROR_STOP=1 --dbname=postgres --command "SELECT CASE WHEN pg_is_in_recovery() THEN 'standby' ELSE 'primary' END || ' ' || (SELECT count(*) FROM pg_database WHERE NOT datistemplate AND datname <> 'postgres' AND datname NOT LIKE 'albatross_restore_%')" 2>/dev/null)
-case "$answer" in
-  "primary "*|"standby "*) state=${answer%% *}; apps=${answer##* } ;;
-  *) if [ ! -e "$data/PG_VERSION" ] && ! pgrep -x 'postgres|postmaster|patroni' >/dev/null 2>&1 \
-       && ! systemctl is-active --quiet patroni.service; then state=absent; fi ;;
-esac
-echo "albatross-db state=$state unit=$unit apps=$apps"
-"""
-PROBE_RESULT = re.compile(r"^albatross-db state=(absent|stopped|primary|standby) unit=(yes|no) apps=(\d+|unknown)$", re.M)
-
-BACKUP = r"""cd /
-since=$(date +%s)
-systemctl start albatross-db-backup.service
-code=$?
-journalctl --sync >/dev/null 2>&1
-log=$(journalctl -u albatross-db-backup.service --since "@$since" -o cat --no-pager 2>/dev/null)
-identity=$(printf '%s\n' "$log" | sed -n 's/^{.*"backup_id": "\([0-9a-f]\{32\}\)".*}$/\1/p' | tail -n 1)
-if [ "$code" -eq 0 ] && [ -n "$identity" ]; then echo "albatross-backup result=$identity"
-elif [ "$code" -eq 0 ] && printf '%s\n' "$log" | grep -q '"standby_skipped"'; then echo "albatross-backup result=standby"
-elif printf '%s\n' "$log" | grep -q "Command '\['aws'"; then echo "albatross-backup result=upload"
-elif printf '%s\n' "$log" | grep -qE 'lost the Primary role|safe backup role'; then echo "albatross-backup result=role"
-else echo "albatross-backup result=failed"; fi
-"""
-BACKUP_RESULT = re.compile(r"^albatross-backup result=([0-9a-f]{32}|standby|upload|role|failed)$", re.M)
+# 결과는 정해진 한 줄만 읽는다. 스크립트와 확인 절차는 서비스 중지와 함께 쓰는 ansible_workflow.py에 있다.
 
 
-class BackupSkipped(Exception):
-    """백업할 데이터가 없다고 확인된 경우."""
-
-
-@dataclass(frozen=True)
-class Backup:
-    backup_id: str
-    created_at: datetime | None
+class StopBackupUnavailable(Exception):
+    """중지 시점 백업으로 삭제를 이어 갈 수 없는 이유."""
 
 
 def database_nodes(state: dict) -> dict[str, str]:
@@ -170,108 +133,76 @@ def check_skip(runner: TerraformExecutor, store: TerraformRunStore, failed_run_i
     return code
 
 
-def aws_failure(exc: Exception) -> str:
-    if isinstance(exc, ClientError):
-        code = exc.response.get("Error", {}).get("Code")
-        if code in DENIED:
-            return "backup_permission_denied"
-        if code in {"InvalidInstanceID.NotFound", "InvalidInstanceID.Malformed"}:
-            return "db_server_stopped"
-        if code == "InvalidInstanceId":
-            return "db_ssm_offline"
-    logger.warning("DB backup AWS request failed (%s)", type(exc).__name__)
-    return "backup_aws_unavailable"
+def aws_failure(exc: Exception) -> BackupError:
+    code = exc.response.get("Error", {}).get("Code") if isinstance(exc, ClientError) else None
+    failure = aws_backup_error(code)
+    if failure == "backup_aws_unavailable":
+        logger.warning("DB backup AWS request failed (%s)", type(exc).__name__)
+    return BackupError(failure)
 
 
-def check_servers(session, region: str, nodes: list[str]):
-    ec2 = session.client("ec2", region_name=region, config=AWS_OPTIONS)
-    running = {node["InstanceId"] for reservation in ec2.describe_instances(InstanceIds=nodes)["Reservations"]
-               for node in reservation["Instances"] if node["State"]["Name"] == "running"}
-    if running != set(nodes):
-        raise ExecutionError("db_server_stopped")
+class BackupAws:
+    """공통 백업 절차가 쓰는 AWS 요청을 관리 API의 boto3 세션으로 보낸다."""
 
+    def __init__(self, session, region: str):
+        self.session, self.region = session, region
 
-def check_agents(ssm, nodes: list[str]):
-    listed = ssm.describe_instance_information(Filters=[{"Key": "InstanceIds", "Values": nodes}])
-    online = {node["InstanceId"] for node in listed["InstanceInformationList"] if node.get("PingStatus") == "Online"}
-    if online != set(nodes):
-        raise ExecutionError("db_ssm_offline")
+    def client(self, name: str):
+        return self.session.client(name, region_name=self.region, config=AWS_OPTIONS)
 
+    def instances(self, nodes: list[str]) -> dict[str, tuple[str, datetime | None]]:
+        try:
+            found = self.client("ec2").describe_instances(InstanceIds=nodes)
+        except (BotoCoreError, ClientError) as exc:
+            raise aws_failure(exc) from None
+        return {node["InstanceId"]: (node["State"]["Name"], node.get("LaunchTime"))
+                for reservation in found["Reservations"] for node in reservation["Instances"]}
 
-def run_script(ssm, nodes: list[str], script: str, pattern: re.Pattern, deadline: float, limit: float,
-               failure: str) -> dict[str, re.Match]:
-    """같은 스크립트를 여러 노드에서 실행하고 약속한 결과 한 줄만 읽는다."""
-    seconds = int(min(limit, deadline - monotonic()))
-    if seconds < 1:
-        raise ExecutionError("backup_timeout")
-    command = ssm.send_command(
-        InstanceIds=nodes, DocumentName=DOCUMENT, TimeoutSeconds=DELIVERY_SECONDS, Comment="Albatross pre-destroy backup",
-        Parameters={"commands": [script], "executionTimeout": [str(seconds)]},
-    )["Command"]["CommandId"]
-    # SSM이 제한 시간 종료를 알리는 시간을 조금 더 둔다.
-    end = monotonic() + seconds + DELIVERY_SECONDS
-    results, waiting, errors = {}, set(nodes), 0
-    while waiting:
-        if monotonic() >= end:
-            raise ExecutionError("backup_timeout")
-        sleep(POLL_SECONDS)
-        for node in sorted(waiting):
-            try:
-                reply = ssm.get_command_invocation(CommandId=command, InstanceId=node)
-            except (BotoCoreError, ClientError) as exc:
-                code = exc.response.get("Error", {}).get("Code") if isinstance(exc, ClientError) else None
-                if code == "InvocationDoesNotExist":
-                    continue
-                errors += 1
-                if code in DENIED or errors > POLL_ERRORS:
-                    raise
-                continue
-            if reply["Status"] in {"Pending", "InProgress", "Delayed", "Cancelling"}:
-                continue
-            if reply["Status"] == "TimedOut":
-                undelivered = reply.get("StatusDetails") in {"DeliveryTimedOut", "Delivery Timed Out"}
-                raise ExecutionError("db_ssm_offline" if undelivered else "backup_timeout")
-            match = pattern.search(reply.get("StandardOutputContent", "")) if reply["Status"] == "Success" else None
-            if match is None:
-                undeliverable = reply.get("StatusDetails") in {"Undeliverable", "Terminated"}
-                raise ExecutionError("db_ssm_offline" if undeliverable else failure)
-            results[node] = match
-            waiting.discard(node)
-    return results
+    def online(self, nodes: list[str]) -> set[str]:
+        try:
+            listed = self.client("ssm").describe_instance_information(
+                Filters=[{"Key": "InstanceIds", "Values": nodes}])
+        except (BotoCoreError, ClientError) as exc:
+            raise aws_failure(exc) from None
+        return {node["InstanceId"] for node in listed["InstanceInformationList"] if node.get("PingStatus") == "Online"}
 
+    def send(self, nodes: list[str], script: str, seconds: int) -> str:
+        try:
+            return self.client("ssm").send_command(
+                InstanceIds=nodes, DocumentName=DOCUMENT, TimeoutSeconds=DELIVERY_SECONDS,
+                Comment="Albatross pre-destroy backup",
+                Parameters={"commands": [script], "executionTimeout": [str(seconds)]},
+            )["Command"]["CommandId"]
+        except (BotoCoreError, ClientError) as exc:
+            raise aws_failure(exc) from None
 
-def check_database(probes: dict[str, re.Match]):
-    observed = [match.groups() for match in probes.values()]
-    installed = [row for row in observed if row[0] != "absent"]
-    if not installed:
-        raise BackupSkipped("database_not_installed")
-    if any(state == "stopped" for state, _, _ in installed):
-        raise ExecutionError("db_service_stopped")
-    if any(unit == "no" for _, unit, _ in installed):
-        if all(apps == "0" for _, _, apps in installed):
-            raise BackupSkipped("application_database_absent")
-        raise ExecutionError("backup_service_missing")
-    if sum(state == "primary" for state, _, _ in installed) != 1:
-        raise ExecutionError("backup_primary_missing")
+    def reply(self, command: str, node: str) -> dict | None:
+        try:
+            return self.client("ssm").get_command_invocation(CommandId=command, InstanceId=node)
+        except (BotoCoreError, ClientError) as exc:
+            if isinstance(exc, ClientError) and exc.response.get("Error", {}).get("Code") == "InvocationDoesNotExist":
+                return None
+            raise aws_failure(exc) from None
 
+    def bucket_exists(self, bucket: str) -> bool:
+        try:
+            return retained_bucket_exists(self.session, bucket, self.region)
+        except (BotoCoreError, ClientError) as exc:
+            raise aws_failure(exc) from None
+        except ValueError:
+            return False
 
-def verified_backup(session, region: str, bucket: str, project: str, identity: str, sources: set[str] | None) -> Backup:
-    """완료 표시와 덤프가 모두 있고 크기가 맞는지 확인한다."""
-    try:
-        with closing(session.client("s3", region_name=region, config=AWS_OPTIONS)) as s3:
-            manifest = BackupManifest.model_validate(read_s3_json(s3, bucket, f"backups/{identity}/manifest.json"))
-            size = s3.head_object(Bucket=bucket, Key=f"backups/{identity}/data.dump")["ContentLength"]
-    except ClientError as exc:
-        if exc.response.get("Error", {}).get("Code") in {"NoSuchKey", "NoSuchBucket", "404", "NotFound"}:
-            raise ExecutionError("backup_unverified") from None
-        raise
-    except ValueError:
-        raise ExecutionError("backup_unverified") from None
-    if ((manifest.project, manifest.backup_id) != (project, identity)
-            or (sources is not None and manifest.source_instance_id not in sources)
-            or not manifest.archive_bytes or manifest.archive_bytes != size):
-        raise ExecutionError("backup_unverified")
-    return Backup(identity, manifest.created_at)
+    def stored_backup(self, bucket: str, identity: str) -> tuple[dict, int]:
+        try:
+            with closing(self.client("s3")) as s3:
+                manifest = read_s3_json(s3, bucket, f"backups/{identity}/manifest.json")
+                return manifest, s3.head_object(Bucket=bucket, Key=f"backups/{identity}/data.dump")["ContentLength"]
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") in MISSING_OBJECT:
+                raise BackupError("backup_unverified") from None
+            raise aws_failure(exc) from None
+        except BotoCoreError as exc:
+            raise aws_failure(exc) from None
 
 
 def backup_bucket(state: dict, retention: BackupRetention, retained: str | None, project: str, region: str) -> str | None:
@@ -280,65 +211,88 @@ def backup_bucket(state: dict, retention: BackupRetention, retained: str | None,
     return next(iter(retention.buckets)) if len(retention.buckets) == 1 else None
 
 
-def previous_backup(runner: TerraformExecutor, store: TerraformRunStore, session, bucket: str | None,
+def candidate_buckets(store: TerraformRunStore, stack_id: str, bucket: str | None, current) -> list[str]:
+    # 버킷은 첫 삭제에서만 state에서 분리되므로 이어진 실행 전체에서 이름을 모은다.
+    return sorted({event.aws_id for run in unfinished_destroys(store, stack_id, current) for event in run.events
+                   if event.step == "retain_backup" and event.aws_id} | ({bucket} if bucket else set()))
+
+
+def stored_in(aws: BackupAws, buckets: list[str], project: str, identity: str) -> Backup | None:
+    for name in buckets:
+        try:
+            return verified_backup(aws, name, project, identity, None)
+        except BackupError:
+            continue
+    return None
+
+
+def previous_backup(runner: TerraformExecutor, store: TerraformRunStore, aws: BackupAws, bucket: str | None,
                     current) -> Backup | None:
-    """직전 삭제가 만든 백업을 찾는다. 그 뒤 적용이나 서비스 가동이 있었으면 쓰지 않는다."""
+    """직전 삭제가 확인한 백업을 찾는다. 그 뒤 적용이나 서비스 가동이 있었으면 쓰지 않는다."""
     from .service_lifecycle import service_store
 
     target = runner.target
     services = service_store(target.stack_id, web_managed=target.web_managed)
     if services is None:
         return None
-    runs = list(unfinished_destroys(store, target.stack_id, current))
-    # 버킷은 첫 삭제에서만 state에서 분리되므로 이어진 실행 전체에서 이름을 모은다.
-    buckets = {event.aws_id for run in runs for event in run.events if event.step == "retain_backup" and event.aws_id}
-    if bucket:
-        buckets.add(bucket)
-    for run in runs:
+    for run in unfinished_destroys(store, target.stack_id, current):
         saved = next((event for event in run.events if event.step == STEP and event.status == "succeeded"
-                      and event.evidence == VERIFIED and BACKUP_ID.fullmatch(event.aws_id or "")), None)
+                      and event.evidence in {VERIFIED, STOP_REUSED} and BACKUP_ID.fullmatch(event.aws_id or "")), None)
         if saved is None or not any(event.evidence == STARTED for event in run.events):
             continue
         if service_started_since(services, target.stack_id, saved.observed_at):
             return None
-        for name in sorted(buckets):
-            try:
-                return verified_backup(session, target.region, name, target.project, saved.aws_id, None)
-            except ExecutionError:
-                continue
-        return None
+        return stored_in(aws, candidate_buckets(store, target.stack_id, bucket, current), target.project, saved.aws_id)
     return None
 
 
-def create_backup(session, region: str, project: str, nodes: list[str], bucket: str | None, disabled: bool,
-                  say) -> Backup:
-    deadline = monotonic() + TOTAL_SECONDS
-    check_servers(session, region, nodes)
-    ssm = session.client("ssm", region_name=region, config=AWS_OPTIONS)
-    check_agents(ssm, nodes)
-    check_database(run_script(ssm, nodes, PROBE, PROBE_RESULT, deadline, PROBE_SECONDS, "db_probe_failed"))
-    if bucket is None:
-        raise ExecutionError("backup_disabled" if disabled else "backup_bucket_missing")
-    try:
-        if not retained_bucket_exists(session, bucket, region):
-            raise ExecutionError("backup_bucket_missing")
-    except ValueError:
-        raise ExecutionError("backup_bucket_missing") from None
-    say("DB 백업 실행 중")
-    results = {node: match[1] for node, match in run_script(
-        ssm, nodes, BACKUP, BACKUP_RESULT, deadline, TOTAL_SECONDS, "backup_failed").items()}
-    created = [(node, identity) for node, identity in results.items() if BACKUP_ID.fullmatch(identity)]
-    if not created:
-        outcomes = set(results.values())
-        raise ExecutionError("backup_upload_failed" if "upload" in outcomes else "backup_failed" if "failed" in outcomes
-                             else "backup_primary_missing")
-    node, identity = created[0]
-    return verified_backup(session, region, bucket, project, identity, {node})
+def infrastructure_changed_since(store: TerraformRunStore, stack_id: str, moment: datetime, current) -> bool:
+    """백업 뒤에 실패한 삭제 말고 다른 Terraform 실행이 있었는지 확인한다."""
+    unfinished = {run.run_id for run in unfinished_destroys(store, stack_id, current)}
+    return any(run.run_id != current and run.run_id not in unfinished and run.updated_at >= moment
+               for run in store.list(stack_id, 100))
 
 
-def shown(backup: Backup) -> str:
-    time = backup.created_at.astimezone(KST).strftime("%Y-%m-%d %H:%M:%S KST") if backup.created_at else "시각 미확인"
-    return f"{backup.backup_id} · {time}"
+def databases_off_since(aws: BackupAws, nodes: list[str], moment: datetime) -> bool:
+    """모든 DB가 꺼져 있고, 백업 뒤에 EC2를 다시 켠 적이 없는지 확인한다."""
+    states = aws.instances(nodes)
+    if states.keys() != set(nodes) or any(
+        state not in {"running", "stopped", "shutting-down", "terminated"} or launched is None or launched >= moment
+        for state, launched in states.values()
+    ):
+        return False
+    running = [node for node in nodes if states[node][0] == "running"]
+    if not running:
+        return True
+    if aws.online(running) != set(running):
+        return False
+    probes = run_script(aws, running, PROBE, PROBE_RESULT, monotonic() + PROBE_SECONDS, PROBE_SECONDS,
+                        "db_probe_failed", clock=monotonic, pause=sleep)
+    return all(match[1] in {"stopped", "absent"} for match in probes.values())
+
+
+def stop_backup(runner: TerraformExecutor, store: TerraformRunStore, aws: BackupAws, nodes: list[str],
+                bucket: str | None, current) -> Backup:
+    """마지막 서비스 중지가 만든 백업을 찾는다. 쓸 수 없으면 이유를 예외로 알린다."""
+    from .service_lifecycle import service_store
+
+    target = runner.target
+    services = service_store(target.stack_id, web_managed=target.web_managed)
+    saved = last_stop_backup(services.deployments(target.stack_id)) if services is not None else None
+    if saved is None:
+        raise StopBackupUnavailable("마지막 서비스 작업이 백업에 성공한 중지가 아님")
+    moment = datetime.fromisoformat(saved.get("verified_at") or saved["observed_at"])
+    if service_started_since(services, target.stack_id, moment):
+        raise StopBackupUnavailable("백업 뒤에 서비스 가동이나 서버 복구 작업이 있음")
+    if infrastructure_changed_since(store, target.stack_id, moment, current):
+        raise StopBackupUnavailable("백업 뒤에 인프라 작업이 있음")
+    if not databases_off_since(aws, nodes, moment):
+        raise StopBackupUnavailable("모든 DB가 중지 뒤로 계속 꺼져 있었는지 확인하지 못함")
+    backup = stored_in(aws, candidate_buckets(store, target.stack_id, bucket, current), target.project,
+                       saved["backup_id"])
+    if backup is None:
+        raise StopBackupUnavailable("S3에서 백업을 확인하지 못함")
+    return backup
 
 
 def prepare_destroy(runner: TerraformExecutor, store: TerraformRunStore, run: TerraformRunDetail, state: dict,
@@ -372,33 +326,41 @@ def prepare_destroy(runner: TerraformExecutor, store: TerraformRunStore, run: Te
         return runner.update(store, run, STEP, "running", "database_server_absent", event_status="skipped"), True
 
     say("삭제 전 DB 상태 확인 중")
-    session = runner.aws_session()
-    # 백업을 끈 구성은 다른 출력은 있지만 복구 출력과 버킷이 없다.
-    outputs = state.get("outputs") or {}
-    disabled = bool(outputs.get("instances")) and not (outputs.get("database_recovery") or {}).get("value")
+    aws = BackupAws(runner.aws_session(), target.region)
     evidence = VERIFIED
     try:
-        backup = create_backup(session, target.region, target.project, nodes, bucket, disabled, say)
+        backup = create_backup(aws, target.project, nodes, bucket, backups_disabled(state), say, limit=TOTAL_SECONDS,
+                               clock=monotonic, pause=sleep)
     except BackupSkipped as reason:
         say("DB 백업 건너뜀: " + ("PostgreSQL 설치 전" if str(reason) == "database_not_installed" else "앱 DB 없음"))
         return runner.update(store, run, STEP, "running", str(reason), event_status="skipped"), True
-    except (ExecutionError, BotoCoreError, ClientError, OSError, ValueError, KeyError, TypeError) as exc:
-        if isinstance(exc, ExecutionError):
-            code = exc.code
-        elif isinstance(exc, (BotoCoreError, ClientError)):
-            code = aws_failure(exc)
-        else:
+    except (BackupError, OSError, ValueError, KeyError, TypeError) as exc:
+        code = exc.code if isinstance(exc, BackupError) else "backup_error"
+        if code == "backup_error":
             logger.warning("DB backup check failed (%s)", type(exc).__name__)
-            code = "backup_error"
-        try:
-            backup = previous_backup(runner, store, session, bucket, run.run_id)
-        except (ExecutionError, BotoCoreError, ClientError, psycopg.Error, SQLiteError, OSError, ValueError, KeyError) as error:
-            logger.warning("Previous DB backup could not be checked (%s)", type(error).__name__)
-            backup = None
+        unavailable = (BackupError, ExecutionError, psycopg.Error, SQLiteError, OSError, ValueError, KeyError,
+                       TypeError)
+        backup = None
+        if code in {"db_service_stopped", "db_server_stopped"}:
+            try:
+                backup = stop_backup(runner, store, aws, nodes, bucket, run.run_id)
+                evidence = STOP_REUSED
+                say(f"중지 시점 백업 사용 · {shown_backup(backup.backup_id, backup.created_at)}")
+            except StopBackupUnavailable as reason:
+                say(f"중지 시점 백업을 쓸 수 없음: {reason}")
+            except unavailable as error:
+                logger.warning("Stop-time DB backup could not be checked (%s)", type(error).__name__)
+                say("중지 시점 백업을 확인하지 못함")
         if backup is None:
-            runner.update(store, run, STEP, "running", code, event_status="failed")
-            raise ExecutionError(code) from None
-        say("새 DB 백업 실패. 직전 삭제에서 확인한 백업으로 진행")
-        evidence = REUSED
-    say(f"DB 백업 확인 · {shown(backup)}")
+            try:
+                backup = previous_backup(runner, store, aws, bucket, run.run_id)
+            except unavailable as error:
+                logger.warning("Previous DB backup could not be checked (%s)", type(error).__name__)
+            if backup is None:
+                runner.update(store, run, STEP, "running", code, event_status="failed")
+                raise ExecutionError(code) from None
+            evidence = REUSED
+            say("새 DB 백업 실패. 직전 삭제에서 확인한 백업으로 진행")
+    if evidence != STOP_REUSED:
+        say(f"DB 백업 확인 · {shown_backup(backup.backup_id, backup.created_at)}")
     return runner.update(store, run, STEP, "running", evidence, backup.backup_id, event_status="succeeded"), True
