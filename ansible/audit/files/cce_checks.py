@@ -117,7 +117,8 @@ def script_result(result, code, returncode):
         if returncode != 0 or len(evidence) > 1024:
             raise ValueError
     else:
-        if result.get("code") != code or status not in ("pass", "fail"):
+        allowed = ("pass", "fail", "unknown") if returncode == 2 else ("pass", "fail")
+        if result.get("code") != code or status not in allowed:
             raise ValueError
         items = result.get("evidence_items", [])
         # Lead with incomplete or failed checks so they survive the evidence limit.

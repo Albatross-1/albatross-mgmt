@@ -70,6 +70,18 @@ class UnixScriptTests(TestCase):
                   "reason_code": "not_applicable", "evidence": "journald only"}
         self.assertEqual(cce_checks.script_result(result, "U-21", 2), ("unknown", "journald only", "not_applicable"))
 
+    def test_schema_unknown_requires_exit_two(self):
+        for code, reason, assessment in (("D-02", "review_required", "manual"),
+                                         ("WEB-04", "not_applicable", "not_applicable")):
+            with self.subTest(code=code):
+                result = {"schema_version": 1, "code": code, "status": "unknown",
+                          "reason_code": reason, "evidence": "original evidence"}
+                self.assertEqual(cce_checks.script_result(result, code, 2),
+                                 ("unknown", "original evidence", assessment))
+                for rc in (0, 1):
+                    with self.assertRaises(ValueError):
+                        cce_checks.script_result(result, code, rc)
+
     def test_team_exit_codes(self):
         for exit_code, status, verdict, assessment in (
             (0, "pass", "pass", "automatic"),
