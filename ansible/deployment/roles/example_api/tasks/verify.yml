@@ -18,8 +18,10 @@
     url: http://127.0.0.1:8000/api/v1/utils/db-readiness/
     status_code: 200
     use_proxy: false
+    timeout: 10
   when: api_prepare_database | default(false) | bool
   register: database_ready
   until: database_ready.status | default(-1) == 200 and database_ready.x_albatross_database | default('') is match('^[0-9a-f]{24}$')
-  retries: 5
-  delay: 2
+  # 내부 NLB가 DB Primary를 정상으로 판정할 시간을 포함한다.
+  retries: 24
+  delay: 5

@@ -248,8 +248,8 @@ export function TerraformActions({ stack, refresh, active, prerequisite, run, se
         <p>선택한 스택에서 Terraform이 관리하는 AWS 리소스를 삭제합니다.</p>
         {execution?.preserves_database_backup === true && <p>등록된 DB 백업 S3와 저장된 객체 버전은 보존합니다.</p>}
         {execution?.backs_up_database === true && <>
-          <p>삭제 직전에 DB를 S3에 백업합니다. 백업에 실패하면 삭제하지 않습니다.</p>
-          <p><strong>서비스가 켜진 상태에서 삭제하세요. 서비스 중지 후 삭제하면 백업이 실패합니다.</strong></p>
+          <p>서비스가 켜져 있으면 삭제 직전에 백업합니다. 중지되어 있으면 서비스를 중지할 때 만든 백업을 사용합니다.</p>
+          <p><strong>확인된 백업이 없으면 삭제하지 않습니다.</strong></p>
           <p><strong>백업 시작 이후의 쓰기는 복원되지 않을 수 있습니다.</strong></p>
         </>}
       </div>

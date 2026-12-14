@@ -98,6 +98,23 @@ class RolloutTests(TestCase):
         self.assertIn("tags: [never, recovery]", playbook)
         self.assertIn("recovery-result.json", playbook)
 
+    def test_installed_worker_backs_up_before_stop_without_extra_files_or_packages(self):
+        # 기존 VM은 옛 업데이트 도구의 파일 목록과 시스템 Python만으로 새 워커를 실행한다.
+        source = SCRIPT.parents[2]
+        self.assertNotIn("api/app/terraform_destroy_backup.py", runtime.RUNTIME_FILES)
+        with mock.patch.object(runtime, "verify_release"):
+            installed = runtime.installed_release(source, self.root, "v0.2.1", [])
+        check = """
+import runpy, sys
+sys.path[:0] = ['api', 'deploy']
+worker = runpy.run_path(sys.argv[1])
+workflow = sys.modules['app.ansible_workflow']
+assert callable(workflow.create_backup) and hasattr(worker['Worker'], 'backup_before_stop')
+for name in ('boto3', 'botocore', 'pydantic', 'psycopg', 'app.terraform_destroy_backup'):
+    assert name not in sys.modules, name
+"""
+        subprocess.run([sys.executable, "-ISB", "-c", check, runtime.WORKER_PATH], check=True, cwd=installed)
+
     def test_failed_import_does_not_poison_version_directory_for_retry(self):
         destination = self.rollout.releases / self.args.version
         self.command.side_effect = runtime.RolloutError("import failed")

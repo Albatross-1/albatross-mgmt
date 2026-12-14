@@ -135,7 +135,8 @@ python -m app.auth_recovery --socket /run/albatross-recovery/password.sock
 - `PUT .../terraform/source`는 `{configuration_id,path,content,create}`를 받습니다. `path`는 기존 폴더 아래의 `.tf` 또는 `.tf.json` 파일 상대경로입니다. `create: true`는 새 파일, `false`는 기존 파일에 사용합니다. 성공하면 같은 응답 형식에 저장한 내용을 포함합니다. 경로 오류는 `400`, 파일 또는 폴더 누락은 `404`, 파일 중복 및 실행 중인 작업은 `409`입니다.
 - 구성은 `POST .../terraform/configuration-plans`에 `{configuration_id}`를 보내 실제 Plan을 저장합니다. `GET .../terraform/configuration-plans/{plan_id}`로 결과를 검토하고 `POST .../terraform/configuration-plans/{plan_id}/confirm`에 빈 JSON 객체를 보내 승인합니다.
 - 삭제는 `POST .../terraform/destroy` 한 번으로 요청합니다. 요청 본문 없이 `Content-Type: application/json`을 보냅니다. 응답은 기존 Terraform 실행 이력 형식이며 같은 콘솔에서 진행을 볼 수 있습니다.
-- Patroni 스택은 삭제 직전에 DB를 S3에 백업하고, 백업이 실패하면 삭제를 시작하지 않습니다. 백업이 실패한 직후에만 `{"skip_backup":{"failed_run_id":"실패한 실행 ID","stack_name":"스택 표시 이름"}}`을 보내 백업 없이 삭제할 수 있습니다. [상태별 처리와 필요한 권한](../../ansible/docs/db-operations.md#인프라-삭제-직전의-자동-백업)
+- Patroni 스택은 삭제 직전에 DB를 S3에 백업합니다. 서비스를 중지해 DB가 꺼져 있으면 중지할 때 만든 백업을 확인해 사용합니다. 확인된 백업이 없으면 삭제를 시작하지 않습니다. 새 관리 API와 호스트 워커가 함께 설치되어야 중지 시점 백업을 쓸 수 있습니다. [중지 시점 백업의 조건](../../ansible/docs/db-operations.md#서비스-중지-시점의-백업)
+- 백업이 실패한 직후에만 `{"skip_backup":{"failed_run_id":"실패한 실행 ID","stack_name":"스택 표시 이름"}}`을 보내 백업 없이 삭제할 수 있습니다. [상태별 처리와 필요한 권한](../../ansible/docs/db-operations.md#인프라-삭제-직전의-자동-백업)
 - PUT 및 POST에는 운영자 세션, 동일 출처와 `X-Albatross-Terraform: 1`이 필요합니다. 파일 저장은 작업 트리에 반영되며 새로 생성한 Plan부터 저장한 내용을 사용합니다. 승인된 Plan과 적용 시 사용한 작업 폴더는 등록 state와 연결됩니다.
 
 ### 서비스 로그

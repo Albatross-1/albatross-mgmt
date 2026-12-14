@@ -221,7 +221,7 @@ export function TerraformProgress({ inventory, run, progress = applyProgress({ i
       {backup && <p className="subtle">삭제 전 DB 백업 · {backup.status === 'running' ? '진행 중'
         : backup.status === 'failed' ? '실패 · 삭제하지 않음'
         : backup.status === 'skipped' ? '건너뜀 · ' + backup.reason
-        : <>{backup.previous ? '직전 삭제의 백업 사용' : '완료'} · <code>{backup.backupId}</code>
+        : <>{backup.atStop ? '중지 시점 백업 사용' : backup.previous ? '직전 삭제의 백업 사용' : '완료'} · <code>{backup.backupId}</code>
           {backup.checkedAt && <> · {formatDateTimeWithSeconds(new Date(backup.checkedAt))} 확인</>}</>}</p>}
       {backupRetained && <p className="subtle">DB 백업 보존</p>}
       {runError && <p role="alert">{runError}

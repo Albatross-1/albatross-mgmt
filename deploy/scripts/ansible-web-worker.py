@@ -16,14 +16,18 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager, nullcontext
+from datetime import datetime
+from functools import partial
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 from app.ansible_workflow import (
-    INSTANCE_ID, DeploymentStore, WorkflowError, action_allowed, digest, ec2_checks_ok, manual_start_allowed,
-    pinned_source, scoped_instance,
+    BACKUP_REASONS, DELIVERY_SECONDS, INSTANCE_ID, MISSING_OBJECT, STOP_BACKUP_STEP, BackupError, BackupSkipped,
+    DeploymentStore, WorkflowError, action_allowed, aws_backup_error, backups_disabled, create_backup, digest,
+    ec2_checks_ok, last_stop_backup, manual_start_allowed, pinned_source, registered_backup_bucket, scoped_instance,
+    shown_backup,
 )
 from app.deployment_console import ConsoleSpool, DashboardConsole, relay_command, spool_path
 from app.stack_state import WORKER_INDEX, read_state, web_rows, web_state_root, web_state_scope
@@ -33,6 +37,10 @@ SERVICE_STEPS = ("postgresql", "fastapi", "nginx")
 SERVICE_TARGETS = {"postgresql": ("db:db_restore", 5432), "fastapi": ("api", 8000), "nginx": ("web", 80)}
 CALLBACK_STEPS = ("preflight", "prepare_hosts", "telegraf", "scap", *SERVICE_STEPS, "initial_backup")
 SERVICE_OPERATION_TIMEOUT = 8 * 60
+# 서비스 중지 전 DB 백업에 따로 주는 시간. 위의 작업 시간에서 빼지 않는다.
+STOP_BACKUP_TIMEOUT = 5 * 60
+DB_ROLES = {"db", "db_standby"}
+AWS_ERROR = re.compile(r"An error occurred \(([\w.]+)\)")
 WORKLOAD_PREPARATION = "prepare-example-workloads.yml"
 OBSERVATION_PLAYBOOK_TIMEOUT = 150
 
@@ -336,6 +344,67 @@ class Stack:
                 yield forwards.start(targets)
         except transport.TransportError as exc:
             raise Blocked(str(exc), "transport") from None
+
+
+class BackupAws:
+    """공통 백업 절차가 쓰는 AWS 요청을 호스트의 AWS CLI로 보낸다. 호스트 Python에는 boto3가 없다."""
+
+    def __init__(self, stack):
+        self.stack = stack
+
+    def call(self, *arguments, missing=()):
+        """표준 출력을 반환한다. missing에 있는 AWS 오류는 대상이 없는 것으로 보고 None을 반환한다."""
+        try:
+            done = subprocess.run(
+                self.stack.as_controller("aws", *arguments, "--region", self.stack.region, "--output", "json",
+                                         "--no-cli-pager", "--no-cli-auto-prompt",
+                                         "--cli-connect-timeout", "5", "--cli-read-timeout", "10"),
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=45, check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            raise BackupError("backup_aws_unavailable") from None
+        if done.returncode == 0:
+            return done.stdout
+        found = AWS_ERROR.search(done.stderr.decode(errors="replace"))
+        code = found[1] if found else None
+        if code in missing:
+            return None
+        raise BackupError(aws_backup_error(code))
+
+    def instances(self, nodes):
+        found = json.loads(self.call("ec2", "describe-instances", "--instance-ids", *nodes))
+        return {node["InstanceId"]: (node["State"]["Name"], node.get("LaunchTime"))
+                for group in found["Reservations"] for node in group["Instances"]}
+
+    def online(self, nodes):
+        listed = json.loads(self.call("ssm", "describe-instance-information",
+                                      "--filters", "Key=InstanceIds,Values=" + ",".join(nodes)))
+        return {node["InstanceId"] for node in listed["InstanceInformationList"] if node.get("PingStatus") == "Online"}
+
+    def send(self, nodes, script, seconds):
+        return json.loads(self.call(
+            "ssm", "send-command", "--instance-ids", *nodes, "--document-name", "AWS-RunShellScript",
+            "--timeout-seconds", str(DELIVERY_SECONDS), "--comment", "Albatross stop backup",
+            "--parameters", json.dumps({"commands": [script], "executionTimeout": [str(seconds)]}),
+        ))["Command"]["CommandId"]
+
+    def reply(self, command_id, node):
+        found = self.call("ssm", "get-command-invocation", "--command-id", command_id, "--instance-id", node,
+                          missing={"InvocationDoesNotExist"})
+        return None if found is None else json.loads(found)
+
+    def bucket_exists(self, bucket):
+        owner = json.loads(self.call("sts", "get-caller-identity"))["Account"]
+        return self.call("s3api", "head-bucket", "--bucket", bucket, "--expected-bucket-owner", owner,
+                         missing=MISSING_OBJECT) is not None
+
+    def stored_backup(self, bucket, identity):
+        manifest = self.call("s3", "cp", f"s3://{bucket}/backups/{identity}/manifest.json", "-", missing=MISSING_OBJECT)
+        dump = self.call("s3api", "head-object", "--bucket", bucket, "--key", f"backups/{identity}/data.dump",
+                         missing=MISSING_OBJECT)
+        if manifest is None or dump is None or len(manifest) > 16_384:
+            raise BackupError("backup_unverified")
+        return json.loads(manifest), json.loads(dump)["ContentLength"]
 
 
 class Worker:
@@ -1144,8 +1213,79 @@ class Worker:
         if failures:
             raise failures[0]
 
-    def stop(self, run, stack, root, db, record, *, patroni, running_roles):
+    @staticmethod
+    def record_stop_backup(run, record, status, code, saved=None):
+        """중지 전 백업 결과를 실행 이벤트와 콘솔에 남긴다."""
+        record(STOP_BACKUP_STEP, status, code, **({"backup": saved} if saved else {}))
+        if not (publish := run.get("publish_console")):
+            return
+        if saved:
+            created = datetime.fromisoformat(saved["backup_at"]) if saved["backup_at"] else None
+            label = "앞선 중지의 DB 백업 유지" if code == "earlier_backup_kept" else "중지 전 DB 백업 확인"
+            publish("stdout", f"{label} · {shown_backup(saved['backup_id'], created)}")
+        elif status == "failed":
+            publish("stderr", f"중지 전 백업 실패: {BACKUP_REASONS[code]}")
+            publish("stderr", "이 상태로는 인프라 삭제가 막힙니다. 서비스 가동 후 다시 중지하세요.")
+
+    def earlier_stop_backup(self, run, stack):
+        """이어진 중지에서 앞서 확인한 백업. 확인한 시각을 유지해 그 뒤의 EC2 재시작을 삭제할 때 걸러낸다."""
+        earlier = [item for item in self.workspace.deployments(stack.id) if item["run_id"] != run["run_id"]]
+        found = last_stop_backup(earlier)
+        return found and {"backup_id": found["backup_id"], "backup_at": found.get("backup_at"),
+                          "verified_at": found.get("verified_at") or found["observed_at"]}
+
+    def backup_before_stop(self, run, stack, targets, state, record, *, api_active):
+        """FastAPI가 멈춘 뒤 Patroni DB를 S3에 백업한다. 실패해도 예외를 내지 않아 중지가 이어진다."""
+        record(STOP_BACKUP_STEP, "running", "backup_running")
+        publish = run.get("publish_console")
+        started = time.monotonic()
+        saved = None
+        try:
+            values = json.loads(state)
+            if backups_disabled(values):
+                raise BackupSkipped("backup_disabled")
+            backup = create_backup(
+                BackupAws(stack), stack.project, sorted(node for node, (_, role) in targets.items() if role in DB_ROLES),
+                registered_backup_bucket(values, stack.project, stack.region), False,
+                lambda text: publish and publish("stdout", text),
+                limit=STOP_BACKUP_TIMEOUT - DELIVERY_SECONDS, clock=time.monotonic, pause=time.sleep,
+            )
+            saved = {"backup_id": backup.backup_id, "backup_at": backup.created_at and backup.created_at.isoformat()}
+            status, code = "succeeded", "backup_verified"
+        except BackupSkipped as reason:
+            status, code = "skipped", str(reason)
+        except BackupError as exc:
+            status, code = "failed", exc.code
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            status, code = "failed", "backup_error"
+        finally:
+            run["deadline"] += time.monotonic() - started
+        # FastAPI가 이미 멈춰 있었다면 앞선 중지 뒤로 앱이 쓴 데이터가 없다.
+        if status == "failed" and not api_active and (earlier := self.earlier_stop_backup(run, stack)):
+            if publish:
+                publish("stderr", f"새 DB 백업 실패: {BACKUP_REASONS[code]}")
+            status, code, saved = "succeeded", "earlier_backup_kept", earlier
+        self.record_stop_backup(run, record, status, code, saved)
+
+    def report_stopped_backup(self, run, stack, state, record):
+        """이미 중지된 Patroni 스택에서는 앞선 중지의 백업이 남아 있는지만 알린다."""
+        if backups_disabled(json.loads(state)):
+            self.record_stop_backup(run, record, "skipped", "backup_disabled")
+        elif earlier := self.earlier_stop_backup(run, stack):
+            self.record_stop_backup(run, record, "succeeded", "earlier_backup_kept", earlier)
+        else:
+            self.record_stop_backup(run, record, "failed", "stop_backup_missing")
+
+    @staticmethod
+    def api_active(root):
+        snapshots = [json.loads(path.read_bytes()) for path in (root / "progress").glob("fastapi-*.json")]
+        return any(item["listening"] or item["unit"] not in {"inactive", "failed"} for item in snapshots)
+
+    def stop(self, run, stack, root, db, record, *, patroni, running_roles, backup=None):
         for unit in reversed(SERVICE_STEPS):
+            if unit == "postgresql" and backup:
+                # 새 쓰기를 막은 뒤, DB를 멈추기 전에 백업한다.
+                backup()
             step = unit + "_stop"
             if running_roles.isdisjoint(service_hosts(unit, patroni).split(":")):
                 record(step, "skipped", "ec2_stopped")
@@ -1180,7 +1320,7 @@ class Worker:
             nonlocal step
             step = event_step
             if status == "running":
-                remaining_playbook_time(deadline)
+                remaining_playbook_time(run["deadline"])
             record(event_step, status, code, **scope)
 
         try:
@@ -1203,9 +1343,16 @@ class Worker:
                         if observed in {"stopped", "not_deployed"}:
                             outcome = "already_stopped"
                             service_state = observed
+                            if patroni and observed == "stopped":
+                                self.report_stopped_backup(run, stack, state, checkpoint)
                         else:
                             running_roles = {role for node, (_, role) in targets.items() if node not in stopped}
-                            self.stop(run, stack, root, db, checkpoint, patroni=patroni, running_roles=running_roles)
+                            backup = partial(
+                                self.backup_before_stop, run, stack, targets, state, checkpoint,
+                                api_active=self.api_active(root),
+                            ) if patroni else None
+                            self.stop(run, stack, root, db, checkpoint, patroni=patroni, running_roles=running_roles,
+                                      backup=backup)
                             service_state = "stopped"
                     else:
                         if observed == "running":
@@ -1224,7 +1371,7 @@ class Worker:
                         service_state = "running"
                     if stack.state() != state:
                         raise Blocked("terraform_state_changed")
-                    remaining_playbook_time(deadline)
+                    remaining_playbook_time(run["deadline"])
                 self.workspace.observe(stack.id, hashlib.sha256(state).hexdigest(), run["vpc_id"],
                                        service_state, "ec2_stopped" if stopped else "services_observed")
                 recovery_nodes = []

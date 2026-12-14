@@ -1,13 +1,13 @@
 """Identify DB backups that a web destroy preserves and a later Plan can reuse."""
 
 import json
-import re
 from dataclasses import dataclass
 
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
-BUCKET_NAME = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
+from .ansible_workflow import BUCKET_NAME, registered_backup_bucket
+
 RETAINED_BUCKET_VARIABLE = "albatross_retained_db_backup_bucket"
 
 
@@ -28,14 +28,6 @@ def instance_address(resource: dict, instance: dict) -> str:
             index = index.replace("${", "$${").replace("%{", "%%{")
         address += f"[{json.dumps(index, ensure_ascii=False)}]"
     return address
-
-
-def registered_backup_bucket(state: dict, project: str, region: str) -> str | None:
-    output = (state.get("outputs", {}).get("database_recovery") or {}).get("value")
-    if not isinstance(output, dict) or (output.get("backup_project"), output.get("backup_region")) != (project, region):
-        return None
-    name = output.get("backup_bucket")
-    return name if isinstance(name, str) and BUCKET_NAME.fullmatch(name) else None
 
 
 def retained_bucket_exists(session, bucket: str, region: str) -> bool:
