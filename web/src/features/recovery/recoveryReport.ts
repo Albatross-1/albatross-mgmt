@@ -76,3 +76,15 @@ export function recoveryReport(run: RecoveryRun, events: RecoveryEvent[] | undef
   ])
   return { details: [...details, ...evidence], evidence, timeline, rows, headers, name, mode, total, duration, detected, done, wait, span, elapsed, observedLabel }
 }
+
+export function recoveryRunsByServer(runs: RecoveryRun[]) {
+  const servers = new Map<string, { id: string; name: string; runs: RecoveryRun[]; failed: number }>()
+  for (const run of [...runs].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))) {
+    const server = servers.get(run.instance_id) ?? { id: run.instance_id, name: run.instance_id, runs: [], failed: 0 }
+    if (server.name === server.id && run.evidence?.server_name) server.name = run.evidence.server_name
+    server.runs.push(run)
+    if (run.status === 'failed') server.failed += 1
+    servers.set(server.id, server)
+  }
+  return [...servers.values()]
+}

@@ -110,7 +110,7 @@ function ReportDetail({ row, assetName, fixAction }: { row: ReportRow; assetName
 
 export function AuditReportSheet({ report, highlightWeb16, renderWeb16, renderFix }: {
   report: ReportDocument; highlightWeb16?: boolean; renderWeb16?: (row: ReportRow) => ReactNode
-  renderFix?: (row: ReportRow) => ReactNode
+  renderFix?: (row: ReportRow, onDialogVisibility: (open: boolean) => void) => ReactNode
 }) {
   const [sheet, setSheet] = useState<Sheet>('details')
   const [filter, setFilter] = useState<ReportFilter>('all')
@@ -118,6 +118,7 @@ export function AuditReportSheet({ report, highlightWeb16, renderWeb16, renderFi
   const [method, setMethod] = useState('')
   const [query, setQuery] = useState('')
   const [activeId, setActiveId] = useState<string>()
+  const [fixDialogRow, setFixDialogRow] = useState<string>()
   const totals = counts(report.rows)
   const scopes = [...new Set(report.rows.map(({ scope }) => scope))]
   const names = new Map(report.assets.map((asset) => [asset.id, asset.name]))
@@ -127,7 +128,8 @@ export function AuditReportSheet({ report, highlightWeb16, renderWeb16, renderFi
       (!method || itemAssessment(row) === method) && (!scope || row.scope === scope) &&
       (!search || `${itemCode(row)} ${row.title} ${itemCategory(row)}`.toLowerCase().includes(search)))
   }, [report.rows, filter, scope, method, query])
-  const active = rows.find((row) => row.id === activeId) ?? (highlightWeb16 ? rows.find(isWeb16) : undefined) ?? rows.find((row) => row.status === 'fail') ?? rows[0]
+  const pinned = fixDialogRow ? report.rows.find((row) => row.id === fixDialogRow) : undefined
+  const active = pinned ?? rows.find((row) => row.id === activeId) ?? (highlightWeb16 ? rows.find(isWeb16) : undefined) ?? rows.find((row) => row.status === 'fail') ?? rows[0]
   const filtered = filter !== 'all' || Boolean(scope) || Boolean(method) || Boolean(query.trim())
   const name = report.assets.length === 1 ? report.assets[0].name : `자산 ${report.assets.length}대`
 
@@ -227,7 +229,7 @@ export function AuditReportSheet({ report, highlightWeb16, renderWeb16, renderFi
             </ul>
           </div>
           {active ? <ReportDetail key={active.id} row={active} assetName={report.assets.length > 1 ? names.get(active.assetId) : undefined}
-            fixAction={renderWeb16 && isWeb16(active) && active.status === 'fail' ? renderWeb16?.(active) : renderFix?.(active)} /> :
+            fixAction={renderWeb16 && isWeb16(active) && active.status === 'fail' ? renderWeb16?.(active) : renderFix?.(active, (open) => setFixDialogRow(open ? active.id : undefined))} /> :
             <p className="report-empty" role="status">조건에 맞는 점검 항목이 없습니다.</p>}
         </div>
       )}

@@ -86,13 +86,13 @@ export function LiveReports({ preferredNodeId, onSelect, onAuditRequested }: {
       </p>}
       {report && selected?.web16_plan_id && <p className="subtle" role="status">WEB-16 재점검 완료 · 현재 보고서 갱신</p>}
       {report && selected ? <AuditReportSheet key={selected.node_id} report={report} highlightWeb16={selected.audit_scope === 'nginx'}
-        renderFix={(row) => {
+        renderFix={(row, onDialogVisibility) => {
           const fix = row.guide?.fix
           if (!fix || !row.guide?.fix_revision) return undefined
           if (fix.mode === 'manual') return row.status === 'fail' || row.code.startsWith('WEB-') ? <ManualFixAction fix={fix} candidates={row.fix_candidates} /> : undefined
           if (catalog?.revision !== selected.revision || !target || (row.code === 'linux.auditd.service' && !target.allow_auditd_repair)) return undefined
           return <LiveUnixFixAction row={row} fix={fix} reportId={report.id} nodeName={selected.node_name}
-            busy={Boolean(hasPendingRun || action || selected.id !== selectedId)} reloadRuns={jobs.reload} />
+            busy={Boolean(hasPendingRun || action || selected.id !== selectedId)} onReportRefresh={jobs.followReport} onDialogVisibility={onDialogVisibility} />
         }} /> : !loadError && (
         <section className="card panel"><p className="panel-body subtle" role="status">
           {selectedId ? '점검 결과 조회 중' : jobs.runs ? '완료된 점검 없음' : '보고서 조회 중'}
