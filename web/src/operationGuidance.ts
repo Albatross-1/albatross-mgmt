@@ -29,6 +29,8 @@ const guidance: Record<string, OperationGuidance> = {
   submitting: { reason: '앞서 보낸 요청을 처리하고 있습니다.', next: '실행 결과가 표시될 때까지 기다려 주세요.' },
   stack_observation_only: { reason: '이 VPC는 관측 전용입니다.', next: 'VPC 카드의 연필 메뉴에서 호환되는 Terraform 구성을 연결하세요.' },
   connected_vpc_destroy_protected: { reason: '외부에서 만든 VPC의 삭제가 보호되어 있습니다.', next: '삭제가 필요한 경우 소유자에게 원래 인프라에서 삭제 대상을 확인해 달라고 요청하세요.' },
+  backup_skip_unavailable: { reason: '백업 없이 삭제할 수 있는 실패 기록이 아닙니다.', next: '인프라 삭제를 다시 실행해 DB 백업을 시도하세요.' },
+  backup_skip_name_mismatch: { reason: '입력한 이름이 선택한 스택의 이름과 다릅니다.', next: '확인창에 표시된 스택 이름을 그대로 입력하세요.' },
   target_unregistered: { reason: '이 VPC의 Terraform 실행 대상이 등록되지 않았습니다.', next: '관리 VM에서 해당 VPC의 Terraform 실행 대상을 등록하세요.' },
   runner_disabled: { reason: 'Terraform 실행기가 설정되지 않았습니다.', next: '관리 VM의 Terraform 실행기 설정을 확인하세요.' },
   runner_error: { reason: 'Terraform 실행기에 연결하지 못했습니다.', next: '관리 VM에서 Terraform 실행기와 관리 DB 상태를 확인하세요.' },

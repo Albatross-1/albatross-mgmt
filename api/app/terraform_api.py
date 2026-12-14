@@ -1,3 +1,4 @@
+import json
 import os
 from datetime import UTC, datetime
 from typing import IO
@@ -14,6 +15,7 @@ from .terraform_configurations import (
     APPROVAL as CONFIGURATION_APPROVAL, DEFAULT, ConfigurationPlan, ConfigurationPlanRequest, catalog_source,
 )
 from .core.origin import ORIGIN_MESSAGES, OriginConfigurationError, permits_operation
+from .terraform_destroy_backup import SKIP_STEP, check_skip, patroni_state
 from .terraform_execution import ExecutionError, Operation, SOURCE, TerraformExecutor, load_runner
 from .terraform_runs import TerraformEvent, TerraformRunDetail, TerraformRunStore
 from .terraform_variables import APPROVED_PLAN_EVIDENCE, EditableVariables, VariablePlanPreview, VariablePlanRequest
@@ -48,12 +50,14 @@ ERROR_MESSAGES = {
     "revision_conflict": "편집 기준이 변경되었습니다. 변수를 다시 조회하세요.",
     "stale_plan": "계획 작성 후 설정이나 상태가 변경되었습니다. 계획을 다시 생성하세요.",
     "request_conflict": "요청 식별자가 다른 실행에 사용되었습니다.",
+    "backup_skip_unavailable": "백업 없이 삭제할 수 있는 실패 기록이 아닙니다. 인프라 삭제를 다시 실행해 DB 백업을 시도하세요.",
+    "backup_skip_name_mismatch": "입력한 이름이 선택한 스택의 이름과 다릅니다.",
     "runner_error": "Terraform 실행기 설정과 관리 데이터베이스를 확인하세요.",
 }
 HTTP_STATUS = {
     "state_busy": 409, "plan_not_found": 404, "plan_expired": 410, "configuration_not_found": 404,
     "service_busy": 409, "failover_demo_busy": 409, "service_state_unavailable": 409,
-    "connected_vpc_destroy_protected": 409,
+    "connected_vpc_destroy_protected": 409, "backup_skip_unavailable": 409, "backup_skip_name_mismatch": 422,
     "plan_not_ready": 409, "request_conflict": 409,
     "plan_approval_required": 409, "variable_editing_disabled": 404, "revision_conflict": 409, "stale_plan": 409,
 }
@@ -62,6 +66,17 @@ HTTP_STATUS = {
 class ApplyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     request_id: UUID
+
+
+class SkipBackup(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    failed_run_id: UUID
+    stack_name: str
+
+
+class DestroyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    skip_backup: SkipBackup | None = None
 
 
 class EmptyRequest(BaseModel):
@@ -126,7 +141,8 @@ def existing_run(store: TerraformRunStore, stack_id: str, run_id: UUID, operatio
 
 
 def schedule_run(runner: TerraformExecutor, store: TerraformRunStore, run_id: UUID, operation: Operation,
-                 background: BackgroundTasks, *, approval: str | None = None) -> TerraformRunDetail:
+                 background: BackgroundTasks, *, approval: str | None = None,
+                 failed_backup_run: UUID | None = None) -> TerraformRunDetail:
     stack_id = runner.target.stack_id
     previous = existing_run(store, stack_id, run_id, operation, approval)
     if previous:
@@ -142,12 +158,18 @@ def schedule_run(runner: TerraformExecutor, store: TerraformRunStore, run_id: UU
             runner.verify_variable_plan(run_id, runner.verified_state())
         elif approval == CONFIGURATION_APPROVAL:
             runner.verify_configuration_plan(run_id, runner.verified_state())
+        failure = check_skip(runner, store, failed_backup_run) if failed_backup_run else None
         now = datetime.now(UTC)
+        events = [TerraformEvent(seq=1, source=SOURCE, step=operation, status="queued", observed_at=now,
+                                 evidence=approval)]
+        if failure:
+            # 승인한 시점에 사유와 실패한 실행을 함께 남긴다.
+            events.append(TerraformEvent(seq=2, source=SOURCE, step=SKIP_STEP, status="succeeded", observed_at=now,
+                                         evidence=failure, aws_id=str(failed_backup_run)))
         run = TerraformRunDetail(
             run_id=run_id, stack_id=stack_id, source=SOURCE, external_run_id=str(run_id),
             revision=runner.verified_state().digest, status="queued", updated_at=now,
-            events=[TerraformEvent(seq=1, source=SOURCE, step=operation, status="queued", observed_at=now,
-                                   evidence=approval)],
+            events=events,
         )
         # A client-generated UUID is scoped to a single request. A cross-stack
         # collision is rejected by the history store's immutable run identity.
@@ -172,6 +194,7 @@ def schedule_run(runner: TerraformExecutor, store: TerraformRunStore, run_id: UU
 def execution_status(stack_id: str):
     variable_editing_enabled = False
     destroy_code = None
+    backs_up_database = False
     try:
         runner, store = runner_and_store(stack_id)
         try:
@@ -180,6 +203,7 @@ def execution_status(stack_id: str):
                 active is None or active.configuration_id == DEFAULT
             )
             pending_work = runner.has_pending_work(store)
+            backs_up_database = patroni_state(json.loads((runner.root / "terraform.tfstate").read_bytes()))
             with runner.reserve():
                 if pending_work:
                     runner.reconcile(store)
@@ -204,7 +228,7 @@ def execution_status(stack_id: str):
             "variable_editing_enabled": variable_editing_enabled,
             "destroy_allowed": destroy_code is None, "destroy_code": destroy_code,
             "destroy_message": ERROR_MESSAGES[destroy_code] if destroy_code else None,
-            "preserves_database_backup": True}
+            "preserves_database_backup": True, "backs_up_database": backs_up_database}
 
 
 @router.post("/apply", status_code=202, response_model=TerraformRunDetail,
@@ -350,6 +374,10 @@ def confirm_configuration_plan(stack_id: str, plan_id: UUID, _body: EmptyRequest
 
 @router.post("/destroy", status_code=202, response_model=TerraformRunDetail,
              dependencies=[Depends(same_origin), Depends(no_cache)])
-def destroy(stack_id: str, background: BackgroundTasks):
+def destroy(stack_id: str, background: BackgroundTasks, body: DestroyRequest | None = None):
     runner, store = runner_and_store(stack_id)
-    return schedule_run(runner, store, uuid4(), "destroy", background)
+    skip = body.skip_backup if body else None
+    if skip and skip.stack_name != selected_stack(stack_id).display_name:
+        raise error("backup_skip_name_mismatch")
+    return schedule_run(runner, store, uuid4(), "destroy", background,
+                        failed_backup_run=skip.failed_run_id if skip else None)

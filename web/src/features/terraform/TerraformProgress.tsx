@@ -8,8 +8,9 @@ import type { ResourceStatus } from '../../components/visuals'
 import type { AwsInventory } from '../../observations/awsInventory'
 import { executionErrors } from './TerraformActions'
 import { applyProgress, sameCompletedRun, terraformFinishedAt, terraformOperation, terraformRunActive, terraformVerificationWindow, topologyForRun } from './terraformProgressState'
+import { destroyBackup } from './destroyBackup'
 import type { ExpectedTopology, PhaseState, TerraformProgressState, TerraformRun } from './terraformProgressState'
-import { formatTime } from '../../utils/time'
+import { formatDateTimeWithSeconds, formatTime } from '../../utils/time'
 
 const stages = [
   { id: 'vpc', title: 'VPC와 네트워크', active: 'VPC 생성 중', Icon: Cloud },
@@ -150,7 +151,8 @@ const runMarks: Record<TerraformRun['status'], ResourceStatus> = {
   cancelled: { label: '취소', tone: 'muted', icon: CircleSlash },
 }
 const stepLabels: Record<string, string> = { preflight: '실행 대상 확인 중', plan: 'Terraform 계획 확인 중',
-  verify_plan: '저장된 계획 재검증 중', apply: 'Terraform 구성 실행 중', destroy: 'Terraform 삭제 실행 중' }
+  verify_plan: '저장된 계획 재검증 중', apply: 'Terraform 구성 실행 중', destroy: 'Terraform 삭제 실행 중',
+  backup_database: 'DB 백업 중' }
 
 export function terraformProgressStatus(progress: TerraformProgressState, run: TerraformRun | undefined, { planning, requesting, disconnected }: {
   planning: boolean; requesting: boolean; disconnected?: boolean
@@ -184,6 +186,7 @@ export function TerraformProgress({ inventory, run, progress = applyProgress({ i
   const runError = !working && run?.status === 'failed' && lastEvent?.evidence ? executionErrors[lastEvent.evidence] : undefined
   const backupRetained = run?.status === 'succeeded' && progress.operation === 'destroy' && run.events?.some((event) =>
     event.step === 'retain_backup' && event.status === 'succeeded' && event.evidence === 'backup_bucket_retained' && event.aws_id)
+  const backup = destroyBackup(run)
   const summary: ResourceStatus | undefined = status ?? (demoStage === demoStageCount ? { label: '모의 배포 완료', tone: 'good' }
     : activeStep ? { label: activeStep, tone: 'blue' } : undefined)
 
@@ -200,6 +203,11 @@ export function TerraformProgress({ inventory, run, progress = applyProgress({ i
       <span className="visually-hidden" role="status">{summary?.label}</span>
       {actions}
       {demo && <span className="console-command"><Command size={16} aria-hidden="true" /><code>terraform apply -auto-approve</code></span>}
+      {backup && <p className="subtle">삭제 전 DB 백업 · {backup.status === 'running' ? '진행 중'
+        : backup.status === 'failed' ? '실패 · 삭제하지 않음'
+        : backup.status === 'skipped' ? '건너뜀 · ' + backup.reason
+        : <>{backup.previous ? '직전 삭제의 백업 사용' : '완료'} · <code>{backup.backupId}</code>
+          {backup.checkedAt && <> · {formatDateTimeWithSeconds(new Date(backup.checkedAt))} 확인</>}</>}</p>}
       {backupRetained && <p className="subtle">DB 백업 보존</p>}
       {runError && <p role="alert">{runError}
         {lastEvent?.evidence === 'backup_bucket_not_empty' && lastEvent.aws_id && <> <code>{lastEvent.aws_id}</code></>}

@@ -919,6 +919,7 @@ class TerraformExecutor:
     def destroy(self, lock: IO[bytes], store: TerraformRunStore, run: TerraformRunDetail,
                 console: DashboardConsole | None, *, data_directory: Path) -> TerraformRunDetail:
         from .service_lifecycle import guard_terraform, terraform_state
+        from .terraform_destroy_backup import STARTED, prepare_destroy
         from .terraform_ecs_cleanup import queue_task_definitions
 
         guard_terraform(self, destroy=True)
@@ -937,6 +938,7 @@ class TerraformExecutor:
         active = None
         configuration = None
         command_options = {}
+        backup_checked = False
         if has_deletions:
             active = self.applied_configuration()
             configuration = self.active_configuration_root(active)
@@ -953,6 +955,13 @@ class TerraformExecutor:
             else:
                 self.prepare_isolated_root(lock, configuration, console=console)
                 command_options = self.configuration_options(configuration)
+            # 여기서 멈추면 state와 저장된 계획, AWS 리소스가 모두 그대로 남는다.
+            run, backup_checked = prepare_destroy(self, store, run, state, retention,
+                                                  active.retained_backup_bucket if active else None, console)
+            if backup_checked:
+                guard_terraform(self, destroy=True)
+                if terraform_state(self) != expected:
+                    raise ExecutionError("state_changed")
         self.invalidate_variable_plan()
         self.invalidate_configuration_plan()
         if retention.backup_addresses:
@@ -980,6 +989,8 @@ class TerraformExecutor:
         variables += self.scope_variables()
         if active and active.retained_backup_bucket:
             variables += (f"-var={RETAINED_BUCKET_VARIABLE}={active.retained_backup_bucket}",)
+        if backup_checked:
+            run = self.update(store, run, "destroy", "running", STARTED)
         self.command(lock, "destroy", "-auto-approve", "-input=false", "-lock-timeout=0s", "-no-color",
                      *self.state_option(configuration), *variables, failure="destroy_failed", timeout=None,
                      console=console, **command_options)
@@ -1011,9 +1022,11 @@ class TerraformExecutor:
             except (ExecutionError, OSError, ValueError, KeyError, TypeError) as exc:
                 failure = error_code(exc)
                 if console:
+                    from .terraform_destroy_backup import MESSAGES as BACKUP_MESSAGES
+
                     message = ("Terraform 공급자나 모듈을 준비하지 못했습니다. 관리 VM의 레지스트리 연결과 .terraform.lock.hcl을 확인하세요."
                                if failure == "configuration_init_failed" else f"Terraform run failed ({failure}).")
-                    console.append("log", stream="stderr", text=terraform_telegram.MESSAGES.get(failure, message))
+                    console.append("log", stream="stderr", text=terraform_telegram.MESSAGES.get(failure) or BACKUP_MESSAGES.get(failure, message))
                 # Read back steps written by apply_plan before appending a terminal event.
                 run = store.detail(self.target.stack_id, run.run_id) or run
                 self.update(store, run, operation, "failed", failure,

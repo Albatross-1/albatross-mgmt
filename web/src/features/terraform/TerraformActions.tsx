@@ -9,13 +9,19 @@ import { postTerraform as post, readTerraform as read, TerraformRequestError } f
 import { TerraformPlanControl } from './TerraformPlanControl'
 import type { TerraformRun } from './terraformProgressState'
 import { terraformRunActive } from './terraformProgressState'
+import { destroyBackupErrors, failedDestroyBackup, skipBackupRequest } from './destroyBackup'
+import type { DatabaseBackup } from '../../observations/databaseBackup'
+import { requestJson } from '../../api/client.ts'
+import { formatDateTimeWithSeconds } from '../../utils/time'
 
 type Execution = {
   enabled: boolean; busy: boolean; variable_editing_enabled?: boolean; message?: string; code?: string | null
   destroy_allowed?: boolean; destroy_message?: string; destroy_code?: string | null; preserves_database_backup?: boolean
+  backs_up_database?: boolean
 }
 
 export const executionErrors: Record<string, string> = {
+  ...destroyBackupErrors,
   apply_destructive: '구성 계획에 삭제 또는 교체가 포함되어 중단했습니다.',
   state_changed: '등록된 Terraform 상태가 변경되었습니다. 현재 상태를 확인하세요.',
   configuration_changed: '등록한 Terraform 구성과 파일이 일치하지 않습니다.',
@@ -49,6 +55,10 @@ export function TerraformActions({ stack, refresh, active, prerequisite, run, se
   const enabledScope = active && !prerequisite && Boolean(root)
   const destroyDialog = useRef<HTMLDialogElement>(null)
   const destroyDialogId = useId()
+  const skipDialog = useRef<HTMLDialogElement>(null)
+  const skipDialogId = useId()
+  const [typedName, setTypedName] = useState('')
+  const [lastBackup, setLastBackup] = useState<string>()
   const destroyRequest = useRef<AbortController | null>(null)
   const visible = usePageVisible()
   const pending = useRef<{ action: 'apply' | 'destroy'; open: () => void } | undefined>(undefined)
@@ -76,7 +86,10 @@ export function TerraformActions({ stack, refresh, active, prerequisite, run, se
 
   useEffect(() => () => destroyRequest.current?.abort(), [])
   useEffect(() => {
-    if (!enabledScope) destroyDialog.current?.close()
+    if (!enabledScope) {
+      destroyDialog.current?.close()
+      skipDialog.current?.close()
+    }
   }, [enabledScope])
 
   useEffect(() => {
@@ -105,9 +118,9 @@ export function TerraformActions({ stack, refresh, active, prerequisite, run, se
           ? operationGuidance(error.code, error.message, error.status) : operationGuidance())
       } finally {
         // Recheck locks during review, not on a passive overview.
-        if (!controller.signal.aborted && (locked || pending.current || destroyDialog.current?.open || planOpen.current)) {
+        if (!controller.signal.aborted && (locked || pending.current || destroyDialog.current?.open || skipDialog.current?.open || planOpen.current)) {
           timer = window.setTimeout(() => {
-            if (locked || destroyDialog.current?.open || planOpen.current) void update()
+            if (locked || destroyDialog.current?.open || skipDialog.current?.open || planOpen.current) void update()
           }, 5_000)
         }
       }
@@ -147,16 +160,43 @@ export function TerraformActions({ stack, refresh, active, prerequisite, run, se
     check.open()
   }, [enabledScope, visible, execution, statusError, applyBlock, deleteBlock])
 
-  async function destroy() {
-    if (!stack || !root || !destroyDialog.current?.open || deleteBlock || destroyRequest.current) return
+  const backupFailure = failedDestroyBackup(run)
+  const skipRequest = stack && skipBackupRequest(run, stack.display_name, typedName)
+
+  function openSkip() {
+    setTypedName('')
+    setLastBackup(undefined)
+    skipDialog.current?.showModal()
+  }
+
+  // 예외 삭제를 누르기 전에 복원에 쓸 수 있는 마지막 백업을 보여 준다.
+  async function loadLastBackup(stackId: string) {
+    setLastBackup('확인 중')
+    let text = '확인하지 못했습니다.'
+    try {
+      const backup = await requestJson<DatabaseBackup>('/api/stacks/' + encodeURIComponent(stackId) + '/database-backup',
+        'DB 백업 정보를 조회하지 못했습니다.', { signal: AbortSignal.timeout(20_000) })
+      if (backup.stack_id === stackId && backup.status === 'verified' && backup.latest_backup) {
+        const created = backup.latest_backup.created_at
+        text = (created ? formatDateTimeWithSeconds(new Date(created)) : '시각 미확인') + ' · ' + backup.latest_backup.backup_id
+      } else if (backup.status === 'no_backup') text = '현재 DB 서버가 만든 완료 백업이 없습니다.'
+      else if (backup.status === 'not_configured') text = '이 스택에 연결된 S3 백업이 없습니다.'
+    } catch {
+      // 조회하지 못해도 실패 안내를 보고 결정할 수 있다.
+    }
+    setLastBackup(text)
+  }
+
+  async function destroy(dialog = destroyDialog, body?: object) {
+    if (!stack || !root || !dialog.current?.open || deleteBlock || destroyRequest.current) return
     const controller = new AbortController()
     destroyRequest.current = controller
-    destroyDialog.current.close()
+    dialog.current.close()
     setDestroying(true)
     setDestroyError(undefined)
     try {
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)])
-      const destroyRun = await post<TerraformRun>(root + '/destroy', undefined, signal)
+      const destroyRun = await post<TerraformRun>(root + '/destroy', body, signal)
       if (controller.signal.aborted) return
       if (!destroyRun.run_id || destroyRun.stack_id !== stack.stack_id) throw new Error('선택한 스택의 삭제 실행을 확인하지 못했습니다.')
       onRun(destroyRun)
@@ -192,6 +232,8 @@ export function TerraformActions({ stack, refresh, active, prerequisite, run, se
         : <button type="button" className="btn btn-solid ops-button" onClick={() => setSelectedFeedback('apply')}>인프라 구성</button>}
       <button type="button" className="btn btn-danger ops-button" aria-haspopup="dialog"
         onClick={() => review('destroy', () => destroyDialog.current?.showModal())} aria-busy={destroying}>인프라 삭제</button>
+      {stack && backupFailure && <button type="button" className="btn btn-outline ops-button" aria-haspopup="dialog" disabled={busy}
+        onClick={() => review('destroy', () => { openSkip(); void loadLastBackup(stack.stack_id) })}>백업 없이 삭제</button>}
     </div>
     <OperationFeedback action={selectedFeedback === 'apply' ? '인프라 구성' : selectedFeedback === 'destroy' ? '인프라 삭제' : undefined}
       guidance={selectedFeedback === 'apply' ? applyBlock : destroyError ?? deleteBlock} />
@@ -204,8 +246,32 @@ export function TerraformActions({ stack, refresh, active, prerequisite, run, se
         </p>
         <p>선택한 스택에서 Terraform이 관리하는 AWS 리소스를 삭제합니다.</p>
         {execution?.preserves_database_backup === true && <p>등록된 DB 백업 S3와 저장된 객체 버전은 보존합니다.</p>}
+        {execution?.backs_up_database === true && <>
+          <p>삭제 직전에 DB를 S3에 백업합니다. 백업에 실패하면 삭제하지 않습니다.</p>
+          <p><strong>서비스가 켜진 상태에서 삭제하세요. 서비스 중지 후 삭제하면 백업이 실패합니다.</strong></p>
+          <p><strong>백업 시작 이후의 쓰기는 복원되지 않을 수 있습니다.</strong></p>
+        </>}
       </div>
       <OperationFeedback action="인프라 삭제" guidance={deleteBlock} />
+    </ConfirmDialog>}
+    {stack && <ConfirmDialog dialog={skipDialog} className="console-terraform-dialog" danger
+      titleId={skipDialogId} title="DB 백업 없이 삭제할까요?" descriptionId={skipDialogId + '-description'}
+      confirmLabel="백업 없이 삭제" disabled={Boolean(deleteBlock) || !skipRequest}
+      onConfirm={() => void destroy(skipDialog, skipRequest)}>
+      <div id={skipDialogId + '-description'}>
+        <p><strong>{stack.display_name}</strong> · {stack.project} · {stack.region}
+          {stack.vpc_id && <> · {stack.vpc_id}</>}
+        </p>
+        {backupFailure && <p>{backupFailure.reason}</p>}
+        <p>마지막 성공 백업: <strong>{lastBackup}</strong></p>
+        <p>백업에 없는 아이템과 계정은 복구할 수 없습니다. 승인한 기록은 실패 이유와 함께 남습니다.</p>
+      </div>
+      <div className="console-plan-configuration">
+        <label htmlFor={skipDialogId + '-name'}>계속하려면 스택 이름을 입력하세요: <code>{stack.display_name}</code></label>
+        <input id={skipDialogId + '-name'} value={typedName} autoComplete="off" spellCheck={false}
+          onChange={(event) => setTypedName(event.target.value)} />
+      </div>
+      <OperationFeedback action="백업 없이 삭제" guidance={deleteBlock} />
     </ConfirmDialog>}
   </div>
 }
