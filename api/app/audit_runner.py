@@ -18,7 +18,7 @@ from pydantic import TypeAdapter
 
 from .audit_models import (
     AuditProgress, AuditRun, CceCheck, FixDescription, FixResult, NodeId, NodeSettings, Observation, Revision,
-    Web16Change, is_dbms,
+    is_dbms,
 )
 from .audit_source import (
     AuditUnavailable, BranchSource, CceRepository, REPOSITORIES, RepositoryId,
@@ -31,6 +31,8 @@ PLAYBOOK_FILES = ("audit.yml", "recheck.yml", "files/audit_node.py")
 CONTROL_CATALOG = "files/kisa_controls.json"
 FIX_INDEX = "files/cce_unix_fixes.json"
 FIX_PIN = "files/cce_unix_revision.txt"
+WEB_FIX_INDEX = "files/cce_web_fixes.json"
+WEB_FIX_PIN = "files/cce_web_revision.txt"
 DBMS_FIX_INDEX = "files/cce_dbms_fixes.json"
 DBMS_FIX_PIN = "files/cce_dbms_revision.txt"
 FIX_HELPER = "files/cce_fix_snapshot.py"
@@ -38,8 +40,7 @@ FIX_TASK = "tasks/cce-fix.yml"
 KISA_FILES = ("tasks/kisa-stage.yml", "files/kisa_controls.py", CONTROL_CATALOG)
 CCE_FILES = ("files/cce_checks.py", "tasks/cce-progress.yml")
 SCRIPT_GROUPS = {repository.scope: (repository.directory, repository.prefix) for repository in REPOSITORIES.values()}
-WEB16_PLAYBOOK = "remediate-kisa.yml"
-WEB16_SCRIPT = "files/remediate_kisa.py"
+FIX_PLAYBOOK = "remediate-kisa.yml"
 DEFAULT_AUDIT_KEY = "/run/audit-auth/node_key"
 CCE_BASELINE_ENV = "MGMT_CCE_BASELINE_FILE"
 # 값이 없으면 조치할 수 없는 CCE-DBMS 기준값.
@@ -55,11 +56,14 @@ class FixSource:
 
 FIX_SOURCES: dict[RepositoryId, FixSource] = {
     "unix": FixSource(FIX_PIN, FIX_INDEX, "cce-unix"),
+    "web": FixSource(WEB_FIX_PIN, WEB_FIX_INDEX, "cce-web"),
     "dbms": FixSource(DBMS_FIX_PIN, DBMS_FIX_INDEX, "cce-dbms"),
 }
 
 
 def fix_repository(code: str) -> RepositoryId:
+    if code.startswith("WEB-"):
+        return "web"
     return "dbms" if is_dbms(code) else "unix"
 
 
@@ -119,7 +123,7 @@ class AuditSettings:
             try:
                 result = subprocess.run(
                     [sys.executable, str(root / Path(FIX_HELPER).name), "index", sha, str(self.repo),
-                     *(["--dbms"] if repo_id == "dbms" else [])],
+                     *([f"--{repo_id}"] if repo_id != "unix" else [])],
                     capture_output=True, stdin=subprocess.DEVNULL, timeout=90, check=True,
                 )
                 return json.loads(result.stdout)
@@ -291,22 +295,6 @@ class AuditSettings:
             return bool(self.scan_checks())
         except AuditUnavailable:
             return False
-
-    def web16_ready(self) -> bool:
-        try:
-            self.web16_files()
-        except AuditUnavailable:
-            return False
-        return True
-
-    def web16_files(self) -> tuple[str, ...]:
-        files = self.audit_files()
-        if not all(path in files for path in KISA_FILES) or (
-            b"albatross_change_path" not in self.git("show", f"{self.audit_tree}:{WEB16_PLAYBOOK}")
-            or b"--expected-plan" not in self.git("show", f"{self.audit_tree}:{WEB16_SCRIPT}")
-        ):
-            raise AuditUnavailable("고정 커밋에 WEB-16 계획 및 조치 파일이 필요합니다.")
-        return (*files, WEB16_PLAYBOOK, WEB16_SCRIPT)
 
     def sync(self):
         try:
@@ -537,7 +525,7 @@ def build_cce_archive(root: Path, scripts: list[dict], unix_support: tuple[str, 
 
 def run_playbook(
     run: AuditRun, node: NodeSettings, settings: AuditSettings, playbook: str, timeout: int,
-    *, expected_plan: str | None = None, on_progress: Callable[[AuditProgress], None] | None = None,
+    *, on_progress: Callable[[AuditProgress], None] | None = None,
     unix_fix: dict | None = None, capture_fix_failure: bool = False,
 ) -> bytes:
     if os.name != "posix":
@@ -547,13 +535,12 @@ def run_playbook(
 
     with TemporaryDirectory(prefix="albatross-audit-") as directory:
         root = Path(directory)
-        web16 = playbook == WEB16_PLAYBOOK and unix_fix is None
         if unix_fix is not None:
-            files_to_archive = (*settings.web16_files(), FIX_HELPER,
+            files_to_archive = (FIX_PLAYBOOK, FIX_HELPER,
                                 FIX_SOURCES[fix_repository(unix_fix["kisa_control"])].pin, FIX_TASK)
         else:
-            files_to_archive = settings.web16_files() if web16 else settings.audit_files()
-        checks = None if web16 or unix_fix is not None else settings.scan_checks()
+            files_to_archive = settings.audit_files()
+        checks = None if unix_fix is not None else settings.scan_checks()
         scripts = [check.model_dump() for check in checks or [] if check.script]
         bundled = checks is not None and b"albatross_cce_archive" in settings.git(
             "show", f"{settings.audit_tree}:audit.yml"
@@ -576,11 +563,6 @@ def run_playbook(
         if unix_fix is not None:
             result_file = root / "cce-fix.json"
             variables = {**unix_fix, "albatross_change_path": str(result_file)}
-        elif web16:
-            result_file = root / "web16.json"
-            variables = {"albatross_change_path": str(result_file), "kisa_control": "WEB-16"}
-            if expected_plan is not None:
-                variables.update(kisa_apply=True, kisa_expected_plan=expected_plan)
         elif checks is not None:
             variables = {"albatross_cce_codes": [check.code for check in checks],
                          "albatross_progress_path": str(progress_file),
@@ -667,7 +649,7 @@ def collect_report(
                 raise ValueError
         except (ValueError, KeyError, TypeError, AuditUnavailable):
             raise AuditUnavailable("승인된 CCE-UNIX 스냅샷을 동기화한 뒤 auditd를 조치하세요.") from None
-        run_playbook(run, node, settings, WEB16_PLAYBOOK, 420, unix_fix={
+        run_playbook(run, node, settings, FIX_PLAYBOOK, 420, unix_fix={
             "kisa_control": "linux.auditd.service", "kisa_apply": True,
             "kisa_cce_sha": index["revision"], "kisa_cce_repository": str(settings.repo),
         })
@@ -680,24 +662,6 @@ def collect_report(
     if report.audit_scope != run.audit_scope:
         raise AuditUnavailable("고정된 점검 스크립트가 선택한 점검 범위의 결과를 반환하지 않았습니다.")
     return report.model_copy(update={"address": node.address})
-
-
-def collect_web16_change(
-    run: AuditRun, node: NodeSettings, settings: AuditSettings, *, expected_plan: str | None = None,
-) -> Web16Change:
-    evidence = run_playbook(run, node, settings, WEB16_PLAYBOOK, 180, expected_plan=expected_plan)
-    try:
-        data = json.loads(evidence)
-        if isinstance(data, dict) and data.get("control") == "WEB-16" and isinstance(data.get("error"), str):
-            raise AuditUnavailable(data["error"][:1024])
-        change = Web16Change.model_validate(data)
-    except ValueError:
-        raise AuditUnavailable("WEB-16 조치 스크립트의 결과 형식을 확인하세요.") from None
-    if expected_plan is None and not change.changed:
-        return change
-    if expected_plan == change.plan_hash and change.changed and change.after and change.after.status == "pass":
-        return change
-    raise AuditUnavailable("WEB-16 변경과 서비스 검증 결과를 확인하지 못했습니다.")
 
 
 def missing_baseline(code: str) -> str | None:
@@ -722,7 +686,7 @@ def unix_fix_description(settings: AuditSettings, code: str) -> tuple[str, FixDe
 
 
 def collect_unix_fix(run, node, settings, code, operation, *, consent=False, backup_id=None, consent_flag=None):
-    """CCE-UNIX 또는 CCE-DBMS 조치를 실행한다. consent_flag는 미리보기 계획이 요구한 조건부 동의 옵션이다."""
+    """승인된 CCE 조치를 실행한다. consent_flag는 미리보기 계획이 요구한 조건부 동의 옵션이다."""
     revision, description = unix_fix_description(settings, code)
     if description.mode != "auto":
         raise AuditUnavailable("이 항목은 운영자가 직접 검토해야 합니다.")
@@ -750,7 +714,7 @@ def collect_unix_fix(run, node, settings, code, operation, *, consent=False, bac
             variables["kisa_" + flag[2:].replace("-", "_")] = True
     elif operation == "rollback":
         variables.update(kisa_rollback=True, kisa_backup_id=backup_id)
-    evidence = run_playbook(run, node, settings, WEB16_PLAYBOOK, 420, unix_fix=variables, capture_fix_failure=True)
+    evidence = run_playbook(run, node, settings, FIX_PLAYBOOK, 420, unix_fix=variables, capture_fix_failure=True)
     try:
         return FixResult.model_validate_json(evidence)
     except ValueError:

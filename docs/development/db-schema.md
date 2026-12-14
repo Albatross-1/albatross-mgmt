@@ -122,7 +122,7 @@ erDiagram
 - `albatross_audit_one_pending`은 `queued`·`running`인 행을 노드당 하나로 제한합니다. `albatross_audit_one_current`는 `succeeded` 행을 노드당 하나로 제한합니다. 진행 중 작업과 유효한 현재 결과는 함께 존재할 수 있습니다.
 - `report`에는 `platform`, `services`, `address`, `audit_scope`와 `findings[]`가 저장됩니다. `findings[]`에는 코드, 범위, 판정 `pass`·`fail`·`unknown`, 판정 방식 `assessment`, 증적, 가이드, 실제 점검 시각 `checked_at`이 포함됩니다.
 - 같은 등록과 스크립트 버전으로 범위를 재점검하면 해당 범위의 판정만 갱신하고 다른 범위의 기존 점검 시각을 보존합니다. 재점검이 완료되면 이전 완료 결과는 같은 트랜잭션에서 교체됩니다. 실패한 실행 정보는 `error`에 기록됩니다.
-- WEB-16 변경 계획은 원본 현재 점검 결과에 연결합니다. 적용을 등록하면 계획이 사용 처리되고, 재점검 결과가 저장되면 원본 결과와 계획이 함께 정리됩니다.
+- WEB 조치는 UNIX·DBMS와 함께 `albatross_audit_fix`에 기록합니다. 재점검으로 보고서가 바뀌어도 롤백용 백업 ID를 유지합니다.
 
 [운영 초기화와 저장 구현](../../api/app/audit_store.py) · [관측·결과 데이터 모델](../../api/app/audit_models.py)
 

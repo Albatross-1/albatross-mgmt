@@ -1,8 +1,6 @@
 import { FileSearch, Wrench } from 'lucide-react'
-import { useEffect, useState } from 'react'
 import { FixConfirm } from './FixConfirm'
-import { applyWeb16Plan, getWeb16Plan, pendingRun, requestWeb16Plan } from './auditApi'
-import type { AuditRun, Web16Change, Web16Plan } from './auditApi'
+import type { Web16Change } from './auditApi'
 
 export function Web16Action({ nodeName, evidence, change, progress, error, busy, onPlan, onApply }: {
   nodeName: string
@@ -41,68 +39,4 @@ export function Web16Action({ nodeName, evidence, change, progress, error, busy,
       </div>
     </section>
   )
-}
-
-export function LiveWeb16Action({ reportId, nodeName, evidence, busy, latestAttempt, reloadRuns }: {
-  reportId: string; nodeName: string; evidence: string; busy: boolean; latestAttempt?: AuditRun; reloadRuns: () => void
-}) {
-  const [plan, setPlan] = useState<Web16Plan | null>()
-  const [action, setAction] = useState<'plan' | 'apply'>()
-  const [error, setError] = useState<string>()
-  const [acceptedId, setAcceptedId] = useState<string>()
-  const [refresh, setRefresh] = useState(0)
-
-  useEffect(() => {
-    const controller = new AbortController()
-    let timer: number | undefined
-    async function poll() {
-      try {
-        const next = await getWeb16Plan(reportId, controller.signal)
-        if (controller.signal.aborted) return
-        setPlan(next)
-        if (next?.state === 'queued' || next?.state === 'running') timer = window.setTimeout(poll, 1200)
-      } catch (failure) {
-        if (controller.signal.aborted) return
-        setPlan(null)
-        setError(failure instanceof Error ? failure.message : '변경 계획을 조회하지 못했습니다.')
-      }
-    }
-    void poll()
-    return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [reportId, refresh])
-
-  async function preview() {
-    setAction('plan')
-    setError(undefined)
-    try {
-      setPlan(await requestWeb16Plan(reportId))
-      setRefresh((previous) => previous + 1)
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : '변경 계획을 요청하지 못했습니다.')
-    } finally {
-      setAction(undefined)
-    }
-  }
-
-  async function apply() {
-    if (plan?.state !== 'ready') return
-    setAction('apply')
-    setError(undefined)
-    try {
-      const run = await applyWeb16Plan(reportId, plan.id)
-      setPlan({ ...plan, state: 'used' })
-      setAcceptedId(run.id)
-      reloadRuns()
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'WEB-16 조치를 요청하지 못했습니다.')
-    } finally {
-      setAction(undefined)
-    }
-  }
-
-  const pendingApply = (acceptedId && latestAttempt?.id !== acceptedId) || (latestAttempt?.web16_plan_id && pendingRun(latestAttempt))
-  const pendingPlan = plan?.state === 'queued' || plan?.state === 'running' || action === 'plan'
-  const progress = pendingApply || action === 'apply' ? 'WEB-16 적용 및 재점검 중' : pendingPlan ? 'Nginx 설정과 변경 계획 확인 중' : undefined
-  return <Web16Action nodeName={nodeName} evidence={evidence} change={plan?.state === 'ready' ? plan.change : undefined} progress={progress}
-    error={error ?? plan?.error} busy={busy || plan === undefined} onPlan={() => void preview()} onApply={() => void apply()} />
 }

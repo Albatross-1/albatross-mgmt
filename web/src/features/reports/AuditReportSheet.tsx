@@ -227,7 +227,7 @@ export function AuditReportSheet({ report, highlightWeb16, renderWeb16, renderFi
             </ul>
           </div>
           {active ? <ReportDetail key={active.id} row={active} assetName={report.assets.length > 1 ? names.get(active.assetId) : undefined}
-            fixAction={isWeb16(active) && active.status === 'fail' ? renderWeb16?.(active) : renderFix?.(active)} /> :
+            fixAction={renderWeb16 && isWeb16(active) && active.status === 'fail' ? renderWeb16?.(active) : renderFix?.(active)} /> :
             <p className="report-empty" role="status">조건에 맞는 점검 항목이 없습니다.</p>}
         </div>
       )}

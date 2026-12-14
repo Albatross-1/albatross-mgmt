@@ -5,7 +5,7 @@ from pathlib import Path
 
 import psycopg
 
-from .audit_runner import AuditUnavailable, collect_report, collect_unix_fix, collect_web16_change, load_settings
+from .audit_runner import AuditUnavailable, collect_report, collect_unix_fix, load_settings
 from .audit_fixes import actionable
 from .audit_models import FixResult, is_dbms
 from .audit_store import AuditStore, PendingRun
@@ -21,25 +21,6 @@ def registered_target(run, fingerprint):
     if node is None or node.fingerprint() != fingerprint or settings.revision != run.revision:
         raise AuditUnavailable("대상 등록 또는 점검 커밋이 변경되었습니다. 현재 등록을 확인하세요.")
     return settings, node
-
-
-def process_web16_plan(store: AuditStore) -> bool:
-    assignment = store.claim_web16_plan()
-    if assignment is None:
-        return False
-    plan_id, source, fingerprint = assignment
-    try:
-        settings, node = registered_target(source, fingerprint)
-        change = collect_web16_change(source, node, settings)
-        registered_target(source, fingerprint)
-    except AuditUnavailable as exc:
-        store.finish_web16_plan(plan_id, None, str(exc))
-    except Exception as exc:
-        logger.error("WEB-16 plan %s failed with %s", plan_id, type(exc).__name__)
-        store.finish_web16_plan(plan_id, None, "변경 계획을 읽는 중 워커 오류가 발생했습니다.")
-    else:
-        store.finish_web16_plan(plan_id, change)
-    return True
 
 
 def process_unix_fix(store: AuditStore) -> bool:
@@ -68,7 +49,10 @@ def process_unix_fix(store: AuditStore) -> bool:
         result = collect_unix_fix(run, node, settings, job["code"], operation,
                                   consent=job["consent"], backup_id=job["backup_id"], **conditional)
         expected = {"preview": {"planned"}, "apply": {"applied", "no_change", "planned"}, "rollback": {"rolled_back"}}
-        accepted = (operation == "preview" and result.standby_skipped) or (operation == "apply" and result.partial)
+        web_compliant = job["code"].startswith("WEB-") and result.outcome == "no_change"
+        accepted = (operation == "preview" and (result.standby_skipped or web_compliant)) or (
+            operation == "apply" and result.partial
+        )
         if result.outcome not in expected[operation] and not accepted:
             raise AuditUnavailable(result.message or f"CCE 조치 결과 {result.outcome}")
         registered_target(run, fingerprint)
@@ -90,7 +74,7 @@ def process_unix_fix(store: AuditStore) -> bool:
 def process_one(store: AuditStore) -> bool:
     assignment = store.claim()
     if assignment is None:
-        return process_unix_fix(store) or process_web16_plan(store)
+        return process_unix_fix(store)
     run, fingerprint = assignment
 
     def publish(progress):
@@ -102,17 +86,7 @@ def process_one(store: AuditStore) -> bool:
     try:
         settings, node = registered_target(run, fingerprint)
         if run.web16_plan_id:
-            change = store.web16_change_for_apply(run, fingerprint)
-            if change is None or not change.actionable:
-                raise AuditUnavailable("현재 점검 결과에 유효한 WEB-16 변경 계획이 없습니다.")
-            collect_web16_change(run, node, settings, expected_plan=change.plan_hash)
-            registered_target(run, fingerprint)
-            try:
-                report = collect_report(run, node, settings, on_progress=publish)
-                if not any(row.scope == "Nginx" and row.code == "WEB-16" for row in report.findings):
-                    raise AuditUnavailable("재점검 결과에 WEB-16 항목이 없습니다.")
-            except AuditUnavailable as exc:
-                raise AuditUnavailable(f"변경 후 재점검에 실패했습니다. Nginx를 다시 점검하세요. {exc}") from None
+            raise AuditUnavailable("이전 WEB-16 계획은 만료되었습니다. 다시 점검하세요.")
         elif run.kind == "repair" and not node.allow_auditd_repair:
             raise AuditUnavailable("이 노드에는 자동 조치가 승인되어 있지 않습니다.")
         else:

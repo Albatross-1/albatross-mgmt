@@ -66,10 +66,7 @@ class FixStore:
             conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 42))", (node_id,))
             busy = conn.execute("""
                 SELECT 1 FROM albatross_audit_run WHERE node_id=%s AND state IN ('queued', 'running')
-                UNION ALL
-                SELECT 1 FROM albatross_web16_plan plan JOIN albatross_audit_run run ON plan.source_id=run.id
-                WHERE run.node_id=%s AND plan.state IN ('queued', 'running')
-            """, (node_id, node_id)).fetchone()
+            """, (node_id,)).fetchone()
             if busy or pending_fix(conn, node_id):
                 raise StaleFix("대상 노드의 실행 중인 작업이 끝난 뒤 다시 요청하세요.")
             job = conn.execute("""
@@ -82,6 +79,7 @@ class FixStore:
                 """, (node_id, fingerprint, revision)).fetchone()
                 if not source or source["id"] != source_id or not any(
                     row["code"] == code and row["status"] == "fail"
+                    and (not code.startswith("WEB-") or row["scope"] == "Nginx")
                     for row in source["report"]["findings"]
                 ):
                     raise StaleFix("현재 스냅샷으로 점검한 최신 취약 결과가 필요합니다.")
@@ -147,5 +145,6 @@ class FixStore:
     def audit_run(job):
         return AuditRun(id=job["source_id"], node_id=job["node_id"], node_name=job["node_name"],
                         revision=job["revision"], kind="scan", state="succeeded",
-                        audit_scope="postgresql" if is_dbms(job["code"]) else "linux",
+                        audit_scope=("nginx" if job["code"].startswith("WEB-") else
+                                     "postgresql" if is_dbms(job["code"]) else "linux"),
                         requested_at=job["requested_at"], started_at=None, finished_at=None, error=None)

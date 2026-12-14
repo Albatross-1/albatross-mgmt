@@ -1,4 +1,4 @@
-"""Materialize reviewed CCE-UNIX and CCE-DBMS fixes on the controller."""
+"""Materialize reviewed CCE-UNIX, CCE-DBMS and CCE-WEB fixes on the controller."""
 
 import argparse
 import json
@@ -11,9 +11,11 @@ from tempfile import TemporaryDirectory
 
 PIN = Path(__file__).with_name("cce_unix_revision.txt")
 DBMS_PIN = Path(__file__).with_name("cce_dbms_revision.txt")
+WEB_PIN = Path(__file__).with_name("cce_web_revision.txt")
 REMOTE = "https://github.com/Albatross-1/CCE-UNIX.git"
 DBMS_REMOTE = "https://github.com/Albatross-1/CCE-DBMS.git"
-CODE = re.compile(r"[UD]-[0-9]{2}|linux\.auditd\.service")
+WEB_REMOTE = "https://github.com/Albatross-1/CCE-WEB.git"
+CODE = re.compile(r"(?:[UD]|WEB)-[0-9]{2}|linux\.auditd\.service")
 SHA = re.compile(r"[0-9a-f]{40}")
 BACKUP_ID = re.compile(r"[0-9]{8}T[0-9]{6}Z\.[A-Za-z0-9]{8}")
 CONSENT = {"--accept-access-impact", "--accept-shadow-group-impact"}
@@ -55,6 +57,7 @@ def bundle_paths(code, libraries):
     name = check_name(code)
     return (f"check/{name}.sh", *libraries, f"fix/{name}-fix.sh",
             *(f"fix/{file}" for file in SUPPORT),
+            *(("fix/remediation_guides.json",) if code.startswith("WEB-") else ()),
             *(f"fix/{file}" for file, codes in DEPENDENCIES.items() if code in codes))
 
 
@@ -102,6 +105,22 @@ def describe(document, code):
                 or "example" not in item):
             raise ValueError("CCE 입력 메타데이터가 올바르지 않습니다.")
     guide_only = document.get("guide_only", False)
+    if code.startswith("WEB-"):
+        script = ["sudo", "bash", f"fix/{code}-fix.sh"]
+        action = "--describe" if guide_only else "--apply"
+        if (guide_only is not (document["mode"] == "manual") or document["inputs"]
+                or (guide_only and flag)
+                or document.get("command_template") != [*script, action, *([flag] if flag else [])]
+                or document.get("rollback_command") != [*script, "--rollback", "--backup-id", "<backup_id>"]):
+            raise ValueError("CCE-WEB 명령 템플릿이 올바르지 않습니다.")
+        # WEB supplies display strings, not per-platform argv templates.
+        document = document.copy()
+        commands = document.pop("platform_commands", [])
+        if not isinstance(commands, list) or not all(isinstance(item, str) for item in commands):
+            raise ValueError("CCE-WEB 안내 명령을 확인하세요.")
+        if commands:
+            document["web_commands"] = commands
+        return document
     if type(guide_only) is not bool or (not guide_only and "platform_commands" in document):
         raise ValueError("CCE 안내 전용 표시가 올바르지 않습니다.")
     if guide_only:
@@ -141,14 +160,18 @@ def inspect(root, code):
     return describe(json.loads(run(["/bin/bash", fix, "--describe"], cwd=root)), code)
 
 
-def approved(sha, dbms=False):
-    if not SHA.fullmatch(sha) or sha != (DBMS_PIN if dbms else PIN).read_text().splitlines()[0]:
-        raise ValueError(f"승인된 {'CCE-DBMS' if dbms else 'CCE-UNIX'} SHA를 지정하세요.")
+def approved(sha, dbms=False, web=False):
+    pin = WEB_PIN if web else DBMS_PIN if dbms else PIN
+    if not SHA.fullmatch(sha) or sha != pin.read_text().splitlines()[0]:
+        name = "CCE-WEB" if web else "CCE-DBMS" if dbms else "CCE-UNIX"
+        raise ValueError(f"승인된 {name} SHA를 지정하세요.")
 
 
-def index(repo, sha, dbms=False):
-    approved(sha, dbms)
-    pattern = re.compile(r"fix/(D-[0-9]{2})-fix\.sh" if dbms else r"fix/(U-[0-9]{2}|auditd)-fix\.sh")
+def index(repo, sha, dbms=False, web=False):
+    approved(sha, dbms, web)
+    prefix = "WEB" if web else "D" if dbms else "U"
+    extra = "|auditd" if prefix == "U" else ""
+    pattern = re.compile(rf"fix/({prefix}-[0-9]{{2}}{extra})-fix\.sh")
     files = blobs(repo, sha)
     libraries = tuple(path for path in files if LIBRARY.fullmatch(path))
     entries = {}
@@ -173,7 +196,8 @@ def index(repo, sha, dbms=False):
 
 
 def stage(repo, sha, code, destination):
-    approved(sha, is_dbms(code))
+    web = code.startswith("WEB-")
+    approved(sha, is_dbms(code), web)
     if not CODE.fullmatch(code):
         raise ValueError("CCE 항목 코드를 확인하세요.")
     with TemporaryDirectory(prefix="cce-fix-source-") as scratch:
@@ -181,7 +205,7 @@ def stage(repo, sha, code, destination):
             repo = Path(scratch)
             git(repo, "init", "--quiet")
             git(repo, "-c", "credential.helper=", "-c", "http.extraHeader=", "fetch", "--quiet",
-                "--no-tags", "--no-recurse-submodules", "--", DBMS_REMOTE if is_dbms(code) else REMOTE, sha)
+                "--no-tags", "--no-recurse-submodules", "--", WEB_REMOTE if web else DBMS_REMOTE if is_dbms(code) else REMOTE, sha)
         files = blobs(repo, sha)
         libraries = tuple(path for path in files if LIBRARY.fullmatch(path))
         materialize(repo, files, bundle_paths(code, libraries), destination)
@@ -268,7 +292,20 @@ def partial(data, rc):
             and data.get("backup_id") is not None and data["rollback"] == "not_requested")
 
 
+def web_result(data):
+    """Translate CCE-WEB v2 results before applying the shared result checks."""
+    messages = data["messages"]
+    if not isinstance(messages, list) or not all(isinstance(line, str) for line in messages):
+        raise ValueError("CCE-WEB 결과 메시지를 확인하세요.")
+    outcomes = {"would_change": "planned", "already_compliant": "no_change"}
+    return {**data, "outcome": outcomes.get(data["outcome"], data["outcome"]),
+            "reason_code": data["reason"], "message": "\n".join(messages),
+            "plan": data.get("changes", [])}
+
+
 def validate_result(data, code, operation, rc):
+    if code.startswith("WEB-") and isinstance(data, dict) and "reason" in data:
+        data = web_result(data)
     if (not isinstance(data, dict) or data.get("schema_version") != 1
             or data.get("contract_version") != 2 or data.get("code") != code
             or type(data.get("changed")) is not bool or rc not in range(4)
@@ -285,6 +322,8 @@ def validate_result(data, code, operation, rc):
                "apply": {("no_change", False, False), ("applied", True, True)},
                "rollback": {("rolled_back", True, True)}}
     outcome = (data["outcome"], data["changed"], backup is not None)
+    if code.startswith("WEB-") and data["reason_code"] == "check_passed":
+        success["dry-run"].add(("no_change", False, False))
     if is_dbms(code):
         # 복제되는 변경은 primary에서만 하므로 standby의 미리보기는 건너뜀으로 끝난다.
         if data["reason_code"] == "standby_skipped":
@@ -311,7 +350,9 @@ def main():
     gather = tasks.add_parser("index")
     gather.add_argument("sha")
     gather.add_argument("repo", type=Path)
-    gather.add_argument("--dbms", action="store_true")
+    source = gather.add_mutually_exclusive_group()
+    source.add_argument("--web", action="store_true")
+    source.add_argument("--dbms", action="store_true")
     select = tasks.add_parser("stage")
     select.add_argument("sha")
     select.add_argument("code")
@@ -325,7 +366,7 @@ def main():
     args = parser.parse_args()
     try:
         if args.action == "index":
-            value = index(args.repo, args.sha, args.dbms)
+            value = index(args.repo, args.sha, args.dbms, args.web)
         elif args.action == "stage":
             value = stage(args.repo, args.sha, args.code, args.destination)
         elif args.action == "arguments":

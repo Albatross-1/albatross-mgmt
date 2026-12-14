@@ -5,7 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from .audit_models import AuditDetail, AuditRun, AuditTarget, CceCheck, FixCode, FixJob, NodeId, ScanScope, ScopeOption, StartScans, Web16Plan, is_dbms
+from .audit_models import AuditDetail, AuditRun, AuditTarget, CceCheck, FixCode, FixJob, NodeId, ScanScope, ScopeOption, StartScans, is_dbms
 from .audit_runner import FIX_SOURCES, AuditSettings, AuditUnavailable, load_settings, missing_baseline, unix_fix_description
 from .audit_source import (
     BRANCH_PREFIX, PUBLIC_GIT_OPTIONS, REPOSITORIES, AuditSourceBusy, BranchIndex, BranchSource,
@@ -13,7 +13,7 @@ from .audit_source import (
     source_lock,
 )
 from .audit_fixes import StaleFix
-from .audit_store import AuditStore, PendingRun, StaleRecheck, StaleRepair, StaleWeb16Plan
+from .audit_store import AuditStore, PendingRun, StaleRecheck, StaleRepair
 from .database_settings import database_dsn
 from .stacks import StackSelection
 
@@ -94,17 +94,13 @@ def describe_catalog(settings: AuditSettings, indexes: dict[RepositoryId, Branch
                               branch_status=index.status, source=selected.get(repo_id))
             for repo_id, index in indexes.items()
         ],
-        ready=bool(checks), web16_ready=web16_available(settings, checks),
+        ready=bool(checks), web16_ready=False,
         scopes=SCOPES, checks=checks,
         targets=[
             AuditTarget(id=node_id, name=node.name, allow_auditd_repair=node.allow_auditd_repair)
             for node_id, node in sorted(settings.nodes.items(), key=lambda pair: (pair[1].name, pair[0]))
         ],
     )
-
-
-def web16_available(settings: AuditSettings, checks: list[CceCheck]) -> bool:
-    return any(check.code == "WEB-16" for check in checks) and settings.web16_ready()
 
 
 def scoped_settings(stack: StackSelection) -> AuditSettings:
@@ -327,46 +323,6 @@ def recheck_report(run_id: UUID, settings: QueueSettings) -> AuditRun:
         raise HTTPException(status_code=409, detail="대상 노드에 실행 중인 작업이 있습니다.") from None
     except StaleRecheck:
         raise HTTPException(status_code=409, detail="노드 등록 또는 점검 커밋이 변경되었습니다. 새 점검을 실행하세요.") from None
-
-
-def web16_source(run_id: UUID, settings: AuditSettings) -> tuple[AuditStore, AuditDetail]:
-    audit_store = store()
-    source = audit_store.detail(run_id, settings.nodes)
-    if source is None or source.state != "succeeded":
-        raise HTTPException(status_code=404, detail="등록된 서버의 최신 점검 결과를 찾지 못했습니다.")
-    return audit_store, source
-
-
-@router.get("/runs/{run_id}/web16-plan")
-def read_web16_plan(run_id: UUID, settings: Settings) -> Web16Plan | None:
-    audit_store, source = web16_source(run_id, settings)
-    return audit_store.web16_plan(run_id) if source.revision == settings.revision else None
-
-
-@router.post("/runs/{run_id}/web16-plan", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(json_request)])
-def start_web16_plan(run_id: UUID, settings: QueueSettings) -> Web16Plan:
-    audit_store, source = web16_source(run_id, settings)
-    if not web16_available(settings, catalog_checks(settings) or []):
-        raise HTTPException(status_code=409, detail="WEB-16 계획과 조치 스크립트가 포함된 커밋을 동기화하세요.")
-    try:
-        return audit_store.queue_web16_plan(source, settings.nodes[source.node_id], settings.revision)
-    except PendingRun:
-        raise HTTPException(status_code=409, detail="대상 노드의 실행 중인 작업이 끝나면 계획을 요청하세요.") from None
-    except StaleWeb16Plan:
-        raise HTTPException(status_code=409, detail="현재 커밋으로 점검한 최신 WEB-16 취약 결과가 필요합니다.") from None
-
-
-@router.post("/runs/{run_id}/web16-plan/{plan_id}/apply", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(json_request)])
-def apply_web16_plan(run_id: UUID, plan_id: UUID, settings: QueueSettings) -> AuditRun:
-    audit_store, source = web16_source(run_id, settings)
-    if not web16_available(settings, catalog_checks(settings) or []):
-        raise HTTPException(status_code=409, detail="WEB-16 계획과 조치 스크립트가 포함된 커밋을 동기화하세요.")
-    try:
-        return audit_store.enqueue({source.node_id: settings.nodes[source.node_id]}, settings.revision, web16_plan_id=plan_id)[0]
-    except PendingRun:
-        raise HTTPException(status_code=409, detail="대상 노드의 실행 중인 작업이 끝나면 다시 시도하세요.") from None
-    except StaleWeb16Plan:
-        raise HTTPException(status_code=409, detail="이 결과에서 적용할 수 있는 WEB-16 계획을 다시 확인하세요.") from None
 
 
 class StartFixPreview(BaseModel):

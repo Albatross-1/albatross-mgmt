@@ -1,48 +1,46 @@
-import subprocess
 import sys
 from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
 
-SCRIPT = Path(__file__).resolve().parents[2] / "ansible" / "audit" / "files" / "remediate_kisa.py"
-sys.path.insert(0, str(SCRIPT.parent))
+FILES = Path(__file__).resolve().parents[2] / "ansible" / "audit" / "files"
+sys.path.insert(0, str(FILES))
 try:
-    from kisa_controls import CATALOG, guide_for
-    import remediate_kisa
+    import cce_fix_snapshot as fix
+    import kisa_controls
+    from kisa_controls import guide_for
 finally:
     sys.path.pop(0)
 
 
 class RemediateKisaTests(TestCase):
-    def test_choices_match_supported_remediations(self):
-        self.assertEqual(remediate_kisa.ACTIONABLE, (
-            "WEB-04", "WEB-16", "WEB-18", "WEB-19",
-        ))
+    def test_web_controls_require_an_approved_index(self):
+        with patch.object(kisa_controls, "WEB_FIX_INDEX", {"controls": {}}):
+            for code in ("WEB-04", "WEB-16", "WEB-18", "WEB-19"):
+                self.assertFalse(guide_for(code)["remediable"])
+        index = {"revision": "a" * 40, "controls": {"WEB-16": {"mode": "auto"}}}
+        with patch.object(kisa_controls, "WEB_FIX_INDEX", index):
+            self.assertEqual(guide_for("WEB-16")["fix_revision"], index["revision"])
+            self.assertEqual(guide_for("WEB-16")["fix"], index["controls"]["WEB-16"])
+            self.assertFalse(guide_for("WEB-04")["remediable"])
 
-    def test_unsupported_controls_do_not_call_any_change_handler(self):
-        with patch.object(remediate_kisa, "nginx_change") as nginx:
-            for code in ("U-18", "WEB-05", "D-01", "D-08", "D-26"):
-                with self.subTest(code=code), self.assertRaisesRegex(ValueError, code):
-                    remediate_kisa.remediate(code, True)
-            nginx.assert_not_called()
+    def test_web_bundle_includes_guides_only_for_web(self):
+        guide = "fix/remediation_guides.json"
+        self.assertIn(guide, fix.bundle_paths("WEB-04", ()))
+        for code in ("D-08", "U-01"):
+            self.assertNotIn(guide, fix.bundle_paths(code, ()))
 
-    def test_guide_marks_only_implemented_remediations(self):
-        remediable = tuple(code for code in CATALOG if guide_for(code)["remediable"])
-        self.assertCountEqual(remediable, remediate_kisa.ACTIONABLE)
-        self.assertFalse(guide_for("WEB-06")["remediable"])
-
-    def test_cli_rejects_unsupported_control(self):
-        for code in ("U-18", "WEB-05", "D-01", "D-26"):
-            with self.subTest(code=code):
-                result = subprocess.run(
-                    [sys.executable, "-B", str(SCRIPT), code, "--apply"],
-                    capture_output=True, text=True, check=False,
-                )
-                self.assertEqual(result.returncode, 2)
-                self.assertIn(f"invalid choice: {code!r}", result.stderr)
-                self.assertEqual(result.stdout, "")
-
-    def test_web16_passes_expected_plan_to_nginx_handler(self):
-        with patch.object(remediate_kisa, "nginx_change") as nginx:
-            self.assertIs(remediate_kisa.remediate("WEB-16", True, "plan"), nginx.return_value)
-            nginx.assert_called_once_with("WEB-16", True, "plan")
+    def test_web_preview_uses_shared_result_fields(self):
+        data = {
+            "schema_version": 1, "contract_version": 2, "code": "WEB-16",
+            "operation": "dry-run", "outcome": "would_change", "reason": "preview_completed",
+            "changed": False, "rollback": "not_requested", "backup_id": None,
+            "before": {"code": "WEB-16", "status": "fail", "evidence": "server_tokens on"},
+            "after": None, "messages": ["변경 예정"], "changes": ["/etc/nginx/nginx.conf"],
+        }
+        preview = fix.validate_result(data, "WEB-16", "dry-run", 0)
+        self.assertEqual(preview["outcome"], "planned")
+        self.assertEqual(preview["plan"], data["changes"])
+        self.assertEqual(preview["message"], "변경 예정")
+        with self.assertRaises(ValueError):
+            fix.validate_result(data, "WEB-16", "dry-run", 1)

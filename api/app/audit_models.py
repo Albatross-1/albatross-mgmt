@@ -66,7 +66,7 @@ class CceCheck(BaseModel):
     script: str | None = None
 
 
-FixCode = Annotated[str, StringConstraints(pattern=r"^([UD]-[0-9]{2}|linux\.auditd\.service)$")]
+FixCode = Annotated[str, StringConstraints(pattern=r"^((?:[UD]|WEB)-[0-9]{2}|linux\.auditd\.service)$")]
 ConsentFlag = Literal["--accept-access-impact", "--accept-shadow-group-impact"]
 BackupId = Annotated[str, StringConstraints(pattern=r"^[0-9]{8}T[0-9]{6}Z\.[A-Za-z0-9]{8}$")]
 
@@ -98,6 +98,7 @@ class FixDescription(BaseModel):
     command_template: list[str]
     rollback_command: list[str]
     inputs: list[FixInput]
+    web_commands: list[str] = Field(default_factory=list)
     platform_commands: list[FixPlatformCommands] = Field(default_factory=list)
 
 
@@ -224,30 +225,6 @@ class AuditRun(BaseModel):
 
 class AuditDetail(AuditRun):
     report: CurrentObservation | None
-
-
-class Web16Change(BaseModel):
-    control: Literal["WEB-16"]
-    file: Literal["/etc/nginx/nginx.conf"]
-    directive: Literal["server_tokens off;"]
-    edits: int = Field(ge=0)
-    plan_hash: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
-    changed: bool
-    before: ChangeEvidence
-    after: ChangeEvidence | None
-    message: str = Field(max_length=1024)
-
-    @property
-    def actionable(self) -> bool:
-        return not self.changed and self.before.status == "fail" and self.edits > 0
-
-
-class Web16Plan(BaseModel):
-    id: UUID
-    source_id: UUID
-    state: Literal["queued", "running", "ready", "failed", "used"]
-    change: Web16Change | None
-    error: str | None
 
 
 class StartScans(BaseModel):

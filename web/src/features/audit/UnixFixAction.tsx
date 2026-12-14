@@ -45,14 +45,20 @@ export function ManualFixAction({ fix, candidates }: { fix: FixDescription; cand
         </tr>)}</tbody>
       </table>}
       {Boolean(candidates?.length) && <><h4>점검에서 찾은 후보</h4><ul>{candidates?.map((candidate) => <li key={candidate}>{candidate}</li>)}</ul></>}
-      <p>명령의 꺾쇠 자리표시자를 확인한 값으로 바꾼 뒤 실행하세요.</p>
-      <CopyCommand label="적용 명령" argv={fix.command_template} />
-      <CopyCommand label="롤백 명령" argv={fix.rollback_command} />
-      {fix.platform_commands?.map((commands) => <details key={commands.platform}>
-        <summary>{commands.platform}</summary>
-        <CopyCommand label="적용 명령" argv={commands.command_template} />
-        <CopyCommand label="롤백 명령" argv={commands.rollback_command} />
-      </details>)}
+      {fix.web_commands?.length ? <>
+        <h4>참고 명령</h4>
+        {fix.web_commands.map((command) => <pre key={command}>{command}</pre>)}
+        <CopyCommand label="상세 안내" argv={fix.command_template} />
+      </> : <>
+        <p>명령의 꺾쇠 자리표시자를 확인한 값으로 바꾼 뒤 실행하세요.</p>
+        <CopyCommand label="적용 명령" argv={fix.command_template} />
+        <CopyCommand label="롤백 명령" argv={fix.rollback_command} />
+        {fix.platform_commands?.map((commands) => <details key={commands.platform}>
+          <summary>{commands.platform}</summary>
+          <CopyCommand label="적용 명령" argv={commands.command_template} />
+          <CopyCommand label="롤백 명령" argv={commands.rollback_command} />
+        </details>)}
+      </>}
     </div>
   </details>
 }
