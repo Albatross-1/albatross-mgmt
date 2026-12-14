@@ -39,7 +39,7 @@ Terraform은 네트워크와 서버만 만듭니다. Nginx, API 앱, PostgreSQL,
 - **ALB 접속 허용 IP:** 관리 VM의 개인 입력 파일에 `edge_ipv4_cidrs`로 적습니다. 비워 두면 ALB 접속이 모두 닫힙니다.
 - **Telegram 알림(선택)** · [VM의 두 환경변수](../../docs/operations/team-install.md#telegram-알림-설정)를 설정하면 새 모니터링 서버를 만들 때 관리 API가 SSM에 저장합니다. Amazon과 같은 계정·리전에서 기본 경로 `/albatross-amazon/telegram`을 공유합니다. 이미 SSM에 등록했다면 두 변수를 비워 둡니다. 기존 서버는 첫 부팅 이후 새 값을 자동으로 읽지 않습니다.
 
-새 DB 백업 버킷 이름은 `team.auto.tfvars`의 `albatross-db` 접두사로 시작합니다. 웹에서 VPC를 지워도 버킷은 남습니다. 같은 스택을 다시 구성하면 그 버킷을 이어 씁니다. [DB 백업 운영 가이드](../../ansible/docs/db-operations.md#patroni의-s3-백업)
+새 DB 백업 버킷 이름은 `team.auto.tfvars`의 `albatross-db` 접두사로 시작합니다. 웹에서 VPC를 지워도 버킷은 남습니다. 같은 스택을 다시 구성하면 그 버킷을 이어 씁니다. 서비스를 가동하면 최신 백업도 [자동으로 복원](../../ansible/docs/db-operations.md#재구성한-patroni의-자동-복원)합니다. [DB 백업 운영 가이드](../../ansible/docs/db-operations.md#patroni의-s3-백업)
 
 ### Terraform CLI에서 실행
 

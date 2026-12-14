@@ -21,6 +21,65 @@ ansible-playbook -i /path/to/deployment.json ansible/deployment/backup-db.yml \
 
 두 DB에서 `systemctl list-timers albatross-db-backup.timer`로 다음 시각을 확인합니다. S3 백업 상세에 표시되는 원본 서버는 완료 매니페스트의 EC2 ID입니다.
 
+## 재구성한 Patroni의 자동 복원
+
+`target-v2-amazon`과 `target-v2-ubuntu`를 같은 관리 VM의 같은 스택 카드에서 삭제하고 다시 구성하면, 서비스 가동이 보존된 S3 백업을 자동으로 복원합니다. 단일 DB 구성, CLI로 삭제한 스택, 다른 관리 VM이나 새로 만든 카드는 대상이 아닙니다.
+
+[deploy-patroni-app-db.yml](../deployment/deploy-patroni-app-db.yml)이 빈 앱 DB를 만들기 전에 현재 쓰기 노드에서 확인합니다.
+
+| 상태 | 처리 | 콘솔의 `status` |
+| --- | --- | --- |
+| 앱 DB가 이미 있음 | S3를 조회하지 않고 기존 데이터 유지. 비어 있는 DB도 덮어쓰지 않음 | `database_exists` |
+| 앱 DB도 백업도 없음 | 처음 구성할 때처럼 빈 DB 생성 | `no_backup` |
+| 앱 DB는 없고 백업이 있음 | 최신 백업 복원 | `restored` |
+| S3 조회, 체크섬, 복원, 소유자 확인 실패 | 빈 DB를 만들지 않고 배포 중단, 이유 표시 | 작업 실패 |
+
+백업은 매니페스트의 `project`와 `database`가 현재 스택과 같은 것 중 `created_at`이 가장 최근인 것을 고릅니다. 재구성하면 EC2가 바뀌므로 원본 EC2 ID는 비교하지 않습니다. 관리 화면의 최신 백업과 복구 EC2용 `app.db_recovery --latest`는 지금처럼 원본 EC2 ID를 확인합니다.
+
+복원은 임시 DB에서 진행합니다. 확인을 모두 통과하면 마지막에 앱 DB 이름으로 바꿉니다. Standby에는 스트리밍 복제로 반영되며 다시 만들지 않습니다. 이후 FastAPI 배포의 마이그레이션이 복원한 DB에 적용됩니다.
+
+### 소유자와 권한
+
+`pg_dump`와 `pg_restore`에 `--no-owner --no-privileges`를 쓰고, 복원할 때 `--role`로 앱 계정(웹이 만든 Vault에서는 `albatross_app`)을 지정합니다. 덤프에는 역할 정의가 없어서 원본의 소유자와 GRANT를 그대로 적용하면 새 클러스터에 없는 역할 때문에 실패할 수 있습니다. 이 방식에서는 모든 객체를 앱 계정이 만들고 소유합니다. 앱 계정과 비밀번호는 복원 직전에 Vault 값으로 준비합니다.
+
+이름을 바꾸기 전에 DB, 스키마, 테이블, 시퀀스의 소유자와 앱 계정의 읽기·쓰기 권한을 확인합니다. PostgreSQL이 관리하는 `public` 스키마의 소유자는 `pg_database_owner`이며, DB 소유자인 앱 계정이 이 역할의 권한을 가집니다. 다른 소유자가 남아 있으면 복원을 취소합니다.
+
+### 특정 백업 지정
+
+최신 백업이 빈 DB처럼 원하지 않는 시점이면 스택의 Vault 변수 파일에 `db_restore_backup_id: "BACKUP_ID"`를 넣고 서비스를 가동합니다. 앱 DB가 이미 있으면 이 값도 무시합니다. 복원한 뒤에는 변수를 지우세요. 남겨 두면 다음 재구성에서도 같은 백업을 복원합니다.
+
+### 실서버 확인 순서
+
+실습 데이터만 있는 스택에서 진행합니다. 삭제 직전 자동 백업은 아직 없으므로 3번의 수동 백업을 건너뛰면 마지막 백업 이후의 데이터가 사라집니다.
+
+1. **코드 준비**: 관리 VM의 체크아웃을 확인할 브랜치로 바꾸고 저장소 루트에서 작업 트리의 Ansible을 쓰도록 등록합니다.
+
+   ```sh
+   MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update --ansible-source=worktree
+   ```
+
+2. **데이터 생성**: 예시 웹에서 새 계정으로 가입해 로그인하고 아이템을 두 개 이상 만듭니다. 계정 이메일, 아이템 제목, 만든 시각을 적어 둡니다. 비밀번호는 기록에 남기지 않습니다.
+3. **백업**: 두 DB EC2에서 백업 서비스를 실행합니다. Standby는 스스로 건너뜁니다. 아래 ID와 리전을 실제 값으로 바꿉니다.
+
+   ```sh
+   command_id=$(aws ssm send-command --region REGION --instance-ids DB_A_ID DB_C_ID \
+     --document-name AWS-RunShellScript \
+     --parameters 'commands=["systemctl start albatross-db-backup.service"]' \
+     --query Command.CommandId --output text)
+   aws ssm list-command-invocations --region REGION --command-id "$command_id" \
+     --query 'CommandInvocations[].[InstanceId,Status]' --output table
+   ```
+
+   두 서버가 모두 `Success`인지 보고, 관리 화면의 S3 백업 상세에서 최신 백업 시각이 2번의 생성 시각보다 늦은지 확인합니다. 백업 ID와 버킷 이름을 적습니다. 새 백업이 보이지 않으면 삭제하지 않습니다.
+4. **인프라 삭제**: 콘솔에서 **인프라 삭제**를 실행합니다. 완료 화면에 **DB 백업 보존**과 3번의 버킷 이름이 나오는지 확인합니다.
+5. **재구성**: 같은 스택 카드에서 같은 구성으로 계획을 만듭니다. 콘솔에 `DB 백업 S3 재사용 예정`과 같은 버킷 이름이 나오면 적용합니다. 다른 버킷을 새로 만드는 계획이면 적용하지 않습니다.
+6. **서비스 가동**: **서비스 가동**을 누릅니다. 콘솔의 `앱 DB 복원 결과 표시`에서 `status`가 `restored`, `backup_id`가 3번의 값인지 확인합니다.
+7. **로그인과 아이템 확인**: 2번의 계정과 기존 비밀번호로 로그인합니다. 아이템 수와 제목을 비교하고, 새 아이템을 하나 만들어 쓰기도 확인합니다.
+8. **재배포 후 유지 확인**: **서비스 중지 → 서비스 가동**을 실행합니다. 작업 트리 모드에서는 배포 플레이북이 다시 실행됩니다. `status`가 `database_exists`이고 7번에서 만든 아이템까지 남아 있는지 확인합니다.
+9. **마무리**: 팀 릴리스의 플레이북으로 돌아가려면 1번 명령에 `--ansible-source=release`를 지정합니다. 이 기능이 들어간 릴리스가 나오기 전에는 되돌린 플레이북이 자동 복원을 하지 않습니다.
+
+복원이 실패하면 콘솔의 이유를 확인한 뒤 다시 가동합니다. 앱 DB가 만들어지지 않았다면 같은 확인부터 다시 시작합니다. `AccessDenied`는 최신 Terraform 구성이 적용되지 않았을 때 나올 수 있으므로 **인프라 구성**에서 DB 역할의 S3 읽기 정책 추가를 적용하세요.
+
 ## 기존 단일 DB의 S3 백업과 복구
 
 관리 웹의 서비스 가동은 S3 백업이 설정된 단일 DB에도 초기 백업과 매일 오전 3시(KST) 일정을 등록합니다. 일정을 따로 운영하는 단일 DB는 `db_backup_daily: false`로 설치를 건너뛸 수 있습니다. 아래 복원 절차는 `ansible/audit/`에서 실행합니다. [restore-db.yml](../audit/restore-db.yml)과 [recover-db.yml](../audit/recover-db.yml)을 사용합니다.

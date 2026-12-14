@@ -176,6 +176,33 @@ resource "aws_iam_role_policy" "database" {
   })
 }
 
+# Patroni 구성을 다시 만들면 DB 서버가 이 버킷의 최신 백업을 직접 찾아 복원한다. 단일 DB 권한은 그대로 둔다.
+resource "aws_iam_role_policy" "database_restore" {
+  count = var.enable_db_backups && local.target_enabled ? 1 : 0
+  role  = aws_iam_role.database["db"].name
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect    = "Allow"
+        Action    = ["s3:ListBucket"]
+        Resource  = local.db_backup_bucket_arn
+        Condition = { StringLike = { "s3:prefix" = ["backups/*"] } }
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["s3:GetObject"]
+        Resource = "${local.db_backup_bucket_arn}/backups/*"
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["s3:PutObject"]
+        Resource = "${local.db_backup_bucket_arn}/receipts/*"
+      },
+    ]
+  })
+}
+
 resource "aws_iam_instance_profile" "database" {
   for_each    = aws_iam_role.database
   name_prefix = "${var.project}-${each.key}-"
