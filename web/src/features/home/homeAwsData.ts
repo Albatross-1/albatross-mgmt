@@ -21,6 +21,20 @@ export class HomeAwsRequestError extends Error {
   }
 }
 
+export class HomeAwsResponseError extends Error {}
+
+export function storedFreeTierError(error: unknown) {
+  if (error instanceof HomeAwsResponseError) return '저장된 사용량 응답 형식을 확인하지 못했습니다.'
+  const code = error instanceof HomeAwsRequestError ? error.code : undefined
+  switch (code) {
+    case 'FREE_TIER_ACCOUNT_UNCONFIGURED': return '무료 한도를 조회할 AWS 계정이 등록되지 않았습니다.'
+    case 'FREE_TIER_ACCOUNT_MISMATCH': return '연결된 AWS 계정과 등록된 계정이 다릅니다.'
+    case 'FREE_TIER_CACHE_UNAVAILABLE': return '저장된 무료 한도 기록에 접근할 수 없습니다.'
+    case 'FREE_TIER_DISABLED': return '이 환경에서는 무료 한도 기록을 조회할 수 없습니다.'
+    default: return '저장된 사용량을 불러오지 못했습니다. 연결 상태를 확인해 주세요.'
+  }
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
@@ -67,14 +81,14 @@ export function parseHomeResources(value: unknown): ResourceRegion[] {
 
 export function parseFreeTierSnapshot(value: unknown): FreeTierSnapshot {
   if (!isRecord(value) || typeof value.billing_month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(value.billing_month)
-    || !Array.isArray(value.usages) || !value.usages.every(isUsage)) throw new Error('Invalid AWS Free Tier snapshot')
+    || !Array.isArray(value.usages) || !value.usages.every(isUsage)) throw new HomeAwsResponseError('Invalid AWS Free Tier snapshot')
   const { billing_month, collected_at, usages } = value
   if (value.status === 'not_collected' && collected_at === null && usages.length === 0) return { billing_month, collected_at, usages }
   if (value.status === 'ready' && isTimestamp(collected_at)) {
     const credit = parseFreeTierCredit(value.credit)
     return { billing_month, collected_at, usages, ...(credit && { credit }) }
   }
-  throw new Error('Invalid AWS Free Tier collection state')
+  throw new HomeAwsResponseError('Invalid AWS Free Tier collection state')
 }
 
 async function getJson(path: string, signal: AbortSignal, method: 'GET' | 'POST' = 'GET') {
@@ -86,7 +100,10 @@ async function getJson(path: string, signal: AbortSignal, method: 'GET' | 'POST'
     const code = isRecord(detail) && typeof detail.code === 'string' ? detail.code : undefined
     throw new HomeAwsRequestError(response.status, code)
   }
-  return response.json() as Promise<unknown>
+  return (response.json() as Promise<unknown>).catch((error) => {
+    if (signal.aborted || timeout.aborted) throw error
+    throw new HomeAwsResponseError('Invalid AWS home JSON')
+  })
 }
 
 export async function fetchHomeResources(signal: AbortSignal) {

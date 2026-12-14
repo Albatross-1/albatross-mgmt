@@ -1,0 +1,17 @@
+.panel-loading-rows { display: grid; gap: 7px; }
+.panel-loading-row {
+  display: grid;
+  align-content: center;
+  gap: 6px;
+  min-block-size: 46px;
+  padding: 8px 10px;
+  background: var(--surface-soft);
+  border: 1px solid var(--light-line);
+  border-radius: 8px;
+}
+.panel-loading-row i { inline-size: 54%; block-size: 8px; background: var(--raised); border-radius: 6px; }
+.panel-loading-row i + i { inline-size: 32%; block-size: 6px; }
+@media (prefers-reduced-motion: no-preference) {
+  .panel-loading-row i { animation: panel-loading-pulse 1.25s ease-in-out infinite alternate; }
+  @keyframes panel-loading-pulse { from { opacity: .45; } to { opacity: 1; } }
+}

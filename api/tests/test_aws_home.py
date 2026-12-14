@@ -114,6 +114,39 @@ class AuthAndScopeTests(TestCase):
             database.assert_not_called()
             ec2.assert_not_called()
 
+    def test_team_login_uses_active_local_profile_even_without_terraform_targets(self):
+        isolate_management_endpoint(self)
+        client = TestClient(app, base_url=ORIGIN)
+        root = Path(self.enterContext(TemporaryDirectory()))
+        registry = root / "targets.json"
+        registry.write_text("[]")
+        home = root / "login-home"
+        home.mkdir()
+        config = home / "config"
+        with (patch.dict(os.environ, {"MGMT_ENV": "prod", "MGMT_AWS_ACCOUNT_ID": "",
+                                     "AWS_PROFILE": "albatross-team", "AWS_CONFIG_FILE": str(root / "config"),
+                                     "MGMT_TERRAFORM_TARGETS_FILE": str(registry)}),
+              patch("app.aws_free_tier.load_snapshot", return_value={"billing_month": "2026-12"}) as load,
+              patch("app.aws_free_tier.boto3.Session") as aws):
+            for account in (ACCOUNT, OTHER_ACCOUNT):
+                config.write_text(f"[profile albatross]\nlogin_session=arn:aws:iam::{account}:user/test\n")
+                response = client.get(USAGE)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["status"], "not_collected")
+                self.assertEqual(load.call_args.args[0], account)
+            load.reset_mock()
+            registry.write_text(json.dumps([{"aws_account_id": ACCOUNT}]))
+            with patch.dict(os.environ, {"MGMT_AWS_ACCOUNT_ID": ACCOUNT}):
+                self.assertEqual(client.get(USAGE).status_code, 503)
+            config.unlink()
+            self.assertEqual(client.get(USAGE).status_code, 503)
+            for invalid in ("invalid", "[profile other]\nlogin_session=arn:aws:iam::111111111111:root",
+                            "[profile albatross]\nlogin_session=not-an-arn"):
+                config.write_text(invalid)
+                self.assertEqual(client.get(USAGE).status_code, 503)
+            load.assert_not_called()
+            aws.assert_not_called()
+
     def test_missing_or_mixed_config_cannot_choose_another_account(self):
         isolate_management_endpoint(self)
         client = TestClient(app, base_url=ORIGIN)

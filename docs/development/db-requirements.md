@@ -13,6 +13,7 @@
 | WEB 조치 계획 | `albatross_audit_fix`에 노드와 항목별 미리보기, 적용 결과, 롤백용 백업 ID를 기록한다. |
 | 복구 사고 | `albatross_incident`에 사고 UUID, 환경, 리전·프로젝트·VPC, 운영과 복구 EC2 ID, 관측 시각, 사용 백업 및 목표 RTO/RPO를 저장한다. |
 | 복구 이벤트 | `albatross_incident_event`는 같은 사고 UUID로 단계, 발생 시간, 출처와 증거를 연결한다. 조회는 발생 시간과 이벤트 ID로 순서를 정한다. |
+| 홈 무료 한도 | `albatross_aws_free_tier_snapshot`은 AWS 계정과 UTC 청구월별로 마지막 조회 시각, 사용량과 크레딧 잔액을 저장한다. 운영 초기화를 반복해도 기존 자료를 보존한다. |
 | 데모 시드 | `albatross_demo`의 인벤토리, 서비스, 메트릭, 비용, CCE 및 사고 자료를 `dev` 볼륨에 준비한다. |
 
 ## 식별과 초기화

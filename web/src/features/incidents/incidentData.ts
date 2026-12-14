@@ -66,12 +66,16 @@ async function readIncidents<T>(path: string, signal: AbortSignal): Promise<T> {
   return response.json()
 }
 
-export function listIncidents(signal: AbortSignal) {
-  return readIncidents<Incident[]>('/api/incidents', signal)
+function incidentVpcQuery(vpcId?: string) {
+  return vpcId ? '?' + new URLSearchParams({ vpc_id: vpcId }) : ''
 }
 
-export function getIncident(id: string, signal: AbortSignal) {
-  return readIncidents<IncidentDetail>(`/api/incidents/${encodeURIComponent(id)}`, signal)
+export function listIncidents(signal: AbortSignal, vpcId?: string) {
+  return readIncidents<Incident[]>('/api/incidents' + incidentVpcQuery(vpcId), signal)
+}
+
+export function getIncident(id: string, signal: AbortSignal, vpcId?: string) {
+  return readIncidents<IncidentDetail>(`/api/incidents/${encodeURIComponent(id)}` + incidentVpcQuery(vpcId), signal)
 }
 
 export function duration(seconds: number | null) {

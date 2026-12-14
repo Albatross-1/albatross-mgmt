@@ -9,32 +9,39 @@ import { usePageVisible } from '../../observations/visibility'
 import { RotateCw, Wrench, ShieldCheck } from 'lucide-react'
 import './recovery.css'
 
-export function useRecoveryQuery<T>(path?: string) {
-  const [result, setResult] = useState<{ path: string; data?: T; error?: string }>()
+export function useRecoveryQuery<T>(path?: string, scope = path, accept?: (data: T) => boolean) {
+  const [result, setResult] = useState<{ scope?: string; path: string; data?: T; error?: string }>()
   const visible = usePageVisible()
   const [revision, setRevision] = useState(0)
+  const [settledRevision, setSettledRevision] = useState(0)
   useEffect(() => {
     if (!path || !visible) return
     const controller = new AbortController()
     let timer: number | undefined
     async function poll(url: string) {
       try {
-        const data = await recoveryRequest<T>(url, { signal: controller.signal })
-        if (!controller.signal.aborted) setResult({ path: url, data })
+        const data = await recoveryRequest<T>(url, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)]) })
+        if (accept && !accept(data)) throw new Error('선택한 VPC의 복구 기록을 확인할 수 없습니다.')
+        if (!controller.signal.aborted) setResult({ scope, path: url, data })
       } catch (error) {
         if (!controller.signal.aborted) {
-          setResult({ path: url, error: error instanceof Error ? error.message : '복구 상태 조회 실패' })
+          setResult((previous) => ({ scope, path: url, data: previous?.scope === scope && previous?.path === url ? previous.data : undefined,
+            error: error instanceof Error ? error.message : '복구 상태 조회 실패' }))
         }
       }
-      if (!controller.signal.aborted) timer = window.setTimeout(() => void poll(url), healthPollInterval)
+      if (!controller.signal.aborted) {
+        setSettledRevision(revision)
+        timer = window.setTimeout(() => void poll(url), healthPollInterval)
+      }
     }
     void poll(path)
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [path, revision, visible])
+  }, [path, scope, revision, visible, accept])
   return {
-    data: result?.path === path ? result?.data : undefined,
-    error: result?.path === path ? result?.error : undefined,
-    refresh: () => { setResult(undefined); setRevision((value) => value + 1) },
+    data: result?.scope === scope && result?.path === path ? result?.data : undefined,
+    error: result?.scope === scope && result?.path === path ? result?.error : undefined,
+    refreshing: revision !== settledRevision,
+    refresh: () => setRevision((value) => value + 1),
   }
 }
 

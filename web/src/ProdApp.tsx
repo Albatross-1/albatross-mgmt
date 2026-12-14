@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState } from 'react'
+import { LoadingPanel, LoadingRows } from './components/PanelLoading'
 import type { ReactNode } from 'react'
 import { AppShell, navigate, useRoute } from './AppShell'
 import { AwsLoginNotice, useAwsConnection } from './features/auth/AwsLoginNotice'
@@ -23,7 +24,7 @@ import type { OperationGuidance } from './operationGuidance'
 const LiveReports = lazy(() => import('./features/reports/LiveReports').then(({ LiveReports }) => ({ default: LiveReports })))
 
 export default function ProdApp({ account }: { account: ReactNode }) {
-  const { page } = useRoute('home')
+  const { page, incidentReport } = useRoute('home')
   const directory = useStackDirectory()
   const aws = useAwsConnection()
   const awsNotice = <AwsLoginNotice page={page} connection={aws} />
@@ -49,14 +50,22 @@ export default function ProdApp({ account }: { account: ReactNode }) {
       <button type="button" className="btn btn-text ops-button" onClick={() => directory.refresh()}>다시 불러오기</button></p>}</>} />
   return <OperationToastSoundProvider><AppShell page={page} environment="prod" account={account}>
     {page === 'home' ? <ManagementHome stacks={directory.stacks} directoryLoading={directory.loading} directoryError={directory.error}
-      awsNotice={awsNotice} awsAvailable={aws.available} awsVersion={aws.version}
+      awsNotice={awsNotice} awsAvailable={aws.available} awsChecking={aws.status === 'checking'} awsVersion={aws.version}
       onSelectStack={(id) => { directory.select(id); navigate('overview') }} />
       : page === 'costs' ? <div className="page">
         <header className="page-heading"><h1 tabIndex={-1}>AWS 비용</h1></header>
         {awsNotice}
         <AwsPricingPanel />
       </div>
-      : !managementVisible && (directory.loading ? <p className="panel-body subtle" role="status">AWS 환경 목록을 불러오는 중입니다.</p>
+      : !managementVisible && (directory.loading ? <div className="page">
+          <header className="page-heading"><h1 tabIndex={-1}>{page === 'audit' ? 'CCE 점검'
+            : page === 'incidents' ? '장애 타임라인' : incidentReport ? '통합 사고 보고서' : '점검 보고서'}</h1></header>
+          <LoadingRows label="AWS 환경 목록 조회 중" count={1} />
+          {page === 'audit' ? <div className="console-audit-grid">
+            <LoadingPanel label="Git 점검 스크립트 조회 중" count={4} />
+            <LoadingPanel label="점검 상태 조회 중" count={4} />
+          </div> : <LoadingPanel label="기록 조회 중" count={8} />}
+        </div>
         : <section className="card panel live-waiting" role="alert">
           <p>{directory.error}</p>
           <button type="button" className="btn btn-outline ops-button" onClick={() => directory.refresh()}>다시 불러오기</button>
@@ -106,7 +115,7 @@ function ManagementViews({ visible, stack, renderSelector, awsAvailable, awsVers
           <div className="page report-page">
             <header className="page-heading"><h1 tabIndex={-1}>점검 보고서</h1></header>
             {stackSelector}
-            <Suspense fallback={<p className="panel-body subtle" role="status">보고서 화면 준비 중</p>}>
+            <Suspense fallback={<LoadingPanel label="보고서 화면 준비 중" count={8} />}>
               <LiveReports preferredNodeId={selection.reportNodeId} onSelect={selectReportNode} onAuditRequested={openAudit} />
             </Suspense>
           </div>

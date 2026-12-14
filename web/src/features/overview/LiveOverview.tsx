@@ -1,3 +1,4 @@
+import { LoadingRows } from '../../components/PanelLoading'
 import { ManualRecoveryControl } from '../recovery/ManualRecoveryControl'
 import { recoveryActionForDetails } from '../recovery/manualRecovery'
 import { Activity, ChevronDown, Cloud, ExternalLink, RefreshCw, Server, ShieldCheck, TriangleAlert } from 'lucide-react'
@@ -538,8 +539,10 @@ function LiveOverviewContent({ vmware, active, stack, onAudit, awsAvailable, aws
       nodeMonitoring.get(node.id) ?? healthFailure, lifecycle) }
   }
 
+  const awaitingInventory = awsAvailable && loading && !inventory && !error
   const infrastructure: ResourceStatus = progressStatus ?? (error ? { label: '인프라 조회 불가', tone: 'muted' }
-    : inventory?.vpc ? { label: '인프라 관측 확인', tone: 'good' } : { label: '인프라 미구성', tone: 'muted' })
+    : awaitingInventory ? { label: '인프라 조회 중', tone: 'blue' }
+      : inventory?.vpc ? { label: '인프라 관측 확인', tone: 'good' } : { label: '인프라 미구성', tone: 'muted' })
   const zones = [...serviceHealth.byZone].filter(([, { status }]) => status !== 'not_monitored')
     .sort(([left], [right]) => compareAvailabilityZones(left, right))
 
@@ -557,10 +560,6 @@ function LiveOverviewContent({ vmware, active, stack, onAudit, awsAvailable, aws
       {error && <div className="live-notice" role="alert"><TriangleAlert size={18} aria-hidden="true" /><div>
         <strong>{inventory ? '마지막으로 확인한 구성도를 표시합니다.' : 'AWS 인벤토리를 불러오지 못했습니다.'}</strong><p>{error}</p>
       </div></div>}
-      {awsAvailable && !inventory && !error && <div className="card panel console-inventory-loading" role="status">
-        <ResourceMark status={{ label: 'AWS 인벤토리 조회 중', tone: 'blue' }} />
-        <span className="visually-hidden">AWS 인벤토리 조회 중</span>
-      </div>}
       {stack?.vpc_mode === 'existing' && !terraformAvailable && <div className="live-notice">
         <Cloud size={18} aria-hidden="true" /><div><strong>관측 전용 VPC</strong>
           <p>이 VPC의 AWS 리소스를 조회합니다. 운영 Plan을 실행하려면 호환되는 Terraform 구성을 연결하세요.</p></div>
@@ -573,18 +572,18 @@ function LiveOverviewContent({ vmware, active, stack, onAudit, awsAvailable, aws
           prerequisite={operationPrerequisite ?? (terraformAvailable ? undefined : operationGuidance('stack_observation_only'))}
           onRun={acceptTerraform} onApplyPending={setApplyPending} onPlanningChange={setPlanPending} onBusyChange={setTerraformBusy}
           onViewConsole={viewTerraformConsole} />} />
-      {awsAvailable && (inventory || error) && <StackMonitoring infrastructure={infrastructure} zones={zones}
+      {awsAvailable && <StackMonitoring infrastructure={infrastructure} zones={zones}
         hasVpc={Boolean(inventory?.vpc)} failed={Boolean(serviceHealth.error)} />}
-      {inventory?.vpc && !provisioning && <InventorySummary
-        localCount={vmware.nodes.length}
-        health={inventory.instances.map(computeFor)}
-        services={inventory.instances.flatMap((node) => {
+      {(inventory?.vpc && !provisioning || awsAvailable && stack?.vpc_id && !inventory?.vpc) && <InventorySummary
+        localCount={vmware.nodes.length} observed={Boolean(inventory?.vpc)} loading={awaitingInventory}
+        health={(inventory?.instances ?? []).map(computeFor)}
+        services={(inventory?.instances ?? []).flatMap((node) => {
           const { service } = statusFor(node)
           return service ? [service] : []
         })}
       />}
       {vmware.error && <p className="panel-body subtle" role="alert">{vmware.error}</p>}
-      {(inventory?.vpc || vmware.nodes.length > 0) && (
+      {(inventory?.vpc || vmware.nodes.length > 0) ? (
         <OverviewWorkbench selection={selection} detailTitle={witness ? 'EC2 상세' : undefined} onClose={closeDetails} map={<ArchitectureMap inventory={inventory} traffic={mapTraffic} backup={backup}
           local={vmware.nodes} serviceNamesByNode={serviceNamesByNode} databaseLinks={databaseLinks}
           selection={selection} onSelect={setSelection} nodeStatus={statusFor} nodeRequests={requestsFor} />}>
@@ -618,7 +617,12 @@ function LiveOverviewContent({ vmware, active, stack, onAudit, awsAvailable, aws
             {active && stackId && selection.kind === 'alb' && <ServiceLogsPanel key={selection.id} stackId={stackId} kinds={['proxy']} />}
           </>}
         </OverviewWorkbench>
-      )}
+      ) : awsAvailable && stack && <section className="card panel console-map-placeholder" aria-labelledby="overview-map-placeholder-title" aria-busy={awaitingInventory}>
+        <header className="panel-heading"><h2 id="overview-map-placeholder-title">AWS 구성도</h2></header>
+        {awaitingInventory ? <div className="panel-body console-map-placeholder-grid">
+          <LoadingRows label="AWS 구성도 조회 중" /><LoadingRows label="가용 영역 조회 중" />
+        </div> : <p className="panel-body subtle" role="status">{error ? 'AWS 구성도를 확인하지 못했습니다.' : '아직 표시할 AWS 리소스가 없습니다.'}</p>}
+      </section>}
       <div className="console-observation-grid">
         {stackId && <InfrastructureConsole key={'infrastructure-console:' + stackId} stackId={stackId}
           active={active} openRequest={consoleRequest} watchDestroyRun={ownedTerraform?.action === 'destroy' ? ownedTerraform.id : undefined}
@@ -653,28 +657,32 @@ function StackMonitoring({ infrastructure, zones, hasVpc, failed }: {
   </section>
 }
 
-function InventorySummary({ localCount, health, services }: { localCount: number; health: NodeStatus[]; services: NodeStatus[] }) {
+function InventorySummary({ localCount, health, services, observed, loading }: {
+  localCount: number; health: NodeStatus[]; services: NodeStatus[]; observed: boolean; loading: boolean
+}) {
   const total = health.length
+  const awaiting: ResourceStatus | undefined = observed ? undefined : loading
+    ? { label: 'AWS 서버 요약 조회 중', tone: 'blue' } : { label: 'AWS 서버 미확인', tone: 'muted' }
 
   return (
-    <section className="summary-strip overview-summary console-live-summary" aria-label="운영 요약">
+    <section className="summary-strip overview-summary console-live-summary" aria-label="운영 요약" aria-busy={loading}>
       <section className="stat">
         <h2><Server size={16} aria-hidden="true" />등록된 서버</h2>
-        <div className="console-summary-reading"><strong>{total + localCount}대</strong><small>AWS {total} · VMware {localCount}</small></div>
+        <div className="console-summary-reading"><strong>{observed ? `${total + localCount}대` : '—'}</strong><small>AWS {observed ? total : '—'} · VMware {localCount}</small></div>
       </section>
-      <SummaryCheck title="AWS EC2 검사" icon={<Server size={16} aria-hidden="true" />} checks={health} />
-      <SummaryCheck title="AWS 서비스 응답" icon={<Activity size={16} aria-hidden="true" />} checks={services} />
+      <SummaryCheck title="AWS EC2 검사" icon={<Server size={16} aria-hidden="true" />} checks={health} awaiting={awaiting} />
+      <SummaryCheck title="AWS 서비스 응답" icon={<Activity size={16} aria-hidden="true" />} checks={services} awaiting={awaiting} />
     </section>
   )
 }
 
-function SummaryCheck({ title, icon, checks }: { title: string; icon: ReactNode; checks: NodeStatus[] }) {
+function SummaryCheck({ title, icon, checks, awaiting }: { title: string; icon: ReactNode; checks: NodeStatus[]; awaiting?: ResourceStatus }) {
   const good = checks.filter(({ tone }) => tone === 'good').length
   const failed = checks.find(({ tone }) => tone === 'bad')
   const status: ResourceStatus = failed ? { ...failed, tone: 'bad' }
     : good && good === checks.length ? { label: '전체 확인', tone: 'good' } : { label: '일부 또는 전체 확인 대기', tone: 'muted' }
   return <section className="stat">
     <h2>{icon}{title}</h2>
-    <div className="console-summary-reading"><strong>{good} / {checks.length}</strong><ResourceMark status={status} /></div>
+    <div className="console-summary-reading"><strong>{awaiting ? '—' : `${good} / ${checks.length}`}</strong><ResourceMark status={awaiting ?? status} /></div>
   </section>
 }

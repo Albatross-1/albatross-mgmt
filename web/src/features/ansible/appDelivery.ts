@@ -4,7 +4,7 @@ export type Policy = {
   latest?: string | null; checked?: string | null; reason?: string | null
 }
 type Status = 'queued' | 'running' | 'succeeded' | 'failed'
-type Job = { id: string; role: Role; revision: string; status: Status; updated: string }
+export type Job = { id: string; role: Role; revision: string; status: Status; updated: string }
 export type Delivery = { vpc_id: string; apps: Policy[]; history: Job[] }
 export const names = { web: 'Web', api: 'FastAPI' }
 export const labels = { queued: '접수', running: '배포 중', succeeded: '배포 완료', failed: '배포 실패' }
@@ -24,4 +24,8 @@ export function summary(policy: Policy, history: Job[]) {
 export function changes(before: Job[], after: Job[]) {
   return after.filter(job => !before.some(old => old.id === job.id &&
     (old.status === job.status || (progress(old) && progress(job)))))
+}
+
+export function latestDeliveryJobs(history: readonly Job[]) {
+  return [...history].sort((left, right) => Date.parse(right.updated) - Date.parse(left.updated))
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { counts, itemAction, remedyCommand, savedReport } from '../src/features/reports/reportDocument.ts'
+import { counts, findingSummary, itemAction, latestReportsByNode, remedyCommand, savedReport } from '../src/features/reports/reportDocument.ts'
 
 test('the report shows the current control and its own verification time', () => {
   const current = { code: 'WEB-16', scope: 'Nginx', status: 'pass', title: '서버 버전 제한', evidence: '버전 비표시', checked_at: '2026-11-26T07:00:01Z' }
@@ -58,4 +58,44 @@ test('DBMS remediation commands need the CCE-DBMS snapshot SHA', () => {
   const row = { code: 'D-08', assetId: 'db-a', guide: { remediable: true, fix_revision: sha } }
   assert.equal(remedyCommand(row), `ansible-playbook -i deployment.json remediate-kisa.yml --limit 'db-a' -e kisa_control=D-08 -e kisa_cce_sha=${sha}`)
   assert.equal(remedyCommand({ ...row, guide: { remediable: true } }), undefined)
+})
+
+test('report choices use the latest success per server ID even with retries and duplicate names', () => {
+  const completed = { id: 'a2', node_id: 'node-a', node_name: 'web', state: 'succeeded' }
+  const other = { ...completed, id: 'b1', node_id: 'node-b' }
+  const runs = [
+    { ...completed, id: 'a4', state: 'running' },
+    { ...completed, id: 'a3', state: 'failed' },
+    completed, other, { ...completed, id: 'a1' },
+  ]
+  assert.deepEqual(latestReportsByNode(runs), [completed, other])
+  assert.deepEqual(latestReportsByNode(runs.slice(0, 2)), [])
+})
+
+test('the detail panel uses recorded evidence, remediation and check in reading order', () => {
+  const evidence = '실제 점검 결과\n'.repeat(80) + '끝'
+  const guide = { remediation: '설정 안내\n  두 번째 줄', check: '  현재 값과 정책 대조', method: 'automatic' }
+  const row = { status: 'fail', guide, evidence }
+  assert.deepEqual(findingSummary(row), { label: '취약 근거', evidence, remedy: guide.remediation, check: guide.check })
+  assert.equal(findingSummary({ ...row, status: 'pass' }).remedy, undefined)
+  assert.equal(findingSummary({ ...row, status: 'pass' }).check, guide.check)
+})
+
+test('a missing guide or evidence cannot turn into a made-up cause or action', () => {
+  const item = findingSummary({ status: 'fail', evidence: '  ' })
+  assert.equal(item.evidence, '저장된 점검 근거가 없습니다.')
+  assert.equal(item.remedy, '등록된 조치 방법이 없습니다.')
+  assert.match(item.check, /다시 점검/)
+})
+
+test('manual, unconfirmed, excluded and error results do not imply a vulnerability', () => {
+  for (const [assessment, label] of [['manual', '확인할 내용'], ['error', '점검 오류'],
+    ['not_applicable', '제외 사유'], [undefined, '미확인 사유']]) {
+    const item = findingSummary({ status: 'unknown', assessment, evidence: '근거', guide: {
+      check: '점검 기준', remediation: '취약할 때의 조치', method: 'automatic',
+    } })
+    assert.equal(item.label, label)
+    assert.equal(item.remedy, undefined)
+    assert.equal(item.check, assessment === 'not_applicable' ? undefined : '점검 기준')
+  }
 })

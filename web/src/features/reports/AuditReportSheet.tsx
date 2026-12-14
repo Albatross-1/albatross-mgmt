@@ -1,11 +1,13 @@
 import type { ColDef } from 'ag-grid-community'
 import type { CustomCellRendererProps } from 'ag-grid-react'
-import { Clipboard, ClipboardCheck, FileText, ListChecks, Search, Server } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { ChevronDown, CircleAlert, Clipboard, ClipboardCheck, FileText, ListChecks, Search, Server, Wrench } from 'lucide-react'
+import { useId, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
+import { RecordPager } from '../../components/RecordPager'
+import { paginate } from '../../components/pagination'
 import { DataGrid } from '../../components/DataGrid'
 import type { Verdict } from '../audit/auditApi'
-import { assessmentLabels, counts, displayedVerdict, isWeb16, itemAction, itemAssessment, itemCategory, itemCode, itemMethod, itemRecheck, itemSource, remedyCommand, reportGroups, verdicts } from './reportDocument'
+import { assessmentLabels, counts, displayedVerdict, findingSummary, isWeb16, itemAction, itemAssessment, itemCategory, itemCode, itemMethod, itemRecheck, itemSource, remedyCommand, reportGroups, verdicts } from './reportDocument'
 import type { ReportDocument, ReportRow } from './reportDocument'
 import { formatDateTime } from '../../utils/time'
 import { StatusMark } from '../../components/visuals'
@@ -26,6 +28,8 @@ const resultColumns: ColDef<ReportRow>[] = [
   },
 ]
 
+const mobilePageSize = 5
+
 const sheets = [
   { id: 'summary', label: '종합 결과', icon: FileText },
   { id: 'assets', label: '자산목록', icon: Server },
@@ -43,6 +47,10 @@ const filters: { id: ReportFilter; label: string }[] = [
 ]
 
 function ReportDetail({ row, assetName, fixAction }: { row: ReportRow; assetName?: string; fixAction?: ReactNode }) {
+  const summary = findingSummary(row)
+  const [expanded, setExpanded] = useState(false)
+  const detailId = useId()
+  const EvidenceIcon = row.status === 'fail' ? CircleAlert : FileText
   const [copied, setCopied] = useState<'plan' | 'apply'>()
   const [copyFailed, setCopyFailed] = useState(false)
   const plan = row.status === 'fail' && !fixAction ? remedyCommand(row) : undefined
@@ -61,33 +69,51 @@ function ReportDetail({ row, assetName, fixAction }: { row: ReportRow; assetName
   return (
     <aside className="report-detail" aria-label="선택한 항목의 상세 결과">
       <header className="report-detail-head">
-        <div className="report-detail-meta">
-          <code className="report-control">{itemCode(row)}</code>
-          {row.guide?.severity && <span className="report-severity">중요도 {row.guide.severity}</span>}
-          <VerdictBadge row={row} />
-          {row.status !== 'unknown' && itemAssessment(row) && <small className="report-severity">{itemMethod(row)}</small>}
+        <div className="report-detail-top">
+          <div className="report-detail-meta">
+            <VerdictBadge row={row} />
+            <code className="report-control">{itemCode(row)}</code>
+            {row.guide?.severity && <span className="report-severity">중요도 {row.guide.severity}</span>}
+          </div>
+          <button className="btn btn-text ops-button report-expand" type="button" aria-expanded={expanded}
+            aria-controls={detailId} onClick={() => setExpanded(!expanded)}>
+            {expanded ? '접기' : '전체 보기'}<ChevronDown size={15} aria-hidden="true" />
+          </button>
         </div>
         <h3>{row.title}</h3>
-        <div className="report-detail-context">
-          <span>{[assetName, row.scope, itemCategory(row)].filter(Boolean).join(' · ')}</span>
-          {row.checked_at && <time dateTime={row.checked_at}>점검 {formatDateTime(Date.parse(row.checked_at))} KST</time>}
-        </div>
+        {assetName && <span className="report-detail-asset">{assetName}</span>}
       </header>
-      <dl className="report-evidence">
-        <div><dt>현황 · 근거</dt><dd className="report-observation">{row.evidence || '저장된 근거 없음'}</dd></div>
-      </dl>
-      {fixAction}
-      <dl className="report-evidence">
-        {row.guide && <div><dt>점검 방법</dt><dd>{row.guide.check}</dd></div>}
-        {row.guide && <div className="report-remedy">
-          <dt>조치 방법 <small>{itemAction(row)}</small></dt>
-          <dd>{row.guide.remediation}</dd>
-        </div>}
-        {row.guide && <div>
-          <dt>재점검</dt>
-          <dd>{itemRecheck(row)}</dd>
-        </div>}
-      </dl>
+      <div id={detailId} className="report-reading" data-expanded={expanded}>
+        <dl className="report-facts">
+          <div className={'report-finding ' + displayedVerdict(row).tone}>
+            <dt><EvidenceIcon size={16} aria-hidden="true" />{summary.label}</dt>
+            <dd className="report-observation">{summary.evidence}</dd>
+          </div>
+          {summary.remedy && <div>
+            <dt><Wrench size={16} aria-hidden="true" />조치 방법</dt>
+            <dd>{summary.remedy}</dd>
+          </div>}
+          {summary.check && <div>
+            <dt><ClipboardCheck size={16} aria-hidden="true" />확인 방법</dt>
+            <dd>{summary.check}</dd>
+          </div>}
+        </dl>
+        {expanded && <dl className="report-extra">
+          <div><dt>점검 범위</dt><dd>{row.scope} · {itemCategory(row)}</dd></div>
+          {itemAssessment(row) && <div><dt>판정 방식</dt><dd>{itemMethod(row)}</dd></div>}
+          {row.guide && !summary.check && <div><dt>점검 기준</dt><dd>{row.guide.check}</dd></div>}
+          {row.guide && !summary.remedy && <div><dt>취약 시 조치</dt><dd>{row.guide.remediation}</dd></div>}
+          {row.status === 'fail' && row.guide && <>
+            <div><dt>조치 방식</dt><dd>{itemAction(row)}</dd></div>
+            <div><dt>재점검</dt><dd>{itemRecheck(row)}</dd></div>
+          </>}
+          {(row.guide || row.cce) && <div><dt>출처</dt><dd>{itemSource(row)}</dd></div>}
+        </dl>}
+      </div>
+      <footer className="report-detail-footer">
+        {fixAction}
+        {row.checked_at && <time dateTime={row.checked_at}>점검 {formatDateTime(Date.parse(row.checked_at))} KST</time>}
+      </footer>
       {plan && apply && (
         <details className="report-command">
           <summary>항목별 Ansible 명령</summary>
@@ -103,7 +129,6 @@ function ReportDetail({ row, assetName, fixAction }: { row: ReportRow; assetName
           {copyFailed && <p role="status">명령을 선택해 직접 복사할 수 있습니다.</p>}
         </details>
       )}
-      {row.guide && <footer className="report-reference">{itemSource(row)}</footer>}
     </aside>
   )
 }
@@ -130,6 +155,8 @@ export function AuditReportSheet({ report, highlightWeb16, renderWeb16, renderFi
   }, [report.rows, filter, scope, method, query])
   const pinned = fixDialogRow ? report.rows.find((row) => row.id === fixDialogRow) : undefined
   const active = pinned ?? rows.find((row) => row.id === activeId) ?? (highlightWeb16 ? rows.find(isWeb16) : undefined) ?? rows.find((row) => row.status === 'fail') ?? rows[0]
+  const activeIndex = rows.findIndex((row) => row.id === active?.id)
+  const mobile = paginate(rows, Math.floor(activeIndex / mobilePageSize), mobilePageSize)
   const filtered = filter !== 'all' || Boolean(scope) || Boolean(method) || Boolean(query.trim())
   const name = report.assets.length === 1 ? report.assets[0].name : `자산 ${report.assets.length}대`
 
@@ -222,11 +249,15 @@ export function AuditReportSheet({ report, highlightWeb16, renderWeb16, renderFi
               <DataGrid rows={rows} columns={resultColumns} label="항목별 판정" height={Math.min(548, Math.max(128, rows.length * 42 + 46))}
                 onActivate={(row) => setActiveId(row.id)} activeId={active?.id} />
             </div>
-            <ul className="report-mobile-list" aria-label="항목별 판정">
-              {rows.map((row) => <li key={row.id}><button type="button" aria-pressed={row.id === active?.id} onClick={() => setActiveId(row.id)}>
-                <span><code>{itemCode(row)}</code><strong>{row.title}</strong></span><VerdictBadge row={row} />
-              </button></li>)}
-            </ul>
+            {rows.length > 0 && <div className="report-mobile-results">
+              <RecordPager label="점검 항목" page={mobile.page} pages={mobile.pages}
+                onPage={(page) => setActiveId(rows[page * mobilePageSize]?.id)} />
+              <ul className="report-mobile-list" aria-label="항목별 판정">
+                {mobile.items.map((row) => <li key={row.id}><button type="button" aria-pressed={row.id === active?.id} onClick={() => setActiveId(row.id)}>
+                  <span><code>{itemCode(row)}</code><strong>{row.title}</strong></span><VerdictBadge row={row} />
+                </button></li>)}
+              </ul>
+            </div>}
           </div>
           {active ? <ReportDetail key={active.id} row={active} assetName={report.assets.length > 1 ? names.get(active.assetId) : undefined}
             fixAction={renderWeb16 && isWeb16(active) && active.status === 'fail' ? renderWeb16?.(active) : renderFix?.(active, (open) => setFixDialogRow(open ? active.id : undefined))} /> :

@@ -11,6 +11,7 @@ import os
 import re
 import secrets
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
@@ -24,7 +25,8 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from app.ansible_workflow import (
-    BACKUP_REASONS, DELIVERY_SECONDS, INSTANCE_ID, MISSING_OBJECT, STOP_BACKUP_STEP, BackupError, BackupSkipped,
+    BACKUP_REASONS, DELIVERY_SECONDS, INSTANCE_ID, MISSING_OBJECT, STOP_BACKUP_STEP, TEAM_VERSION,
+    BackupError, BackupSkipped,
     DeploymentStore, WorkflowError, action_allowed, aws_backup_error, backups_disabled, create_backup, digest,
     ec2_checks_ok, last_stop_backup, manual_start_allowed, pinned_source, registered_backup_bucket, scoped_instance,
     shown_backup,
@@ -492,6 +494,32 @@ class Worker:
             "aws_home": str(aws), "aws_config": str(aws / "config"),
             "aws_credentials": str(aws / "credentials"), "aws_profile": automatic["aws_profile"],
         }
+
+    def observe_console_release(self):
+        # team-compose replaces this marker only after the candidate passes its health and image checks.
+        releases = self.ops / "releases"
+        active = releases / "active-compose.json"
+        try:
+            stat = active.stat()
+            key = (stat.st_ino, stat.st_mtime_ns)
+            if key == getattr(self, "_release_marker", None):
+                return
+            if not active.is_file() or active.is_symlink() or stat.st_size > 65536:
+                return
+            version = json.loads(active.read_bytes())["version"]
+            if not TEAM_VERSION.fullmatch(version):
+                return
+            path = releases / version / "release.json"
+            if not path.is_file() or path.resolve() != path or path.stat().st_size > 16384:
+                return
+            manifest = json.loads(path.read_bytes())
+            if active.stat().st_ino != stat.st_ino:
+                return
+            self.workspace.record_console_release(version, manifest)
+            self._release_marker = key
+        except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
+            # Missing or incompatible metadata must not stop deployment or recovery.
+            return
 
     def refresh_stacks(self, jobs):
         if not self.automatic:
@@ -1690,6 +1718,7 @@ def main():
             next_refresh = 0
             while not stopped:
                 if time.monotonic() >= next_refresh:
+                    worker.observe_console_release()
                     worker.refresh_stacks(jobs)
                     worker.workspace.recovery_heartbeat(worker.stacks, automatic=True)
                     next_refresh = time.monotonic() + 5
