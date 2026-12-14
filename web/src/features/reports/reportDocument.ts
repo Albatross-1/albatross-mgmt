@@ -87,6 +87,35 @@ export function itemRecheck(row: ReportRow) {
   return row.guide.method === 'manual' ? '조치 후 같은 점검 방법으로 확인하고 변경 근거를 기록합니다.' : '같은 범위를 재점검해 현재 설정과 판정을 확인합니다.'
 }
 
+function evidenceLabel(row: ReportRow) {
+  if (row.status === 'fail') return '취약 근거'
+  if (row.status === 'pass') return '판정 근거'
+  switch (itemAssessment(row)) {
+    case 'not_applicable': return '제외 사유'
+    case 'error': return '점검 오류'
+    case 'manual': return '확인할 내용'
+    default: return '미확인 사유'
+  }
+}
+
+function recordedText(value?: string) {
+  return value?.trim() ? value : undefined
+}
+
+export function findingSummary(row: ReportRow) {
+  const method = itemAssessment(row)
+  const remedy = recordedText(row.guide?.remediation) ?? recordedText(row.guide?.fix?.description)
+  const check = recordedText(row.guide?.check) ?? (method === 'manual'
+    ? '운영 기준과 현재 설정을 직접 대조하세요.'
+    : '같은 범위를 다시 점검해 이 항목의 판정을 확인하세요.')
+  return {
+    label: evidenceLabel(row),
+    evidence: recordedText(row.evidence) ?? '저장된 점검 근거가 없습니다.',
+    remedy: row.status === 'fail' ? remedy ?? '등록된 조치 방법이 없습니다.' : undefined,
+    check: row.status === 'unknown' && method === 'not_applicable' ? undefined : check,
+  }
+}
+
 export function counts(rows: ReportRow[]) {
   const result = { pass: 0, fail: 0, unknown: 0, not_applicable: 0, total: rows.length }
   for (const row of rows) {
