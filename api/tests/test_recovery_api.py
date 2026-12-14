@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 from contextlib import nullcontext
+from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -122,7 +123,8 @@ class RecoveryApiTests(TestCase):
         name, port = ("Nginx", 80) if role == "web" else ("FastAPI", 8000)
         self.ec2.describe_instances.return_value = aws_instance(role=role, state="running")
         self.monitoring.return_value.services = [
-            SimpleNamespace(kind="service", state=state, node_id=INSTANCE, name=name),
+            SimpleNamespace(kind="service", state=state, node_id=INSTANCE, name=name,
+                            sample_at=datetime.now(UTC).timestamp() - 20),
         ]
         group = "fixture-service-group"
         self.traffic.return_value = SimpleNamespace(
@@ -156,12 +158,17 @@ class RecoveryApiTests(TestCase):
         previous = poll({})
         self.assertTrue(previous)
         self.assertEqual(self.store.recent_recovery("fixture"), [])
+        first = self.monitoring.return_value.services[0].sample_at
+        previous = poll(previous)  # Same scrape, even though ALB is still unhealthy.
+        self.assertEqual(self.store.recent_recovery("fixture"), [])
+        self.monitoring.return_value.services[0].sample_at += 15
         poll(previous)
         [run] = self.expect(self.client.get(BASE + "/runs"), 200)["runs"]
         self.assertEqual((run["instance_id"], run["action"], run["trigger_kind"], run["status"]),
                          (INSTANCE, "restart_nginx", "automatic", "queued"))
         self.assertEqual(run["evidence"]["server_name"], "web-a")
-        self.assertLessEqual(run["evidence"]["first_observed_at"], run["evidence"]["observed_at"])
+        self.assertEqual(run["evidence"]["first_observed_at"], datetime.fromtimestamp(first, UTC).isoformat())
+        self.assertEqual(run["evidence"]["observed_at"], datetime.fromtimestamp(first + 15, UTC).isoformat())
         self.assertTrue(self.expect(self.set_policy(1, maintenance=True), 200)["maintenance"])
         self.assertIsNone(self.store.claim_recovery("fixture"))
         self.assertEqual(self.store.recovery_run("fixture", run["run_id"])["code"], "maintenance_active")
@@ -175,9 +182,49 @@ class RecoveryApiTests(TestCase):
         self.assertEqual(poll(poll({})), {})
         self.assertEqual(self.store.recent_recovery("fixture"), [])
         self.service_failure("api", "unhealthy")
-        poll(poll({}))
+        previous = poll({})
+        self.monitoring.return_value.services[0].sample_at += 15
+        poll(previous)
         [run] = self.store.recent_recovery("fixture")
         self.assertEqual((run["action"], run["trigger_kind"]), ("restart_fastapi", "automatic"))
+
+    def test_auto_recovery_requires_same_group_and_target_on_distinct_scrapes(self):
+        self.store.recovery_heartbeat(["fixture"], automatic=True)
+        self.service_failure("web", "unhealthy")
+        self.expect(self.set_policy(0), 200)
+        def poll(previous):
+            return recovery_api.poll_automatic_recovery(previous, lambda _: self.ec2, self.monitoring, self.traffic)
+
+        previous = poll({})
+        service = self.monitoring.return_value.services[0]
+        traffic = self.traffic.return_value
+        service.sample_at += 5
+        traffic.edges[0].groups[0].arn = traffic.health[0].group_arn = "new-group"
+        previous = poll(previous)
+        service.sample_at += 5
+        traffic.health[0].targets[0].id = IP
+        previous = poll(previous)
+        self.assertEqual(self.store.recent_recovery("fixture"), [])
+        service.sample_at += 5
+        poll(previous)
+        [run] = self.store.recent_recovery("fixture")
+        self.assertEqual(json.loads(run["targets"]),
+                         [{"id": IP, "arn": "new-group", "port": 80, "state": "unhealthy"}])
+
+    def test_missing_or_older_scrape_does_not_count_as_another_failure(self):
+        self.store.recovery_heartbeat(["fixture"], automatic=True)
+        self.service_failure("web", "unhealthy")
+        self.expect(self.set_policy(0), 200)
+        def poll(previous):
+            return recovery_api.poll_automatic_recovery(previous, lambda _: self.ec2, self.monitoring, self.traffic)
+
+        first = poll({})
+        service = self.monitoring.return_value.services[0]
+        service.sample_at -= 1
+        self.assertEqual(poll(first), {})
+        service.sample_at = None
+        self.assertEqual(poll(first), {})
+        self.assertEqual(self.store.recent_recovery("fixture"), [])
 
     def test_service_counts_ignore_non_changes_and_are_scoped(self):
         self.service_failure("web", "unhealthy")

@@ -53,3 +53,15 @@ test('shows the server rejection and distinguishes readiness from completion', a
   assert.match(recoveryRunMessage({ status: 'running', code: 'ec2_checks_pending' }), /대기 중/)
   assert.match(recoveryRunMessage({ status: 'verification_required', code: 'target_health_timeout' }), /확인해야/)
 })
+
+test('rejects unreadable or empty successes without retrying a mutation', async (t) => {
+  const request = t.mock.method(globalThis, 'fetch', async () => new Response('<html>'))
+  await assert.rejects(submitRecovery('stack', 'node', 'restart_nginx', 'key'), /복구 응답/)
+  request.mock.mockImplementation(async () => Response.json(null))
+  await assert.rejects(saveRecoveryPolicy('stack', 'node', 'vpc', { revision: 1 }), /복구 응답/)
+  assert.equal(request.mock.callCount(), 2)
+  for (const { arguments: [, init] } of request.mock.calls) {
+    assert.equal(init.credentials, 'same-origin')
+    assert.equal(init.cache, 'no-store')
+  }
+})

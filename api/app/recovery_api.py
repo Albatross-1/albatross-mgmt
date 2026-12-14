@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import sqlite3
+from datetime import UTC, datetime
 from functools import cache
 from itertools import groupby
 from pathlib import Path
@@ -18,10 +19,12 @@ from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from .ansible_workflow import DeploymentStore, WorkflowError, now
+from .ansible_workflow import (
+    INSTANCE_ID, ROLE_ACTION, SERVICE_LABEL, DeploymentStore, WorkflowError, ec2_checks_ok, now, operation_for,
+    scoped_instance,
+)
 from .auth import require_same_origin, require_session
 from .failover_demo_state import demo_active
-from .recovery_policy import INSTANCE_ID, ROLE_ACTION, SERVICE_LABEL, ec2_checks_ok, operation_for, scoped_instance
 from .service_lifecycle import service_store, terraform_state
 from .stack_state import api_roots, web_state_scope
 from .stacks import StackId, VpcId, selected_stack, web_registry_path
@@ -99,24 +102,25 @@ def bound_state(runner, stack):
 
 
 def evidence_for(stack, instance_id, role, read_health, read_traffic):
-    service = "unknown"
+    service, sample_at = "unknown", None
     try:
         health = read_health(stack)
     except HTTPException:
         pass
     else:
         if getattr(health, "vpc_id", None) not in (None, stack.vpc_id):
-            return service, []
-        states = {row.state for row in health.services if row.node_id == instance_id and row.kind == "service"
-                  and row.name.strip().lower() == SERVICE_LABEL[role]}
-        if len(states) == 1:
-            service = states.pop()
+            return service, [], None
+        readings = [row for row in health.services if row.node_id == instance_id and row.kind == "service"
+                    and row.name.strip().lower() == SERVICE_LABEL[role]]
+        if len(readings) == 1:
+            service = readings[0].state
+            sample_at = getattr(readings[0], "sample_at", None)
     try:
         traffic = read_traffic(stack)
     except (*READ_ERRORS, HTTPException):
-        return service, []
+        return service, [], None
     if traffic.vpc_id != stack.vpc_id:
-        return service, []
+        return service, [], None
     expected_port = 80 if role == "web" else 8000
     groups = {group.arn for edge in traffic.edges for group in edge.groups}
     targets = [
@@ -124,7 +128,7 @@ def evidence_for(stack, instance_id, role, read_health, read_traffic):
         for group in traffic.health if group.group_arn in groups
         for item in group.targets if item.node_id == instance_id and item.port == expected_port
     ]
-    return service, targets
+    return service, targets, sample_at
 
 
 def recovery_context(stack_id):
@@ -187,17 +191,44 @@ def registered_target(stack, runner, instance_id, ec2):
 
 def candidate(stack, runner, instance_id, ec2, read_health, read_traffic):
     state, role, tags, account, state_digest = registered_target(stack, runner, instance_id, ec2)
-    service, targets = "unknown", []
+    service, targets, sample_at = "unknown", [], None
     if state == "running" and role in ROLE_ACTION:
         if not ec2_checks_ok(ec2.describe_instance_status(InstanceIds=[instance_id]), instance_id):
             return None, "ec2_checks_unhealthy", account, role, state_digest, [], {}
-        service, targets = evidence_for(stack, instance_id, role, read_health, read_traffic)
+        service, targets, sample_at = evidence_for(stack, instance_id, role, read_health, read_traffic)
     action, reason = operation_for(state, role, tags, service_state=service,
                                    target_states=[item["state"] for item in targets])
     # Only persist the display name. Never serialize unrelated AWS tags.
     evidence = {"ec2_state": state, "service_state": service, "target_states": [item["state"] for item in targets],
                 "server_name": tags.get("Name", "").strip()[:128], "observed_at": now()}
+    if sample_at is not None:
+        evidence["service_sample_at"] = sample_at
     return action, reason, account, role, state_digest, targets, evidence
+
+
+def repeated_failures(previous, samples, scope, targets, evidence):
+    """Only count a newer Prometheus scrape and the exact same unhealthy ALB registration."""
+    stamp = evidence.get("service_sample_at")
+    if stamp is None:
+        return []
+    tick = monotonic()
+    confirmed = []
+    for target in targets:
+        if target["state"] != "unhealthy":
+            continue
+        key = (*scope, target["arn"], target["id"], target["port"])
+        prior = previous.get(key)
+        if prior and stamp < prior[1]:
+            continue
+        if prior and stamp == prior[1]:
+            samples[key] = prior
+            continue
+        samples[key] = (tick, stamp)
+        if prior and tick - prior[0] <= 4 * AUTO_POLL_SECONDS:
+            confirmed.append(target)
+            evidence["first_observed_at"] = datetime.fromtimestamp(prior[1], UTC).isoformat()
+            evidence["observed_at"] = datetime.fromtimestamp(stamp, UTC).isoformat()
+    return confirmed
 
 
 def poll_automatic_recovery(previous, ec2_client, read_health, read_traffic):
@@ -225,12 +256,10 @@ def poll_automatic_recovery(previous, ec2_client, read_health, read_traffic):
                 if (action is None or action != ROLE_ACTION.get(role) or evidence["service_state"] != "unhealthy"
                         or "unhealthy" not in evidence["target_states"]):
                     continue
-                key = (stack_id, vpc, instance_id, revision, account, digest, action)
-                tick = monotonic()
-                samples[key] = (tick, evidence["observed_at"])
-                if key not in previous or tick - previous[key][0] > 4 * AUTO_POLL_SECONDS:
+                scope = (stack_id, vpc, instance_id, revision, account, digest, action)
+                targets = repeated_failures(previous, samples, scope, targets, evidence)
+                if not targets:
                     continue
-                evidence["first_observed_at"] = previous[key][1]
                 with runner.reserve():
                     if recovery_blocker(stack, store) or not store.recovery_available(stack_id, automatic=True):
                         break

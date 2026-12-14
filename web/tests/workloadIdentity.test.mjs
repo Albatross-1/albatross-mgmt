@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { displayServiceNames, runningServiceNames, webNodesFirst } from '../src/features/overview/workloadIdentity.ts'
+import { runningServiceNames, webNodesFirst } from '../src/features/overview/workloadIdentity.ts'
 
 const node = { id: 'i-current', state: 'running', name: 'web-fastapi', role: 'web' }
 const check = (name, fields = {}) => ({ node_id: node.id, kind: 'service', state: 'healthy', name, ...fields })
@@ -24,13 +24,14 @@ test('ignores previously successful observations for a stopped or pending instan
   }
 })
 
-test('keeps the failed service label without conferring healthy-only permissions', () => {
-  const down = check('Nginx', { state: 'unhealthy' })
-  assert.deepEqual(displayServiceNames(node, [down]), ['NGINX'])
-  assert.deepEqual(runningServiceNames(node, [down]), [])
-  assert.deepEqual(displayServiceNames({ ...node, role: 'api' }, [{ ...down, name: 'FastAPI' }]), ['FastAPI'])
-  assert.deepEqual(displayServiceNames(node, [{ ...down, node_id: 'elsewhere' }, { ...down, state: 'unknown' }]), [])
-  assert.deepEqual(displayServiceNames({ ...node, state: 'stopped' }, [down]), [])
+test('failed services stay out of the card, title and NGINX ordering', () => {
+  for (const name of ['Nginx', 'FastAPI']) {
+    const names = runningServiceNames(node, [check(name, { state: 'unhealthy' })])
+    assert.deepEqual(names, [])
+    const input = [{ id: 'other' }, node]
+    assert.deepEqual(webNodesFirst(input, new Map([[node.id, names]])), input)
+    assert.deepEqual(runningServiceNames(node, [check(name, { state: 'unhealthy' }), check('PostgreSQL')]), ['PostgreSQL'])
+  }
 })
 
 test('places confirmed NGINX nodes first and keeps the other servers in inventory order', () => {

@@ -44,7 +44,7 @@ from .inventory import (
 )
 from .management_host import ManagementHostMetrics, ManagementHostSampler
 from .observations.aws_inventory import observe_vpc_inventory
-from .observations.routes import observe_nginx_recovery, router as observations_router, service_health
+from .observations.routes import observe_nginx_recovery, read_service_health, router as observations_router
 from .recovery_api import make_router as make_recovery_router, observe_service_recovery
 from .observations.settings import monitoring_directory
 from .operations import OperationRuns, read_operation_runs
@@ -195,7 +195,7 @@ def fresh_demo_catalog(stack: StackConfig) -> tuple[AwsInventory, list[Edge]]:
 
 
 def recovery_health(stack):
-    return service_health(Response(), stack)
+    return read_service_health(stack, with_sample_time=True)
 
 
 def recovery_traffic(stack):

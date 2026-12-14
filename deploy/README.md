@@ -58,4 +58,4 @@ MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update
 
 ## 서비스 복구 워커
 
-팀 릴리스에 서비스 복구가 포함되면 호스트 워커가 `example-service-recovery.yml`과 `recovery_policy.py`를 함께 읽습니다. 관리 API와 워커를 같은 릴리스로 갱신하세요. 배포와 복구 작업이 끝난 뒤에 갱신할 수 있습니다. [서비스 복구 확인 방법](../docs/operations/service-recovery.md)
+배포와 복구가 끝나면 기존 `update` 명령으로 관리 API와 호스트 워커를 함께 갱신하세요. 워커는 `ansible_workflow.py`의 복구 규칙과 `example-service-lifecycle.yml`의 `recovery` 태그를 사용합니다. 별도로 복사할 파일은 없습니다. [서비스 복구 확인 방법](../docs/operations/service-recovery.md)

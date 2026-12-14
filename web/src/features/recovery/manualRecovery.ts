@@ -1,3 +1,5 @@
+import { jsonPost, requestJson } from '../../api/client.ts'
+
 export type RecoveryAction = 'start_ec2' | 'restart_nginx' | 'restart_fastapi'
 export type RecoveryRun = {
   run_id: string
@@ -92,7 +94,7 @@ const runMessages: Record<string, string> = {
   target_health_timeout: '해당 노드의 ALB 복귀를 확인해야 합니다.',
   worker_interrupted: '워커가 중단됐습니다. 실제 대상 상태를 확인하세요.',
   queue_expired: '워커가 제한 시간 내에 요청을 가져가지 못했습니다.',
-  target_changed: '접수 뒤 대상 또는 Terraform 상태가 변경됐습니다.',
+  target_changed: '접수 후 ALB 상태나 배포 대상이 바뀌어 복구를 중단했습니다.',
   intent_changed: '접수 뒤 운영 의도가 변경됐습니다.',
   maintenance_active: '점검 모드에서 자동 재시작을 보류했습니다.',
   auto_policy_changed: '자동 재시작 설정이 변경됐습니다.',
@@ -116,22 +118,16 @@ export function recoveryPath(stackId: string) {
   return '/api/stacks/' + encodeURIComponent(stackId) + '/recovery'
 }
 
-export async function recoveryRequest<T>(url: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(url, { ...options, cache: 'no-store' })
-  const payload = await response.json().catch(() => undefined)
-  if (!response.ok) {
-    const message = payload?.detail?.message
-    throw new Error(typeof message === 'string' ? message : '복구 작업 정보를 조회하지 못했습니다.')
-  }
-  return payload as T
+export function recoveryRequest<T>(url: string, options: RequestInit = {}) {
+  return requestJson<T>(url, '복구 작업 정보를 조회하지 못했습니다.', {
+    ...options,
+    invalidResponse: '복구 응답을 읽을 수 없습니다. 최근 작업을 확인하세요.',
+  })
 }
 
 export function submitRecovery(stackId: string, instanceId: string, action: RecoveryAction, request: string) {
-  return recoveryRequest<RecoveryRun>(recoveryPath(stackId) + '/runs', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': request },
-    body: JSON.stringify({ instance_id: instanceId, action }),
-  })
+  return recoveryRequest<RecoveryRun>(recoveryPath(stackId) + '/runs',
+    jsonPost({ instance_id: instanceId, action }, request))
 }
 
 export function saveRecoveryPolicy(stackId: string, instanceId: string, vpc: string, policy: RecoveryPolicy) {

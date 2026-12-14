@@ -53,7 +53,7 @@ import type { AlbTarget, TrafficSnapshot } from '../../observations/trafficData'
 import { useVmwareInventory } from '../../observations/vmwareInventory'
 import { ResourceMark, WorkloadMark } from '../../components/visuals'
 import type { ResourceStatus, Tone } from '../../components/visuals'
-import { displayServiceNames, runningServiceNames, serviceNames } from './workloadIdentity'
+import { runningServiceNames, serviceNames } from './workloadIdentity'
 
 const serviceStates = {
   healthy: { label: '정상', tone: 'good' },
@@ -147,7 +147,6 @@ function InstanceDetails({ instance, subnet, local, statuses, requests, children
   else if (!enrolled) auditHint = '점검 대상 등록 대기'
   else if (!audit.catalog.ready) auditHint = audit.catalog.repositories?.some(({ source }) => source)
     ? '실행할 점검 항목이 없습니다.' : 'Git 스크립트 동기화 필요'
-  const titleNames = instance && !local ? displayServiceNames(instance, services) : workloads
   const nginxScope = enrolled && workloads.includes('NGINX') ? audit.catalog?.scopes?.find(({ id }) => id === 'nginx') : undefined
   const facts = instance ? local ? [
     { label: '노드 ID', value: instance.id },
@@ -175,8 +174,8 @@ function InstanceDetails({ instance, subnet, local, statuses, requests, children
   return (
     <div className="console-inspector-body">
       {instance && <div className="console-selected-service">
-        <WorkloadMark names={titleNames} /><div><h3>{titleNames.join(' · ') || compute}</h3><p>{instance.name ?? instance.id}</p></div>
-        {titleNames.length > 0 && <span className="flow-compute-label">{compute}</span>}
+        <WorkloadMark names={workloads} /><div><h3>{workloads.join(' · ') || compute}</h3><p>{instance.name ?? instance.id}</p></div>
+        {workloads.length > 0 && <span className="flow-compute-label">{compute}</span>}
       </div>}
       {instance ? (
         <div className="live-instance-details console-live-detail">
@@ -400,7 +399,7 @@ function LiveOverviewContent({ vmware, active, stack, onAudit, awsAvailable, aws
     return result
   }, [inventory, lifecycle, nodeMonitoring, serviceHealth.servicesByNode])
   const serviceNamesByNode = useMemo(() => new Map([...(inventory?.instances ?? []), ...vmware.nodes].map((node) =>
-    [node.id, displayServiceNames(node, observedServices.get(node.id))] as const)),
+    [node.id, runningServiceNames(node, observedServices.get(node.id))] as const)),
   [inventory?.instances, vmware.nodes, observedServices])
   const recoveryVpc = active && inventory?.instances.some(({ role }) => role === 'db_restore') ? vpcId : undefined
   const operationRuns = useOperationRuns(recoveryVpc)
@@ -439,7 +438,7 @@ function LiveOverviewContent({ vmware, active, stack, onAudit, awsAvailable, aws
   const audit = useAuditCatalog(active && Boolean(instance) && !witness, false, JSON.stringify([vpcId, selectedId, refreshRequest]))
   const selectedSubnet = inventory?.subnets.find(({ id }) => id === instance?.subnet_id)
   const nodeServices = observedServices.get(instance?.id ?? '') ?? []
-  const workloads = instance ? runningServiceNames(instance, nodeServices) : []
+  const workloads = serviceNamesByNode.get(instance?.id ?? '') ?? []
   const demoHealth = instance && (role === 'web' || role === 'api')
     ? [instance.state, ...nodeServices.filter(row => row.kind === 'service').map(row => row.state).sort(),
         ...(targetsByNode.get(instance.id) ?? []).map(row => row.state).sort()].join('|')

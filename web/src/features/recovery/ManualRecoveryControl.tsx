@@ -117,7 +117,7 @@ export function ManualRecoveryControl({ stackId, vpc, instanceId, name, fallback
         onClick={() => void runRecovery()}><RotateCw size={15} />{recoveryActions[action ?? fallbackAction]}</button>
       <div role="status" className="sr-message">
         {error ?? query.error ?? (target ? recoveryReason(target.reason) : '복구 가능 여부 확인 중')}
-        {policy?.auto_restart && !paused && policy.automatic_available && <p>서비스와 ALB가 연속 2회 응답에 실패하면 자동 복구를 시도합니다. 직접 중지하기 전에 점검을 시작하세요.</p>}
+        {policy?.auto_restart && !paused && policy.automatic_available && <p>서비스와 같은 ALB 대상이 연속 2회 응답에 실패하면 자동 복구를 시도합니다. 직접 중지하기 전에 점검을 시작하세요.</p>}
         {policy && !policy.automatic_available && <p>자동 재시작을 지원하는 호스트 워커를 확인하세요.</p>}
       </div>
       {counts && servicePolicy && <div className="sr-counts">

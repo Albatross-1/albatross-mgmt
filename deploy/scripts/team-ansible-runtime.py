@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import closing, contextmanager
+from datetime import UTC, datetime, timedelta
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,9 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 import time
 
 
+# Must match the worker's queue deadline. This standalone updater runs
+# before the candidate worker has been validated, so it cannot import it.
+RECOVERY_QUEUE_AGE = timedelta(minutes=2)
 WORKER = "albatross-ansible-web.service"
 SSM = "albatross-ssm-paths.service"
 WORKER_ENV = Path("/etc/albatross/ansible-web.env")
@@ -163,11 +167,6 @@ def secure_directory(path, mode=0o700):
 def release_files(source):
     values = {}
     additional = ("api/app/stack_state.py",) if (source / "api/app/stack_state.py").is_file() else ()
-    # Original releases do not contain service recovery. Load both files together
-    # when staging a release that includes the extension.
-    recovery = ("api/app/recovery_policy.py", "deploy/scripts/example-service-recovery.yml")
-    if any((source / name).exists() for name in recovery):
-        additional += recovery
     for name in (*RUNTIME_FILES, *additional):
         path = source / name
         if path.resolve(strict=True) != path:
@@ -177,6 +176,16 @@ def release_files(source):
     return values
 
 
+def verify_release(destination, packages):
+    command([
+        "/usr/bin/python3.12", "-IB", "-c",
+        "import json,runpy,sys;sys.path[:0]=json.loads(sys.argv[1])\nfor source in sys.argv[2:]: runpy.run_path(source)",
+        json.dumps([str(destination / "api"), str(destination / "deploy"), *packages]), str(destination / WORKER_PATH),
+        str(destination / "deploy/sync-terraform.py"), str(destination / "deploy/scripts/ssm-transport.py"),
+        str(destination / "deploy/scripts/github-release-assets.py"),
+    ], "릴리스의 호스트 Ansible 실행기를 Python 3.12로 불러올 수 없습니다.")
+
+
 def installed_release(source, releases, version, packages):
     files = release_files(source)
     destination = releases / version
@@ -184,6 +193,7 @@ def installed_release(source, releases, version, packages):
         secure_directory(destination, 0o755)
         if release_files(destination) != files:
             raise RolloutError("이미 설치한 릴리스와 받은 Ansible 실행기 파일이 다릅니다.")
+        verify_release(destination, packages)
     else:
         with TemporaryDirectory(dir=releases) as temporary:
             stage = Path(temporary) / "runtime"
@@ -196,14 +206,8 @@ def installed_release(source, releases, version, packages):
                 target.chmod(0o644)
             for folder in (p for p in stage.rglob("*") if p.is_dir()):
                 folder.chmod(0o755)
+            verify_release(stage, packages)
             stage.rename(destination)
-    command([
-        "/usr/bin/python3.12", "-IB", "-c",
-        "import json,runpy,sys;sys.path[:0]=json.loads(sys.argv[1])\nfor source in sys.argv[2:]: runpy.run_path(source)",
-        json.dumps([str(destination / "api"), str(destination / "deploy"), *packages]), str(destination / WORKER_PATH),
-        str(destination / "deploy/sync-terraform.py"), str(destination / "deploy/scripts/ssm-transport.py"),
-        str(destination / "deploy/scripts/github-release-assets.py"),
-    ], "릴리스의 호스트 Ansible 실행기를 Python 3.12로 불러올 수 없습니다.")
     return destination
 
 
@@ -238,7 +242,9 @@ def idle_workspace(path, lock=False):
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='recovery_runs'"
             ).fetchone()
             recovery = recovery_schema and connection.execute(
-                "SELECT 1 FROM recovery_runs WHERE status IN ('queued', 'auto_queued', 'running') LIMIT 1"
+                """SELECT 1 FROM recovery_runs WHERE status='running'
+                   OR (status IN ('queued', 'auto_queued') AND (created_at IS NULL OR created_at>=?)) LIMIT 1""",
+                ((datetime.now(UTC) - RECOVERY_QUEUE_AGE).isoformat(),),
             ).fetchone()
             if deployments or recovery:
                 raise Busy("Ansible 작업이 대기 중이거나 실행 중입니다. 완료 후 다시 업데이트하세요.")

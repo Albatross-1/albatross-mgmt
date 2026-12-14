@@ -15,8 +15,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from app.ansible_workflow import DeploymentStore, WorkflowError
-from app.recovery_policy import ec2_checks_ok, operation_for, scoped_instance
+from app.ansible_workflow import DeploymentStore, WorkflowError, ec2_checks_ok, operation_for, scoped_instance
 
 
 INSTANCE = "i-0123456789abcdef0"
@@ -211,7 +210,7 @@ class WorkerTests(unittest.TestCase):
         self.worker.stacks = {"stack": self.stack}
 
     def run_job(self, action, role, instance_state, *, tags=None, targets=(), readiness_code="service_recovered",
-                elb_node=INSTANCE, instance=INSTANCE, automatic=False):
+                elb_node=INSTANCE, instance=INSTANCE, automatic=False, preflight_state="unhealthy", elb_port=None):
         revision = None
         if automatic:
             self.workspace.set_recovery_policy("stack", VPC, instance, auto_restart=True, maintenance=False)
@@ -236,13 +235,22 @@ class WorkerTests(unittest.TestCase):
                                               "TargetHealth": {"State": "healthy"}}],
             },
         }
-        self.stack.aws.side_effect = lambda _, operation, *args: responses[operation]
+        def aws(_, operation, *args):
+            if operation == "describe-target-health" and self.worker.exec_playbook.call_count == 1:
+                return {"TargetHealthDescriptions": [] if not preflight_state else [{
+                    "Target": {"Id": elb_node, "Port": elb_port or (80 if role == "web" else 8000)},
+                    "TargetHealth": {"State": preflight_state},
+                }]}
+            return responses[operation]
+        self.stack.aws.side_effect = aws
         self.stack.inventory.return_value = ({instance: (IP, role)}, set())
         self.stack.connections.return_value = nullcontext({})
 
         def playbook(run, stack, root, dispatch, **kwargs):
-            if dispatch == "/trusted/recovery.yml":
-                self.assertEqual(kwargs["variables"], {"recovery_role": role, "recovery_instance": instance,
+            if dispatch == "/trusted/lifecycle.yml":
+                self.assertEqual(kwargs["tag"], "recovery")
+                self.assertEqual(kwargs["variables"], {"lifecycle_hosts": "all", "lifecycle_action": "recover",
+                                                       "recovery_role": role, "recovery_instance": instance,
                                                        "recovery_automatic": automatic})
                 (root / "progress/recovery-result.json").write_text(json.dumps({"code": readiness_code}), encoding="utf-8")
             return 0
@@ -344,7 +352,25 @@ class WorkerTests(unittest.TestCase):
                 run = self.run_job("restart_fastapi", "api", "running", readiness_code="database_not_ready",
                                    targets=[{"arn": "target-group", "id": INSTANCE, "port": 8000}], automatic=automatic)
                 self.assertEqual((run["status"], run["code"]), ("failed", "database_not_ready"))
-                self.assertNotIn("describe-target-health", [call.args[1] for call in self.stack.aws.call_args_list])
+                self.assertEqual(sum(call.args[1] == "describe-target-health" for call in self.stack.aws.call_args_list), 1)
+                self.stack.aws.reset_mock()
+
+    def test_registration_must_still_match_before_service_changes(self):
+        for mismatch in ({"preflight_state": None}, {"preflight_state": "unused"},
+                         {"preflight_state": "draining"}, {"elb_node": OTHER}, {"elb_port": 8080},
+                         {"preflight_state": "healthy", "automatic": True}):
+            with self.subTest(mismatch=mismatch):
+                run = self.run_job("restart_nginx", "web", "running", **mismatch,
+                                   targets=[{"arn": "target-group", "id": INSTANCE, "port": 80}])
+                self.assertEqual((run["status"], run["code"]), ("failed", "target_changed"))
+                self.worker.exec_playbook.assert_called_once()
+                self.assertEqual(self.worker.exec_playbook.call_args.kwargs["tag"], "identity")
+
+    def test_auto_restart_checks_ip_target_before_and_after_change(self):
+        run = self.run_job("restart_fastapi", "api", "running", automatic=True, elb_node=IP,
+                           targets=[{"arn": "target-group", "id": IP, "port": 8000}])
+        self.assertEqual(run["code"], "service_recovered")
+        self.assertEqual(sum(c.args[1] == "describe-target-health" for c in self.stack.aws.call_args_list), 2)
 
     def test_fastapi_ready_and_registered_target_healthy_completes(self):
         run = self.run_job("restart_fastapi", "api", "running",
@@ -367,8 +393,11 @@ class WorkerTests(unittest.TestCase):
         from jinja2 import Environment
         import yaml
 
-        playbook = yaml.safe_load((ROOT / "deploy/scripts/example-service-recovery.yml").read_text(encoding="utf-8"))
-        tasks = {task["name"]: task for task in playbook[0]["tasks"]}
+        playbook = yaml.safe_load((ROOT / "deploy/scripts/example-service-lifecycle.yml").read_text(encoding="utf-8"))
+        recovery = next(task for task in playbook[0]["tasks"] if "recovery" in task.get("tags", []))
+        self.assertIn("never", recovery["tags"])
+        self.assertEqual(recovery["when"], "lifecycle_action == 'recover'")
+        tasks = {task["name"]: task for task in recovery["block"]}
         environment = Environment()
         environment.filters.update(bool=bool, to_json=json.dumps,
                                    intersect=lambda left, right: set(left) & set(right))
@@ -389,6 +418,7 @@ class WorkerTests(unittest.TestCase):
     def test_recovery_playbook_syntax(self):
         subprocess.run(
             ["ansible-playbook", "--syntax-check", "-i", f"{INSTANCE},", "-e",
-             json.dumps({"recovery_role": "web", "recovery_instance": INSTANCE}),
-             str(ROOT / "deploy/scripts/example-service-recovery.yml")], check=True,
+             json.dumps({"lifecycle_hosts": "all", "lifecycle_action": "recover",
+                         "recovery_role": "web", "recovery_instance": INSTANCE}), "--tags", "recovery",
+             str(ROOT / "deploy/scripts/example-service-lifecycle.yml")], check=True,
         )

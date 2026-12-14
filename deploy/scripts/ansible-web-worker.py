@@ -21,9 +21,11 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from app.ansible_workflow import DeploymentStore, WorkflowError, digest, pinned_source
+from app.ansible_workflow import (
+    INSTANCE_ID, DeploymentStore, WorkflowError, action_allowed, digest, ec2_checks_ok, manual_start_allowed,
+    pinned_source, scoped_instance,
+)
 from app.deployment_console import ConsoleSpool, DashboardConsole, relay_command, spool_path
-from app.recovery_policy import INSTANCE_ID, action_allowed, ec2_checks_ok, manual_start_allowed, scoped_instance
 from app.stack_state import WORKER_INDEX, read_state, web_rows, web_state_root, web_state_scope
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -692,8 +694,6 @@ class Worker:
             (probes / "verify-example-deployment.yml", "/trusted/verify.yml"),
             (SCRIPTS / "example-service-lifecycle.yml", "/trusted/lifecycle.yml"),
         ]
-        if dispatch == "/trusted/recovery.yml":
-            mounts.append((SCRIPTS / "example-service-recovery.yml", "/trusted/recovery.yml"))
         patroni_probe = probes / "tasks" / "read-patroni-db-role.yml"
         if patroni_probe.is_file():
             mounts.append((patroni_probe, "/trusted/tasks/read-patroni-db-role.yml"))
@@ -1281,18 +1281,30 @@ class Worker:
         return "ec2_started" if state == "stopped" else "ec2_already_starting"
 
     @staticmethod
-    def recovery_targets_healthy(stack, targets):
+    def recovery_target_state(stack, target):
+        result = stack.aws("elbv2", "describe-target-health", "--target-group-arn", target["arn"],
+                           "--targets", f"Id={target['id']},Port={target['port']}")
+        matches = [item["TargetHealth"] for item in result.get("TargetHealthDescriptions", [])
+                   if item.get("Target", {}).get("Id") == target["id"]
+                   and item.get("Target", {}).get("Port") == target["port"]]
+        return matches[0].get("State") if len(matches) == 1 else None
+
+    @classmethod
+    def recovery_targets_healthy(cls, stack, targets):
+        return bool(targets) and all(cls.recovery_target_state(stack, target) == "healthy" for target in targets)
+
+    @classmethod
+    def check_recovery_targets(cls, stack, run, private_ip, targets):
+        # ELB may still return deregistered targets as unused or draining.
         for target in targets:
-            result = stack.aws("elbv2", "describe-target-health", "--target-group-arn", target["arn"],
-                               "--targets", f"Id={target['id']},Port={target['port']}")
-            if not any(
-                item.get("Target", {}).get("Id") == target["id"]
-                and item.get("Target", {}).get("Port") == target["port"]
-                and item.get("TargetHealth", {}).get("State") == "healthy"
-                for item in result.get("TargetHealthDescriptions", [])
-            ):
-                return False
-        return bool(targets)
+            if (target["id"] not in {run["instance_id"], private_ip}
+                    or target["port"] != (80 if run["role"] == "web" else 8000)):
+                raise Blocked("target_changed")
+            state = cls.recovery_target_state(stack, target)
+            if state not in {"healthy", "unhealthy"}:
+                raise Blocked("target_changed")
+            if run["trigger_kind"] == "automatic" and state != "unhealthy":
+                raise Blocked("target_changed")
 
     def recover_service(self, stack, run, outputs, private_ip, record):
         instance_id, vpc, role = run["instance_id"], run["vpc"], run["role"]
@@ -1333,8 +1345,10 @@ class Worker:
                     raise Blocked("target_changed")
                 if not ec2_checks_ok(stack.aws("ec2", "describe-instance-status", "--instance-ids", instance_id), instance_id):
                     raise Blocked("ec2_checks_unhealthy")
+                self.check_recovery_targets(stack, run, private_ip, target_groups)
                 record("service_check")
-                result = self.exec_playbook(run, stack, root, "/trusted/recovery.yml", variables={
+                result = self.exec_playbook(run, stack, root, "/trusted/lifecycle.yml", tag="recovery", variables={
+                    "lifecycle_hosts": "all", "lifecycle_action": "recover",
                     "recovery_role": role, "recovery_instance": instance_id,
                     "recovery_automatic": run["trigger_kind"] == "automatic",
                 })
