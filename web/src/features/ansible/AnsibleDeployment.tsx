@@ -2,6 +2,9 @@ import { ApiError, jsonPost, requestJson } from '../../api/client.ts'
 import { useEffect, useEffectEvent, useId, useRef, useState } from 'react'
 import { Play, Square } from 'lucide-react'
 import { formatTime } from '../../utils/time'
+import { ResourceMark } from '../../components/visuals'
+import type { Tone } from '../../components/visuals'
+import { LoadingRows } from '../../components/PanelLoading'
 import { OperationFeedback } from '../../components/OperationFeedback'
 import { idleRefreshMs, startPolling } from '../../observations/polling'
 import { operationGuidance } from '../../operationGuidance'
@@ -9,7 +12,7 @@ import type { OperationGuidance } from '../../operationGuidance'
 import { serviceOutcome } from '../../shared/operationJobNotices'
 import { useOperationToasts } from '../../shared/operationToasts'
 
-import { AppDeliveryPanel } from './AppDeliveryPanel'
+import { AppDeliveryPanel, DeliveryPlaceholder } from './AppDeliveryPanel'
 import type { Delivery } from './appDelivery'
 import { DeploymentRuns, stageDetails } from './DeploymentRunDetails'
 import type { Action, Deployment } from './DeploymentRunDetails'
@@ -247,15 +250,36 @@ export function AnsibleDeployment({ stackId, vpcId, subtitle, refresh, active, p
     }
   }
 
-  const state = working ? (run?.action === 'stop' ? 'stopping' : 'starting') : lifecycle?.state
-  const reason = !working && lifecycle && stageDetails[lifecycle.code]
-  const stateLabel = prerequisite ? '실행 대상 미확인'
-    : !working && lifecycle?.code === 'state_busy' ? '다른 작업 진행 중'
-    : loadError || state === 'unknown' && reason ? '배포 대상 확인 불가'
-    : lifecycleLabels[state ?? 'unknown']
+  const currentLifecycle = lifecycle?.vpc_id && vpcId && lifecycle.vpc_id !== vpcId ? undefined : lifecycle
+  const state = working ? (run?.action === 'stop' ? 'stopping' : 'starting') : currentLifecycle?.state
+  const reason = !working && currentLifecycle && stageDetails[currentLifecycle.code]
+  const anotherWork = !working && currentLifecycle?.code === 'state_busy'
+  const unknown = Boolean(loadError || state === 'unknown' && reason)
+  const pendingStatus = enabledScope && !currentLifecycle && !unknown
+  const stateLabel = prerequisite ? '실행 대상 미확인' : anotherWork ? '다른 작업 진행 중'
+    : unknown ? '배포 대상 확인 불가' : lifecycleLabels[state ?? 'unknown']
+  const tone: Tone = prerequisite ? 'muted' : anotherWork || pendingStatus ? 'blue' : unknown || state === 'partial' ? 'bad'
+    : state === 'starting' || state === 'stopping' || state === 'updating' ? 'blue' : state === 'running' ? 'good' : 'muted'
+  const shownVpc = vpcId ?? currentLifecycle?.vpc_id
+  const seenAt = currentLifecycle?.observed_at
+  const canShowDelivery = enabledScope && stackId && vpcId && delivery?.vpc_id === vpcId
+  const deliveryPending = Boolean(enabledScope && !lifecycle && !loadError)
+  const deliveryMessage = loadError ? loadError.reason : observationOnly ? '관측 전용 VPC의 배포 설정은 변경할 수 없습니다.'
+    : prerequisite ? prerequisite.reason : !vpcId ? 'VPC가 준비되면 배포 설정을 확인할 수 있습니다.' : '이 VPC의 배포 설정을 확인할 수 없습니다.'
   return <section className="card panel ansible-deployment" aria-labelledby={title}>
-    <header className="panel-heading">
-      <h2 id={title}>예시 서비스</h2>
+    <header className="panel-heading ansible-service-heading">
+      <div className="ansible-service-headline">
+        <div className="ansible-service-title">
+          <h2 id={title}>예시 서비스</h2>
+          <span className={`ansible-service-state ${tone}`} role="status">
+            <span aria-hidden="true"><ResourceMark status={{ tone, label: stateLabel }} /></span>{stateLabel}
+          </span>
+        </div>
+        {(shownVpc || seenAt) && <p className="ansible-service-meta">
+          {shownVpc && <span>VPC <code>{shownVpc}</code></span>}
+          {seenAt && <time dateTime={seenAt}>확인 {formatTime(Date.parse(seenAt))} KST</time>}
+        </p>}
+      </div>
       <div className="inventory-actions">
         <button className="btn btn-primary ops-button" type="button"
           onClick={() => void deploy('start')}>
@@ -271,21 +295,21 @@ export function AnsibleDeployment({ stackId, vpcId, subtitle, refresh, active, p
       <OperationFeedback action={feedbackAction && actionLabels[feedbackAction]}
         guidance={requestError ?? (feedbackAction === 'start' ? startBlock : stopBlock)} />
     </div>
-    <div className="panel-body ansible-run" role="status">
-      <strong>{stateLabel}</strong>
-      {lifecycle?.vpc_id && <> · VPC <code>{lifecycle.vpc_id}</code></>}
-      {lifecycle?.observed_at && <> · <time dateTime={lifecycle.observed_at}>{formatTime(Date.parse(lifecycle.observed_at))} KST</time></>}
-      {reason && !prerequisite && <p>{reason}</p>}
-    </div>
-    {enabledScope && stackId && vpcId && delivery?.vpc_id === vpcId &&
-      <AppDeliveryPanel key={stackId + ':' + vpcId} stackId={stackId} view={delivery} subtitle={subtitle}
+    {(stackId || reason || loadError) && <div className="deployment-summary">
+      {!prerequisite && (reason || loadError) && <p className="ansible-state-reason" role="status">{loadError?.reason ?? reason}</p>}
+      {canShowDelivery ? <AppDeliveryPanel key={stackId + ':' + vpcId} stackId={stackId} view={delivery} subtitle={subtitle}
         busy={Boolean(ownBusy || terraformBusy || loadError)}
         onChange={next => {
           responseVersion.current++
           setDelivery(next)
           refreshStatus.current()
-        }} />}
-    {enabledScope && base && release && <DeploymentRuns key={run?.run_id} runs={runs} registeredRevision={release}
-      endpoint={base} previousCount={previousCount} currentVpcId={lifecycle?.vpc_id} />}
+        }} /> : stackId && <DeliveryPlaceholder pending={deliveryPending} message={deliveryMessage} />}
+      {enabledScope && base && release ? <DeploymentRuns key={run?.run_id} runs={runs} registeredRevision={release}
+        endpoint={base} previousCount={previousCount} currentVpcId={shownVpc} />
+        : deliveryPending && <section className="deployment-latest deployment-execution-card" aria-busy="true">
+          <div className="deployment-run-line"><strong>최근 가동·중지</strong></div>
+          <LoadingRows label="최근 서비스 실행 조회 중" count={1} />
+        </section>}
+    </div>}
   </section>
 }

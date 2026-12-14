@@ -36,7 +36,7 @@ body {
 .report-file { border-radius: var(--radius-panel); }
 .report-cover { background: linear-gradient(110deg, #edf4ff, var(--surface-soft) 65%); }
 .report-sections a[aria-current='page'], .report-sheets button[aria-pressed='true'] { background: var(--blue-bg); }
-.incident-progress .panel-heading, .audit-live-grid .panel-heading, .targets-list .target-row { border-color: var(--line); }
+.incident-progress .panel-heading, .targets-list .target-row { border-color: var(--line); }
 .cost-chart { min-height: 180px; }
 
 .console-audit-grid, .console-cost-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
@@ -393,7 +393,11 @@ html:has(.console-overview) { scrollbar-gutter: stable; }
 .console-terraform-summary { display: grid; place-items: center; flex: none; inline-size: 30px; block-size: 30px; }
 .console-terraform-summary .status-mark { inline-size: 30px; block-size: 30px; }
 .console-terraform-summary .status-mark svg { width: 16px; height: 16px; }
-.console-inventory-loading { display: grid; place-items: center; min-height: 52px; }
+.console-map-placeholder { min-block-size: 16rem; }
+.console-map-placeholder-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 560px) {
+  .console-map-placeholder-grid { grid-template-columns: minmax(0, 1fr); }
+}
 .console-terraform-dialog {
   width: min(520px, calc(100% - 32px));
   max-height: calc(100% - 32px);

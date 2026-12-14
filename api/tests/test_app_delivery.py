@@ -57,16 +57,37 @@ class AppDeliveryTest(TestCase):
             run.return_value.stdout = run.return_value.stdout.replace("b" * 40, sha)
             self.assertEqual(releases.published_revision("api"), sha)
 
-    def test_opt_in_scope_and_build_pending(self):
-        self.assertEqual(self.poll(None), 0)
-        self.policy(role="api")
+    def test_default_on_only_after_running_and_respects_explicit_disable(self):
+        other = "vpc-76543210"
+        self.assertTrue(all(role["enabled"] for role in releases.release_view(self.store, "one", other)["apps"]))
+        for state in ("absent", "unknown", "stopped"):
+            self.store.observe("one", "state", other, state, "services_observed")
+            with self.store.transaction() as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM app_releases WHERE vpc=?", (other,)).fetchone()[0], 0)
+        releases.set_policy(self.store, "one", other, "api", 0, "disable")
+        self.store.observe("one", "state", other, "running", "services_observed")
+        self.store.observe("one", "state", other, "running", "services_observed")
+        policies = releases.release_view(self.store, "one", other)["apps"]
+        self.assertEqual([(p["role"], p["enabled"], p["version"]) for p in policies],
+                         [("web", True, 0), ("api", False, 1)])
+        self.assertTrue(all(role["enabled"] for role in self.view()["apps"]))
+        self.source.vpc_id = other
+        self.poll("a" * 40)
+        job = self.finish()
+        self.assertEqual((job["action"], job["vpc_id"]), ("update_web", other))
+        self.poll("a" * 40)
+        self.assertIsNone(self.store.active("one"))
+
+    def test_default_scope_and_build_pending(self):
+        self.assertEqual(self.poll(None), 2)
+        self.policy("disable")
         self.assertEqual(self.poll(None), 1)
         self.assertIsNone(self.store.active("one"))
         self.assertEqual(self.view()["apps"][1]["reason"], "release_building")
         self.source.vpc_id = "vpc-98765432"
         self.poll("a" * 40)
         self.assertIsNone(self.store.active("one"))
-        self.assertFalse(releases.release_view(self.store, "one", self.source.vpc_id)["apps"][1]["enabled"])
+        self.assertTrue(releases.release_view(self.store, "one", self.source.vpc_id)["apps"][1]["enabled"])
         self.source.vpc_id = self.vpc
         self.store.observe("one", "state", self.vpc, "stopped", "services_observed")
         self.poll("a" * 40)
@@ -76,6 +97,7 @@ class AppDeliveryTest(TestCase):
         self.assertEqual(self.finish()["action"], "update_api")
 
     def test_follow_once_then_rollback_pauses(self):
+        self.policy("disable", role="api")
         self.policy()
         for sha in ("a" * 40, "b" * 40):
             self.poll(sha)
@@ -88,11 +110,13 @@ class AppDeliveryTest(TestCase):
         self.assertEqual(self.store.deployments("one"), [])
         self.policy("rollback", 3)
         self.assertEqual(self.finish()["source_revision"], "a" * 40)
+        self.store.observe("one", "state", self.vpc, "running", "services_observed")
         self.assertEqual(self.poll("b" * 40), 0)
         self.assertFalse(self.view()["apps"][0]["enabled"])
         self.assertEqual(len(self.view()["history"]), 3)
 
     def test_no_retry_loop_and_manual_retry(self):
+        self.policy("disable", role="api")
         self.policy()
         self.poll("a" * 40)
         self.finish("failed")
@@ -107,9 +131,7 @@ class AppDeliveryTest(TestCase):
         self.assertEqual(self.view()["apps"][0]["current"], "a" * 40)
 
     def test_serializes_roles_and_reuses_lookups_across_stacks(self):
-        self.policy()
-        self.policy(role="api")
-        releases.set_policy(self.store, "two", self.vpc, "web", 0, "enable")
+        releases.set_policy(self.store, "two", self.vpc, "api", 0, "disable")
         self.store.observe("two", "state", self.vpc, "running", "services_observed")
         self.assertEqual(self.poll("a" * 40), 2)
         self.assertEqual(len(self.view()["history"]), 1)

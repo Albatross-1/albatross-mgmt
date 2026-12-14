@@ -411,6 +411,29 @@ def checkout_source(root: Path) -> dict[str, str]:
     return files
 
 
+TEAM_VERSION = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9]+(?:[.-][a-zA-Z0-9]+)*)?")
+TEAM_IMAGE_REF = r"ghcr\.io/albatross-1/albatross-mgmt-{repo}@sha256:[0-9a-f]{{64}}"
+TEAM_IMAGES = {
+    "web": "MGMT_FE_IMAGE", "api": "MGMT_API_IMAGE",
+    "worker": "MGMT_WORKER_IMAGE", "ansible": "MGMT_ANSIBLE_IMAGE",
+}
+
+
+def public_release(version: str, manifest: dict) -> dict:
+    """Expose only the verified team pins. Never export host paths or environment settings."""
+    if (not TEAM_VERSION.fullmatch(version) or manifest["version"] != version
+            or not re.fullmatch("[0-9a-f]{40}", manifest["source"])):
+        raise ValueError("Invalid team release")
+    images = {}
+    for role, key in TEAM_IMAGES.items():
+        image = manifest["images"][key]
+        repo = "web" if role == "web" else "api"
+        if not re.fullmatch(TEAM_IMAGE_REF.format(repo=repo), image):
+            raise ValueError("Invalid team image")
+        images[role] = image
+    return {"version": version, "source": manifest["source"], "images": images}
+
+
 class DeploymentStore:
     def __init__(self, directory):
         self.path = Path(directory) / "workspace.sqlite3"
@@ -430,6 +453,9 @@ class DeploymentStore:
                 connection.execute("ALTER TABLE deployments ADD COLUMN state_digest TEXT")
             if "source_files" not in columns:
                 connection.execute("ALTER TABLE deployments ADD COLUMN source_files TEXT")
+            connection.execute("""CREATE TABLE IF NOT EXISTS console_releases (
+                sequence INTEGER PRIMARY KEY, confirmed_at TEXT NOT NULL, release TEXT NOT NULL
+            )""")
             connection.execute("""CREATE TABLE IF NOT EXISTS app_releases (
                 stack TEXT NOT NULL, vpc TEXT NOT NULL, role TEXT NOT NULL,
                 enabled INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL DEFAULT 0,
@@ -702,6 +728,15 @@ class DeploymentStore:
             row = connection.execute("SELECT * FROM service_observations WHERE stack=?", (stack,)).fetchone()
         return dict(row) if row else None
 
+    def record_console_release(self, version, manifest):
+        data = encode(public_release(version, manifest))
+        with self.transaction(write=True) as db:
+            last = db.execute("SELECT release FROM console_releases ORDER BY sequence DESC LIMIT 1").fetchone()
+            if last and last["release"] == data:
+                return
+            db.execute("INSERT INTO console_releases(confirmed_at,release) VALUES (?,?)", (now(), data))
+            db.execute("DELETE FROM console_releases WHERE sequence <= (SELECT max(sequence)-20 FROM console_releases)")
+
     def observe(self, stack, state_digest, vpc, state, code):
         with self.transaction(write=True) as connection:
             connection.execute("""INSERT INTO service_observations
@@ -709,6 +744,11 @@ class DeploymentStore:
                 ON CONFLICT(stack) DO UPDATE SET state_digest=excluded.state_digest,
                 observed_at=excluded.observed_at, vpc=excluded.vpc, state=excluded.state, code=excluded.code""",
                                (stack, state_digest, now(), vpc, state, code))
+            # 정상 가동을 확인한 VPC에서만 기본 정책을 만든다. 수동 해제와 롤백은 유지한다.
+            if vpc and state == "running" and code == "services_observed":
+                connection.executemany("""INSERT INTO app_releases (stack,vpc,role,enabled)
+                    VALUES (?,?,?,1) ON CONFLICT(stack,vpc,role) DO NOTHING""",
+                    [(stack, vpc, "web"), (stack, vpc, "api")])
 
     def submit(self, stack, request, revision, retry_of, action="start", state_digest=None, *, source_files=None):
         with self.transaction(write=True) as connection:

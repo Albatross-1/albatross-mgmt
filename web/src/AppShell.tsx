@@ -1,6 +1,7 @@
 import { Activity, CircleDollarSign, FileText, House, Network, ShieldCheck } from 'lucide-react'
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
+import { ConsoleFooter } from './components/ConsoleFooter'
 
 const pages = [
   { id: 'home', label: '홈', icon: House },
@@ -74,6 +75,7 @@ export function AppShell({ page, environment, children, account }: { page: Page;
         </div>
       </header>
       <main id="main-content" className="workspace" ref={main} tabIndex={-1}>{children}</main>
+      <ConsoleFooter dev={dev} />
     </div>
   )
 }

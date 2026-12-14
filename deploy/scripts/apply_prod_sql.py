@@ -1,5 +1,7 @@
 from importlib.util import find_spec
 from pathlib import Path
+import subprocess
+import sys
 
 import psycopg
 
@@ -21,6 +23,10 @@ def main() -> None:
         for script in scripts:
             print(f"Applying {script.name}", flush=True)
             connection.execute(script.read_text(encoding="utf-8"), prepare=False)
+
+    # The CLI is also available in older API images used with a newer checkout.
+    if find_spec("app.aws_free_tier") is not None:
+        subprocess.run([sys.executable, "-m", "app.aws_free_tier", "init"], check=True)
 
     # Older management images do not include Terraform history.
     if find_spec("app.terraform_runs") is not None:

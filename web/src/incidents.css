@@ -94,3 +94,8 @@
   .incident-steps li::before { top: -14px; left: 13px; width: 2px; height: 18px; }
   .incident-steps .status-mark { margin: 0; box-shadow: none; }
 }
+
+.incident-activity { min-block-size: 18rem; }
+.incident-activity .availability-list > li { min-block-size: 3.55rem; }
+.incident-activity .availability-list-paged { align-content: start; min-block-size: 28.4rem; }
+.incident-report-placeholder { min-block-size: 12rem; }

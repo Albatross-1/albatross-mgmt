@@ -40,13 +40,20 @@ const unavailable: HostSnapshot = { status: 'unavailable', observed_at: null, cp
 
 export function ManagementHostMetrics() {
   const [snapshot, setSnapshot] = useState<HostSnapshot>()
+  const [delayed, setDelayed] = useState(false)
   useEffect(() => {
     return startPolling(async (signal) => {
       try {
         const value = await readHost(AbortSignal.any([signal, AbortSignal.timeout(8_000)]))
-        if (!signal.aborted) setSnapshot(value)
+        if (!signal.aborted) {
+          setDelayed(value.status === 'unavailable')
+          setSnapshot((previous) => value.status === 'unavailable' && previous?.status === 'ready' ? previous : value)
+        }
       } catch {
-        if (!signal.aborted) setSnapshot(unavailable)
+        if (!signal.aborted) {
+          setDelayed(true)
+          setSnapshot((previous) => previous ?? unavailable)
+        }
       }
       return 5_000
     }).stop
@@ -62,7 +69,7 @@ export function ManagementHostMetrics() {
       <div className="home-host-time">
         {!snapshot || snapshot.status === 'warming_up' ? <span role="status">
           <span aria-hidden="true"><ResourceMark status={{ label: '첫 수집 대기', tone: 'blue' }} /></span>첫 수집 대기
-        </span> : snapshot.status === 'unavailable' ? <span role="status">조회 불가</span> : null}
+        </span> : snapshot.status === 'unavailable' ? <span role="status">조회 불가</span> : delayed ? <span role="status">최근 자료 표시 중</span> : null}
         {observed ? <time dateTime={observed}>최근 수집 {formatTime(Date.parse(observed))} KST</time> : <span>수집 시각 미확인</span>}
       </div>
     </header>

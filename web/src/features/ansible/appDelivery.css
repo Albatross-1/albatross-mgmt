@@ -1,27 +1,90 @@
-.app-delivery {
-  border-block-start: 1px solid var(--line);
-  padding: 16px 20px;
+.ansible-service-heading .ansible-service-headline { min-inline-size: 0; min-block-size: 2.75rem; display: grid; align-content: center; gap: 4px; }
+.ansible-service-title, .ansible-service-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 9px; }
+.ansible-service-title h2 { margin: 0; }
+.ansible-service-state { display: inline-flex; align-items: center; gap: 5px; font-size: .79rem; font-weight: 650; }
+.ansible-service-state.good { color: var(--good); }
+.ansible-service-state.bad { color: var(--bad); }
+.ansible-service-state.blue { color: var(--blue-dark); }
+.ansible-service-state.muted { color: var(--muted); }
+.ansible-service-meta { min-block-size: 1.125rem; margin: 0; color: var(--muted); font-size: .75rem; overflow-wrap: anywhere; }
+.ansible-service-meta time { font-variant-numeric: tabular-nums; }
+.ansible-service-heading > .inventory-actions { margin-inline-start: auto; }
+.ansible-deployment .deployment-summary .ansible-state-reason { color: var(--muted); overflow-wrap: anywhere; }
+.app-delivery-reserved { align-content: start; min-block-size: 16.25rem; }
+.app-delivery h3 { margin: 0; font-size: .9rem; font-weight: 700; }
+.app-delivery-apps, .app-delivery-placeholder .panel-loading-rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.app-delivery-app {
   display: grid;
-  gap: 8px;
-  font-size: .9rem;
+  align-content: start;
+  gap: 4px;
+  min-inline-size: 0;
+  min-block-size: 5.5rem;
+  padding: 7px 9px;
+  border: 1px solid var(--light-line);
+  border-radius: 8px;
+  background: var(--paper);
 }
-.app-delivery-row { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; }
-.app-delivery summary { cursor: pointer; padding-block: 6px; width: fit-content; }
-.app-delivery .btn { min-height: 32px; padding: 4px 10px; }
+.app-delivery-app header, .app-delivery-app h4 { display: flex; align-items: center; gap: 6px; }
+.app-delivery-app header { justify-content: space-between; }
+.app-delivery-app h4 { margin: 0; font-size: .85rem; font-weight: 650; }
+.app-delivery-versions, .app-delivery-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+.app-delivery-versions { color: var(--muted); }
+.app-delivery-versions a, .app-delivery-history a { color: var(--blue-dark); }
+.app-delivery-actions:empty { display: none; }
+.app-delivery-actions .ops-button { min-block-size: 38px; padding: 4px 9px; font-size: .75rem; }
 .app-follow {
   display: inline-flex;
+  gap: 6px;
   align-items: center;
-  gap: 8px;
-  background: transparent;
+  font-size: .8rem;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  padding: 2px;
   border: none;
-  color: inherit;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
   cursor: pointer;
-  font: inherit;
-  font-weight: 650;
-  padding: 6px 0;
-  min-width: 118px;
 }
-.app-follow > span { display: flex; width: 34px; background: #687383; border-radius: 12px; padding: 3px; }
-.app-follow > span::before { content: ''; background: white; width: 14px; height: 14px; border-radius: 50%; }
-.app-follow[aria-checked="true"] > span { background: #0f62fe; justify-content: flex-end; }
-.app-follow:disabled { cursor: wait; opacity: .65; }
+.app-follow:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.app-follow > span { display: flex; width: 34px; background: var(--muted); border-radius: 12px; padding: 3px; }
+.app-follow > span::before { content: ''; background: var(--paper); width: 14px; height: 14px; border-radius: 50%; }
+.app-follow[aria-checked='true'] > span { background: var(--blue); justify-content: flex-end; }
+.app-follow:disabled { cursor: default; opacity: .65; }
+.app-delivery-placeholder { padding-block-end: 36px; }
+.app-delivery-placeholder .panel-loading-row { min-block-size: 5.5rem; background: var(--paper); }
+.app-delivery-history summary small { color: var(--muted); }
+.app-delivery-history table { inline-size: 100%; table-layout: fixed; margin-block-start: 6px; background: var(--paper); }
+.app-delivery-history th, .app-delivery-history td { padding: 7px 8px; text-align: start; border-block-end: 1px solid var(--light-line); overflow-wrap: anywhere; }
+.app-delivery-history th { color: var(--muted); font-size: .75rem; }
+.app-delivery-history th:first-child { inline-size: 33%; }
+.app-delivery-history th:nth-child(2), .app-delivery-history th:nth-child(3) { inline-size: 19%; }
+.app-delivery-history time, .app-delivery-job-status { display: flex; flex-wrap: wrap; align-items: center; gap: 0 5px; }
+.app-delivery-job-status { flex-wrap: nowrap; }
+.app-delivery-job-status .status-mark { flex: none; }
+.app-delivery-history .app-delivery-empty { padding: 8px 0 0; }
+@container service-runs (max-width: 35rem) {
+  .app-delivery-reserved { min-block-size: 22.625rem; }
+  .app-delivery-apps, .app-delivery-placeholder .panel-loading-rows { grid-template-columns: minmax(0, 1fr); }
+  .app-delivery-history th, .app-delivery-history td { padding: 6px 3px; font-size: .75rem; }
+  .app-delivery-actions .ops-button { min-block-size: 44px; }
+}
+
+.deployment-execution-card { min-block-size: 7.75rem; align-content: start; }
+
+@container service-runs (max-width: 20.5rem) {
+  .ansible-service-heading .ansible-service-headline { min-block-size: 4.125rem; }
+  .ansible-service-meta { display: grid; align-content: start; min-block-size: 2.5rem; gap: 2px; }
+  .app-delivery-history th:first-child { inline-size: 31%; }
+  .app-delivery-history th:nth-child(2) { inline-size: 23%; }
+  .app-delivery-history th:nth-child(3) { inline-size: 27%; }
+  .app-delivery-job-status { justify-content: center; }
+  .app-delivery-history th:last-child { text-align: center; }
+  .app-delivery-status-text {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}

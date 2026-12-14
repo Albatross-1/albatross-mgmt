@@ -1,7 +1,8 @@
 import { ArrowUpRight, Cloud, Gauge, LoaderCircle, RefreshCw, TriangleAlert } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { fetchHomeResources, fetchStoredFreeTierUsage, HomeAwsRequestError, refreshFreeTierUsage } from './homeAwsData'
+import { fetchHomeResources, fetchStoredFreeTierUsage, HomeAwsRequestError, HomeAwsResponseError, refreshFreeTierUsage, storedFreeTierError } from './homeAwsData'
 import type { FreeTierSnapshot, FreeTierUsage, ResourceRegion } from './homeAwsData'
+import { LoadingRows } from '../../components/PanelLoading'
 import { formatDateTime } from '../../utils/time'
 
 const countsToShow = [
@@ -28,6 +29,7 @@ function HomeWarning({ children }: { children: string }) {
 }
 
 function refreshError(error: unknown, hasSnapshot: boolean) {
+  if (error instanceof HomeAwsResponseError) return storedFreeTierError(error)
   const code = error instanceof HomeAwsRequestError ? error.code : undefined
   switch (code) {
     case 'FREE_TIER_REFRESH_IN_PROGRESS': return '다른 조회가 진행 중입니다. 잠시 후 다시 시도하세요.'
@@ -86,7 +88,9 @@ function FreeTierCreditBalance({ usage }: { usage?: FreeTierSnapshot }) {
   </div>
 }
 
-function HomeAwsSummary({ resources, resourcesError, usage, usageError, usageLoading, refreshing, onRefresh }: {
+function HomeAwsSummary({ enabled, checking, resources, resourcesError, usage, usageError, usageLoading, refreshing, onRefresh }: {
+  enabled: boolean
+  checking: boolean
   resources?: ResourceRegion[]
   resourcesError: boolean
   usage?: FreeTierSnapshot
@@ -105,8 +109,9 @@ function HomeAwsSummary({ resources, resourcesError, usage, usageError, usageLoa
           <p>서버에 연결된 AWS 계정 · 등록 리전</p>
         </div>
       </header>
-      {resourcesError ? <HomeWarning>리소스 정보를 불러오지 못했습니다.</HomeWarning>
-        : !resources ? <HomeLoading label="AWS 리소스 조회 중" />
+      {!enabled && !checking ? <p className="subtle">AWS 계정을 연결하면 리소스가 표시됩니다.</p>
+        : resourcesError ? <HomeWarning>리소스 정보를 불러오지 못했습니다.</HomeWarning>
+          : !resources ? <div className="home-resource-placeholder"><LoadingRows label="AWS 리소스 조회 중" count={6} /></div>
           : resources.length === 0 ? <p className="subtle">등록된 AWS 리전이 없습니다.</p>
             : resources.map(({ region, collected_at, counts }) => <section key={region} className="home-account-region">
               <div className="home-region-heading">
@@ -123,21 +128,22 @@ function HomeAwsSummary({ resources, resourcesError, usage, usageError, usageLoa
       <header className="home-public-heading">
         <div>
           <h2 id="home-free-tier"><Gauge size={19} aria-hidden="true" /> 이번 달 무료 한도 사용량</h2>
-          {usage && <p>{usage.billing_month.replace('-', '년 ')}월{usage.collected_at && <>
+          {usage ? <p>{usage.billing_month.replace('-', '년 ')}월{usage.collected_at && <>
             {' · '}<time dateTime={usage.collected_at}>마지막 조회 {formatDateTime(Date.parse(usage.collected_at))} KST</time>
-          </>}</p>}
+          </>}</p> : <p className="home-account-period" aria-hidden="true" />}
         </div>
         <div className="home-usage-action">
           <button type="button" className="btn btn-outline ops-button home-usage-refresh" onClick={onRefresh}
-            disabled={refreshing || usageLoading} aria-busy={refreshing} aria-describedby="home-usage-cost">
+            disabled={!enabled || refreshing || usageLoading} aria-busy={refreshing} aria-describedby="home-usage-cost">
             <RefreshCw size={15} aria-hidden="true" /> 사용량 조회
           </button>
           <small id="home-usage-cost">조회 비용 $0</small>
         </div>
       </header>
-      {usageLoading && <HomeLoading label="저장된 무료 한도 사용량을 불러오는 중" />}
+      {!enabled && !checking && <p className="subtle">AWS 계정을 연결하면 저장된 사용량이 표시됩니다.</p>}
       {usageError && <HomeWarning>{usageError}</HomeWarning>}
-      <FreeTierCreditBalance usage={usage} />
+      {enabled && <FreeTierCreditBalance usage={usage} />}
+      {(checking || usageLoading) && <LoadingRows label="저장된 무료 한도 사용량 조회 중" />}
       {usage && (usage.collected_at === null ? <p className="subtle">이번 달에 조회한 기록이 없습니다.</p>
         : items.length === 0 ? <p className="subtle">AWS에서 반환한 무료 한도 항목이 없습니다.</p>
           : <>
@@ -151,17 +157,18 @@ function HomeAwsSummary({ resources, resourcesError, usage, usageError, usageLoa
   </div>
 }
 
-export function HomeAwsOverview() {
+export function HomeAwsOverview({ enabled, checking }: { enabled: boolean; checking: boolean }) {
   const [resources, setResources] = useState<ResourceRegion[]>()
   const [resourcesError, setResourcesError] = useState(false)
   const [usage, setUsage] = useState<FreeTierSnapshot>()
   const [usageError, setUsageError] = useState<string>()
-  const [usageLoading, setUsageLoading] = useState(true)
+  const [usageLoading, setUsageLoading] = useState(enabled)
   const [refreshing, setRefreshing] = useState(false)
   const active = useRef<AbortController | null>(null)
   const pendingRefresh = useRef(false)
 
   useEffect(() => {
+    if (!enabled) return
     const controller = new AbortController()
     active.current = controller
     const { signal } = controller
@@ -172,13 +179,13 @@ export function HomeAwsOverview() {
     })
     void fetchStoredFreeTierUsage(signal).then((snapshot) => {
       if (!signal.aborted) setUsage(snapshot)
-    }, () => {
-      if (!signal.aborted) setUsageError('저장된 사용량을 불러오지 못했습니다.')
+    }, (error: unknown) => {
+      if (!signal.aborted) setUsageError(storedFreeTierError(error))
     }).finally(() => {
       if (!signal.aborted) setUsageLoading(false)
     })
     return () => controller.abort()
-  }, [])
+  }, [enabled])
 
   async function refresh() {
     const signal = active.current?.signal
@@ -188,7 +195,7 @@ export function HomeAwsOverview() {
     setUsageError(undefined)
     try {
       const snapshot = await refreshFreeTierUsage(signal)
-      if (!snapshot.collected_at) throw new Error('AWS Free Tier refresh returned no collection time')
+      if (!snapshot.collected_at) throw new HomeAwsResponseError('AWS Free Tier refresh returned no collection time')
       if (!signal.aborted) setUsage(snapshot)
     } catch (error) {
       if (!signal.aborted) {
@@ -201,6 +208,6 @@ export function HomeAwsOverview() {
     }
   }
 
-  return <HomeAwsSummary resources={resources} resourcesError={resourcesError} usage={usage} usageError={usageError}
+  return <HomeAwsSummary enabled={enabled} checking={checking} resources={resources} resourcesError={resourcesError} usage={usage} usageError={usageError}
     usageLoading={usageLoading} refreshing={refreshing} onRefresh={() => void refresh()} />
 }

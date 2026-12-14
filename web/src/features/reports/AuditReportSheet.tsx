@@ -3,6 +3,8 @@ import type { CustomCellRendererProps } from 'ag-grid-react'
 import { Clipboard, ClipboardCheck, FileText, ListChecks, Search, Server } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
+import { RecordPager } from '../../components/RecordPager'
+import { paginate } from '../../components/pagination'
 import { DataGrid } from '../../components/DataGrid'
 import type { Verdict } from '../audit/auditApi'
 import { assessmentLabels, counts, displayedVerdict, isWeb16, itemAction, itemAssessment, itemCategory, itemCode, itemMethod, itemRecheck, itemSource, remedyCommand, reportGroups, verdicts } from './reportDocument'
@@ -25,6 +27,8 @@ const resultColumns: ColDef<ReportRow>[] = [
     cellRenderer: ({ data }: CustomCellRendererProps<ReportRow>) => data ? <VerdictBadge row={data} /> : null,
   },
 ]
+
+const mobilePageSize = 5
 
 const sheets = [
   { id: 'summary', label: '종합 결과', icon: FileText },
@@ -130,6 +134,8 @@ export function AuditReportSheet({ report, highlightWeb16, renderWeb16, renderFi
   }, [report.rows, filter, scope, method, query])
   const pinned = fixDialogRow ? report.rows.find((row) => row.id === fixDialogRow) : undefined
   const active = pinned ?? rows.find((row) => row.id === activeId) ?? (highlightWeb16 ? rows.find(isWeb16) : undefined) ?? rows.find((row) => row.status === 'fail') ?? rows[0]
+  const activeIndex = rows.findIndex((row) => row.id === active?.id)
+  const mobile = paginate(rows, Math.floor(activeIndex / mobilePageSize), mobilePageSize)
   const filtered = filter !== 'all' || Boolean(scope) || Boolean(method) || Boolean(query.trim())
   const name = report.assets.length === 1 ? report.assets[0].name : `자산 ${report.assets.length}대`
 
@@ -222,11 +228,15 @@ export function AuditReportSheet({ report, highlightWeb16, renderWeb16, renderFi
               <DataGrid rows={rows} columns={resultColumns} label="항목별 판정" height={Math.min(548, Math.max(128, rows.length * 42 + 46))}
                 onActivate={(row) => setActiveId(row.id)} activeId={active?.id} />
             </div>
-            <ul className="report-mobile-list" aria-label="항목별 판정">
-              {rows.map((row) => <li key={row.id}><button type="button" aria-pressed={row.id === active?.id} onClick={() => setActiveId(row.id)}>
-                <span><code>{itemCode(row)}</code><strong>{row.title}</strong></span><VerdictBadge row={row} />
-              </button></li>)}
-            </ul>
+            {rows.length > 0 && <div className="report-mobile-results">
+              <RecordPager label="점검 항목" page={mobile.page} pages={mobile.pages}
+                onPage={(page) => setActiveId(rows[page * mobilePageSize]?.id)} />
+              <ul className="report-mobile-list" aria-label="항목별 판정">
+                {mobile.items.map((row) => <li key={row.id}><button type="button" aria-pressed={row.id === active?.id} onClick={() => setActiveId(row.id)}>
+                  <span><code>{itemCode(row)}</code><strong>{row.title}</strong></span><VerdictBadge row={row} />
+                </button></li>)}
+              </ul>
+            </div>}
           </div>
           {active ? <ReportDetail key={active.id} row={active} assetName={report.assets.length > 1 ? names.get(active.assetId) : undefined}
             fixAction={renderWeb16 && isWeb16(active) && active.status === 'fail' ? renderWeb16?.(active) : renderFix?.(active, (open) => setFixDialogRow(open ? active.id : undefined))} /> :

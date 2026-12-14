@@ -190,3 +190,15 @@
 @media (max-width: 370px) {
   .home-resource-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+.home-environment-body { min-block-size: 8rem; max-block-size: 16rem; overflow: auto; }
+.home-host-readings dd { min-block-size: 2.75rem; }
+.home-account { align-items: stretch; }
+.home-account-card { min-block-size: 25.5rem; }
+.home-account-period { min-block-size: 1.2rem; }
+.home-resource-placeholder .panel-loading-rows { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.home-resource-placeholder .panel-loading-row { min-block-size: 3.4rem; }
+.home-feed-notices li { min-block-size: 3.6rem; }
+@media (max-width: 370px) {
+  .home-resource-placeholder .panel-loading-rows { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

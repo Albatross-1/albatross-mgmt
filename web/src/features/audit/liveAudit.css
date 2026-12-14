@@ -1,0 +1,92 @@
+.cce-panel { --cce-inset: 14px; min-inline-size: 0; }
+.cce-panel .cce-heading { padding-block: 5px; gap: 6px 12px; flex-wrap: wrap; }
+.cce-heading h2 { display: flex; align-items: center; gap: 8px; text-wrap: balance; }
+.cce-heading h2 > svg { flex: none; color: var(--blue-dark); }
+.cce-count, .cce-run time { font-variant-numeric: tabular-nums; }
+
+.cce-catalog {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-block-size: 12rem;
+}
+.cce-source {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-block-size: 42px;
+}
+.cce-source-info { flex: 1 1 9rem; min-inline-size: 0; overflow-wrap: anywhere; font-size: .875rem; }
+.cce-source-info code { color: var(--muted); margin-inline-start: 4px; }
+.cce-source .badge { max-inline-size: 100%; white-space: normal; }
+.cce-source-note { flex-basis: 100%; margin: 0; font-size: .8125rem; }
+.cce-catalog-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: 10px;
+}
+.cce-catalog-controls button { grid-column: -2 / -1; justify-self: end; white-space: nowrap; }
+.cce-catalog-controls label, .cce-scope label { font-size: .8125rem; font-weight: 600; }
+
+.cce-state { margin: 0; padding: 12px var(--cce-inset); font-size: .875rem; }
+.cce-scope { margin: 0 var(--cce-inset); padding: 12px 0; }
+.cce-target-toolbar { padding: 4px var(--cce-inset); font-size: .8125rem; }
+.cce-targets { padding-inline: var(--cce-inset); }
+.cce-target.target-row { grid-template-columns: auto minmax(0, 1fr) auto; min-block-size: 54px; background: var(--surface-soft); }
+.cce-target.target-row:hover { border-color: var(--blue-border); }
+.cce-target.target-row.checked { background: var(--blue-bg); }
+.cce-target:focus-within { outline: 2px solid var(--blue); outline-offset: 1px; }
+.cce-target .target-id { overflow-wrap: anywhere; }
+.cce-target-tags { display: flex; flex-wrap: wrap; justify-content: end; align-items: center; gap: 4px; }
+.cce-target-tags:empty { display: none; }
+.cce-target-tags .audit-observed { margin: 0; }
+.cce-panel .record-pager { padding: 8px var(--cce-inset); }
+.cce-panel .audit-check-plan { margin-block-start: 8px; }
+.cce-run-controls { justify-content: end; padding: 12px var(--cce-inset); }
+.cce-run-controls p { flex: 1 1 13rem; text-wrap: pretty; }
+.cce-target-loading { min-block-size: 44.5rem; padding-block-start: 96px; }
+
+.cce-runs { display: grid; gap: 7px; padding: 10px var(--cce-inset); }
+.cce-run {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 8px;
+  min-block-size: 74px;
+  padding: 8px 10px;
+  border: 1px solid var(--light-line);
+  border-radius: 8px;
+  background: var(--surface-soft);
+  overflow-wrap: anywhere;
+}
+.cce-run:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.cce-run-heading { grid-column: 1 / -1; display: flex; align-items: start; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; }
+.cce-run-heading strong { min-inline-size: 0; font-size: .875rem; }
+.cce-run-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: .75rem; color: var(--muted); }
+.cce-run-detail { grid-column: 1 / -1; display: grid; gap: 4px; min-inline-size: 0; font-size: .8125rem; }
+.cce-run-detail:empty { display: none; }
+.cce-run-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; font-size: .8125rem; color: var(--muted); }
+.cce-run-summary .audit-observed { margin: 0; }
+.cce-run-summary details[open] { flex-basis: 100%; }
+.cce-run-summary summary { padding-block: 5px; }
+.cce-run .console-audit-steps { grid-template-columns: repeat(auto-fit, minmax(min(108px, 100%), 1fr)); }
+.cce-run .audit-job-error { font-size: .8125rem; }
+.cce-run-detail .audit-job-error { color: var(--bad); }
+.cce-run .cce-report-link { grid-column: 2; grid-row: 2; }
+.cce-runs-loading { min-block-size: 41rem; }
+.cce-runs-loading .panel-loading-row { min-block-size: 112px; }
+
+@media (max-width: 1090px) and (min-width: 861px), (max-width: 500px) {
+  .cce-catalog { min-block-size: 13.5rem; }
+  .cce-catalog-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cce-catalog-controls button { grid-column: 1 / -1; }
+}
+@media (max-width: 500px) {
+  .cce-panel { --cce-inset: 12px; }
+  .cce-target-loading { min-block-size: 48rem; }
+  .cce-target.target-row { grid-template-columns: auto minmax(0, 1fr); }
+  .cce-target-tags { grid-column: 2; justify-content: start; }
+  .cce-target-tags .tag-list { justify-content: start; }
+}

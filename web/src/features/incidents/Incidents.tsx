@@ -1,6 +1,6 @@
 import { usePageVisible } from '../../observations/visibility'
 import { ArrowLeft, ArrowRight, ChevronDown, Database, FileText, ShieldCheck } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ReportSections } from '../../AppShell'
 import { RecoveryTimeline } from '../recovery/RecoveryTimeline'
@@ -14,12 +14,13 @@ import type { Incident, IncidentDetail, IncidentEvent } from './incidentData'
 import { exportIncidentHtml, exportIncidentXlsx, incidentEventHeaders } from './incidentExports'
 import { DownloadButtons } from '../reports/ReportDownloadButtons'
 import { formatTime } from '../../utils/time'
+import { LoadingRows } from '../../components/PanelLoading'
 import { StatusMark } from '../../components/visuals'
 import '../../incidents.css'
 
-type IncidentData = { requestedId?: string; list?: Incident[]; detail?: IncidentDetail; error?: string }
+type IncidentData = { scope?: string; requestedId?: string; list?: Incident[]; detail?: IncidentDetail; error?: string }
 
-function useIncidents(requestedId?: string) {
+function useIncidents(requestedId: string | undefined, scope: string, vpcId?: string) {
   const [data, setData] = useState<IncidentData>({})
   const visible = usePageVisible()
   useEffect(() => {
@@ -30,13 +31,18 @@ function useIncidents(requestedId?: string) {
     async function refresh() {
       let list: Incident[] | undefined
       try {
-        list = await listIncidents(controller.signal)
+        const signal = () => AbortSignal.any([controller.signal, AbortSignal.timeout(8_000)])
+        list = (await listIncidents(signal(), vpcId)).filter((row) => !vpcId || row.vpc_id === vpcId)
         const id = requestedId || list[0]?.id
-        const detail = id ? await getIncident(id, controller.signal) : undefined
-        if (!controller.signal.aborted) setData({ requestedId, list, detail })
+        if (!controller.signal.aborted) setData((previous) => ({ scope, requestedId, list,
+          detail: previous.scope === scope && previous.detail?.incident.id === id ? previous.detail : undefined }))
+        const detail = id ? await getIncident(id, signal(), vpcId) : undefined
+        if (vpcId && detail && detail.incident.vpc_id !== vpcId) throw new Error('선택한 VPC의 사고 기록을 확인할 수 없습니다.')
+        if (!controller.signal.aborted) setData({ scope, requestedId, list, detail })
       } catch (error) {
         if (!controller.signal.aborted) setData((previous) => ({
-          requestedId, list: list ?? previous.list,
+          scope, requestedId, list: list ?? (previous.scope === scope ? previous.list : undefined),
+          detail: previous.scope === scope && previous.requestedId === requestedId ? previous.detail : undefined,
           error: error instanceof Error ? error.message : '사고 기록을 조회하지 못했습니다.',
         }))
       }
@@ -45,7 +51,8 @@ function useIncidents(requestedId?: string) {
 
     void refresh()
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [visible, requestedId])
+  }, [visible, requestedId, scope, vpcId])
+  if (data.scope !== scope) return {}
   return data.requestedId === requestedId ? data : { list: data.list }
 }
 
@@ -201,11 +208,19 @@ function CurrentCce({ detail }: { detail: IncidentDetail }) {
 }
 
 export function Incidents({ id, report, stackSelector, stack }: { id?: string; report: boolean; stackSelector?: ReactNode; stack?: ManagedStack }) {
-  const { list, detail, error } = useIncidents(id)
-  const [selected, select] = useState('')
+  const scope = JSON.stringify([stack?.stack_id, stack?.vpc_id])
+  const { list, detail, error } = useIncidents(id, scope, stack?.vpc_id ?? undefined)
+  const [selectedRun, setSelectedRun] = useState<{ scope: string; id: string }>()
+  const selected = selectedRun?.scope === scope ? selectedRun.id : ''
+  const select = (runId: string) => setSelectedRun({ scope, id: runId })
   const managed = stack && (stack.vpc_id || stack.configuration_id || stack.vpc_mode === 'new')
-  const recovery = useRecoveryQuery<History>(managed ? recoveryPath(stack.stack_id) + '/runs' : undefined)
-  const history = stack?.vpc_id && stack.vpc_id !== recovery.data?.vpc ? undefined : recovery.data
+  const vpcId = stack?.vpc_id
+  const acceptsRecovery = useCallback((data: History) => Array.isArray(data?.runs) && (!vpcId || vpcId === data.vpc), [vpcId])
+  const recovery = useRecoveryQuery<History>(managed ? recoveryPath(stack.stack_id) + '/runs' : undefined, scope, acceptsRecovery)
+  const history = recovery.data
+  const recoveryError = recovery.error
+  const recoveryPending = Boolean(managed && !history && !recoveryError)
+  const protectedHistory = history && { ...history, runs: history.runs.filter((run) => run.vpc === history.vpc) }
   const incident = detail?.incident
   const state = incident && incidentState(incident)
   return (
@@ -220,10 +235,10 @@ export function Incidents({ id, report, stackSelector, stack }: { id?: string; r
         </div>}
       </header>
       {stackSelector}
-      {stack && <RecoveryTimeline key={stack.stack_id} stack={stack} report={report}
-        selected={selected} select={select} history={history} error={recovery.error} />}
-      {!report && stack && <IncidentActivity stack={stack} incidents={list ?? (error ? [] : undefined)}
-        runs={history?.runs ?? []} select={select} recoveryPending={Boolean(managed && !history && !recovery.error)} />}
+      {stack && managed && <RecoveryTimeline key={scope} stack={stack} report={report}
+        selected={selected} select={select} history={protectedHistory} error={recoveryError} pending={recoveryPending} refreshing={recovery.refreshing} refresh={recovery.refresh} />}
+      {!report && stack && <IncidentActivity key={scope} stack={stack} incidents={list ?? (error ? [] : undefined)}
+        runs={protectedHistory?.runs ?? []} select={select} recoveryPending={recoveryPending} />}
       {report && <ReportSections incident />}
       {(incident || Boolean(list?.length)) && <div className="incident-toolbar">
         {list && <IncidentSelect items={list} id={id || incident?.id} report={report} />}
@@ -241,9 +256,10 @@ export function Incidents({ id, report, stackSelector, stack }: { id?: string; r
         <Summary detail={detail} report={report} />
         {report ? <div className="incident-report-facts"><IncidentOverview incident={detail.incident} /><CurrentCce detail={detail} /></div> : <Progress detail={detail} />}
         <EventLog events={detail.events} report={report} />
-      </> : !error && (report || !stack) && <p className="card panel panel-body subtle" role="status">
-        {list?.length === 0 ? '저장된 사고 기록이 없습니다.' : '사고 기록을 불러오는 중입니다.'}
-      </p>}
+      </> : !error && (report || !stack) && <div className="card panel panel-body incident-report-placeholder">
+        {list?.length === 0 ? <p className="subtle" role="status">저장된 사고 기록이 없습니다.</p>
+          : <LoadingRows label="사고 기록 조회 중" count={3} />}
+      </div>}
     </div>
   )
 }

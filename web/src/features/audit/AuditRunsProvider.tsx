@@ -13,6 +13,8 @@ type Jobs = {
   error?: string
   reload: () => void
   followReport: (node: string, report: string) => void
+  resultFocus?: { runId?: string }
+  clearResultFocus: () => void
   scan: (ids: string[], scope: ScanScope) => Promise<string | undefined>
   track: (runs: AuditRun[], total?: number) => void
 }
@@ -22,17 +24,6 @@ export function useAuditRuns() {
   const jobs = useContext(Runs)
   if (!jobs) throw new Error('AuditRunsProvider is missing')
   return jobs
-}
-
-function showResults(batch: AuditBatch) {
-  const failed = batch.jobs.find(({ run }) => run.state === 'failed')
-  navigate('audit')
-  requestAnimationFrame(() => {
-    const row = failed && document.getElementById(`audit-run-${failed.run.id}`)
-    const target = row || document.getElementById('live-job-title')
-    target?.focus({ preventScroll: true })
-    target?.scrollIntoView({ block: 'center' })
-  })
 }
 
 // One scoped list serves CCE, reports and all in-flight user submissions.
@@ -45,6 +36,8 @@ export function AuditRunsProvider({ active, children }: { active: boolean; child
   const [tracking, setTracking] = useState(false)
   const [state, setState] = useState<Pick<Jobs, 'runs' | 'error'>>({})
   const [refresh, setRefresh] = useState(0)
+  const [resultFocus, setResultFocus] = useState<Jobs['resultFocus']>()
+  const clearResultFocus = useCallback(() => setResultFocus(undefined), [])
   const [followingReport, setFollowingReport] = useState(false)
   const enabled = active || tracking || followingReport
   const reload = useCallback(() => setRefresh((value) => value + 1), [])
@@ -65,7 +58,11 @@ export function AuditRunsProvider({ active, children }: { active: boolean; child
     const notice = batchNotice(batch, delayed)
     if (notice.status === 'pending') batches.current.set(batch.id, batch)
     else batches.current.delete(batch.id)
-    notify({ ...notice, onDetails: notice.status === 'error' ? () => showResults(batch) : undefined })
+    notify({ ...notice, onDetails: notice.status === 'error' ? () => {
+      const failed = batch.jobs.find(({ run }) => run.state === 'failed')?.run
+      setResultFocus({ runId: failed?.id })
+      navigate('audit')
+    } : undefined })
   }, [notify])
 
   useEffect(() => {
@@ -117,5 +114,5 @@ export function AuditRunsProvider({ active, children }: { active: boolean; child
     return result.error
   }
 
-  return <Runs.Provider value={{ ...state, reload, scan, track, followReport }}>{children}</Runs.Provider>
+  return <Runs.Provider value={{ ...state, reload, scan, track, followReport, resultFocus, clearResultFocus }}>{children}</Runs.Provider>
 }

@@ -1,4 +1,4 @@
-"""Each VM follows verified application builds for its own opted-in VPCs."""
+"""Each VM follows verified application builds for its running VPCs unless disabled."""
 
 import asyncio
 import logging
@@ -49,7 +49,7 @@ def release_view(store, stack, vpc):
         history = db.execute("""SELECT id, action, revision, status, started, updated
             FROM deployments WHERE stack=? AND vpc=? AND source_kind='app' ORDER BY rowid DESC LIMIT 10""",
                              (stack, vpc)).fetchall()
-    return {"vpc_id": vpc, "apps": [apps.get(role, {"role": role, "enabled": False, "version": 0})
+    return {"vpc_id": vpc, "apps": [apps.get(role, {"role": role, "enabled": True, "version": 0})
                                      for role in REPOS],
             "history": [{"id": row["id"], "role": row["action"].removeprefix("update_"),
                          "revision": row["revision"], "status": row["status"], "updated": row["updated"]}

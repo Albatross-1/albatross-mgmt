@@ -75,4 +75,10 @@ DB를 선택하면 `workloads.db.primary`에 Writer의 `/primary` 상태 검사�
 
 ## 예시 앱 배포
 
-운영 API의 `app/deployments/releases.py`가 자동 배포를 켠 Web과 FastAPI만 조회합니다. 현재 VPC와 최근 가동 관측이 일치할 때 기존 배포 큐에 넣습니다. 호스트 워커가 실제 대상과 상태를 다시 확인하고 API 이미지에 포함된 `deploy/delivery/deploy.yml`을 실행합니다. [운영 절차](../deploy/README.md#예시-서비스-자동-배포)
+호스트 워커가 가동을 확인하면 해당 VPC에서 설정이 없는 Web과 FastAPI의 자동 배포를 켭니다. `app/deployments/releases.py`는 직접 끄거나 이전 버전으로 되돌린 서비스의 설정을 유지합니다. 현재 VPC와 최근 가동 관측이 일치할 때 기존 배포 큐에 넣습니다. 호스트 워커가 실제 대상과 상태를 다시 확인하고 API 이미지에 포함된 `deploy/delivery/deploy.yml`을 실행합니다. [운영 절차](../deploy/README.md#예시-서비스-자동-배포)
+
+## 홈 사용량과 콘솔 버전
+
+팀 로그인 환경에서는 활성 AWS 프로필에서 계정을 확인합니다. 운영 설치와 업데이트가 사용량 테이블을 준비합니다. 홈을 열 때는 저장된 이번 달 자료를 읽고 **사용량 조회**를 눌러야 AWS에 요청합니다.
+
+`GET /api/management/releases`는 이 VM의 호스트 워커가 확인한 팀 릴리스 최대 20건을 최신순으로 반환합니다. [조회 기준](../docs/operations/api.md#관리-콘솔-업데이트-이력)

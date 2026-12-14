@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { parseFreeTierSnapshot, parseHomeResources } from '../src/features/home/homeAwsData.ts'
+import { HomeAwsRequestError, HomeAwsResponseError, parseFreeTierSnapshot, parseHomeResources, storedFreeTierError } from '../src/features/home/homeAwsData.ts'
 
 const timestamp = '2026-11-29T02:14:00Z'
 const unknownUsage = { service: 'Amazon EC2', usage_type: null, operation: null, region: null, unit: 'Hrs',
@@ -31,4 +31,16 @@ test('keeps the credit balance optional and distinguishes zero from unavailable'
   assert.deepEqual(parseFreeTierSnapshot({ ...snapshot, credit }).credit, credit)
   assert.deepEqual(parseFreeTierSnapshot({ ...snapshot, credit: { ...credit, remaining_amount: null } }).credit, { status: 'unavailable' })
   assert.deepEqual(parseFreeTierSnapshot({ ...snapshot, credit: { status: 'unavailable' } }).usages, [unknownUsage])
+})
+
+
+test('stored usage distinguishes missing account, unavailable storage, invalid responses and network errors', () => {
+  const account = storedFreeTierError(new HomeAwsRequestError(503, 'FREE_TIER_ACCOUNT_UNCONFIGURED'))
+  const storage = storedFreeTierError(new HomeAwsRequestError(503, 'FREE_TIER_CACHE_UNAVAILABLE'))
+  const invalid = storedFreeTierError(new HomeAwsResponseError())
+  const network = storedFreeTierError(new Error('network error'))
+  assert.match(account, /계정이 등록되지 않았습니다/)
+  assert.match(storage, /기록에 접근할 수 없습니다/)
+  assert.match(invalid, /응답 형식/)
+  assert.equal(new Set([account, storage, invalid, network]).size, 4)
 })

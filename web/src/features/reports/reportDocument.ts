@@ -1,4 +1,4 @@
-import type { Assessment, AuditDetail, Finding, Verdict } from '../audit/auditApi'
+import type { Assessment, AuditDetail, AuditRun, Finding, Verdict } from '../audit/auditApi'
 import type { Tone } from '../../components/visuals'
 
 export const verdicts = {
@@ -32,6 +32,15 @@ export type ReportDocument = {
   demo?: boolean
   assets: ReportAsset[]
   rows: ReportRow[]
+}
+
+// The API orders attempts newest first, including retries for the same server.
+export function latestReportsByNode(runs: readonly AuditRun[]): AuditRun[] {
+  const reports = new Map<string, AuditRun>()
+  for (const run of runs) {
+    if (run.state === 'succeeded' && !reports.has(run.node_id)) reports.set(run.node_id, run)
+  }
+  return [...reports.values()]
 }
 
 export function savedReport(detail: AuditDetail, scope: string): ReportDocument | undefined {

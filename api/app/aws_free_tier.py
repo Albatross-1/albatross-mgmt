@@ -1,4 +1,5 @@
 import argparse
+import configparser
 import json
 import logging
 import os
@@ -74,8 +75,29 @@ def billing_month(instant: datetime) -> date:
     return instant.astimezone(UTC).date().replace(day=1)
 
 
+def team_login_account() -> str:
+    # team_setup switches login-home atomically after verifying the AWS account.
+    # Read only the active CLI profile. Never run credential_process on a cache GET.
+    profile = configparser.RawConfigParser()
+    try:
+        config = Path(os.environ["AWS_CONFIG_FILE"]).parent / "login-home" / "config"
+        profile.read_string(config.read_text(encoding="utf-8"))
+        session = profile.get("profile albatross", "login_session", fallback="")
+        match = re.fullmatch(r"arn:aws(?:-[a-z0-9-]+)?:(?:iam|sts)::([0-9]{12}):\S+", session)
+        if match:
+            return match[1]
+    except (KeyError, OSError, ValueError, configparser.Error):
+        pass
+    raise failure(503, "FREE_TIER_ACCOUNT_UNCONFIGURED", "관리 콘솔에서 AWS 연결을 확인하세요.")
+
+
 def account_scope() -> str:
     configured = os.getenv("MGMT_AWS_ACCOUNT_ID", "").strip()
+    if os.getenv("AWS_PROFILE") == "albatross-team":
+        account = team_login_account()
+        if configured and configured != account:
+            raise failure(503, "FREE_TIER_ACCOUNT_UNCONFIGURED", "AWS 로그인 계정과 관리 계정이 다릅니다.")
+        return account
     if configured and ACCOUNT_ID.fullmatch(configured):
         return configured
     if not configured and (registry := os.getenv("MGMT_TERRAFORM_TARGETS_FILE")):

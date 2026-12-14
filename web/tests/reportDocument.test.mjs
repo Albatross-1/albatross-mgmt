@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { counts, itemAction, remedyCommand, savedReport } from '../src/features/reports/reportDocument.ts'
+import { counts, itemAction, latestReportsByNode, remedyCommand, savedReport } from '../src/features/reports/reportDocument.ts'
 
 test('the report shows the current control and its own verification time', () => {
   const current = { code: 'WEB-16', scope: 'Nginx', status: 'pass', title: '서버 버전 제한', evidence: '버전 비표시', checked_at: '2026-11-26T07:00:01Z' }
@@ -58,4 +58,16 @@ test('DBMS remediation commands need the CCE-DBMS snapshot SHA', () => {
   const row = { code: 'D-08', assetId: 'db-a', guide: { remediable: true, fix_revision: sha } }
   assert.equal(remedyCommand(row), `ansible-playbook -i deployment.json remediate-kisa.yml --limit 'db-a' -e kisa_control=D-08 -e kisa_cce_sha=${sha}`)
   assert.equal(remedyCommand({ ...row, guide: { remediable: true } }), undefined)
+})
+
+test('report choices use the latest success per server ID even with retries and duplicate names', () => {
+  const completed = { id: 'a2', node_id: 'node-a', node_name: 'web', state: 'succeeded' }
+  const other = { ...completed, id: 'b1', node_id: 'node-b' }
+  const runs = [
+    { ...completed, id: 'a4', state: 'running' },
+    { ...completed, id: 'a3', state: 'failed' },
+    completed, other, { ...completed, id: 'a1' },
+  ]
+  assert.deepEqual(latestReportsByNode(runs), [completed, other])
+  assert.deepEqual(latestReportsByNode(runs.slice(0, 2)), [])
 })

@@ -8,6 +8,7 @@ import { HomeAwsOverview, HomeLoading } from './HomeAwsSummary'
 import { ManagementHostMetrics } from './ManagementHostMetrics'
 import silkPoster from '../../login-preview/blue-silk.webp'
 import type { ManagedStack } from '../stacks/stackScope'
+import { LoadingRows } from '../../components/PanelLoading'
 import { formatDateTime } from '../../utils/time'
 import '../../managementHome.css'
 
@@ -29,9 +30,9 @@ function usePublicHealth() {
   return health
 }
 
-export function ManagementHome({ stacks, directoryLoading, directoryError, onSelectStack, awsNotice, awsAvailable, awsVersion }: {
+export function ManagementHome({ stacks, directoryLoading, directoryError, onSelectStack, awsNotice, awsAvailable, awsChecking, awsVersion }: {
   stacks: ManagedStack[]; directoryLoading: boolean; directoryError?: string; onSelectStack: (id: string) => void
-  awsNotice: ReactNode; awsAvailable: boolean; awsVersion: number
+  awsNotice: ReactNode; awsAvailable: boolean; awsChecking: boolean; awsVersion: number
 }) {
   const health = usePublicHealth()
 
@@ -48,8 +49,9 @@ export function ManagementHome({ stacks, directoryLoading, directoryError, onSel
       </div>
       <section className="home-environments" aria-labelledby="home-environments">
         <h2 id="home-environments">관리 환경</h2>
-        {directoryLoading ? <HomeLoading label="관리 환경 조회 중" />
-          : directoryError ? <p className="subtle">관리 환경을 불러오지 못했습니다.</p>
+        <div className="home-environment-body">
+        {directoryLoading && !stacks.length ? <LoadingRows label="관리 환경 조회 중" count={2} />
+          : directoryError && !stacks.length ? <p className="subtle">관리 환경을 불러오지 못했습니다.</p>
             : !stacks.length ? <p className="subtle">등록된 환경이 없습니다.</p>
               : <ul>{stacks.map(({ stack_id, display_name, project, region }) => <li key={stack_id}>
                 <a href={`?stack_id=${encodeURIComponent(stack_id)}#overview`} onClick={(event) => {
@@ -62,12 +64,13 @@ export function ManagementHome({ stacks, directoryLoading, directoryError, onSel
                   <ChevronRight size={16} aria-hidden="true" />
                 </a>
               </li>)}</ul>}
+        </div>
       </section>
     </section>
 
     <ManagementHostMetrics />
     {awsNotice}
-    {awsAvailable && <HomeAwsOverview key={awsVersion} />}
+    <HomeAwsOverview key={`${awsVersion}:${awsAvailable}`} enabled={awsAvailable} checking={awsChecking} />
 
     <div className="home-public">
       <AwsPricingPanel />
@@ -79,7 +82,7 @@ export function ManagementHome({ stacks, directoryLoading, directoryError, onSel
           </div>
           <a href="https://health.aws.amazon.com/health/status" target="_blank" rel="noreferrer">AWS Health <ArrowUpRight size={14} aria-hidden="true" /></a>
         </header>
-        <ul className="home-feed">
+        <ul className="home-feed home-feed-notices">
           {healthServices.map(({ id, name }) => {
             const result = health[id]
             const event = result?.[0]

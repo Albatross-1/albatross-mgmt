@@ -16,7 +16,7 @@ export type NginxRecoveryEvent = {
   status: 'pending' | 'recovered' | 'failed'
 }
 
-type History = { nodes: Record<string, NginxNode>; events: NginxRecoveryEvent[]; error?: boolean }
+type History = { nodes: Record<string, NginxNode>; events: NginxRecoveryEvent[]; error?: boolean; loading?: boolean }
 const empty: History = { nodes: {}, events: [] }
 
 export function useNginxRecovery(stackId?: string, vpcId?: string): History {
@@ -48,5 +48,5 @@ export function useNginxRecovery(stackId?: string, vpcId?: string): History {
       return 5_000
     }).stop
   }, [scope, stackId, vpcId])
-  return result && result.scope === scope ? result : empty
+  return result && result.scope === scope ? result : scope ? { ...empty, loading: true } : empty
 }

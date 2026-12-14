@@ -124,8 +124,12 @@ MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update
 
 ## 예시 Web과 FastAPI 자동 배포
 
-관리 VM을 한 번 업데이트한 뒤 **운영 현황 → VPC 선택 → 예시 서비스 → GitHub 자동 배포**에서 Web과 FastAPI를 각각 켭니다. 처음에는 둘 다 꺼져 있습니다.
+**운영 현황 → VPC 선택 → 예시 서비스 → CI/CD 설정**에서 확인하세요. Web과 FastAPI는 기본으로 켜져 있습니다. 서비스를 처음 가동하고 나서 스위치를 다시 누르면 자동 배포가 꺼집니다.
 
-켜면 가동 중인 서버에 최신 빌드부터 적용합니다. 이후 [example-fe](https://github.com/Albatross-1/example-fe)나 [example-be](https://github.com/Albatross-1/example-be)의 main에 병합하면 빌드가 끝난 서비스만 바뀝니다. 관리 콘솔을 다시 업데이트할 필요는 없습니다.
+[example-fe](https://github.com/Albatross-1/example-fe)나 [example-be](https://github.com/Albatross-1/example-be)의 `main`에 변경을 병합하면 빌드가 끝난 서비스만 갱신합니다. 관리 콘솔은 다시 업데이트할 필요가 없습니다.
 
-다른 팀원도 자신의 VM에서 원하는 VPC에 한 번 켜야 합니다. [배포 확인과 복구 방법](deploy/README.md#예시-서비스-자동-배포)을 참고하세요.
+기존 VM도 설정한 적이 없는 서비스는 다음 가동 확인부터 최신 빌드를 받습니다. 직접 끄거나 이전 버전으로 되돌린 설정은 유지됩니다. [배포 확인과 복구 방법](deploy/README.md#예시-서비스-자동-배포)
+
+## 이 VM의 관리 콘솔 버전
+
+화면 아래 **이미지 정보**에서 관리 웹, FastAPI, CCE 워커, Ansible 실행기 이미지를 확인하세요. **업데이트 이력**에는 이 VM에서 확인한 팀 릴리스가 최신순으로 나옵니다. 다른 팀원의 VM이나 예시 앱 배포 내역은 포함하지 않습니다.

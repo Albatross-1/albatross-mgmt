@@ -193,13 +193,14 @@ export function DeploymentRuns({ runs, registeredRevision, currentVpcId, endpoin
   runs: Deployment[]; registeredRevision: string; currentVpcId?: string | null
 }) {
   const [latest, ...previous] = runs
-  if (!latest) return <div className="deployment-summary">
+  if (!latest) return <section className="deployment-latest deployment-execution-card">
+    <div className="deployment-run-line"><strong>최근 가동·중지</strong></div>
     <p className="subtle">서비스 실행 이력이 없습니다.</p>
     <details className="deployment-disclosure">
       <summary>등록된 배포 버전 <ChevronDown className="console-disclosure-chevron" size={15} aria-hidden="true" /></summary>
       <p className="deployment-revision"><code>{registeredRevision}</code></p>
     </details>
-  </div>
+  </section>
 
   const stages = latestStages(latest.events)
   const noChangeCode = latest.action === 'start' ? 'already_running' : 'already_stopped'
@@ -209,8 +210,8 @@ export function DeploymentRuns({ runs, registeredRevision, currentVpcId, endpoin
     ?? failures.filter(({ step }) => step !== 'deployment').at(-1) ?? failures.at(-1)
   const previousVpc = currentVpcId && latest.vpc_id && latest.vpc_id !== currentVpcId ? latest.vpc_id : undefined
 
-  return <div className="deployment-summary">
-    <div className="deployment-latest" data-run-id={latest.run_id}>
+  return <>
+    <section className="deployment-latest deployment-execution-card" data-run-id={latest.run_id}>
       <div className="deployment-run-line">
         <span><ResourceMark status={runMarks[latest.status]} /><strong>{previousVpc ? '이전 VPC의 ' : '최근 '}{actionLabel[latest.action] ?? '가동'}</strong></span>
         <RunTime at={latest.created_at} />
@@ -226,9 +227,9 @@ export function DeploymentRuns({ runs, registeredRevision, currentVpcId, endpoin
         <summary>실행 상세 <ChevronDown className="console-disclosure-chevron" size={15} aria-hidden="true" /></summary>
         <RunDetails run={latest} registeredRevision={registeredRevision} stages={stages} />
       </details>
-    </div>
+    </section>
     {previousCount > 0 && <DeploymentHistory latest={latest} provided={previous} count={previousCount} endpoint={endpoint} />}
-  </div>
+  </>
 }
 
 function DeploymentHistory({ latest, provided, count, endpoint }: {

@@ -28,6 +28,7 @@ from .auth import (
 )
 from .aws_clients import aws_client, clear_clients
 from .aws_free_tier import router as free_tier_router
+from .console_releases import router as console_release_router
 from .aws_resource_summary import ResourceSummary, region_summary, resource_regions
 from .compatibility.standalone import legacy_probe_settings
 from .core.aws_errors import aws_read_errors
@@ -151,6 +152,7 @@ async def audit_database_error(_: Request, exc: psycopg.Error):
 
 app.include_router(auth_router)
 app.include_router(free_tier_router)
+app.include_router(console_release_router)
 app.include_router(audit_router, dependencies=[Depends(require_prod_audits)])
 app.include_router(terraform_router)
 app.include_router(terraform_source_router)
