@@ -1337,6 +1337,8 @@ class Worker:
             for node, host in hosts.items():
                 limited[node] = {key: host[key] for key in (
                     "ansible_host", "ansible_user", "ansible_private_key_file", "ansible_ssh_common_args")}
+                # localhost의 local 연결을 위임 대상에 물려주지 않고 해당 EC2의 SSM 터널로 접속한다.
+                limited[node]["ansible_connection"] = "ssh"
                 limited[node]["ansible_port"] = ports[node]
                 limited[node]["ansible_ssh_common_args"] += " -o HostName=127.0.0.1"
             inventory.write_text(json.dumps({"all": {"children": {role: {"hosts": limited}}}}), encoding="utf-8")

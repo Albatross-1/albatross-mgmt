@@ -160,7 +160,13 @@ class WorkerDeliveryTest(TestCase):
         stack.connections.assert_not_called()
         run["vpc_id"] = "vpc"
         module.Worker.deliver_app(worker, run, stack, root, Mock())
-        self.assertEqual(list(json.loads(inv.read_text())["all"]["children"]), ["web"])
+        children = json.loads(inv.read_text())["all"]["children"]
+        self.assertEqual(list(children), ["web"])
+        delegated = children["web"]["hosts"]["a"]
+        self.assertEqual(delegated["ansible_connection"], "ssh")
+        self.assertEqual(delegated["ansible_host"], "web-ip")
+        self.assertEqual(delegated["ansible_port"], 1234)
+        self.assertEqual(delegated["ansible_ssh_common_args"], "safe -o HostName=127.0.0.1")
         self.assertEqual(list(stack.connections.call_args.args[1]), ["a"])
         self.assertEqual(worker.exec_playbook.call_args.args[3], module.APP_PLAYBOOK)
         self.assertEqual(worker.exec_playbook.call_args.kwargs["variables"]["delivery_hosts"], ["a"])
