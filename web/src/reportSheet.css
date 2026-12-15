@@ -217,6 +217,28 @@
 .check-reason.bad > span { color: var(--bad); }
 .check-reason.good { border-color: var(--good); }
 .check-reason.good > span { color: var(--good); }
+.check-snippet { --snippet-caution: #b45309; display: grid; gap: 6px; }
+.check-snippet-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: .8125rem; }
+.check-snippet-head strong { color: var(--ink); font-weight: 650; }
+.check-snippet-head small { color: var(--muted); }
+.check-snippet-head button { margin-inline-start: auto; }
+.check-snippet-head .check-snippet-nocopy { margin-inline-start: auto; }
+.check-snippet-lang { padding: 1px 7px; border-radius: 999px; background: var(--surface-soft); color: var(--muted); font: 600 .72rem var(--mono); }
+.check-snippet-title { margin: 0; color: var(--muted); font-size: .8125rem; }
+/* 상세 패널이 좁아 줄 끝의 '주의!'가 가로 스크롤 밖으로 숨지 않도록 줄을 감싸고, 이어진 줄은 들여 쓴다. */
+.check-snippet-code { margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-soft);
+  color: var(--ink); font: .78rem/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; }
+.check-snippet-code > code > span { display: block; padding-inline-start: 2ch; text-indent: -2ch; }
+.check-snippet-code .snippet-comment { color: var(--muted); opacity: .8; }
+.check-snippet-code .snippet-caution { color: var(--snippet-caution); font-weight: 650; }
+.check-snippet-copied { color: var(--good); font-size: .78rem; }
+.check-snippet-failed { color: var(--bad); font-size: .78rem; }
+.check-details > summary { display: flex; align-items: baseline; gap: 8px; cursor: pointer; color: var(--blue-dark); font-size: .8125rem; font-weight: 600; }
+.check-details > summary small { color: var(--muted); font-weight: 500; }
+.check-details > summary::-webkit-details-marker { display: none; }
+.check-details > summary::before { content: '▸'; color: var(--muted); }
+.check-details[open] > summary::before { content: '▾'; }
+.check-details[open] > summary { margin-block-end: 6px; }
 .check-table-scroll { overflow-x: auto; }
 .check-table { inline-size: 100%; border-collapse: collapse; font-size: .8125rem; line-height: 1.45; }
 .check-table th, .check-table td { padding: 5px 6px; border-block-end: 1px solid var(--light-line); text-align: start; vertical-align: top; word-break: break-word; }

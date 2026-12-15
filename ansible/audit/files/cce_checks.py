@@ -190,6 +190,34 @@ def check_observations(result):
     return reason, rows
 
 
+SNIPPET_LANGUAGES = ("sql", "ini", "json", "shell")
+SNIPPET_LINES = 20
+SNIPPET_TEXT = 200
+# 조각은 SQL 문장이라 SECRET_PATTERNS에 비밀번호 상수(PASSWORD '…')를 더해 검사한다.
+# api/app/audit_models.py의 SNIPPET_SECRET_PATTERNS와 같으며 api/tests/test_fix_snippet.py가 둘을 대조한다.
+SNIPPET_SECRET_PATTERNS = (re.compile(r"\bPASSWORD\s+E?'", re.I), *(pattern for pattern, _ in SECRET_PATTERNS))
+
+
+def check_fix_snippet(result):
+    """CCE-DBMS가 넘긴 fix_snippet을 확인한다. 형식이 틀리거나 비밀값이 보이면 조각 전체를 버리고 점검은 그대로 둔다.
+    줄만 가리거나 빼면 잘못된 조치가 되므로 값을 고치지 않는다."""
+    snippet = result.get("fix_snippet")
+    if not isinstance(snippet, dict) or snippet.get("language") not in SNIPPET_LANGUAGES:
+        return None
+    title, lines = snippet.get("title"), snippet.get("lines")
+    if not isinstance(title, str) or not title.strip() or len(title) > SNIPPET_TEXT:
+        return None
+    if not isinstance(lines, list) or not 1 <= len(lines) <= SNIPPET_LINES:
+        return None
+    if not all(isinstance(line, str) and len(line) <= SNIPPET_TEXT and "\n" not in line and "\r" not in line
+               for line in lines):
+        return None
+    text = "\n".join([title, *lines])
+    if any(pattern.search(text) for pattern in SNIPPET_SECRET_PATTERNS):
+        return None
+    return {"language": snippet["language"], "title": title, "lines": list(lines)}
+
+
 def dbms_role(command=audit_node.read_command):
     """점검한 PostgreSQL이 writer인지 streaming(복제 대기)인지 읽기 전용으로 확인한다. 실패하면 None이다."""
     try:
@@ -262,11 +290,14 @@ def script_finding(code, scope, directory, platform, deadline, baseline=None):
         return kisa_controls.describe(code, scope, "unknown", "점검 스크립트의 종료 코드 또는 JSON 결과를 확인하세요.", "error")
     candidates = fix_candidates(code, result) if status == "fail" else []
     reason, observations = check_observations(result)
+    snippet = check_fix_snippet(result)
     result = kisa_controls.describe(code, scope, status, evidence, assessment)
     if reason:
         result["verdict_reason"] = reason
     if observations:
         result["observations"] = observations
+    if snippet:
+        result["fix_snippet"] = snippet
     if candidates:
         result["fix_candidates"] = candidates
     if code == "linux.auditd.service" and status == "fail" and result["guide"].get("fix_revision"):
