@@ -1,10 +1,11 @@
 import type { ColDef } from 'ag-grid-community'
 import type { CustomCellRendererProps } from 'ag-grid-react'
-import { ChevronDown, CircleAlert, Clipboard, ClipboardCheck, FileText, ListChecks, Search, Server, Wrench } from 'lucide-react'
-import { useId, useMemo, useState } from 'react'
+import { ChevronRight, CircleAlert, Clipboard, ClipboardCheck, FileText, ListChecks, Search, Server, Wrench, X } from 'lucide-react'
+import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { RecordPager } from '../../components/RecordPager'
 import { paginate } from '../../components/pagination'
+import { Dialog } from '../../components/Dialog'
 import { DataGrid } from '../../components/DataGrid'
 import type { Verdict } from '../audit/auditApi'
 import { assessmentLabels, counts, displayedVerdict, findingSummary, isWeb16, itemAction, itemAssessment, itemCategory, itemCode, itemMethod, itemRecheck, itemSource, remedyCommand, reportGroups, verdicts } from './reportDocument'
@@ -29,6 +30,11 @@ const resultColumns: ColDef<ReportRow>[] = [
     headerName: '판정', width: 126, minWidth: 122, valueGetter: ({ data }) => data && displayedVerdict(data).label,
     cellRenderer: ({ data }: CustomCellRendererProps<ReportRow>) => data ? <VerdictBadge row={data} /> : null,
   },
+  {
+    headerName: '', width: 95, sortable: false, resizable: false,
+    cellRenderer: ({ data }: CustomCellRendererProps<ReportRow>) => data &&
+      <span className="report-open-detail">상세 보기<ChevronRight size={15} aria-hidden="true" /></span>,
+  },
 ]
 
 const mobilePageSize = 5
@@ -49,12 +55,16 @@ const filters: { id: ReportFilter; label: string }[] = [
   { id: 'not_applicable', label: assessmentLabels.not_applicable },
 ]
 
-function ReportDetail({ row, assetName, fixAction, observations = [], peerError }: {
+function ReportDetail({ row, assetName, fixAction, observations = [], peerError, onClose }: {
+  onClose: () => void
   row: ReportRow; assetName?: string; fixAction?: ReactNode; observations?: ObservationNode[]; peerError?: string
 }) {
   const summary = findingSummary(row)
-  const [expanded, setExpanded] = useState(false)
-  const detailId = useId()
+  const dialog = useRef<HTMLDialogElement>(null)
+  const titleId = useId()
+  useLayoutEffect(() => {
+    dialog.current?.showModal()
+  }, [])
   const EvidenceIcon = row.status === 'fail' ? CircleAlert : FileText
   const [copied, setCopied] = useState<'plan' | 'apply'>()
   const [copyFailed, setCopyFailed] = useState(false)
@@ -72,7 +82,8 @@ function ReportDetail({ row, assetName, fixAction, observations = [], peerError 
   }
 
   return (
-    <aside className="report-detail" aria-label="선택한 항목의 상세 결과">
+    <Dialog ref={dialog} className="report-detail" aria-labelledby={titleId}
+      onClose={(event) => { if (event.target === event.currentTarget) onClose() }}>
       <header className="report-detail-head">
         <div className="report-detail-top">
           <div className="report-detail-meta">
@@ -80,15 +91,13 @@ function ReportDetail({ row, assetName, fixAction, observations = [], peerError 
             <code className="report-control">{itemCode(row)}</code>
             {row.guide?.severity && <span className="report-severity">중요도 {row.guide.severity}</span>}
           </div>
-          <button className="btn btn-text ops-button report-expand" type="button" aria-expanded={expanded}
-            aria-controls={detailId} onClick={() => setExpanded(!expanded)}>
-            {expanded ? '접기' : '전체 보기'}<ChevronDown size={15} aria-hidden="true" />
-          </button>
+          <button type="button" className="btn btn-text ops-button report-detail-close" autoFocus
+            onClick={() => dialog.current?.close()} aria-label="상세 결과 닫기"><X size={20} aria-hidden="true" /></button>
         </div>
-        <h3>{row.title}</h3>
+        <h3 id={titleId}>{row.title}</h3>
         {assetName && <span className="report-detail-asset">{assetName}</span>}
       </header>
-      <div id={detailId} className="report-reading" data-expanded={expanded}>
+      <div className="report-reading">
         <dl className="report-facts">
           <div className={'report-finding ' + displayedVerdict(row).tone}>
             <dt><EvidenceIcon size={16} aria-hidden="true" />{summary.label}</dt>
@@ -106,17 +115,20 @@ function ReportDetail({ row, assetName, fixAction, observations = [], peerError 
             <dd>{summary.check}</dd>
           </div>}
         </dl>
-        {expanded && <dl className="report-extra">
-          <div><dt>점검 범위</dt><dd>{row.scope} · {itemCategory(row)}</dd></div>
-          {itemAssessment(row) && <div><dt>판정 방식</dt><dd>{itemMethod(row)}</dd></div>}
-          {row.guide && !summary.check && <div><dt>점검 기준</dt><dd>{row.guide.check}</dd></div>}
-          {row.guide && !summary.remedy && <div><dt>취약 시 조치</dt><dd>{row.guide.remediation}</dd></div>}
-          {row.status === 'fail' && row.guide && <>
-            <div><dt>조치 방식</dt><dd>{itemAction(row)}</dd></div>
-            <div><dt>재점검</dt><dd>{itemRecheck(row)}</dd></div>
-          </>}
-          {(row.guide || row.cce) && <div><dt>출처</dt><dd>{itemSource(row)}</dd></div>}
-        </dl>}
+        <details className="report-more">
+          <summary>점검 기준과 출처</summary>
+          <dl className="report-extra">
+            <div><dt>점검 범위</dt><dd>{row.scope} · {itemCategory(row)}</dd></div>
+            {itemAssessment(row) && <div><dt>판정 방식</dt><dd>{itemMethod(row)}</dd></div>}
+            {row.guide && !summary.check && <div><dt>점검 기준</dt><dd>{row.guide.check}</dd></div>}
+            {row.guide && !summary.remedy && <div><dt>취약 시 조치</dt><dd>{row.guide.remediation}</dd></div>}
+            {row.status === 'fail' && row.guide && <>
+              <div><dt>조치 방식</dt><dd>{itemAction(row)}</dd></div>
+              <div><dt>재점검</dt><dd>{itemRecheck(row)}</dd></div>
+            </>}
+            {(row.guide || row.cce) && <div><dt>출처</dt><dd>{itemSource(row)}</dd></div>}
+          </dl>
+        </details>
       </div>
       <footer className="report-detail-footer">
         {fixAction}
@@ -137,13 +149,13 @@ function ReportDetail({ row, assetName, fixAction, observations = [], peerError 
           {copyFailed && <p role="status">명령을 선택해 직접 복사할 수 있습니다.</p>}
         </details>
       )}
-    </aside>
+    </Dialog>
   )
 }
 
 export function AuditReportSheet({ report, highlightWeb16, renderWeb16, renderFix, peers, peerError }: {
   report: ReportDocument; highlightWeb16?: boolean; renderWeb16?: (row: ReportRow) => ReactNode
-  renderFix?: (row: ReportRow, onDialogVisibility: (open: boolean) => void) => ReactNode
+  renderFix?: (row: ReportRow) => ReactNode
   /** 같은 항목을 점검한 다른 노드의 최신 보고서. DBMS 항목을 노드별로 나눠 보여 줄 때 쓴다. */
   peers?: NodeReport[]; peerError?: string
 }) {
@@ -153,7 +165,7 @@ export function AuditReportSheet({ report, highlightWeb16, renderWeb16, renderFi
   const [method, setMethod] = useState('')
   const [query, setQuery] = useState('')
   const [activeId, setActiveId] = useState<string>()
-  const [fixDialogRow, setFixDialogRow] = useState<string>()
+  const [detailId, setDetailId] = useState<string>()
   const totals = counts(report.rows)
   const scopes = [...new Set(report.rows.map(({ scope }) => scope))]
   const names = new Map(report.assets.map((asset) => [asset.id, asset.name]))
@@ -163,8 +175,10 @@ export function AuditReportSheet({ report, highlightWeb16, renderWeb16, renderFi
       (!method || itemAssessment(row) === method) && (!scope || row.scope === scope) &&
       (!search || `${itemCode(row)} ${row.title} ${itemCategory(row)}`.toLowerCase().includes(search)))
   }, [report.rows, filter, scope, method, query])
-  const pinned = fixDialogRow ? report.rows.find((row) => row.id === fixDialogRow) : undefined
-  const active = pinned ?? rows.find((row) => row.id === activeId) ?? (highlightWeb16 ? rows.find(isWeb16) : undefined) ?? rows.find((row) => row.status === 'fail') ?? rows[0]
+  // The inspection stays on this exact finding even if a recheck changes its verdict and the filter hides it.
+  const inspecting = detailId ? report.rows.find((row) => row.id === detailId) : undefined
+  if (detailId && !inspecting) setDetailId(undefined)
+  const active = rows.find((row) => row.id === activeId) ?? (highlightWeb16 ? rows.find(isWeb16) : undefined) ?? rows.find((row) => row.status === 'fail') ?? rows[0]
   const activeIndex = rows.findIndex((row) => row.id === active?.id)
   const mobile = paginate(rows, Math.floor(activeIndex / mobilePageSize), mobilePageSize)
   const filtered = filter !== 'all' || Boolean(scope) || Boolean(method) || Boolean(query.trim())
@@ -173,8 +187,13 @@ export function AuditReportSheet({ report, highlightWeb16, renderWeb16, renderFi
     id: asset.id, name: asset.name, role: asset.role, instanceId: asset.instanceId,
     findings: report.rows.filter(({ assetId }) => assetId === asset.id),
   })), [report])
-  const activeAsset = active && assetReports.find(({ id }) => id === active.assetId)
-  const observations = active && activeAsset ? observationNodes(activeAsset, active.code, active.scope, [...assetReports, ...(peers ?? [])]) : []
+  const activeAsset = inspecting && assetReports.find(({ id }) => id === inspecting.assetId)
+  const observations = inspecting && activeAsset ? observationNodes(activeAsset, inspecting.code, inspecting.scope, [...assetReports, ...(peers ?? [])]) : []
+
+  function inspect(row: ReportRow) {
+    setActiveId(row.id)
+    setDetailId(row.id)
+  }
 
   function filterBy(value: ReportFilter) {
     setFilter(value)
@@ -263,22 +282,22 @@ export function AuditReportSheet({ report, highlightWeb16, renderWeb16, renderFi
             </div>
             <div className="report-desktop-grid">
               <DataGrid rows={rows} columns={resultColumns} label="항목별 판정" height={Math.min(548, Math.max(128, rows.length * 42 + 46))}
-                onActivate={(row) => setActiveId(row.id)} activeId={active?.id} />
+                onActivate={inspect} activeId={active?.id} />
             </div>
             {rows.length > 0 && <div className="report-mobile-results">
               <RecordPager label="점검 항목" page={mobile.page} pages={mobile.pages}
                 onPage={(page) => setActiveId(rows[page * mobilePageSize]?.id)} />
               <ul className="report-mobile-list" aria-label="항목별 판정">
-                {mobile.items.map((row) => <li key={row.id}><button type="button" aria-pressed={row.id === active?.id} onClick={() => setActiveId(row.id)}>
-                  <span><code>{itemCode(row)}</code><strong>{row.title}</strong></span><VerdictBadge row={row} />
+                {mobile.items.map((row) => <li key={row.id}><button type="button" aria-haspopup="dialog" data-current={row.id === active?.id} onClick={() => inspect(row)}>
+                  <span><code>{itemCode(row)}</code><strong>{row.title}</strong></span><VerdictBadge row={row} /><ChevronRight size={16} aria-hidden="true" />
                 </button></li>)}
               </ul>
             </div>}
           </div>
-          {active ? <ReportDetail key={active.id} row={active} assetName={report.assets.length > 1 ? names.get(active.assetId) : undefined}
-            observations={observations} peerError={peerError}
-            fixAction={renderWeb16 && isWeb16(active) && active.status === 'fail' ? renderWeb16?.(active) : renderFix?.(active, (open) => setFixDialogRow(open ? active.id : undefined))} /> :
-            <p className="report-empty" role="status">조건에 맞는 점검 항목이 없습니다.</p>}
+          {inspecting && <ReportDetail key={inspecting.id} row={inspecting} assetName={names.get(inspecting.assetId)}
+            onClose={() => setDetailId(undefined)} observations={observations} peerError={peerError}
+            fixAction={renderWeb16 && isWeb16(inspecting) && inspecting.status === 'fail' ? renderWeb16(inspecting) : renderFix?.(inspecting)} />}
+          {!rows.length && <p className="report-empty" role="status">조건에 맞는 점검 항목이 없습니다.</p>}
         </div>
       )}
     </section>

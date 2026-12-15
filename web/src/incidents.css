@@ -25,6 +25,21 @@
 }
 
 .incident-toolbar { justify-content: space-between; }
+.incident-toolbar h2 { font-size: 1rem; font-weight: 650; }
+.incident-categories { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.incident-categories button {
+  min-height: 40px; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 6px 13px; border: 1px solid var(--line); border-radius: 999px; font-size: .875rem;
+  background: var(--paper); color: var(--ink); cursor: pointer;
+}
+.incident-categories button:hover { background: var(--surface-soft); }
+.incident-categories button[aria-pressed=true] { background: var(--blue-bg); color: var(--blue-dark); border-color: var(--blue); font-weight: 650; }
+.incident-previous { display: inline-flex; align-items: center; gap: 7px; width: fit-content; min-height: 32px; font-size: .8125rem; color: var(--muted); cursor: pointer; }
+.incident-previous input { width: 16px; height: 16px; accent-color: var(--blue); }
+.incident-categories span { font-size: .8125rem; font-variant-numeric: tabular-nums; }
+@media (max-width: 600px) {
+  .incident-categories button { padding: 6px 10px; font-size: .8125rem; }
+}
 .incident-select { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: 100%; color: var(--muted); font-size: .8125rem; }
 .incident-select select { max-width: 100%; }
 .incident-route { font-size: .875rem; color: var(--muted); }

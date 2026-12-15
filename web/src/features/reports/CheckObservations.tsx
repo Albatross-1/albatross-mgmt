@@ -20,7 +20,7 @@ function NodeState({ node, showNode }: { node: ObservationNode; showNode: boolea
       </p>}
       {node.missing
         ? <p className="check-empty">이 노드의 결과에는 현재 상태 표가 없습니다. 위 현황·근거 문장을 확인하세요.</p>
-        : node.rows.length > 0 ? <div className="check-table-scroll">
+        : node.rows.length > 0 ? <div className="check-table-scroll" role="region" tabIndex={0} aria-label={node.name + ' 현재 상태 표'}>
           <table className="check-table">
             <thead><tr>{['대상', '현재값', '기준', '판정', '메모'].map((label) => <th key={label} scope="col">{label}</th>)}</tr></thead>
             <tbody>{node.rows.map((row, index) => (

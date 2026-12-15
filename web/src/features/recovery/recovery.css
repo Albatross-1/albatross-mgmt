@@ -57,6 +57,20 @@
 .sr-stats > div > span, .sr-stats small, .sr-log p { color: var(--muted); font-size: .8125rem; }
 .sr-stats strong { display: flex; align-items: center; gap: 6px; font-size: 1.1rem; }
 .sr-good { color: var(--good); } .sr-bad { color: var(--bad); } .sr-blue { color: var(--blue-dark); }
+.sr-demo-table .incident-table :is(th, td) { padding: 9px 12px; word-break: keep-all; }
+.sr-demo-table .incident-table :is(th, td):nth-child(2) { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sr-demo-table .incident-table :is(th, td):nth-child(3) { inline-size: 7rem; }
+@media (max-width: 760px) {
+  .sr-demo-table .incident-table { min-width: 0; display: block; }
+  .sr-demo-table thead { clip-path: inset(50%); position: absolute; width: 1px; height: 1px; overflow: hidden; }
+  .sr-demo-table tbody { display: grid; }
+  .sr-demo-table tr { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 3px 8px; padding: 12px; border-top: 1px solid var(--light-line); }
+  .sr-demo-table .incident-table td { padding: 0; border: 0; font-size: .8125rem; }
+  .sr-demo-table .incident-table td:first-child { font-weight: 600; }
+  .sr-demo-table .incident-table td:nth-child(3) { grid-area: 2/1; inline-size: auto; color: var(--muted); }
+  .sr-demo-table td:nth-child(3)::before { content: '직전 단계부터 (초) · '; }
+  .sr-demo-table td:last-child { grid-column: 1/-1; color: var(--muted); }
+}
 .sr-evidence { display: flex; flex-wrap: wrap; gap: 6px 12px; padding: 0 18px 12px; color: var(--muted); font-size: .8125rem; }
 .sr-steps { display: flex; margin: 0; padding: 14px 18px; overflow: auto; list-style: none; background: var(--surface-soft); border-block: 1px solid var(--line); }
 .sr-steps li { position: relative; display: grid; flex: 1 0 90px; justify-items: center; gap: 4px; font-size: .8125rem; }
