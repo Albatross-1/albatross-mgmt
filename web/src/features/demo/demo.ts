@@ -1,6 +1,6 @@
 import { auditScopeLabels, selectedCceScopes } from '../audit/auditApi'
 import { demoDbmsChecks, demoDbmsNodes } from './demoDbms'
-import type { Assessment, CceCheck, CceScope, CheckObservation, FindingGuide, ScanScope, Verdict, Web16Change } from '../audit/auditApi'
+import type { Assessment, CceCheck, CceScope, CheckObservation, FindingGuide, FixSnippet, ScanScope, Verdict, Web16Change } from '../audit/auditApi'
 
 export type Service = {
   name: string
@@ -129,6 +129,7 @@ export type Finding = {
   guide?: FindingGuide
   verdict_reason?: string | null
   observations?: CheckObservation[]
+  fix_snippet?: FixSnippet | null
 }
 
 export { demoDbmsNodes }

@@ -40,6 +40,7 @@ function demoReport(report: Report, nodes: ServerNode[]): ReportDocument {
       status: item.status, assessment: item.assessment, evidence: item.evidence, guide: item.guide,
       checked_at: new Date(item.checkedAt).toISOString(),
       ...(item.verdict_reason || item.observations ? { verdict_reason: item.verdict_reason, observations: item.observations } : {}),
+      ...(item.fix_snippet ? { fix_snippet: item.fix_snippet } : {}),
     })),
   }
 }

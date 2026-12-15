@@ -1,6 +1,7 @@
-import type { AuditDetail, CheckObservation, DbmsRole, Finding, Verdict } from '../audit/auditApi'
+import type { AuditDetail, CheckObservation, DbmsRole, Finding, FixSnippet, Verdict } from '../audit/auditApi'
+import { fixSnippet } from './fixSnippet.ts'
 
-// CCE-DBMS 결과의 verdict_reason·observations를 상세 화면의 "현재 상태"로 바꾼다.
+// CCE-DBMS 결과의 verdict_reason·observations·fix_snippet을 상세 화면의 "현재 상태"로 바꾼다.
 // API가 이미 비밀값을 가려서 보내지만, 화면은 정해진 여섯 필드만 꺼내 쓰고 그 밖의 키는 버린다.
 
 export type ObservationRow = {
@@ -24,6 +25,7 @@ export type ObservationNode = {
   status: Verdict
   reason?: string
   rows: ObservationRow[]
+  snippet: FixSnippet | null
   missing?: boolean
 }
 
@@ -43,8 +45,9 @@ export const roleLabels = { writer: 'writer', streaming: 'streaming' } satisfies
 
 const text = (value: unknown) => typeof value === 'string' ? value : ''
 
-export function hasCheckObservations(item: Pick<Finding, 'verdict_reason' | 'observations'> | undefined) {
-  return Boolean(item && (text(item.verdict_reason).trim() || (Array.isArray(item.observations) && item.observations.length)))
+export function hasCheckObservations(item: Pick<Finding, 'verdict_reason' | 'observations' | 'fix_snippet'> | undefined) {
+  return Boolean(item && (text(item.verdict_reason).trim() || (Array.isArray(item.observations) && item.observations.length)
+    || fixSnippet(item.fix_snippet)))
 }
 
 export function observationRows(items: readonly CheckObservation[] | null | undefined): ObservationRow[] {
@@ -73,7 +76,7 @@ export function observationNodes(selected: NodeReport, code: string, scope: stri
       id: report.id, name: report.name, role: report.role ?? null, instanceId: report.instanceId ?? null,
       checkedAt: item.checked_at ?? null, selected: isSelected, status: item.status,
       reason: text(item.verdict_reason).trim() || undefined, rows: observationRows(item.observations),
-      missing: !hasCheckObservations(item),
+      snippet: fixSnippet(item.fix_snippet), missing: !hasCheckObservations(item),
     }
   }
   const first = node(selected, true)

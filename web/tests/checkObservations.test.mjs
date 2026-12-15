@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { decisiveLabels, hasCheckObservations, nodeHeading, nodeReport, observationNodes, observationRows, reasonLabels } from '../src/features/reports/checkObservations.ts'
 import { savedReport } from '../src/features/reports/reportDocument.ts'
+import { fixSnippet } from '../src/features/reports/fixSnippet.ts'
 import { demoDbmsChecks, demoDbmsNodes } from '../src/features/demo/demoDbms.ts'
 
 const finding = (extra = {}) => ({ code: 'D-26', scope: 'PostgreSQL', title: '감사 기록', status: 'fail', evidence: 'log_statement none',
@@ -78,8 +79,16 @@ test('demo samples follow the contract and hold no secrets', () => {
   assert.deepEqual(Object.values(demoDbmsNodes).map(({ role }) => role), ['writer', 'streaming'])
   for (const role of ['writer', 'streaming']) {
     const checks = demoDbmsChecks(role)
-    assert.deepEqual(checks.map(({ code, status }) => [code, status]), [['D-26', 'fail'], ['D-01', 'pass'], ['D-03', 'unknown']])
+    assert.deepEqual(checks.map(({ code, status }) => [code, status]),
+      [['D-26', 'fail'], ['D-01', 'pass'], ['D-03', 'fail'], ['D-25', 'unknown']])
+    assert.deepEqual(checks.map(({ fix_snippet }) => fix_snippet?.language ?? null), ['sql', null, 'sql', 'json'])
     for (const item of checks) {
+      if (item.fix_snippet) {
+        assert.deepEqual(fixSnippet(item.fix_snippet), item.fix_snippet)
+        assert.ok(item.fix_snippet.lines.length <= 20)
+        assert.ok(item.fix_snippet.lines.every((line) => line.length <= 200))
+        assert.doesNotMatch(item.fix_snippet.lines.join('\n'), /\bPASSWORD\s+E?'/i)
+      }
       assert.ok(item.verdict_reason)
       assert.ok(item.observations.length <= 30)
       assert.ok(item.observations.some(({ decisive }) => decisive))

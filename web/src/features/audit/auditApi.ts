@@ -79,6 +79,12 @@ export type CheckObservation = {
   decisive: boolean
   note: string | null
 }
+export type FixSnippetLanguage = 'sql' | 'ini' | 'json' | 'shell'
+export type FixSnippet = {
+  language: FixSnippetLanguage
+  title: string
+  lines: string[]
+}
 export type Finding = {
   code: string
   scope: string
@@ -93,6 +99,7 @@ export type Finding = {
   fix_candidates?: string[]
   verdict_reason?: string | null
   observations?: CheckObservation[]
+  fix_snippet?: FixSnippet | null
 }
 export type AuditRun = {
   id: string

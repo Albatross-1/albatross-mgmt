@@ -6,7 +6,8 @@ from shlex import join
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, JsonValue, StringConstraints, model_validator
+from pydantic import (BaseModel, BeforeValidator, ConfigDict, Field, JsonValue, StringConstraints, ValidationError,
+                      model_validator)
 
 NodeId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
 Revision = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}$")]
@@ -43,6 +44,10 @@ def _redacted(limit: int):
 
 ObservationText = Annotated[str, _redacted(200), Field(max_length=200)]
 VerdictReason = Annotated[str, _redacted(600), Field(max_length=600)]
+
+# 조각은 SQL 문장이라 SECRET_PATTERNS에 비밀번호 상수(PASSWORD '…')를 더해 검사한다.
+# 노드의 cce_checks.SNIPPET_SECRET_PATTERNS와 같으며 api/tests/test_fix_snippet.py가 둘을 대조한다.
+SNIPPET_SECRET_PATTERNS = (re.compile(r"\bPASSWORD\s+E?'", re.I), *(pattern for pattern, _ in SECRET_PATTERNS))
 
 
 class ScapPolicy(BaseModel):
@@ -229,6 +234,37 @@ class CheckObservation(BaseModel):
     note: ObservationText | None = None
 
 
+SnippetLine = Annotated[str, StringConstraints(max_length=200, pattern=r"^[^\r\n]*$")]
+
+
+class FixSnippet(BaseModel):
+    """CCE-DBMS 결과의 fix_snippet. 기준을 어긴 설정만 고치는 줄이며 주석(-- # //)에 현재값과 주의 문구가 있다."""
+    model_config = ConfigDict(extra="ignore")
+
+    language: Literal["sql", "ini", "json", "shell"]
+    title: Annotated[str, StringConstraints(min_length=1, max_length=200)]
+    lines: list[SnippetLine] = Field(min_length=1, max_length=20)
+
+    @model_validator(mode="after")
+    def no_secret(self):
+        if not self.title.strip():
+            raise ValueError("fix_snippet title is blank")
+        text = "\n".join([self.title, *self.lines])
+        if any(pattern.search(text) for pattern in SNIPPET_SECRET_PATTERNS):
+            raise ValueError("fix_snippet contains a secret")
+        return self
+
+
+def _snippet_or_none(value):
+    """형식이 틀리거나 비밀값이 보이면 조각 전체를 null로 둔다. 점검 결과는 거부하지 않는다."""
+    if value is None:
+        return None
+    try:
+        return FixSnippet.model_validate(value)
+    except ValidationError:
+        return None
+
+
 class Finding(BaseModel):
     code: str = Field(min_length=1, max_length=200)
     scope: str = Field(min_length=1, max_length=256)
@@ -243,6 +279,7 @@ class Finding(BaseModel):
     checked_at: datetime | None = None
     verdict_reason: VerdictReason | None = None
     observations: list[CheckObservation] = Field(default_factory=list, max_length=30)
+    fix_snippet: Annotated[FixSnippet | None, BeforeValidator(_snippet_or_none)] = None
 
 
 class Platform(BaseModel):

@@ -50,6 +50,8 @@ CCE-UNIX 팀 스크립트는 `schema_version`과 항목 코드가 포함된 JSON
 
 CCE-DBMS 점검 결과에는 `verdict_reason`과 `observations`가 더 들어 있을 수 있습니다. `verdict_reason`은 판정 이유를 적은 한 문장이고 `observations`는 대상마다 현재값, 기준, 충족 여부(`ok`), 판정을 정한 행인지(`decisive`), 메모를 담은 표입니다. `cce_checks.py`는 두 필드를 보고서에 그대로 넘기되 형식이 틀린 행만 버리고 점검은 계속합니다. 행은 30개, 문자열은 200자(판정 이유는 600자)까지만 남깁니다. 비밀번호 해시와 접속 문자열, `password=`·`PGPASSWORD=`·`sslkey=` 뒤의 값, `-----BEGIN`으로 시작하는 키 블록은 행을 지우지 않고 값만 `(값 숨김)`으로 바꿉니다. 관리 API도 저장과 조회 때 같은 규칙으로 한 번 더 가립니다.
 
+12개 DBMS 항목의 결과에는 고쳐야 할 줄만 모은 `fix_snippet`도 실립니다. `language`(`sql`, `ini`, `json`, `shell`), `title`, `lines`(최대 20줄, 줄당 200자)로 이뤄지며 양호이거나 수집에 실패하면 `null`입니다. 주석(`--`, `#`, `//`)에는 현재값과 `주의!` 문구가 들어 있습니다. `cce_checks.py`는 형식이 맞을 때만 조각을 넘깁니다. 형식이 틀리면 조각만 빼고 점검은 계속합니다. 조각에서 비밀값 패턴이나 SQL 비밀번호 상수(`PASSWORD '…'`)가 보이면 줄 하나만 지우는 대신 조각을 통째로 버립니다. 일부 줄만 빠진 조각은 잘못된 조치가 되기 때문입니다. 관리 API도 저장과 조회 때 같은 검사를 한 번 더 거칩니다.
+
 DBMS 범위를 점검하면 `SELECT pg_is_in_recovery()`를 읽기 전용으로 한 번 실행해 노드 역할(`writer`, `streaming`)을 보고서의 `dbms_role`에 기록합니다. 이 조회가 실패해도 점검은 실패로 처리하지 않으며 `dbms_role`만 `null`로 남습니다.
 
 기본 Unix 스크립트와 공통 파일은 이 커밋에서 가져왔습니다. 관리 앱에 포함한 U-45와 U-49는 RPM 계열의 DNF 캐시와 로그를 쓰지 않도록 패치 확인을 수동으로 남깁니다. [CCE-UNIX의 c277a42](https://github.com/Albatross-1/CCE-UNIX/tree/c277a420ab53f0bc6979b928689c888a645121ec/check)
