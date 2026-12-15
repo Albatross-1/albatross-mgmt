@@ -57,10 +57,3 @@ export function sameSnippet(a: FixSnippet | null, b: FixSnippet | null) {
   return a.language === b.language && a.title === b.title && a.lines.length === b.lines.length
     && a.lines.every((line, index) => line === b.lines[index])
 }
-
-// 노드가 둘 이상이고 모든 노드의 조각이 같으면 첫(선택한) 노드에 한 번만 보여 준다.
-// 하나라도 다르면 노드마다 보여 주고, 조각이 없는 노드는 블록을 숨긴다.
-export function sharedSnippet(snippets: readonly (FixSnippet | null)[]) {
-  const [first] = snippets
-  return snippets.length > 1 && Boolean(first) && snippets.every((item) => sameSnippet(item, first))
-}

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { decisiveLabels, hasCheckObservations, nodeHeading, nodeReport, observationNodes, observationRows, reasonLabels } from '../src/features/reports/checkObservations.ts'
+import { compareNodes, decisiveLabels, failedDbPeers, hasCheckObservations, nodeHeading, nodeReport, observationRows, observationScope,
+  peerResultLabel, reasonLabels, scopeSummary, withParticle } from '../src/features/reports/checkObservations.ts'
 import { savedReport } from '../src/features/reports/reportDocument.ts'
 import { fixSnippet } from '../src/features/reports/fixSnippet.ts'
 import { demoDbmsChecks, demoDbmsNodes } from '../src/features/demo/demoDbms.ts'
@@ -38,25 +39,97 @@ test('only the six contract fields reach the screen', () => {
   assert.deepEqual(observationRows(undefined), [])
 })
 
-test('two DB nodes are split per node with the selected node first', () => {
-  const nodes = observationNodes(streaming, 'D-26', 'PostgreSQL', [writer, streaming, web])
-  assert.deepEqual(nodes.map(({ name, role, instanceId, status, selected, checkedAt }) => [name, role, instanceId, status, selected, checkedAt]), [
-    ['db-2', 'streaming', null, 'pass', true, '2026-12-15T01:00:00Z'],
-    ['db-1', 'writer', 'i-0aaaaaaaaaaaaaaa1', 'fail', false, '2026-12-15T01:00:00Z'],
+test('the detail shows only the opened node and folds other DB nodes into a comparison', () => {
+  const scope = observationScope(streaming, 'D-26', 'PostgreSQL', [writer, streaming, web])
+  const { name, role, instanceId, status, selected, checkedAt } = scope.node
+  assert.deepEqual([name, role, instanceId, status, selected, checkedAt], ['db-2', 'streaming', null, 'pass', true, '2026-12-15T01:00:00Z'])
+  // web-1에는 D-26이 없으므로 DB 노드가 아니다. 지금 노드(db-2)는 비교 목록에 다시 넣지 않는다.
+  assert.deepEqual(scope.peers.map((item) => [item.kind, item.node.name, item.node.role, item.same, item.diffs]), [
+    ['loaded', 'db-1', 'writer', false, ['status', 'observations']],
   ])
-  assert.equal(nodes[1].reason, 'log_statement가 기준과 달라 취약입니다.')
-  assert.equal(nodeHeading(nodes[0]), 'db-2 · streaming · EC2 ID 없음')
+  assert.equal(scope.peers[0].node.reason, 'log_statement가 기준과 달라 취약입니다.')
+  assert.equal(scope.pending, false)
+  assert.equal(nodeHeading(scope.node), 'db-2 · streaming · EC2 ID 없음')
   assert.equal(nodeHeading({ name: 'db-3' }), 'db-3 · 역할 미확인 · EC2 ID 없음')
+})
+
+test('a single DB node has no comparison line', () => {
+  const scope = observationScope(writer, 'D-26', 'PostgreSQL', [web])
+  assert.deepEqual(scope.peers, [])
+  assert.deepEqual(scopeSummary(scope), { sharedCount: 0, differs: [], differsLabel: '', failed: 0 })
+})
+
+test('same means verdict, observations and fix_snippet all match', () => {
+  const snippet = { language: 'sql', title: '감사 기록 설정', lines: ["ALTER SYSTEM SET log_statement = 'ddl';"] }
+  const node = (id, name, extra = {}) => ({ id, name, role: 'streaming', findings: [finding({ verdict_reason: name + ' 취약', observations: rows, fix_snippet: snippet, ...extra })] })
+  const a = node('a', 'db-a', { role: 'writer' })
+  const same = observationScope(a, 'D-26', 'PostgreSQL', [node('c', 'db-c')])
+  // 판정 이유 문장은 노드 이름이 섞이므로 비교하지 않는다.
+  assert.deepEqual(same.peers.map(({ same, diffs }) => [same, diffs]), [[true, []]])
+  assert.deepEqual(scopeSummary(same), { sharedCount: 2, differs: [], differsLabel: '', failed: 0 })
+  assert.equal(peerResultLabel(same.peers[0]), '같음')
+
+  const changed = (extra) => observationScope(a, 'D-26', 'PostgreSQL', [node('c', 'db-c', extra)]).peers[0]
+  assert.deepEqual(changed({ status: 'pass' }).diffs, ['status'])
+  assert.deepEqual(changed({ observations: [{ ...rows[0], note: '다른 메모' }, rows[1], rows[2]] }).diffs, ['observations'])
+  assert.deepEqual(changed({ observations: [rows[1], rows[0], rows[2]] }).diffs, ['observations'])
+  assert.deepEqual(changed({ fix_snippet: { ...snippet, lines: ["ALTER SYSTEM SET log_statement = 'all';"] } }).diffs, ['snippet'])
+  assert.deepEqual(changed({ fix_snippet: null }).diffs, ['snippet'])
+  assert.equal(peerResultLabel(changed({ status: 'pass', fix_snippet: null })), '다름 · 판정, 수정할 부분')
+  // 계약 밖 키는 비교에 들어가지 않는다.
+  assert.deepEqual(changed({ observations: rows.map((row) => ({ ...row, extra: 'x' })) }).diffs, [])
+
+  const differs = observationScope(a, 'D-26', 'PostgreSQL', [node('c', 'db-c', { status: 'pass' })])
+  assert.deepEqual(scopeSummary(differs), { sharedCount: 0, differs: ['db-c'], differsLabel: 'db-c와 다름', failed: 0 })
+})
+
+test('mixed peers show the shared count and the differing nodes together', () => {
+  const node = (id, name, extra = {}) => ({ id, name, findings: [finding({ verdict_reason: '취약', observations: rows, ...extra })] })
+  const a = node('a', 'db-a')
+  const scope = observationScope(a, 'D-26', 'PostgreSQL', [node('d', 'db-d', { status: 'pass' }), node('b', 'db-b'), node('c', 'db-c', { status: 'unknown' })])
+  assert.deepEqual(scope.peers.map(({ node }) => node.name), ['db-b', 'db-c', 'db-d'])
+  assert.deepEqual(scopeSummary(scope), { sharedCount: 2, differs: ['db-c', 'db-d'], differsLabel: 'db-c 외 1대와 다름', failed: 0 })
+  // 불러오는 중에는 공통 수를 단정하지 않는다.
+  assert.equal(scopeSummary({ ...scope, pending: true }).sharedCount, 0)
+})
+
+test('peers that failed to load are listed as not loaded', () => {
+  const scope = observationScope(writer, 'D-26', 'PostgreSQL', [streaming],
+    [{ id: 'i-0bbbbbbbbbbbbbbb3', name: 'db-3' }, { id: streaming.id, name: 'db-2' }, { id: writer.id, name: 'db-1' }])
+  assert.deepEqual(scope.peers.map((item) => [item.kind, item.kind === 'failed' ? item.name : item.node.name]), [['loaded', 'db-2'], ['failed', 'db-3']])
+  assert.equal(peerResultLabel(scope.peers[1]), '불러오지 못함')
+  assert.deepEqual(scopeSummary(scope), { sharedCount: 0, differs: ['db-2'], differsLabel: 'db-2와 다름', failed: 1 })
+  const runs = [
+    { id: 'r1', node_id: 'n1', node_name: 'db-a', audit_scope: 'postgresql' },
+    { id: 'r2', node_id: 'n2', node_name: 'auto-1', audit_scope: 'auto' },
+    { id: 'r3', node_id: 'n3', node_name: 'old-1' },
+    { id: 'r4', node_id: 'n4', node_name: 'web-1', audit_scope: 'nginx' },
+    { id: 'r5', node_id: 'n5', node_name: 'db-c', audit_scope: 'postgresql' },
+  ]
+  assert.deepEqual(failedDbPeers(runs, [{ id: 'r5' }]), [{ id: 'n1', name: 'db-a' }, { id: 'n2', name: 'auto-1' }, { id: 'n3', name: 'old-1' }])
+})
+
+test('the particle follows the last sound of the node name', () => {
+  assert.deepEqual(['db-c', 'db-1', 'db-2', 'db-10', 'db-9', '원본', '서버', ''].map(withParticle),
+    ['db-c와', 'db-1과', 'db-2와', 'db-10과', 'db-9와', '원본과', '서버와', '와'])
+})
+
+test('compareNodes reports each differing part in a fixed order', () => {
+  const base = { status: 'fail', rows: observationRows(rows), snippet: null }
+  assert.deepEqual(compareNodes(base, { ...base }), [])
+  assert.deepEqual(compareNodes(base, { status: 'pass', rows: [], snippet: { language: 'sql', title: 't', lines: ['x'] } }), ['status', 'observations', 'snippet'])
 })
 
 test('items without the new fields keep the sentence-only view', () => {
   const old = { ...writer, id: 'i-0aaaaaaaaaaaaaaa3', name: 'db-3', findings: [finding()] }
   assert.equal(hasCheckObservations(old.findings[0]), false)
-  assert.deepEqual(observationNodes(old, 'D-26', 'PostgreSQL', [{ ...streaming, findings: [finding()] }]), [])
-  assert.deepEqual(observationNodes(old, 'WEB-16', 'Nginx'), [])
-  // 한 노드만 새 형식이면 나머지 노드는 표 없음으로 표시한다.
-  const mixed = observationNodes(old, 'D-26', 'PostgreSQL', [writer])
-  assert.deepEqual(mixed.map(({ missing }) => missing), [true, false])
+  assert.equal(observationScope(old, 'D-26', 'PostgreSQL', [{ ...streaming, findings: [finding()] }]), undefined)
+  assert.equal(observationScope(old, 'WEB-16', 'Nginx'), undefined)
+  // 다른 노드에만 새 필드가 있어도 지금 노드 기준으로 문장만 보여 준다.
+  assert.equal(observationScope(old, 'D-26', 'PostgreSQL', [writer]), undefined)
+  // 지금 노드에 필드가 있고 다른 노드에 없으면 그 노드는 다름으로 비교하고 카드에는 표 없음으로 표시한다.
+  const mixed = observationScope(writer, 'D-26', 'PostgreSQL', [old])
+  assert.deepEqual(mixed.peers.map(({ node, diffs }) => [node.missing, diffs]), [[true, ['observations']]])
   assert.equal(hasCheckObservations(finding({ verdict_reason: '  ', observations: [] })), false)
   assert.equal(hasCheckObservations(finding({ verdict_reason: '이유만 있음' })), true)
 })

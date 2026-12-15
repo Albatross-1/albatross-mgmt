@@ -417,3 +417,20 @@ dialog.fix-dialog {
 .fix-inputs caption { caption-side: top; text-align: start; font-size: .9375rem; font-weight: 650; color: var(--ink); }
 .fix-inputs td, .fix-inputs th { padding: 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .fix-inputs th:last-child { width: 4rem; }
+/* 다른 DB 노드 비교: 지금 노드 아래 접힌 한 줄. 펼치면 다른 노드 카드를 보여 준다. */
+.check-differs { padding: 1px 7px; border-radius: 999px; background: var(--bad-bg); color: var(--bad); font-size: .75rem; font-weight: 700; }
+.check-peers { min-width: 0; padding: 8px 12px; border: 1px dashed var(--line); border-radius: 8px; }
+.check-peers > summary { display: grid; gap: 4px; cursor: pointer; list-style: none; font-size: .8125rem; }
+.check-peers > summary::-webkit-details-marker { display: none; }
+.check-peers-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--blue-dark); font-weight: 600; }
+.check-peers-title::before { content: '▸'; color: var(--muted); }
+.check-peers[open] .check-peers-title::before { content: '▾'; }
+.check-peers-title small { color: var(--muted); font-weight: 500; }
+.check-peer-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding-inline-start: 1.1em; color: var(--ink); }
+.check-peer-row time, .check-peer-time { color: var(--muted); }
+.check-peer-result { margin-inline-start: auto; font-weight: 600; }
+.check-peer-result.same { color: var(--good); }
+.check-peer-result.differs { color: var(--bad); }
+.check-peer-result.failed { color: var(--muted); font-style: italic; }
+.check-peer-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-block-start: 10px; }
+.check-peers-pending { margin: 0; color: var(--muted); font-size: .8125rem; }

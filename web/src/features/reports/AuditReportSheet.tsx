@@ -13,8 +13,8 @@ import type { ReportDocument, ReportRow } from './reportDocument'
 import { formatDateTime } from '../../utils/time'
 import { StatusMark } from '../../components/visuals'
 import { CheckObservations } from './CheckObservations'
-import { observationNodes } from './checkObservations'
-import type { NodeReport, ObservationNode } from './checkObservations'
+import { observationScope } from './checkObservations'
+import type { NodeReport, NodeScope, PeerFailure } from './checkObservations'
 import '../../reportSheet.css'
 
 function VerdictBadge({ row }: { row: ReportRow }) {
@@ -55,9 +55,9 @@ const filters: { id: ReportFilter; label: string }[] = [
   { id: 'not_applicable', label: assessmentLabels.not_applicable },
 ]
 
-function ReportDetail({ row, assetName, fixAction, observations = [], peerError, onClose }: {
+function ReportDetail({ row, assetName, fixAction, observations, onClose }: {
   onClose: () => void
-  row: ReportRow; assetName?: string; fixAction?: ReactNode; observations?: ObservationNode[]; peerError?: string
+  row: ReportRow; assetName?: string; fixAction?: ReactNode; observations?: NodeScope
 }) {
   const summary = findingSummary(row)
   const dialog = useRef<HTMLDialogElement>(null)
@@ -104,7 +104,7 @@ function ReportDetail({ row, assetName, fixAction, observations = [], peerError,
             <dd className="report-observation">{summary.evidence}</dd>
           </div>
         </dl>
-        <CheckObservations nodes={observations} peerError={observations.length ? peerError : undefined} />
+        <CheckObservations scope={observations} />
         <dl className="report-facts report-facts-after">
           {summary.remedy && <div>
             <dt><Wrench size={16} aria-hidden="true" />조치 방법</dt>
@@ -153,11 +153,14 @@ function ReportDetail({ row, assetName, fixAction, observations = [], peerError,
   )
 }
 
-export function AuditReportSheet({ report, highlightWeb16, renderWeb16, renderFix, peers, peerError }: {
+export function AuditReportSheet({ report, highlightWeb16, renderWeb16, renderFix, peers, failedPeers, peersPending }: {
   report: ReportDocument; highlightWeb16?: boolean; renderWeb16?: (row: ReportRow) => ReactNode
   renderFix?: (row: ReportRow) => ReactNode
-  /** 같은 항목을 점검한 다른 노드의 최신 보고서. DBMS 항목을 노드별로 나눠 보여 줄 때 쓴다. */
-  peers?: NodeReport[]; peerError?: string
+  /** 같은 항목을 점검했을 수 있는 다른 노드의 최신 보고서. DBMS 항목 상세의 '다른 DB 노드 비교'에 쓴다. */
+  peers?: NodeReport[]
+  /** 보고서를 불러오지 못한 다른 DB 노드. 비교 줄에 '불러오지 못함'으로 표시한다. */
+  failedPeers?: PeerFailure[]
+  peersPending?: boolean
 }) {
   const [sheet, setSheet] = useState<Sheet>('details')
   const [filter, setFilter] = useState<ReportFilter>('all')
@@ -188,7 +191,9 @@ export function AuditReportSheet({ report, highlightWeb16, renderWeb16, renderFi
     findings: report.rows.filter(({ assetId }) => assetId === asset.id),
   })), [report])
   const activeAsset = inspecting && assetReports.find(({ id }) => id === inspecting.assetId)
-  const observations = inspecting && activeAsset ? observationNodes(activeAsset, inspecting.code, inspecting.scope, [...assetReports, ...(peers ?? [])]) : []
+  const observations = inspecting && activeAsset
+    ? observationScope(activeAsset, inspecting.code, inspecting.scope, [...assetReports, ...(peers ?? [])], failedPeers, peersPending)
+    : undefined
 
   function inspect(row: ReportRow) {
     setActiveId(row.id)
@@ -295,7 +300,7 @@ export function AuditReportSheet({ report, highlightWeb16, renderWeb16, renderFi
             </div>}
           </div>
           {inspecting && <ReportDetail key={inspecting.id} row={inspecting} assetName={names.get(inspecting.assetId)}
-            onClose={() => setDetailId(undefined)} observations={observations} peerError={peerError}
+            onClose={() => setDetailId(undefined)} observations={observations}
             fixAction={renderWeb16 && isWeb16(inspecting) && inspecting.status === 'fail' ? renderWeb16(inspecting) : renderFix?.(inspecting)} />}
           {!rows.length && <p className="report-empty" role="status">조건에 맞는 점검 항목이 없습니다.</p>}
         </div>

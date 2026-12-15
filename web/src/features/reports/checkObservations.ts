@@ -1,5 +1,5 @@
-import type { AuditDetail, CheckObservation, DbmsRole, Finding, FixSnippet, Verdict } from '../audit/auditApi'
-import { fixSnippet } from './fixSnippet.ts'
+import type { AuditDetail, AuditRun, CheckObservation, DbmsRole, Finding, FixSnippet, Verdict } from '../audit/auditApi'
+import { fixSnippet, sameSnippet } from './fixSnippet.ts'
 
 // CCE-DBMS 결과의 verdict_reason·observations·fix_snippet을 상세 화면의 "현재 상태"로 바꾼다.
 // API가 이미 비밀값을 가려서 보내지만, 화면은 정해진 여섯 필드만 꺼내 쓰고 그 밖의 키는 버린다.
@@ -65,29 +65,98 @@ export function observationRows(items: readonly CheckObservation[] | null | unde
   })
 }
 
-// 선택한 노드를 맨 위에 두고, 같은 항목(범위·코드)을 점검한 다른 노드를 이름순으로 붙인다.
-// 다른 노드에 그 항목이 없으면 DB 노드가 아니므로 넣지 않는다.
-export function observationNodes(selected: NodeReport, code: string, scope: string, peers: readonly NodeReport[] = []): ObservationNode[] {
-  const same = (item: Finding) => item.code === code && item.scope === scope
-  const node = (report: NodeReport, isSelected: boolean): ObservationNode | undefined => {
-    const item = report.findings.find(same)
-    if (!item) return
-    return {
-      id: report.id, name: report.name, role: report.role ?? null, instanceId: report.instanceId ?? null,
-      checkedAt: item.checked_at ?? null, selected: isSelected, status: item.status,
-      reason: text(item.verdict_reason).trim() || undefined, rows: observationRows(item.observations),
-      snippet: fixSnippet(item.fix_snippet), missing: !hasCheckObservations(item),
-    }
+export type PeerFailure = { id: string; name: string }
+
+// 비교하는 세 부분. 판정 이유 문장은 노드 이름 등이 섞일 수 있어 비교하지 않는다.
+export type DiffPart = 'status' | 'observations' | 'snippet'
+export const diffLabels = { status: '판정', observations: '현재 상태', snippet: '수정할 부분' } satisfies Record<DiffPart, string>
+
+export type PeerComparison =
+  | { kind: 'loaded'; node: ObservationNode; same: boolean; diffs: DiffPart[] }
+  | { kind: 'failed'; id: string; name: string }
+
+// 상세 화면은 지금 연 보고서의 노드(node)만 펼쳐 보여 주고, 같은 항목을 점검한 다른 DB 노드는 peers로 접어 둔다.
+export type NodeScope = {
+  node: ObservationNode
+  peers: PeerComparison[]
+  /** 다른 노드의 보고서를 아직 불러오는 중이다. */
+  pending: boolean
+}
+
+const rowKey = (rows: readonly ObservationRow[]) =>
+  JSON.stringify(rows.map(({ target, current, expected, mark, decisive, note }) => [target, current, expected, mark, decisive, note]))
+
+export function compareNodes(base: ObservationNode, other: ObservationNode): DiffPart[] {
+  const diffs: DiffPart[] = []
+  if (base.status !== other.status) diffs.push('status')
+  if (rowKey(base.rows) !== rowKey(other.rows)) diffs.push('observations')
+  if (!sameSnippet(base.snippet, other.snippet)) diffs.push('snippet')
+  return diffs
+}
+
+function toNode(report: NodeReport, item: Finding, isSelected: boolean): ObservationNode {
+  return {
+    id: report.id, name: report.name, role: report.role ?? null, instanceId: report.instanceId ?? null,
+    checkedAt: item.checked_at ?? null, selected: isSelected, status: item.status,
+    reason: text(item.verdict_reason).trim() || undefined, rows: observationRows(item.observations),
+    snippet: fixSnippet(item.fix_snippet), missing: !hasCheckObservations(item),
   }
-  const first = node(selected, true)
-  if (!first) return []
+}
+
+// 같은 항목(범위·코드)을 점검한 다른 노드를 이름순으로 비교한다. 그 항목이 없는 노드는 DB 노드가 아니므로 넣지 않는다.
+// 지금 노드에 새 필드가 없으면 보고서 단위로 문장만 보여 주도록 undefined를 돌려준다.
+export function observationScope(selected: NodeReport, code: string, scope: string, peers: readonly NodeReport[] = [],
+  failed: readonly PeerFailure[] = [], pending = false): NodeScope | undefined {
+  const same = (item: Finding) => item.code === code && item.scope === scope
+  const own = selected.findings.find(same)
+  if (!own || !hasCheckObservations(own)) return
+  const node = toNode(selected, own, true)
   const unique = new Map(peers.filter(({ id }) => id !== selected.id).map((report) => [report.id, report]))
-  const others = [...unique.values()].map((report) => node(report, false))
-    .filter((item): item is ObservationNode => Boolean(item))
-    .sort((a, b) => a.name.localeCompare(b.name, 'ko') || a.id.localeCompare(b.id))
-  const nodes = [first, ...others]
-  // 어느 노드에도 새 필드가 없으면 지금처럼 문장만 보여 준다.
-  return nodes.some(({ missing }) => !missing) ? nodes : []
+  const loaded = [...unique.values()].flatMap((report): PeerComparison[] => {
+    const item = report.findings.find(same)
+    if (!item) return []
+    const other = toNode(report, item, false)
+    const diffs = compareNodes(node, other)
+    return [{ kind: 'loaded', node: other, same: !diffs.length, diffs }]
+  })
+  const missing = failed.filter(({ id }) => id !== selected.id && !unique.has(id))
+    .map(({ id, name }): PeerComparison => ({ kind: 'failed', id, name }))
+  const name = (item: PeerComparison) => item.kind === 'loaded' ? item.node.name : item.name
+  const id = (item: PeerComparison) => item.kind === 'loaded' ? item.node.id : item.id
+  const sorted = [...loaded, ...missing].sort((a, b) => name(a).localeCompare(name(b), 'ko') || id(a).localeCompare(id(b)))
+  return { node, peers: sorted, pending }
+}
+
+// 한글 받침이나 받침으로 읽는 숫자(0·1·3·6·7·8)로 끝나면 '과', 그 밖에는 '와'를 붙인다.
+export function withParticle(name: string) {
+  const last = name.trim().slice(-1)
+  const code = last.charCodeAt(0) - 0xac00
+  const batchim = code >= 0 && code <= 11171 ? code % 28 !== 0 : '013678'.includes(last) && last !== ''
+  return name + (batchim ? '과' : '와')
+}
+
+export type ScopeSummary = {
+  /** 지금 노드를 포함해 판정·현재 상태·수정할 부분이 모두 같은 노드 수. 2 미만이면 0. */
+  sharedCount: number
+  /** 비교 결과가 다른 노드 이름. */
+  differs: string[]
+  /** 예: 'db-c와 다름', 'db-b 외 1대와 다름'. 다른 노드가 없으면 빈 문자열. */
+  differsLabel: string
+  failed: number
+}
+
+export function scopeSummary(scope: Pick<NodeScope, 'peers' | 'pending'>): ScopeSummary {
+  const loaded = scope.peers.flatMap((item) => item.kind === 'loaded' ? [item] : [])
+  const differs = loaded.filter(({ same }) => !same).map(({ node }) => node.name)
+  const same = loaded.length - differs.length
+  const failed = scope.peers.length - loaded.length
+  const differsLabel = !differs.length ? '' : differs.length === 1 ? withParticle(differs[0]) + ' 다름' : `${differs[0]} 외 ${differs.length - 1}대와 다름`
+  return { sharedCount: !scope.pending && same ? same + 1 : 0, differs, differsLabel, failed }
+}
+
+export function peerResultLabel(item: PeerComparison) {
+  if (item.kind === 'failed') return '불러오지 못함'
+  return item.same ? '같음' : '다름 · ' + item.diffs.map((part) => diffLabels[part]).join(', ')
 }
 
 export function nodeHeading(node: Pick<ObservationNode, 'name' | 'role' | 'instanceId'>) {
@@ -98,4 +167,13 @@ export function nodeReport(detail: AuditDetail, instanceId?: string | null): Nod
   if (!detail.report) return
   return { id: detail.node_id, name: detail.node_name, role: detail.report.dbms_role ?? null, instanceId: instanceId ?? null,
     findings: detail.report.findings }
+}
+
+// 보고서를 불러오지 못한 서버 중 DB 노드일 수 있는 서버(범위가 postgresql이거나 자동 감지)만 비교 줄에 남긴다.
+// 범위가 linux·nginx처럼 정해진 서버는 이 항목을 점검하지 않으므로 뺀다.
+export function failedDbPeers(runs: readonly Pick<AuditRun, 'id' | 'node_id' | 'node_name' | 'audit_scope'>[],
+  loaded: readonly Pick<AuditRun, 'id'>[]): PeerFailure[] {
+  const ok = new Set(loaded.map(({ id }) => id))
+  return runs.filter(({ id, audit_scope }) => !ok.has(id) && (!audit_scope || audit_scope === 'auto' || audit_scope === 'postgresql'))
+    .map(({ node_id, node_name }) => ({ id: node_id, name: node_name }))
 }

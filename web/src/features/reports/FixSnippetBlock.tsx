@@ -30,7 +30,8 @@ async function writeClipboard(text: string, button: HTMLButtonElement) {
   }
 }
 
-export function FixSnippetBlock({ snippet, sharedCount }: { snippet: FixSnippet; sharedCount?: number }) {
+// sharedCount: 판정·현재 상태·수정할 부분이 모두 같은 노드 수(지금 노드 포함). differsLabel: 'db-c와 다름'처럼 다른 노드 안내.
+export function FixSnippetBlock({ snippet, sharedCount, differsLabel }: { snippet: FixSnippet; sharedCount?: number; differsLabel?: string }) {
   const [message, setMessage] = useState<{ ok: boolean; text: string }>()
   const titleId = useId()
   const lines = snippetLines(snippet)
@@ -47,6 +48,7 @@ export function FixSnippetBlock({ snippet, sharedCount }: { snippet: FixSnippet;
         <strong id={titleId}>수정할 부분</strong>
         <span className="check-snippet-lang">{languageLabels[snippet.language]}</span>
         {sharedCount && sharedCount > 1 ? <small>노드 {sharedCount}대 공통</small> : null}
+        {differsLabel ? <strong className="check-differs">{differsLabel}</strong> : null}
         {copyText
           ? <button type="button" className="btn btn-text ops-button" onClick={(event) => void copy(event.currentTarget)} aria-label="수정할 부분의 실행 줄 복사">
             {message?.ok ? <Check size={15} aria-hidden="true" /> : <Clipboard size={15} aria-hidden="true" />}복사

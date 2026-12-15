@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fixSnippet, sameSnippet, sharedSnippet, snippetCopyText, snippetLines } from '../src/features/reports/fixSnippet.ts'
-import { hasCheckObservations, observationNodes } from '../src/features/reports/checkObservations.ts'
+import { fixSnippet, sameSnippet, snippetCopyText, snippetLines } from '../src/features/reports/fixSnippet.ts'
+import { hasCheckObservations, observationScope, scopeSummary } from '../src/features/reports/checkObservations.ts'
 import { demoDbmsChecks } from '../src/features/demo/demoDbms.ts'
 
 const demo = (role, code) => demoDbmsChecks(role).find((item) => item.code === code).fix_snippet
@@ -42,19 +42,23 @@ test('copy keeps only the lines to run, without trailing comments', () => {
   assert.equal(snippetCopyText({ language: 'sql', title: 't', lines: ['-- 주의! 직접 켜세요'] }), '')
 })
 
-test('identical snippets on every node are shown once, otherwise per node', () => {
+test('demo writer and streaming nodes compare per item, not by snippet alone', () => {
   const report = (id, role) => ({ id, name: id, role, findings: demoDbmsChecks(role).map((item) => ({ ...item, scope: 'PostgreSQL', title: item.label })) })
   const writer = report('db-01', 'writer')
   const streaming = report('db-02', 'streaming')
-  const snippets = (code) => observationNodes(writer, code, 'PostgreSQL', [streaming]).map(({ snippet }) => snippet)
-  assert.equal(sharedSnippet(snippets('D-03')), true)
-  assert.equal(sharedSnippet(snippets('D-25')), true)
-  assert.equal(sharedSnippet(snippets('D-26')), false)
-  assert.deepEqual(snippets('D-01'), [null, null])
-  assert.equal(sharedSnippet(snippets('D-01')), false)
-  assert.equal(sharedSnippet([demo('writer', 'D-03')]), false)
-  assert.equal(sharedSnippet([demo('writer', 'D-03'), null]), false)
+  const compare = (code) => {
+    const scope = observationScope(writer, code, 'PostgreSQL', [streaming])
+    return { diffs: scope.peers[0].diffs, ...scopeSummary(scope) }
+  }
+  // 조각이 같아도 현재 상태가 다르면 '노드 2대 공통'을 붙이지 않는다.
+  for (const code of ['D-03', 'D-25', 'D-26', 'D-01']) {
+    const result = compare(code)
+    assert.equal(result.sharedCount, result.diffs.length ? 0 : 2, code)
+    assert.equal(result.differsLabel, result.diffs.length ? 'db-02와 다름' : '', code)
+  }
+  assert.ok(compare('D-26').diffs.includes('snippet'))
   assert.equal(sameSnippet(null, null), true)
+  assert.equal(sameSnippet(demo('writer', 'D-03'), demo('writer', 'D-03')), true)
   assert.equal(sameSnippet(demo('writer', 'D-26'), demo('streaming', 'D-26')), false)
 })
 
