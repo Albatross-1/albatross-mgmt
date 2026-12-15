@@ -18,17 +18,16 @@ export function FixConsent({ accepted, onChange }: { accepted: boolean; onChange
   </label>
 }
 
-export function FixOperationDialog({ dialog, title, nodeName, children, footer, awaitingDecision, onClose }: {
+export function FixOperationDialog({ dialog, title, nodeName, children, footer, awaitingDecision }: {
   dialog: RefObject<HTMLDialogElement | null>
   title: string
   nodeName: string
   children: ReactNode
   footer?: ReactNode
   awaitingDecision: boolean
-  onClose: () => void
 }) {
   const titleId = useId()
-  return <Dialog ref={dialog} className="fix-dialog" aria-labelledby={titleId} onClose={onClose}>
+  return <Dialog ref={dialog} className="fix-dialog" aria-labelledby={titleId}>
     <header className="fix-dialog-head">
       <h2 id={titleId}>{title}</h2><p>{nodeName}</p>
     </header>

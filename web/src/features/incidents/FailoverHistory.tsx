@@ -3,27 +3,13 @@ import { managementFetch } from '../../api/client.ts'
 import { ArrowRight, ArrowRightLeft, Check, Clock3, TriangleAlert } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { workloadNames } from './FailoverDemo'
-import type { DemoNode, DemoWrite, Workload } from './FailoverDemo'
+import { titles } from './demoRecords'
+import type { DemoEvent } from './demoRecords'
 import { formatDateTimeWithSeconds } from '../../utils/time'
 
-const titles = {
-  requested: '시연 요청', accepted: 'AWS 요청 접수 확인', service_down: '서비스 중지 관측', ec2_down: 'EC2 중지 관측',
-  monitor_start: '모니터링 서버가 EC2 시작 요청', systemd_restart: 'systemd 재시작 확인',
-  db_primary_returned: '기존 Primary 쓰기·복제 확인', ec2_running: 'EC2 재기동 확인', other_response: '다른 AZ HTTP 응답 확인', restore_requested: '조기 복구 요청',
-  service_up: '서비스 복구 확인', web_rejoined: '재기동한 EC2의 Web 응답 확인', api_rejoined: '재기동한 EC2의 FastAPI 응답 확인',
-  db_promoted: '새 PostgreSQL Primary 승격', db_writer_verified: '예시 앱의 Writer 쓰기 확인',
-  db_replica_rejoined: '기존 PostgreSQL 노드 복제 재합류', completed: '시연 완료',
-  unverified: '시연 관측 결과 확인 필요', failed: '시연 요청 또는 실행 실패',
-}
+export type DemoHistory = { events: DemoEvent[]; error?: boolean; loading?: boolean }
 
-export type DemoEvent = {
-  run_id: string; kind: keyof typeof titles; action: 'service' | 'ec2'; workload?: Workload; observed_at: string
-  target: DemoNode; response: { node: DemoNode; http_status: number } | null; message: string | null
-  standby?: DemoNode | null; db_write?: DemoWrite | null; vpc_id?: string; monitor_zone?: string | null
-}
-type History = { events: DemoEvent[]; error?: boolean; loading?: boolean }
-
-export function DemoObservation({ event, currentVpcId }: { event: DemoEvent; currentVpcId?: string | null }) {
+export function DemoObservation({ event, currentVpcId, onSelect }: { event: DemoEvent; currentVpcId?: string | null; onSelect: () => void }) {
   const { kind } = event
   const style = kind === 'service_down' || kind === 'ec2_down' || kind === 'failed' ? { tone: 'bad', Icon: TriangleAlert }
     : kind === 'service_up' || kind === 'web_rejoined' || kind === 'api_rejoined' || kind === 'db_replica_rejoined' || kind === 'db_primary_returned' || kind === 'completed'
@@ -36,7 +22,7 @@ export function DemoObservation({ event, currentVpcId }: { event: DemoEvent; cur
     <span className={`alert-icon ${style.tone}`}><style.Icon size={16} aria-hidden="true" /></span>
     <div className="availability-event">
       <div className="availability-event-title">
-        <strong>{titles[kind]}</strong><span className="app-environment is-demo">모의 사고</span>
+        <button type="button" className="sr-link" onClick={onSelect}>{titles[kind]}</button><span className="app-environment is-demo">모의 사고</span>
         <span className="availability-event-target">{event.target.name} · {event.target.zone}{alternative && <>
           <ArrowRight size={13} role="img" aria-label="에서" />{alternative.name} · {alternative.zone}
         </>}</span>
@@ -53,8 +39,8 @@ export function DemoObservation({ event, currentVpcId }: { event: DemoEvent; cur
   </li>
 }
 
-export function useDemoHistory(stackId?: string, vpcId?: string): History {
-  const [data, setData] = useState<History & { scope: string }>()
+export function useDemoHistory(stackId?: string, vpcId?: string, revision = 0): DemoHistory {
+  const [data, setData] = useState<DemoHistory & { scope: string }>()
   const scope = stackId ? `${stackId}:${vpcId ?? ''}` : undefined
   const visible = usePageVisible()
   useEffect(() => {
@@ -83,7 +69,9 @@ export function useDemoHistory(stackId?: string, vpcId?: string): History {
         }
         if (!response.ok) throw new Error('Failover history unavailable')
         const rows: DemoEvent[] = await response.json()
-        if (!Array.isArray(rows) || rows.some((row) => !Object.hasOwn(titles, row.kind) || !Number.isFinite(Date.parse(row.observed_at)))) {
+        if (!Array.isArray(rows) || rows.some((row) =>
+          !row?.run_id || !row.target?.id || !['ec2', 'service'].includes(row.action) ||
+          !Object.hasOwn(titles, row.kind) || !Number.isFinite(Date.parse(row.observed_at)))) {
           throw new Error('Invalid failover history')
         }
         if (!controller.signal.aborted) setData({ scope: requestScope, events: rows.map((row) =>
@@ -97,6 +85,6 @@ export function useDemoHistory(stackId?: string, vpcId?: string): History {
     }
     void poll()
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [visible, scope, stackId, vpcId])
+  }, [visible, scope, stackId, vpcId, revision])
   return data && data.scope === scope ? data : { events: [], loading: Boolean(stackId) }
 }

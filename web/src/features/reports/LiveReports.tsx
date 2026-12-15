@@ -140,7 +140,7 @@ export function LiveReports({ preferredNodeId, onSelect, onAuditRequested }: {
       {report && selected?.web16_plan_id && selected.id === selectedId && <p className="subtle" role="status">WEB-16 재점검 완료 · 현재 보고서 갱신</p>}
       {report && selected ? <AuditReportSheet key={selected.node_id} report={report} highlightWeb16={selected.audit_scope === 'nginx'}
         peers={peers} peerError={peerError}
-        renderFix={(row, onDialogVisibility) => {
+        renderFix={(row) => {
           const fix = row.guide?.fix
           if (!fix) return undefined
           if (row.status === 'unknown' && itemAssessment(row) !== 'manual') return undefined
@@ -150,7 +150,7 @@ export function LiveReports({ preferredNodeId, onSelect, onAuditRequested }: {
           if (row.status === 'pass' && !executable) return undefined
           return <FixAction executable={Boolean(executable)} row={row} fix={fix} reportId={report.id} nodeName={selected.node_name}
             onRecheck={canRecheck ? () => void submit('recheck') : undefined}
-            busy={Boolean(hasPendingRun || action || selected.id !== selectedId)} onReportRefresh={jobs.followReport} onDialogVisibility={onDialogVisibility} />
+            busy={Boolean(hasPendingRun || action || selected.id !== selectedId)} onReportRefresh={jobs.followReport} />
         }} /> : !loadError && (
         selectedId || loadingRuns
           ? <LoadingPanel label={selectedId ? '점검 결과 조회 중' : '보고서 조회 중'} count={13} />

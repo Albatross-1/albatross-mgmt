@@ -8,12 +8,12 @@ import { useAuditRuns } from './AuditRunsProvider'
 import { auditStages as stages } from './auditBatch'
 import { AuditCheckList, AuditScopeTags } from './AuditCheckPlan'
 import { auditScopeLabel, catalogHasChecks, pendingRun, selectedCceScopes, syncCatalog, useAuditCatalog } from './auditApi'
-import type { AuditRun, AuditScope, CceRepository, CceScope, ScanScope } from './auditApi'
+import type { AuditRun, AuditScope, ScanScope } from './auditApi'
 import { healthForVpc, useServiceHealth } from '../../observations/serviceHealth'
 import { fetchAwsInventory } from '../../observations/awsInventory'
 import { startPolling } from '../../observations/polling'
 import type { ManagedStack } from '../stacks/stackScope'
-import { auditTargetsForScope } from './auditTargets.ts'
+import { auditTargetsForScope, repositoryForScope, repositoryScopes } from './auditTargets.ts'
 import { formatDateTime } from '../../utils/time'
 import { StatusMark } from '../../components/visuals'
 import type { Tone } from '../../components/visuals'
@@ -29,15 +29,12 @@ const states = {
   failed: { label: '실행 오류', tone: 'bad' },
 } satisfies Record<AuditRun['state'], { label: string; tone: Tone }>
 
-const repositoryScopes = { unix: 'linux', web: 'nginx', dbms: 'postgresql' } satisfies Record<CceRepository['id'], CceScope>
-
 export function LiveAudit({ stackSelector, stack, nodeId, initialScope = 'auto', onReport }: {
   stackSelector?: ReactNode; stack?: ManagedStack; nodeId?: string; initialScope?: AuditScope; onReport: (nodeId: string) => void
 }) {
   const { catalog, error: catalogError, syncing, syncError, reload: reloadCatalog } = useAuditCatalog(true, true)
   const [operation, setOperation] = useState<'sync' | 'scan'>()
   const [error, setError] = useState<string>()
-  const [repositoryChoice, setRepositoryChoice] = useState<CceRepository['id']>('unix')
   const [branchDraft, setBranchDraft] = useState<string>()
   const [picked, setSelected] = useState<string[]>(nodeId ? [nodeId] : [])
   const [scope, setScope] = useState<ScanScope>(initialScope === 'fastapi' ? 'auto' : initialScope)
@@ -113,7 +110,7 @@ export function LiveAudit({ stackSelector, stack, nodeId, initialScope = 'auto',
   const scopeAvailable = validScope && catalogHasChecks(catalog, scope)
   const emptyScope = validScope && catalog?.checks?.some((check) => scope === 'auto' || check.scope === scope) === false
   const repositories = catalog?.repositories ?? []
-  const repository = repositories.find(({ id }) => id === repositoryChoice) ?? repositories[0]
+  const repository = repositoryForScope(repositories, scope)
   const branches = repository?.branches ?? []
   const source = repository?.source
   const revision = source?.revision ?? (repository ? undefined : catalog?.revision)
@@ -141,13 +138,24 @@ export function LiveAudit({ stackSelector, stack, nodeId, initialScope = 'auto',
     : operation === 'sync' ? '동기화 중'
       : syncError ? '스크립트 동기화 실패' : sourceStatus
 
+  const instanceIds = new Map(visibleTargets.map(({ id, instance_id }) => [id, instance_id]))
   function targetScopes(id: string) {
-    const names = (servicesByNode.get(id) ?? []).filter(({ kind }) => kind === 'service').map(({ name }) => name)
+    const instanceId = instanceIds.get(id)
+    const names = ((instanceId && servicesByNode.get(instanceId)) || servicesByNode.get(id) || []).filter(({ kind }) => kind === 'service').map(({ name }) => name)
     return selectedCceScopes(scope, names)
   }
 
   const plannedScopes = new Set(selected.flatMap(targetScopes))
   const plannedChecks = (catalog?.checks ?? []).filter((check) => selected.length ? plannedScopes.has(check.scope) : scope === 'auto' || check.scope === scope)
+
+  function changeScope(next: ScanScope) {
+    const eligible = new Set(auditTargetsForScope(targets, next, roles, servicesByNode).map(({ id }) => id))
+    setSelected((previous) => previous.filter((id) => eligible.has(id) && !busyNodes.has(id)))
+    setTargetPage(0)
+    if (repositoryForScope(repositories, next)?.id !== repository?.id) setBranchDraft(undefined)
+    setScope(next)
+    setError(undefined)
+  }
 
   async function sync() {
     setError(undefined)
@@ -209,11 +217,7 @@ export function LiveAudit({ stackSelector, stack, nodeId, initialScope = 'auto',
                   <span className="select-wrap"><select id="audit-repository" className="form-control" value={repository.id}
                     disabled={busy} onChange={(event) => {
                       const choice = repositories.find(({ id }) => id === event.target.value)
-                      if (choice) {
-                        setRepositoryChoice(choice.id)
-                        setBranchDraft(undefined)
-                        setError(undefined)
-                      }
+                      if (choice) changeScope(repositoryScopes[choice.id])
                     }}>
                     {repositories.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
                   </select><ChevronDown size={16} aria-hidden="true" /></span>
@@ -243,13 +247,7 @@ export function LiveAudit({ stackSelector, stack, nodeId, initialScope = 'auto',
                 <label htmlFor="audit-scope">점검 범위</label>
                 <span className="select-wrap"><select id="audit-scope" className="form-control" value={scope} disabled={busy} onChange={(event) => {
                   const next = catalog?.scopes?.find(({ id }) => id === event.target.value)
-                  if (next) {
-                    const eligible = new Set(auditTargetsForScope(targets, next.id, roles, servicesByNode).map(({ id }) => id))
-                    setSelected((previous) => previous.filter((id) => eligible.has(id)))
-                    setTargetPage(0)
-                    setScope(next.id)
-                    setError(undefined)
-                  }
+                  if (next) changeScope(next.id)
                 }}>
                   {!validScope && <option value={scope} disabled>점검 범위를 다시 선택하세요</option>}
                   {catalog?.scopes?.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}

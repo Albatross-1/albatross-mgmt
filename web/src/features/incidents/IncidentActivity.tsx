@@ -3,12 +3,12 @@ import { LoadingRows } from '../../components/PanelLoading'
 import { RecordPager } from '../../components/RecordPager'
 import { paginate } from '../../components/pagination.ts'
 import { Activity, Check, TriangleAlert } from 'lucide-react'
-import { DemoObservation, useDemoHistory } from './FailoverHistory'
+import { DemoObservation, type DemoHistory } from './FailoverHistory'
 import { incidentHref, incidentState } from './incidentData'
 import type { Incident } from './incidentData'
 import { recoveryRunLabel, type RecoveryRun } from '../recovery/manualRecovery'
 import { statusText } from '../recovery/recoveryReport'
-import { useNginxRecovery } from './nginxRecovery'
+import { demoKey } from './demoRecords'
 import type { NginxRecoveryEvent } from './nginxRecovery'
 import type { ManagedStack } from '../stacks/stackScope'
 import { formatDateTimeWithSeconds } from '../../utils/time'
@@ -75,35 +75,35 @@ function ServiceActivity({ run, select }: { run: RecoveryRun; select: (id: strin
 
 const activitiesPerPage = 8
 
-export function IncidentActivity({ stack, incidents, runs, select, recoveryPending }: {
+export function IncidentActivity({ stack, incidents, runs, select, recoveryPending, demos, nginx, nginxOnly }: {
+  demos: DemoHistory; nginx: { events: NginxRecoveryEvent[]; error?: boolean; loading?: boolean }; nginxOnly?: boolean
   stack: ManagedStack; incidents?: Incident[]; runs: RecoveryRun[]; select: (id: string) => void; recoveryPending: boolean
 }) {
   const [requestedPage, setPage] = useState(0)
-  const vpcId = stack.vpc_id ?? undefined
-  const demos = useDemoHistory(stack.stack_id, vpcId)
-  const nginx = useNginxRecovery(stack.stack_id, vpcId)
+  const title = nginxOnly ? 'Nginx 자동 복구' : '최근 장애·복구 기록'
   const rows = [
     ...runs.map(event => ({ type: 'service' as const, at: Date.parse(event.created_at), event })),
-    ...demos.events.map((event) => ({ type: 'demo' as const, at: Date.parse(event.observed_at), event })),
+    ...(nginxOnly ? [] : demos.events).map((event) => ({ type: 'demo' as const, at: Date.parse(event.observed_at), event })),
     ...nginx.events.map((event) => ({ type: 'nginx' as const, at: Date.parse(event.observed_at), event })),
     ...(incidents ?? []).map((event) => ({ type: 'incident' as const, at: Date.parse(event.outage_at ?? event.detected_at), event })),
   ].sort((a, b) => b.at - a.at)
   const page = paginate(rows, requestedPage, activitiesPerPage)
-  const loading = recoveryPending || demos.loading || nginx.loading || !incidents
+  const loading = nginx.loading || (!nginxOnly && (recoveryPending || demos.loading || !incidents))
   return <section className="card panel incident-activity" aria-labelledby="incident-activity-title">
-    <header className="panel-heading"><h2 id="incident-activity-title">최근 장애·복구 기록</h2><span className="subtle mono">KST</span></header>
+    <header className="panel-heading"><h2 id="incident-activity-title">{title}</h2><span className="subtle mono">KST</span></header>
     <div className="panel-body">
-      {demos.error && <p className="subtle" role="status">모의 사고 기록을 갱신하지 못했습니다.</p>}
+      {!nginxOnly && demos.error && <p className="subtle" role="status">모의 사고 기록을 갱신하지 못했습니다.</p>}
       {nginx.error && <p className="subtle" role="status">Nginx 복구 기록을 갱신하지 못했습니다.</p>}
       {rows.length ? <ol className={`availability-list${page.pages > 1 ? ' availability-list-paged' : ''}`} start={page.first + 1} aria-label="장애·복구 기록">
         {page.items.map(({ type, event }) => type === 'demo'
-          ? <DemoObservation key={event.run_id + ':' + event.kind + ':' + event.observed_at} event={event} currentVpcId={stack.vpc_id} />
+          ? <DemoObservation key={demoKey(event) + event.kind} event={event} currentVpcId={stack.vpc_id}
+            onSelect={() => { select(demoKey(event)); document.getElementById('sr-detail')?.scrollIntoView({ block: 'start' }) }} />
           : type === 'service' ? <ServiceActivity key={'service:' + event.run_id} run={event} select={select} />
           : type === 'nginx' ? <NginxRecoveryObservation key={'nginx:' + event.id} event={event} />
             : <DatabaseIncident key={'incident:' + event.id} incident={event} />)}
       </ol> : loading ? <LoadingRows label="장애 기록 조회 중" count={4} />
-        : !demos.error && !nginx.error && <p className="subtle" role="status">저장된 장애 기록이 없습니다.</p>}
-      <RecordPager label="최근 장애·복구 기록" page={page.page} pages={page.pages} onPage={setPage} />
+        : (nginxOnly || !demos.error) && !nginx.error && <p className="subtle" role="status">{nginxOnly ? 'Nginx 자동 복구 기록이 없습니다.' : '저장된 장애 기록이 없습니다.'}</p>}
+      <RecordPager label={title} page={page.page} pages={page.pages} onPage={setPage} />
     </div>
   </section>
 }

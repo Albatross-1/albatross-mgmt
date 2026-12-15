@@ -8,6 +8,9 @@ import { useRecoveryQuery } from '../recovery/ManualRecoveryControl'
 import { recoveryPath } from '../recovery/manualRecovery'
 import type { History } from '../recovery/recoveryReport'
 import { IncidentActivity } from './IncidentActivity'
+import { useDemoHistory } from './FailoverHistory'
+import { useNginxRecovery } from './nginxRecovery'
+import { categoryCounts, categoryNames, groupDemos, recordCategory, type Category } from './demoRecords'
 import type { ManagedStack } from '../stacks/stackScope'
 import { cceUnavailable, duration, eventDurations, getIncident, incidentDate, incidentHref, incidentStages, incidentState, listIncidents, objectiveStatus } from './incidentData'
 import type { Incident, IncidentDetail, IncidentEvent } from './incidentData'
@@ -212,7 +215,6 @@ export function Incidents({ id, report, stackSelector, stack }: { id?: string; r
   const { list, detail, error } = useIncidents(id, scope, stack?.vpc_id ?? undefined)
   const [selectedRun, setSelectedRun] = useState<{ scope: string; id: string }>()
   const selected = selectedRun?.scope === scope ? selectedRun.id : ''
-  const select = (runId: string) => setSelectedRun({ scope, id: runId })
   const managed = stack && (stack.vpc_id || stack.configuration_id || stack.vpc_mode === 'new')
   const vpcId = stack?.vpc_id
   const acceptsRecovery = useCallback((data: History) => Array.isArray(data?.runs) && (!vpcId || vpcId === data.vpc), [vpcId])
@@ -221,45 +223,100 @@ export function Incidents({ id, report, stackSelector, stack }: { id?: string; r
   const recoveryError = recovery.error
   const recoveryPending = Boolean(managed && !history && !recoveryError)
   const protectedHistory = history && { ...history, runs: history.runs.filter((run) => run.vpc === history.vpc) }
+  const [revision, setRevision] = useState(0)
+  const demos = useDemoHistory(stack?.stack_id, vpcId ?? undefined, revision)
+  const nginx = useNginxRecovery(stack?.stack_id, vpcId ?? undefined)
+  const [choice, setChoice] = useState<{ scope: string; category: Category | 'all' }>()
+  const category = report && choice?.scope === scope ? choice.category : 'all'
+  const [historyScope, setHistoryScope] = useState<string>()
+  const grouped = groupDemos(demos.events)
+  const includePrevious = historyScope === scope || !vpcId
+  const previous = grouped.filter(run => run.vpc !== vpcId)
+  const records = [...(protectedHistory?.runs ?? []), ...grouped.filter(run => includePrevious || run.vpc === vpcId)]
+  function select(runId: string) {
+    if (previous.some(run => run.run_id === runId)) setHistoryScope(scope)
+    setSelectedRun({ scope, id: runId })
+  }
+  const counts = categoryCounts(records, nginx.events.length, list?.length ?? 0)
+  const visibleRecords = category === 'all' ? records : records.filter(record => recordCategory(record) === category)
+  const showDatabase = category === 'database' || category === 'all'
+  const showNginx = report && (category === 'nginx' || (category === 'all' && (nginx.events.length > 0 || nginx.error)))
+  const showRecovery = category !== 'database' && category !== 'nginx'
+  const includeNormal = category === 'all' || category === 'service' || category === 'ec2'
+  const includeDemos = category === 'all' || category === 'demoService' || category === 'demoServer'
+  const waiting = (includeNormal && recoveryPending) || (includeDemos && Boolean(demos.loading))
+  const historyError = [includeNormal && recoveryError, includeDemos && demos.error && '모의 사고 기록을 갱신하지 못했습니다.'].filter(Boolean).join(' ')
+  const hasOtherRecords = records.length > 0 || previous.length > 0 || nginx.events.length > 0
+  const historyVisible = !report || category !== 'all' || records.length > 0 || waiting || Boolean(historyError)
+    || (!nginx.events.length && !list?.length)
+  const previousOption = vpcId && previous.length > 0 && includeDemos && <label className="incident-previous">
+    <input type="checkbox" checked={includePrevious} onChange={event => setHistoryScope(event.target.checked ? scope : undefined)} />
+    이전 VPC 모의 사고 포함
+  </label>
+  function refreshRecovery() {
+    if (managed) recovery.refresh()
+    setRevision(value => value + 1)
+  }
   const incident = detail?.incident
   const state = incident && incidentState(incident)
   return (
     <div className="page incidents-page">
       <header className="page-heading incidents-heading">
         <h1 tabIndex={-1}>{report ? '통합 사고 보고서' : '장애 타임라인'}</h1>
-        {detail && <div className="button-group">
-          {report ? <>
-            <a className="btn btn-text ops-button" href={incidentHref(false, detail.incident.id)}><ArrowLeft size={16} aria-hidden="true" />타임라인</a>
-            <DownloadButtons key={detail.incident.id} onHtml={() => exportIncidentHtml(detail)} onXlsx={() => exportIncidentXlsx(detail)} primaryExcel />
-          </> : <a className="btn btn-solid ops-button" href={incidentHref(true, detail.incident.id)}><FileText size={16} aria-hidden="true" />사고 보고서 보기</a>}
-        </div>}
+        {!report && (detail || hasOtherRecords) && <a className="btn btn-solid ops-button" href={incidentHref(true, detail?.incident.id)}>
+          <FileText size={16} aria-hidden="true" />사고 보고서 보기</a>}
+        {report && <a className="btn btn-text ops-button" href={incidentHref(false, detail?.incident.id)}>
+          <ArrowLeft size={16} aria-hidden="true" />타임라인</a>}
       </header>
       {stackSelector}
-      {stack && managed && <RecoveryTimeline key={scope} stack={stack} report={report}
-        selected={selected} select={select} history={protectedHistory} error={recoveryError} pending={recoveryPending} refreshing={recovery.refreshing} refresh={recovery.refresh} />}
-      {!report && stack && <IncidentActivity key={scope} stack={stack} incidents={list ?? (error ? [] : undefined)}
-        runs={protectedHistory?.runs ?? []} select={select} recoveryPending={recoveryPending} />}
       {report && <ReportSections incident />}
-      {(incident || Boolean(list?.length)) && <div className="incident-toolbar">
-        {list && <IncidentSelect items={list} id={id || incident?.id} report={report} />}
-        {incident && state && <div className="incident-route">
-          <span className={`badge tag ${state.tone}`} role="status" title={incidentStages[incident.phase].label}><StatusMark tone={state.tone} />{state.label}</span>
+      {stack && report && <div className="incident-categories" role="group" aria-label="사고 유형">
+        <button type="button" aria-pressed={category === 'all'} onClick={() => setChoice({ scope, category: 'all' })}>전체</button>
+        {(Object.keys(categoryNames) as Category[]).map(key => {
+          const loading = key === 'database' ? !list : key === 'nginx' ? nginx.loading
+            : key === 'demoService' || key === 'demoServer' ? demos.loading : recoveryPending
+          const failed = key === 'database' ? error : key === 'nginx' ? nginx.error
+            : key === 'demoService' || key === 'demoServer' ? demos.error : recoveryError
+          return <button type="button" key={key} aria-pressed={category === key} onClick={() => setChoice({ scope, category: key })}>
+            {categoryNames[key]} <span>{failed ? '!' : loading ? '…' : counts[key]}</span>
+          </button>
+        })}
+      </div>}
+      {report && previousOption}
+      {stack && showRecovery && historyVisible &&
+        <RecoveryTimeline key={scope + category} stack={stack} report={report} records={visibleRecords}
+          selected={selected} select={select} history={protectedHistory} showSummary={category === 'all' && Boolean(protectedHistory?.runs.length)}
+          previousOption={!report && previousOption} error={historyError} emptyCategory={category === 'all' ? undefined : categoryNames[category]}
+          pending={waiting} refreshing={Boolean(managed && recovery.refreshing)} refresh={refreshRecovery} />}
+      {stack && (!report || showNginx) && <IncidentActivity key={scope + (report ? 'nginx' : 'timeline')} stack={stack}
+        incidents={report ? [] : list ?? (error ? [] : undefined)} runs={report ? [] : protectedHistory?.runs ?? []}
+        select={select} recoveryPending={recoveryPending} demos={demos} nginx={nginx} nginxOnly={report} />}
+      {showDatabase && <>
+        {(incident || Boolean(list?.length)) && <div className="incident-toolbar">
+          {report && <h2>PostgreSQL 장애</h2>}
+          {list && <IncidentSelect items={list} id={id || incident?.id} report={report} />}
+          {incident && state && <div className="incident-route">
+            <span className={`badge tag ${state.tone}`} role="status" title={incidentStages[incident.phase].label}><StatusMark tone={state.tone} />{state.label}</span>
+          </div>}
+          {report && detail && <div className="button-group">
+            <DownloadButtons key={detail.incident.id} onHtml={() => exportIncidentHtml(detail)} onXlsx={() => exportIncidentXlsx(detail)} primaryExcel />
+          </div>}
         </div>}
-      </div>}
-      {error && <p className="card panel panel-body subtle" role="alert">{error}</p>}
-      {detail ? <>
-        <section className="card panel console-incident-route" aria-label="운영 DB에서 복구 DB로 전환">
-          <div><span className="console-setup-icon"><Database size={19} aria-hidden="true" /></span><p><strong>운영 DB</strong><code>{detail.incident.primary_id}</code></p></div>
-          <ArrowRight size={20} aria-hidden="true" />
-          <div><span className="console-setup-icon"><Database size={19} aria-hidden="true" /></span><p><strong>복구 DB</strong><code>{detail.incident.target_id}</code></p></div>
-        </section>
-        <Summary detail={detail} report={report} />
-        {report ? <div className="incident-report-facts"><IncidentOverview incident={detail.incident} /><CurrentCce detail={detail} /></div> : <Progress detail={detail} />}
-        <EventLog events={detail.events} report={report} />
-      </> : !error && (report || !stack) && <div className="card panel panel-body incident-report-placeholder">
-        {list?.length === 0 ? <p className="subtle" role="status">저장된 사고 기록이 없습니다.</p>
-          : <LoadingRows label="사고 기록 조회 중" count={3} />}
-      </div>}
+        {error && <p className="card panel panel-body subtle" role="alert">{error}</p>}
+        {detail ? <>
+          <section className="card panel console-incident-route" aria-label="운영 DB에서 복구 DB로 전환">
+            <div><span className="console-setup-icon"><Database size={19} aria-hidden="true" /></span><p><strong>운영 DB</strong><code>{detail.incident.primary_id}</code></p></div>
+            <ArrowRight size={20} aria-hidden="true" />
+            <div><span className="console-setup-icon"><Database size={19} aria-hidden="true" /></span><p><strong>복구 DB</strong><code>{detail.incident.target_id}</code></p></div>
+          </section>
+          <Summary detail={detail} report={report} />
+          {report ? <div className="incident-report-facts"><IncidentOverview incident={detail.incident} /><CurrentCce detail={detail} /></div> : <Progress detail={detail} />}
+          <EventLog events={detail.events} report={report} />
+        </> : !error && (!stack || report && (category === 'database' || list?.length !== 0)) && <div className="card panel panel-body incident-report-placeholder">
+          {list?.length === 0 ? <p className="subtle" role="status">저장된 PostgreSQL 장애 기록이 없습니다.</p>
+            : <LoadingRows label="사고 기록 조회 중" count={3} />}
+        </div>}
+      </>}
     </div>
   )
 }

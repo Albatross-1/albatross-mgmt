@@ -60,7 +60,7 @@ const statusLabels = { pass: '양호', fail: '취약', unknown: '확인 필요' 
 const progressLabels = { preview: '변경 계획 확인 중', apply: '조치 및 재점검 진행 중', rollback: '롤백 및 재점검 진행 중' }
 const isPending = (job?: FixJob | null) => job?.state === 'queued' || job?.state === 'running'
 
-export function FixAction({ row, fix, reportId, nodeName, busy, executable, onRecheck, onReportRefresh, onDialogVisibility }: {
+export function FixAction({ row, fix, reportId, nodeName, busy, executable, onRecheck, onReportRefresh }: {
   row: ReportRow
   fix: FixDescription
   reportId: string
@@ -69,7 +69,6 @@ export function FixAction({ row, fix, reportId, nodeName, busy, executable, onRe
   executable: boolean
   onRecheck?: () => void
   onReportRefresh: (node: string, report: string) => void
-  onDialogVisibility: (open: boolean) => void
 }) {
   const [job, setJob] = useState<FixJob | null>()
   const [readError, setReadError] = useState<string>()
@@ -147,7 +146,6 @@ export function FixAction({ row, fix, reportId, nodeName, busy, executable, onRe
     setRollbackReview(false)
     setSubmitError(undefined)
     dialog.current?.showModal()
-    onDialogVisibility(true)
     if (executable && !manual && row.status === 'fail' && job === null && !busy) void submit('preview')
   }
 
@@ -170,7 +168,7 @@ export function FixAction({ row, fix, reportId, nodeName, busy, executable, onRe
       <span className="fix-mode">{mode}</span>
     </div>
     <FixOperationDialog dialog={dialog} title={`${code} ${manual ? '수동 조치' : rollbackReview || progress === 'rollback' ? '롤백 확인' : '조치 확인'}`} nodeName={nodeName}
-      onClose={() => onDialogVisibility(false)} awaitingDecision={!manual && executable && review} footer={manual || !executable ? (
+      awaitingDecision={!manual && executable && review} footer={manual || !executable ? (
         <button type="button" className="btn btn-solid ops-button" disabled={busy || !onRecheck}
           onClick={() => { dialog.current?.close(); onRecheck?.() }}>
           <RefreshCw size={16} aria-hidden="true" />같은 범위 재점검

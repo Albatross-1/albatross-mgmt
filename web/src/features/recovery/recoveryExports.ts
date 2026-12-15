@@ -2,7 +2,7 @@ import { escapeHtml } from '../reports/reportDownload'
 import { reportSheet, reportTable } from '../reports/reportExports'
 import { type recoveryReport } from './recoveryReport'
 
-type Report = ReturnType<typeof recoveryReport>
+type Report = Pick<ReturnType<typeof recoveryReport>, 'details' | 'rows' | 'headers' | 'name' | 'duration' | 'elapsed' | 'observedLabel'> & { note?: string }
 export const timeNote = '처리 시간은 접수부터 결과 기록까지입니다. 관측부터 정상 확인까지는 접수 전 대기도 포함합니다. 실제 서비스 중단 시각은 다를 수 있습니다.'
 
 export function recoveryHtml(report: Report) {
@@ -32,14 +32,14 @@ export function recoveryHtml(report: Report) {
   <article><small>${observedLabel}부터 정상 확인까지</small><strong>${escapeHtml(elapsed)}</strong></article></aside>
   <section><h2>작업 개요</h2>${reportTable(['항목', '값'], details)}</section>
   <section><h2>복구 과정 · 한국 시간</h2>${reportTable(headers, rows)}</section>
-  <footer>${timeNote}</footer></main></body></html>`
+  <footer>${escapeHtml(report.note ?? timeNote)}</footer></main></body></html>`
 }
 
 export async function recoveryWorkbook(report: Report) {
   const { default: writeExcel } = await import('write-excel-file/universal')
   const { details, headers, rows } = report
   const info = Object.fromEntries(details)
-  const overview = reportSheet('작업 개요', [['Albatross', '장애 복구 보고서'], ...details, ['시간 기준', timeNote]], [36, 70])
+  const overview = reportSheet('작업 개요', [['Albatross', '장애 복구 보고서'], ...details, ['시간 기준', report.note ?? timeNote]], [36, 70])
   const events = reportSheet('이벤트 기록', [headers, ...rows], [24, 30, 24, 56])
   function emphasize(row: typeof overview.data[number], ok = false) {
     for (const cell of row) {

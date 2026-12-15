@@ -29,24 +29,26 @@ function NodeState({ node, showNode, snippetShared }: { node: ObservationNode; s
         ? <details className="check-details"><summary>자세히 보기</summary>
           <p className="check-empty">이 노드의 결과에는 현재 상태 표가 없습니다. 위 현황·근거 문장을 확인하세요.</p>
         </details>
-        : node.rows.length > 0 ? <details className="check-details"><summary>자세히 보기<small>현재 상태 {node.rows.length}행</small></summary><div className="check-table-scroll">
-          <table className="check-table">
-            <thead><tr>{['대상', '현재값', '기준', '판정', '메모'].map((label) => <th key={label} scope="col">{label}</th>)}</tr></thead>
-            <tbody>{node.rows.map((row, index) => (
-              <tr key={index} className={row.decisive ? 'check-decisive' : undefined}
-                title={row.hidden ? '비밀값은 (값 숨김)으로 가려 표시합니다.' : undefined}>
-                <th scope="row">{row.target}</th>
-                <td>{row.current}</td>
-                <td>{row.expected}</td>
-                <td className="check-mark"><span role="img" aria-label={row.markLabel}>{row.mark}</span></td>
-                <td>
-                  {row.decisive && <strong className={`check-cause ${reasonTones[node.status]}`}>← {decisiveLabels[node.status]}</strong>}
-                  {row.note && <span>{row.note}</span>}
-                </td>
-              </tr>
-            ))}</tbody>
-          </table>
-        </div></details> : !node.reason && !node.snippet && <p className="check-empty">표시할 현재 상태가 없습니다.</p>}
+        : node.rows.length > 0 ? <details className="check-details"><summary>자세히 보기<small>현재 상태 {node.rows.length}행</small></summary>
+          <div className="check-table-scroll" role="region" tabIndex={0} aria-label={node.name + ' 현재 상태 표'}>
+            <table className="check-table">
+              <thead><tr>{['대상', '현재값', '기준', '판정', '메모'].map((label) => <th key={label} scope="col">{label}</th>)}</tr></thead>
+              <tbody>{node.rows.map((row, index) => (
+                <tr key={index} className={row.decisive ? 'check-decisive' : undefined}
+                  title={row.hidden ? '비밀값은 (값 숨김)으로 가려 표시합니다.' : undefined}>
+                  <th scope="row">{row.target}</th>
+                  <td>{row.current}</td>
+                  <td>{row.expected}</td>
+                  <td className="check-mark"><span role="img" aria-label={row.markLabel}>{row.mark}</span></td>
+                  <td>
+                    {row.decisive && <strong className={`check-cause ${reasonTones[node.status]}`}>← {decisiveLabels[node.status]}</strong>}
+                    {row.note && <span>{row.note}</span>}
+                  </td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        </details> : !node.reason && !node.snippet && <p className="check-empty">표시할 현재 상태가 없습니다.</p>}
     </article>
   )
 }
