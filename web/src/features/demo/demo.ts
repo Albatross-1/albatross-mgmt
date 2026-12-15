@@ -1,5 +1,6 @@
 import { auditScopeLabels, selectedCceScopes } from '../audit/auditApi'
-import type { Assessment, CceCheck, CceScope, FindingGuide, ScanScope, Verdict, Web16Change } from '../audit/auditApi'
+import { demoDbmsChecks, demoDbmsNodes } from './demoDbms'
+import type { Assessment, CceCheck, CceScope, CheckObservation, FindingGuide, ScanScope, Verdict, Web16Change } from '../audit/auditApi'
 
 export type Service = {
   name: string
@@ -126,7 +127,11 @@ export type Finding = {
   checkedAt: number
   code?: string
   guide?: FindingGuide
+  verdict_reason?: string | null
+  observations?: CheckObservation[]
 }
+
+export { demoDbmsNodes }
 
 export type Report = {
   id: string
@@ -175,9 +180,14 @@ export function makeReport(environment: DemoEnvironment, job: Job, sequence: num
           }
           break
         }
-        case 'postgresql':
+        case 'postgresql': {
           check('postgresql', 'auth', 'PostgreSQL 비밀번호 저장 방식', 'pass', '기본값 scram-sha-256 · SCRAM이 아닌 비밀번호 0개')
+          const dbms = demoDbmsNodes[node.id]
+          for (const item of dbms ? demoDbmsChecks(dbms.role) : []) {
+            findings.push({ ...item, id: `${node.id}-${item.code}`, nodeId: node.id, scope: scopeNames.postgresql, checkedAt: createdAt })
+          }
           break
+        }
       }
     }
   }

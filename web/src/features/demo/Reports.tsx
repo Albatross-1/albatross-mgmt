@@ -3,7 +3,7 @@ import { ChevronDown, ShieldCheck, Wrench } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { AuditReportSheet } from '../reports/AuditReportSheet'
 import { ReportSections } from '../../AppShell'
-import { demoScopeLabels, formatDateTime, osForNode } from './demo'
+import { demoDbmsNodes, demoScopeLabels, formatDateTime, osForNode } from './demo'
 import type { DemoWeb16, Report, ServerNode } from './demo'
 import { ReportDownloadButtons } from '../reports/ReportDownloadButtons'
 import type { ReportDocument } from '../reports/reportDocument'
@@ -33,11 +33,13 @@ function demoReport(report: Report, nodes: ServerNode[]): ReportDocument {
     demo: true,
     assets: nodes.filter((node) => report.targetIds.includes(node.id)).map((node) => ({
       id: node.id, name: node.name ?? node.id, platform: osForNode(node), services: node.services.map(({ name }) => name),
+      ...(demoDbmsNodes[node.id] ? { role: demoDbmsNodes[node.id].role, instanceId: demoDbmsNodes[node.id].instanceId } : {}),
     })),
     rows: report.findings.map((item) => ({
       assetId: item.nodeId, id: item.id, code: item.code ?? item.id, title: item.label, scope: item.scope,
       status: item.status, assessment: item.assessment, evidence: item.evidence, guide: item.guide,
       checked_at: new Date(item.checkedAt).toISOString(),
+      ...(item.verdict_reason || item.observations ? { verdict_reason: item.verdict_reason, observations: item.observations } : {}),
     })),
   }
 }

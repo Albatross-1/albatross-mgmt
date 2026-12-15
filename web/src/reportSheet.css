@@ -198,6 +198,37 @@
   font-size: .8125rem;
 }
 .report-extra > div { display: grid; grid-template-columns: 5.25em minmax(0, 1fr); gap: 8px; }
+.report-facts-after:not(:empty) { margin-block-start: 15px; }
+/* CCE-DBMS 현재 상태: 판정 이유와 대상별 현재값 표 */
+.check-state { display: grid; gap: 12px; margin-block-start: 15px; }
+.check-state h4 { display: flex; align-items: baseline; gap: 8px; margin: 0; color: var(--ink); font-size: .875rem; font-weight: 650; }
+.check-state h4 small { color: var(--muted); font-size: .8125rem; font-weight: 500; }
+.check-node { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
+.check-node-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--ink); font-size: .8125rem; }
+.check-node-head svg { color: var(--blue-dark); }
+.check-node-head code { color: var(--muted); font-size: .78rem; }
+.check-node-head time { margin-inline-start: auto; color: var(--muted); }
+.check-role { padding: 1px 7px; border-radius: 999px; background: var(--surface-soft); color: var(--muted); font-size: .75rem; font-weight: 600; }
+.check-role.writer { background: var(--blue-bg); color: var(--blue-dark); }
+.check-reason { margin: 0; padding: 8px 10px; border-inline-start: 3px solid var(--muted); border-radius: 4px; background: var(--surface-soft);
+  color: var(--ink); font-size: 1rem; font-weight: 600; line-height: 1.5; word-break: keep-all; }
+.check-reason > span { display: block; margin-block-end: 2px; color: var(--muted); font-size: .8125rem; font-weight: 650; }
+.check-reason.bad { border-color: var(--bad); }
+.check-reason.bad > span { color: var(--bad); }
+.check-reason.good { border-color: var(--good); }
+.check-reason.good > span { color: var(--good); }
+.check-table-scroll { overflow-x: auto; }
+.check-table { inline-size: 100%; border-collapse: collapse; font-size: .8125rem; line-height: 1.45; }
+.check-table th, .check-table td { padding: 5px 6px; border-block-end: 1px solid var(--light-line); text-align: start; vertical-align: top; word-break: break-word; }
+.check-table thead th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+.check-table tbody th { min-inline-size: 13ch; font-weight: 500; overflow-wrap: anywhere; word-break: normal; }
+.check-table .check-mark { text-align: center; white-space: nowrap; }
+.check-table td span { display: block; }
+.check-decisive th, .check-decisive td { font-weight: 700; }
+.check-cause { display: block; white-space: nowrap; color: var(--muted); }
+.check-cause.bad { color: var(--bad); }
+.check-cause.good { color: var(--good); }
+.check-empty { margin: 0; color: var(--muted); font-size: .8125rem; }
 .report-extra dt { font-weight: 550; color: var(--muted); }
 .report-extra dd { margin: 0; white-space: pre-wrap; }
 .report-detail-footer { margin-block-start: 16px; border-block-start: 1px solid var(--light-line); padding: 12px var(--detail-padding); gap: 10px; }

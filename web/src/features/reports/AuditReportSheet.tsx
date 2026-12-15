@@ -11,6 +11,9 @@ import { assessmentLabels, counts, displayedVerdict, findingSummary, isWeb16, it
 import type { ReportDocument, ReportRow } from './reportDocument'
 import { formatDateTime } from '../../utils/time'
 import { StatusMark } from '../../components/visuals'
+import { CheckObservations } from './CheckObservations'
+import { observationNodes } from './checkObservations'
+import type { NodeReport, ObservationNode } from './checkObservations'
 import '../../reportSheet.css'
 
 function VerdictBadge({ row }: { row: ReportRow }) {
@@ -46,7 +49,9 @@ const filters: { id: ReportFilter; label: string }[] = [
   { id: 'not_applicable', label: assessmentLabels.not_applicable },
 ]
 
-function ReportDetail({ row, assetName, fixAction }: { row: ReportRow; assetName?: string; fixAction?: ReactNode }) {
+function ReportDetail({ row, assetName, fixAction, observations = [], peerError }: {
+  row: ReportRow; assetName?: string; fixAction?: ReactNode; observations?: ObservationNode[]; peerError?: string
+}) {
   const summary = findingSummary(row)
   const [expanded, setExpanded] = useState(false)
   const detailId = useId()
@@ -89,6 +94,9 @@ function ReportDetail({ row, assetName, fixAction }: { row: ReportRow; assetName
             <dt><EvidenceIcon size={16} aria-hidden="true" />{summary.label}</dt>
             <dd className="report-observation">{summary.evidence}</dd>
           </div>
+        </dl>
+        <CheckObservations nodes={observations} peerError={observations.length ? peerError : undefined} />
+        <dl className="report-facts report-facts-after">
           {summary.remedy && <div>
             <dt><Wrench size={16} aria-hidden="true" />조치 방법</dt>
             <dd>{summary.remedy}</dd>
@@ -133,9 +141,11 @@ function ReportDetail({ row, assetName, fixAction }: { row: ReportRow; assetName
   )
 }
 
-export function AuditReportSheet({ report, highlightWeb16, renderWeb16, renderFix }: {
+export function AuditReportSheet({ report, highlightWeb16, renderWeb16, renderFix, peers, peerError }: {
   report: ReportDocument; highlightWeb16?: boolean; renderWeb16?: (row: ReportRow) => ReactNode
   renderFix?: (row: ReportRow, onDialogVisibility: (open: boolean) => void) => ReactNode
+  /** 같은 항목을 점검한 다른 노드의 최신 보고서. DBMS 항목을 노드별로 나눠 보여 줄 때 쓴다. */
+  peers?: NodeReport[]; peerError?: string
 }) {
   const [sheet, setSheet] = useState<Sheet>('details')
   const [filter, setFilter] = useState<ReportFilter>('all')
@@ -159,6 +169,12 @@ export function AuditReportSheet({ report, highlightWeb16, renderWeb16, renderFi
   const mobile = paginate(rows, Math.floor(activeIndex / mobilePageSize), mobilePageSize)
   const filtered = filter !== 'all' || Boolean(scope) || Boolean(method) || Boolean(query.trim())
   const name = report.assets.length === 1 ? report.assets[0].name : `자산 ${report.assets.length}대`
+  const assetReports = useMemo(() => report.assets.map((asset): NodeReport => ({
+    id: asset.id, name: asset.name, role: asset.role, instanceId: asset.instanceId,
+    findings: report.rows.filter(({ assetId }) => assetId === asset.id),
+  })), [report])
+  const activeAsset = active && assetReports.find(({ id }) => id === active.assetId)
+  const observations = active && activeAsset ? observationNodes(activeAsset, active.code, active.scope, [...assetReports, ...(peers ?? [])]) : []
 
   function filterBy(value: ReportFilter) {
     setFilter(value)
@@ -260,6 +276,7 @@ export function AuditReportSheet({ report, highlightWeb16, renderWeb16, renderFi
             </div>}
           </div>
           {active ? <ReportDetail key={active.id} row={active} assetName={report.assets.length > 1 ? names.get(active.assetId) : undefined}
+            observations={observations} peerError={peerError}
             fixAction={renderWeb16 && isWeb16(active) && active.status === 'fail' ? renderWeb16?.(active) : renderFix?.(active, (open) => setFixDialogRow(open ? active.id : undefined))} /> :
             <p className="report-empty" role="status">조건에 맞는 점검 항목이 없습니다.</p>}
         </div>

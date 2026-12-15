@@ -69,9 +69,13 @@ class StaleRecheck(Exception):
 
 def snapshot(report: Observation, finished_at: datetime, current: dict | None = None) -> CurrentObservation:
     findings = [item.model_copy(update={"checked_at": finished_at}) for item in report.findings]
+    role = report.dbms_role
     if current and report.audit_scope != "auto":
         baseline = CurrentObservation.model_validate(current["report"])
         if baseline.platform == report.platform:
+            # DBMS를 다시 점검하지 않았으면 이어 붙인 DBMS 항목과 함께 그때의 역할을 유지한다.
+            if report.audit_scope != "postgresql":
+                role = baseline.dbms_role
             observed_keys = {(item.scope, item.code) for item in findings}
             findings.extend(
                 item.model_copy(update={"checked_at": item.checked_at or current["finished_at"] or current["requested_at"]})
@@ -82,6 +86,7 @@ def snapshot(report: Observation, finished_at: datetime, current: dict | None = 
     return CurrentObservation.model_validate({
         **report.model_dump(exclude={"findings"}),
         "findings": findings,
+        "dbms_role": role,
     })
 
 

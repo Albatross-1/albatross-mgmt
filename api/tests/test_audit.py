@@ -183,6 +183,34 @@ class AuditIntegrationTests(TestCase):
         self.assertEqual(result["state"], "succeeded")
         self.assertEqual(result["progress"]["codes"], ["WEB-16"])
 
+    def test_dbms_reason_rows_and_role_are_stored_and_returned_without_secrets(self):
+        self.ready_catalog()
+        run_id = self.queue_scan(scope="postgresql")
+        dbms = {"code": "D-26", "scope": "PostgreSQL", "title": "감사 기록", "status": "fail", "evidence": "log_statement none",
+                "verdict_reason": "log_statement가 기준과 달라 취약입니다. password=hunter2SECRET",
+                "observations": [{"target": "log_statement", "current": "none", "expected": "ddl", "ok": False,
+                                  "decisive": True, "note": "postgresql://app:pw@db/app"}]}
+        old = {**dbms, "code": "D-08", "verdict_reason": None, "observations": []}
+        del old["verdict_reason"], old["observations"]
+        self.finish_scan(Observation.model_validate({
+            "audit_scope": "postgresql", "platform": {"id": "ubuntu", "version": "24.04", "label": "Ubuntu 24.04"},
+            "services": [{"name": "PostgreSQL", "unit": "patroni.service"}], "findings": [dbms, old], "dbms_role": "writer",
+        }))
+        response = self.client.get(f"{API}/runs/{run_id}")
+        self.assertNotIn("hunter2SECRET", response.text)
+        self.assertNotIn("app:pw@db", response.text)
+        report = response.json()["report"]
+        self.assertEqual(report["dbms_role"], "writer")
+        current, legacy = report["findings"]
+        self.assertEqual(current["verdict_reason"], "log_statement가 기준과 달라 취약입니다. password=(값 숨김)")
+        self.assertEqual(current["observations"], [{"target": "log_statement", "current": "none", "expected": "ddl",
+                                                    "ok": False, "decisive": True, "note": "(값 숨김)"}])
+        self.assertEqual((legacy["verdict_reason"], legacy["observations"]), (None, []))
+        with psycopg.connect(self.store.dsn) as connection:
+            stored = connection.execute("SELECT report::text FROM albatross_audit_run WHERE id = %s", (run_id,)).fetchone()[0]
+        self.assertNotIn("hunter2SECRET", stored)
+        self.assertEqual(self.client.get(f"{API}/catalog").json()["targets"][0]["instance_id"], None)
+
     def test_unix_fix_consent_recheck_and_backup_survive_report_replacement(self):
         self.ready_catalog()
         run_id = self.queue_scan(scope="linux")

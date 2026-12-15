@@ -5,7 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from .audit_models import AuditDetail, AuditRun, AuditTarget, CceCheck, FixCode, FixJob, NodeId, ScanScope, ScopeOption, StartScans, is_dbms
+from .audit_models import AuditDetail, AuditRun, AuditTarget, CceCheck, FixCode, FixJob, NodeId, NodeSettings, ScanScope, ScopeOption, StartScans, is_dbms
 from .audit_runner import FIX_SOURCES, AuditSettings, AuditUnavailable, FixIndexCache, load_settings, missing_baseline, unix_fix_description
 from .audit_source import (
     BRANCH_PREFIX, PUBLIC_GIT_OPTIONS, REPOSITORIES, AuditSourceBusy, BranchIndex, BranchSource,
@@ -96,11 +96,17 @@ def describe_catalog(settings: AuditSettings, indexes: dict[RepositoryId, Branch
         ],
         ready=bool(checks), web16_ready=False,
         scopes=SCOPES, checks=checks,
-        targets=[
-            AuditTarget(id=node_id, name=node.name, allow_auditd_repair=node.allow_auditd_repair)
-            for node_id, node in sorted(settings.nodes.items(), key=lambda pair: (pair[1].name, pair[0]))
-        ],
+        targets=catalog_targets(settings.nodes),
     )
+
+
+def catalog_targets(nodes: dict[str, NodeSettings]) -> list[AuditTarget]:
+    """화면에 보낼 점검 대상. 주소·SSH 정보는 빼고 이름과 EC2 ID(SSM 경로일 때)만 보낸다."""
+    return [
+        AuditTarget(id=node_id, name=node.name, allow_auditd_repair=node.allow_auditd_repair,
+                    instance_id=node.ssm.node_id if node.ssm else None)
+        for node_id, node in sorted(nodes.items(), key=lambda pair: (pair[1].name, pair[0]))
+    ]
 
 
 def scoped_settings(stack: StackSelection) -> AuditSettings:

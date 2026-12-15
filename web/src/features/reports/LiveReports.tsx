@@ -9,6 +9,8 @@ import type { AuditDetail, AuditScope } from '../audit/auditApi'
 import { ReportDownloadButtons } from './ReportDownloadButtons'
 import { itemAssessment, latestReportsByNode, savedReport } from './reportDocument'
 import { FixAction } from '../audit/FixAction'
+import { hasCheckObservations, nodeReport } from './checkObservations'
+import type { NodeReport } from './checkObservations'
 
 export function LiveReports({ preferredNodeId, onSelect, onAuditRequested }: {
   preferredNodeId?: string
@@ -49,7 +51,27 @@ export function LiveReports({ preferredNodeId, onSelect, onAuditRequested }: {
   }, [selectedId, nodeId, retry])
 
   const selected = detail?.node_id === selection?.node_id ? detail : undefined
-  const report = selected && savedReport(selected, auditScopeLabel(catalog, selected.audit_scope))
+  const instanceIds = new Map(catalog?.targets.map(({ id, instance_id }) => [id, instance_id ?? null]))
+  const report = selected && savedReport(selected, auditScopeLabel(catalog, selected.audit_scope), instanceIds.get(selected.node_id))
+  // 현재 상태 표가 있는 보고서를 읽을 때만 다른 서버의 최신 보고서를 불러와 같은 DBMS 항목을 노드별로 보여 준다.
+  const wantsPeers = Boolean(selected?.report?.findings.some(hasCheckObservations))
+  const peerRuns = wantsPeers ? reports.filter(({ node_id }) => node_id !== selected?.node_id) : []
+  const peerKey = peerRuns.map(({ id }) => id).join(',')
+  const [peerDetails, setPeerDetails] = useState<{ key: string; details: AuditDetail[]; failed: number }>()
+  useEffect(() => {
+    if (!peerKey) return
+    const controller = new AbortController()
+    const ids = peerKey.split(',')
+    Promise.allSettled(ids.map((id) => getAuditReport(id, controller.signal))).then((results) => {
+      if (controller.signal.aborted) return
+      const details = results.flatMap((result, index) => result.status === 'fulfilled' && result.value.id === ids[index] ? [result.value] : [])
+      setPeerDetails({ key: peerKey, details, failed: ids.length - details.length })
+    })
+    return () => controller.abort()
+  }, [peerKey])
+  const loadedPeers = peerKey && peerDetails?.key === peerKey ? peerDetails : undefined
+  const peers = loadedPeers?.details.flatMap((item) => nodeReport(item, instanceIds.get(item.node_id)) ?? []) as NodeReport[] | undefined
+  const peerError = loadedPeers?.failed ? `다른 서버 ${loadedPeers.failed}대의 보고서를 불러오지 못했습니다. 그 서버의 현재 상태는 빠져 있습니다.` : undefined
   const loadingRuns = !jobs.runs && !jobs.error
   const latestAttempt = runs.find((run) => run.node_id === selection?.node_id)
   const hasPendingRun = latestAttempt && pendingRun(latestAttempt)
@@ -117,6 +139,7 @@ export function LiveReports({ preferredNodeId, onSelect, onAuditRequested }: {
       {report && selected?.id !== selectedId && !loadError && <p className="subtle" role="status">새 결과를 불러오는 동안 이전 보고서를 표시합니다.</p>}
       {report && selected?.web16_plan_id && selected.id === selectedId && <p className="subtle" role="status">WEB-16 재점검 완료 · 현재 보고서 갱신</p>}
       {report && selected ? <AuditReportSheet key={selected.node_id} report={report} highlightWeb16={selected.audit_scope === 'nginx'}
+        peers={peers} peerError={peerError}
         renderFix={(row, onDialogVisibility) => {
           const fix = row.guide?.fix
           if (!fix) return undefined

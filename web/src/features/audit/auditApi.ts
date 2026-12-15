@@ -4,7 +4,7 @@ import { jsonPost, requestJson } from '../../api/client.ts'
 import { scopedApi } from '../stacks/stackScope'
 import { useEffect, useRef, useState } from 'react'
 
-export type AuditTarget = { id: string; name: string; allow_auditd_repair: boolean }
+export type AuditTarget = { id: string; name: string; allow_auditd_repair: boolean; instance_id?: string | null }
 export type CceScope = 'linux' | 'nginx' | 'postgresql'
 export type ScanScope = 'auto' | CceScope
 export type AuditScope = ScanScope | 'fastapi'
@@ -70,6 +70,15 @@ export type FindingGuide = {
   fix_revision?: string | null
   fix?: FixDescription | null
 }
+export type DbmsRole = 'writer' | 'streaming'
+export type CheckObservation = {
+  target: string
+  current: string
+  expected: string | null
+  ok: boolean | null
+  decisive: boolean
+  note: string | null
+}
 export type Finding = {
   code: string
   scope: string
@@ -82,6 +91,8 @@ export type Finding = {
   guide?: FindingGuide | null
   checked_at?: string | null
   fix_candidates?: string[]
+  verdict_reason?: string | null
+  observations?: CheckObservation[]
 }
 export type AuditRun = {
   id: string
@@ -99,7 +110,10 @@ export type AuditRun = {
   progress?: { stage: 'discovering' | 'staging' | 'checking' | 'collecting'; scopes: CceScope[]; codes: string[]; platform?: string | null } | null
 }
 export type AuditDetail = AuditRun & {
-  report: { platform: { label: string }; address?: string | null; services: { name: string; unit: string }[]; findings: Finding[] } | null
+  report: {
+    platform: { label: string }; address?: string | null; services: { name: string; unit: string }[]; findings: Finding[]
+    dbms_role?: DbmsRole | null
+  } | null
 }
 
 export type Web16Change = {

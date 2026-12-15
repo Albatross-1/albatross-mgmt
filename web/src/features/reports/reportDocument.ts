@@ -1,4 +1,4 @@
-import type { Assessment, AuditDetail, AuditRun, Finding, Verdict } from '../audit/auditApi'
+import type { Assessment, AuditDetail, AuditRun, DbmsRole, Finding, Verdict } from '../audit/auditApi'
 import type { Tone } from '../../components/visuals'
 
 export const verdicts = {
@@ -20,6 +20,8 @@ export type ReportAsset = {
   platform: string
   address?: string | null
   services: string[]
+  role?: DbmsRole | null
+  instanceId?: string | null
 }
 
 export type ReportRow = Finding & { id: string; assetId: string }
@@ -43,14 +45,16 @@ export function latestReportsByNode(runs: readonly AuditRun[]): AuditRun[] {
   return [...reports.values()]
 }
 
-export function savedReport(detail: AuditDetail, scope: string): ReportDocument | undefined {
+export function savedReport(detail: AuditDetail, scope: string, instanceId?: string | null): ReportDocument | undefined {
   if (!detail.report) return
-  const asset = {
+  const asset: ReportAsset = {
     id: detail.node_id,
     name: detail.node_name,
     platform: detail.report.platform.label,
     address: detail.report.address,
     services: [...new Set(detail.report.services.map(({ name }) => name))],
+    ...(detail.report.dbms_role ? { role: detail.report.dbms_role } : {}),
+    ...(instanceId ? { instanceId } : {}),
   }
   return {
     id: detail.id,

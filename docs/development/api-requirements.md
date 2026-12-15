@@ -164,6 +164,10 @@ Ansible 배포 목록은 요청마다 한 번 읽는다. 실행 직전에는 스
    - 대기 또는 실행 중인 CCE 작업이 있으면 실행 버전 변경에 409를 반환한다. 적용 버전은 관리 VM의 모든 스택에서 공통으로 쓴다.
 2. `POST /api/audit/runs`는 노드 ID와 선택 범위를 검증하고 노드별 작업을 등록한다. 선택 범위에 실행할 항목이 없으면 409를 반환한다. 자동 범위에서는 실행 목록이 있는 범위를 대상으로 호스트의 OS와 서비스를 확인한다. 워커가 스크립트 전송, 점검 및 결과 수집의 진행 상황을 저장한다.
 3. `GET /api/audit/runs`와 `GET /api/audit/runs/{run_id}`로 작업 상태, 항목별 증적, 판정 방식과 점검 시각을 읽는다. `POST /api/audit/runs/{run_id}/recheck`는 최근 실행 범위를 다시 확인한다.
+   - 항목에는 `verdict_reason`(판정 이유 한 문장, 없으면 `null`)과 `observations`(최대 30행, 없으면 `[]`)가 있다. 각 행은 `target`, `current`, `expected`, `ok`, `decisive`, `note`만 가진다. 지금은 CCE-DBMS 항목만 값을 보낸다. 관리 DB 스키마는 바꾸지 않고 기존 `report` jsonb에 함께 저장한다.
+   - 보고서의 `dbms_role`은 DBMS 점검 시점의 역할(`writer`, `streaming`)이며 확인하지 못하면 `null`이다. DBMS가 아닌 범위만 다시 점검하면 직전 DBMS 점검의 역할을 유지한다.
+   - 저장과 응답 전에 비밀번호 해시, 접속 문자열, `password=`·`PGPASSWORD=`·`sslkey=`의 값, 키 블록은 값만 `(값 숨김)`으로 바꾼다. 워커 로그에는 결과 내용을 남기지 않는다.
+   - `GET /api/audit/catalog`의 `targets[].instance_id`는 SSM 경로로 등록한 노드의 EC2 ID다. SSH로 등록한 노드는 `null`이다.
 4. WEB-04·16·18·19는 항목별 조치 API로 계획을 확인하고 적용한다. 적용과 롤백 후 같은 노드의 Nginx를 재점검한다. auditd 조치는 별도 승인된 노드에 적용한다.
 5. 현재 결과는 등록 노드의 실제 ID·등록 정보로 매칭한다. 새 EC2가 이전 EC2와 같은 이름을 써도 새 ID의 결과를 수집한 뒤 표시한다.
 

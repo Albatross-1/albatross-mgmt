@@ -140,6 +140,70 @@ def script_result(result, code, returncode):
     return status, evidence, "automatic"
 
 
+HIDDEN = "(값 숨김)"
+OBSERVATION_LIMIT = 30
+OBSERVATION_TEXT = 200
+REASON_TEXT = 600
+# 점검 스크립트가 비밀값을 넣지 않기로 했더라도 노드를 떠나기 전에 한 번 더 가린다. 줄 전체가 아니라 값만 바꾼다.
+# api/app/audit_models.py의 SECRET_PATTERNS와 같은 규칙이며 api/tests/test_check_observations.py가 둘을 대조한다.
+SECRET_PATTERNS = (
+    (re.compile(r"-----BEGIN [A-Z0-9 ]*-----.*?(?:-----END [A-Z0-9 ]*-----|\Z)", re.S), HIDDEN),
+    (re.compile(r"SCRAM-SHA-256\$[^\s,;'\"]+"), HIDDEN),
+    (re.compile(r"\bmd5[0-9a-fA-F]{32}\b"), HIDDEN),
+    (re.compile(r"\bpostgres(?:ql)?://\S+", re.I), HIDDEN),
+    (re.compile(r"\b(\w*password|PGPASSWORD|sslkey)(\s*[=:]\s*)(?!\(값 숨김\))(?:'[^']*'|\"[^\"]*\"|[^\s,;]+)", re.I), r"\1\2" + HIDDEN),
+)
+
+
+def redact(text):
+    for pattern, replacement in SECRET_PATTERNS:
+        text = pattern.sub(replacement, text)
+    return text
+
+
+def clean_text(value, limit):
+    return redact(value.strip())[:limit] if isinstance(value, str) and value.strip() else None
+
+
+def check_observations(result):
+    """CCE-DBMS가 넘긴 verdict_reason·observations를 정리한다. 형식이 틀린 행만 버리고 점검은 그대로 둔다."""
+    reason = clean_text(result.get("verdict_reason"), REASON_TEXT)
+    rows = []
+    items = result.get("observations")
+    for item in items if isinstance(items, list) else ():
+        if not isinstance(item, dict) or not isinstance(item.get("current"), str):
+            continue
+        target = clean_text(item.get("target"), OBSERVATION_TEXT)
+        if target is None:
+            continue
+        ok = item.get("ok")
+        rows.append({
+            "target": target,
+            "current": redact(item["current"])[:OBSERVATION_TEXT],
+            "expected": clean_text(item.get("expected"), OBSERVATION_TEXT),
+            "ok": ok if ok is True or ok is False else None,
+            "decisive": item.get("decisive") is True,
+            "note": clean_text(item.get("note"), OBSERVATION_TEXT),
+        })
+        if len(rows) == OBSERVATION_LIMIT:
+            break
+    return reason, rows
+
+
+def dbms_role(command=audit_node.read_command):
+    """점검한 PostgreSQL이 writer인지 streaming(복제 대기)인지 읽기 전용으로 확인한다. 실패하면 None이다."""
+    try:
+        result = command("runuser", "-u", "postgres", "--", "env", "-i", "PATH=/usr/bin:/bin", "PGCONNECT_TIMEOUT=2",
+                         "PGOPTIONS=-c default_transaction_read_only=on -c statement_timeout=3000",
+                         "psql", "-XwqAt", "-h", "/var/run/postgresql", "-p", "5432", "-U", "postgres",
+                         "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-c", "SELECT pg_is_in_recovery()", timeout=5)
+        if result is None or result.returncode:
+            return None
+        return {"f": "writer", "t": "streaming"}.get(result.stdout.strip())
+    except Exception:  # 역할 조회는 표시용이라 점검을 실패시키지 않는다.
+        return None
+
+
 ACCOUNT_NAME = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*[$]?")
 
 
@@ -197,7 +261,12 @@ def script_finding(code, scope, directory, platform, deadline, baseline=None):
     except (OSError, TypeError, ValueError, KeyError):
         return kisa_controls.describe(code, scope, "unknown", "점검 스크립트의 종료 코드 또는 JSON 결과를 확인하세요.", "error")
     candidates = fix_candidates(code, result) if status == "fail" else []
+    reason, observations = check_observations(result)
     result = kisa_controls.describe(code, scope, status, evidence, assessment)
+    if reason:
+        result["verdict_reason"] = reason
+    if observations:
+        result["observations"] = observations
     if candidates:
         result["fix_candidates"] = candidates
     if code == "linux.auditd.service" and status == "fail" and result["guide"].get("fix_revision"):
@@ -235,7 +304,10 @@ def scan(plan, directory):
             if datastream or kisa_controls.amazon_linux_2023(platform):
                 results.extend(item for item in audit_node.scap_findings(platform, datastream, os.getenv("ALBATROSS_SCAP_PROFILE", ""))
                                if item["assessment"] != "manual")
-    return {"audit_scope": plan["audit_scope"], "platform": platform, "services": services, "findings": results}
+    report = {"audit_scope": plan["audit_scope"], "platform": platform, "services": services, "findings": results}
+    if "postgresql" in plan["scopes"]:
+        report["dbms_role"] = dbms_role()
+    return report
 
 
 if __name__ == "__main__":

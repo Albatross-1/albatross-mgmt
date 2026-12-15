@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 from hashlib import sha256
 from ipaddress import IPv4Address
@@ -5,7 +6,7 @@ from shlex import join
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, JsonValue, StringConstraints, model_validator
 
 NodeId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
 Revision = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{40}$")]
@@ -14,6 +15,34 @@ Assessment = Literal["automatic", "manual", "not_applicable", "error"]
 AuditScope = Literal["auto", "linux", "nginx", "fastapi", "postgresql"]
 CceScope = Literal["linux", "nginx", "postgresql"]
 ScanScope = Literal["auto", "linux", "nginx", "postgresql"]
+DbmsRole = Literal["writer", "streaming"]
+
+HIDDEN = "(값 숨김)"
+# 노드의 ansible/audit/files/cce_checks.py가 먼저 가리고, 저장·조회할 때 여기서 한 번 더 가린다.
+# 두 규칙은 api/tests/test_check_observations.py가 대조한다. 줄 전체가 아니라 값만 바꾼다.
+SECRET_PATTERNS = (
+    (re.compile(r"-----BEGIN [A-Z0-9 ]*-----.*?(?:-----END [A-Z0-9 ]*-----|\Z)", re.S), HIDDEN),
+    (re.compile(r"SCRAM-SHA-256\$[^\s,;'\"]+"), HIDDEN),
+    (re.compile(r"\bmd5[0-9a-fA-F]{32}\b"), HIDDEN),
+    (re.compile(r"\bpostgres(?:ql)?://\S+", re.I), HIDDEN),
+    (re.compile(r"\b(\w*password|PGPASSWORD|sslkey)(\s*[=:]\s*)(?!\(값 숨김\))(?:'[^']*'|\"[^\"]*\"|[^\s,;]+)", re.I), r"\1\2" + HIDDEN),
+)
+
+
+def redact(text: str) -> str:
+    for pattern, replacement in SECRET_PATTERNS:
+        text = pattern.sub(replacement, text)
+    return text
+
+
+def _redacted(limit: int):
+    def clean(value):
+        return redact(value)[:limit] if isinstance(value, str) else value
+    return BeforeValidator(clean)
+
+
+ObservationText = Annotated[str, _redacted(200), Field(max_length=200)]
+VerdictReason = Annotated[str, _redacted(600), Field(max_length=600)]
 
 
 class ScapPolicy(BaseModel):
@@ -52,6 +81,8 @@ class AuditTarget(BaseModel):
     id: NodeId
     name: str
     allow_auditd_repair: bool
+    # SSM 경로로 등록한 노드의 EC2 인스턴스 ID. SSH로 등록한 노드는 None이다.
+    instance_id: str | None = None
 
 
 class ScopeOption(BaseModel):
@@ -188,6 +219,16 @@ class FindingGuide(BaseModel):
     fix: FixDescription | None = None
 
 
+class CheckObservation(BaseModel):
+    """판정에 쓴 현재 상태 한 행. CCE-DBMS 결과의 observations 항목이다."""
+    target: ObservationText
+    current: ObservationText
+    expected: ObservationText | None = None
+    ok: bool | None = None
+    decisive: bool = False
+    note: ObservationText | None = None
+
+
 class Finding(BaseModel):
     code: str = Field(min_length=1, max_length=200)
     scope: str = Field(min_length=1, max_length=256)
@@ -200,6 +241,8 @@ class Finding(BaseModel):
     cce: Annotated[str, StringConstraints(pattern=r"^CCE-[0-9]+-[0-9]$")] | None = None
     guide: FindingGuide | None = None
     checked_at: datetime | None = None
+    verdict_reason: VerdictReason | None = None
+    observations: list[CheckObservation] = Field(default_factory=list, max_length=30)
 
 
 class Platform(BaseModel):
@@ -219,6 +262,8 @@ class Observation(BaseModel):
     services: list[Service] = Field(max_length=100)
     findings: list[Finding] = Field(min_length=1, max_length=150)
     address: IPv4Address | None = None
+    # DBMS 점검 시점의 역할. pg_is_in_recovery() 결과이며 조회하지 못했거나 DBMS를 점검하지 않았으면 None이다.
+    dbms_role: DbmsRole | None = None
 
 
 class CurrentObservation(Observation):
