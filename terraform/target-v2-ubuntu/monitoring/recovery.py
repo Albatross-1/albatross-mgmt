@@ -164,7 +164,7 @@ def down_kind(item):
 
 
 def recovery_way(item):
-    # 두 AZ의 텔레그램 알림에는 관측 결과만 표시한다. 기동 요청 근거는 별도 지표로 남긴다.
+    # 텔레그램 알림에는 관측 결과만 표시한다. 기동 요청 근거는 별도 지표로 남긴다.
     return "정상 상태 확인 · 자동 복구 " + ("켜짐" if item["auto"] else "꺼짐(AutoRecover=false)")
 
 
@@ -329,7 +329,7 @@ def recover(alertname, instance_id):
         return record(item, action, "skipped_limit")
     try:
         result = aws(action, "--instance-ids", instance_id)
-        # 두 모니터가 동시에 알림을 받아도 실제 stopped → pending 응답을 받은 쪽만 기록한다.
+        # 알림이 여러 번 와도 실제 stopped → pending 응답을 받은 요청만 기록한다.
         for change in result.get("StartingInstances", []):
             if (action == "start-instances" and change["InstanceId"] == instance_id
                     and change["PreviousState"]["Name"] == "stopped" and change["CurrentState"]["Name"] == "pending"):

@@ -1,6 +1,6 @@
 # target-v2-amazon 안내서 (바뀐 점 · 실행 매뉴얼 · 주의사항 · 파일 설명 · 장애조치 보고서)
 
-[장애 시연](../../docs/operations/failover-demo.md)을 위해 Web·FastAPI·DB 서버마다 한 대만 중지하는 FIS 템플릿을 준비합니다. 중지된 EC2는 두 AZ의 Grafana와 `recovery.py`가 감지해 다시 켭니다. 계획에 전용 IAM 역할과 정책도 포함됩니다. 시연 리소스가 필요 없으면 첫 적용 전에 `enable_failover_demo = false`로 설정하세요.
+[장애 시연](../../docs/operations/failover-demo.md)을 위해 Web·FastAPI·DB 서버마다 한 대만 중지하는 FIS 템플릿을 준비합니다. 중지된 EC2는 AZ B 모니터링 서버의 Grafana와 `recovery.py`가 감지해 다시 켭니다. 계획에 전용 IAM 역할과 정책도 포함됩니다. 시연 리소스가 필요 없으면 첫 적용 전에 `enable_failover_demo = false`로 설정하세요.
 
 이 문서는 `terraform/target-v2-amazon` 폴더를 처음 보는 분을 위한 안내서입니다. 개발 지식이 없어도 읽을 수 있게 썼습니다.
 
@@ -35,8 +35,8 @@
 ### 0-2. 구조가 바뀐 것
 - **내부 로드밸런서와 HAProxy를 없앴습니다.** 공개 ALB 하나가 `/`는 웹 서버(A·C), `/api`와 `/api/*`는 API 서버(A·C)로 **직접** 보냅니다. 그래서 **Nginx는 더 이상 `/api`를 프록시하지 않습니다.**
 - **DB는 Patroni + etcd 구성입니다.** 투표 전용 서버(etcd witness)는 구역 B에 단독으로 둡니다. DB 연결 주소(`db-writer`)는 내부 NLB와 사설 DNS가 책임자(Primary)에게만 이어 줍니다.
-- **모니터링 서버 2대(A·C)** 가 각각 Prometheus, Grafana, Loki, 자동 복구 프로그램(`recovery.py`)을 실행합니다.
-- 전체 서버는 9대, "인프라 구성" 계획의 자원은 **146개**입니다.
+- **모니터링 서버는 AZ B에 1대**입니다. 이 한 대가 Prometheus, Grafana, Loki, 자동 복구 프로그램(`recovery.py`)을 실행합니다. AZ A·C 모든 서버의 지표와 로그가 이 서버로 모입니다. 예전에는 A·C에 한 대씩 두었습니다. 자세한 내용은 0-6장에 있습니다.
+- 전체 서버는 8대입니다. 모니터링을 한 대로 줄여 "인프라 구성" 계획의 자원이 예전(146개)보다 15개 적습니다.
 
 ### 0-3. 지운 파일
 `dedicated-ingress.tf`, `legacy-failover.tf`, `az_priority.py`(예전 HAProxy 별도 배치와 구역 우선순위 전환용), `target-internal-api.tf`(내부 API 로드밸런서), `install.sh`(처음 준비용 스크립트), `FILE-GUIDE.md`(이 문서에 합침). 없어진 설정: `lab_certificate_directory`, `enable_az_priority`, `enable_dedicated_ingress`, `api_upstream`.
@@ -46,9 +46,9 @@
 |---|---|
 | `auto-defaults.tf` | AMI, 접속 IP, SSH 키를 자동으로 채우는 파일 |
 | 플러그인 `tls` | 인증서 생성용. `.terraform.lock.hcl`에 버전이 고정되어 **이 파일도 Git에 올립니다**. `http` 플러그인은 코드에서 쓰지 않지만, 예전 인프라의 상태 기록 호환용으로 선언만 남겨 두었습니다(지우면 웹 콘솔이 계획을 못 만듭니다). |
-| 대시보드 제목 `모니터링 서버 A / C` | 화면이 둘 중 어느 서버인지 구별 |
+| 대시보드 제목 `모니터링 서버 B` | 지금 보는 화면이 어느 모니터링 서버인지 표시 |
 | **Telegram 알림 (선택)** | **서버가 다운됐을 때와 복구됐을 때만** Telegram으로 알리고, 메시지에 **다운 이유**와 **복구 이유**를 함께 적습니다. 시각은 **한국 시간(KST)** 입니다. 채팅 ID를 **쉼표로 여러 개** 넣으면 그 사람 모두에게 갑니다. 설정(봇 토큰·채팅 ID)을 넣지 않으면 알림 없이 만들어지고 자동 복구는 그대로 동작합니다. (3장 "Telegram 알림 켜기", 7-4장, 9-8장 시험 결과) |
-| 모니터링 서버 이름 | EC2 이름표(Name)가 `monitoring-a`, `monitoring-c`입니다. (예전: `albatross-amazon-monitoring-a`) 화면과 알림에도 이 이름이 나옵니다. |
+| 모니터링 서버 이름 | EC2 이름표(Name)는 `monitoring-b`입니다. (예전: `monitoring-a`, `monitoring-c`, 그 전에는 `albatross-amazon-monitoring-a`) 화면과 알림에도 이 이름이 나옵니다. |
 | 점검 도구 `mon.sh`의 시각 표시 | `bash ~/mon.sh test`의 각 줄에 한국 현재 시각이 붙어 Telegram 알림 시각과 바로 비교할 수 있습니다. (4-3장) |
 | 콘솔 알림 패치 (선택, 이 폴더 밖) | "인프라 구성·삭제" 버튼의 시작·완료·실패를 같은 Telegram 채팅으로 알립니다. 팀 확인이 필요한 별도 패치입니다. (7-5장) |
 | 이 문서의 매뉴얼, 주의사항, 장애조치 보고서 | 처음 보는 사람도 실행할 수 있게 |
@@ -58,6 +58,18 @@
 - **접속 허용 IP는 `terraform.tfvars`에 한 줄을 적어야 합니다.** 인터넷에서 IP를 자동 조회하는 방식은 "인프라 삭제"를 막아 제거했습니다. 적지 않으면 인프라는 만들어지지만 ALB 접속이 모두 닫혀 있고, 나중에 추가할 수 있습니다. (3장)
 - Ansible은 Nginx, API, PostgreSQL, etcd를 설치합니다. Telegraf는 EC2가 처음 부팅될 때 `/etc/os-release`의 OS를 확인하고, Amazon Linux에서는 `dnf`로 설치합니다.
 - **Grafana 화면 열기**는 보안상 인터넷에 열지 않고 SSM 통로로만 접속합니다.
+
+### 0-6. 모니터링 서버를 AZ B 한 대로 줄였습니다
+멘토 의견에 따라 AZ A·C에 한 대씩 두던 모니터링 서버를 **AZ B(etcd 투표 서버와 같은 구역) 한 대**로 줄였습니다. 지표·로그·대시보드·알림은 예전과 같습니다. AZ A·C의 Web·API·DB 지표와 로그는 모두 이 한 대로 모입니다.
+
+- 모니터링 전용 서브넷은 기본 `10.40.32.0/24`, 서버 IP는 `10.40.32.10`입니다. 다른 대역을 쓰려면 `target_architecture.monitoring_cidr`에 적습니다. 예전 입력값 `monitoring_cidrs`가 tfvars에 남아 있어도 계획은 그대로 만들어집니다. 이 값은 쓰지 않습니다.
+- 모니터링 서버끼리 쓰던 보안 그룹 규칙(9090·3000·3100·9094)과 Grafana 알림 클러스터 설정은 지웠습니다.
+
+**이미 만든 스택은 인프라 삭제 후 다시 만들어야 합니다.** Web·API·DB 서버의 로그 전송 주소는 첫 부팅 때 정해집니다. Terraform은 이미 만든 서버의 부팅 설정 변경을 무시하므로, 적용만 하면 기존 서버가 사라진 A·C 모니터링으로 로그를 계속 보냅니다. 다시 만들 때 앱 DB는 자동 백업과 복원으로 유지됩니다(`database-backup.tf`). 예전 모니터링 서버에 쌓인 지표(15일)와 로그(7일)는 사라집니다. 참고로 적용만 하면 계획은 추가 5개, 변경 0개, 삭제 20개입니다(모니터링 a·c의 서버·디스크·서브넷 10개와 모니터링끼리의 규칙 10개를 지우고 b를 만듦).
+
+**모니터링 서버 자신이 멈추면 자동으로 되살릴 서버가 없습니다.** 예전에는 A·C가 서로를 다시 켰습니다. `monitoring-b`가 멈추면 AWS 콘솔에서 직접 시작하세요. 멈춘 동안 다른 서버의 자동 복구와 알림도 멈춥니다.
+
+**AZ B 장애는 etcd 투표 서버와 모니터링 서버에 함께 영향을 줍니다.** 둘이 같은 구역에 있기 때문입니다. DB는 etcd 3대 중 2대(AZ A·C)로 계속 동작합니다. 다만 AZ B가 복구될 때까지 지표·로그·알림과 자동 복구는 멈춥니다.
 
 ## 1. 이 폴더가 하는 일
 
@@ -69,7 +81,7 @@
 |---|---|
 | 설계도 | `.tf` 파일들 (Terraform 코드) |
 | 부지·도로·담장 | VPC, 서브넷, 보안 그룹 (`network.tf` 등) |
-| 입주할 방 | EC2 서버 9대 (웹 2, API 2, DB 2, etcd 투표용 1, 모니터링 2) |
+| 입주할 방 | EC2 서버 8대 (웹 2, API 2, DB 2, etcd 투표용 1, 모니터링 1) |
 | 정문 안내원 | 공개 로드밸런서 ALB (손님을 웹·API 서버로 나눠 보냄) |
 | 경비실 | 모니터링 서버 (서버 상태를 지켜보고, 꺼진 서버를 다시 켬) |
 
@@ -149,7 +161,7 @@ ALB에 접속할 PC의 공인 IPv4를 `edge_ipv4_cidrs`에 `/32`로 추가합니
 다운 시간: 약 160초
 서버: i-0abc... / ap-northeast-2a
 ```
-알림 시각은 한국 시간(KST)입니다. 중지 원인은 AWS가 기록한 이유 코드와 시각을 사용합니다. 상태 검사 실패는 검사 항목과 시각을 표시합니다. 복구 알림은 두 AZ에서 같은 내용으로 보내도록 정상 상태와 자동 복구 설정만 표시합니다. 실제 조치 횟수는 대시보드의 **자동 조치 요청 누적**에서, 시연 중 해당 EC2의 기동을 요청한 AZ와 시각은 **장애 타임라인**에서 확인하세요.
+알림 시각은 한국 시간(KST)입니다. 중지 원인은 AWS가 기록한 이유 코드와 시각을 사용합니다. 상태 검사 실패는 검사 항목과 시각을 표시합니다. 복구 알림에는 정상 상태와 자동 복구 설정만 표시합니다. 실제 조치 횟수는 대시보드의 **자동 조치 요청 누적**에서, 시연 중 해당 EC2의 기동을 요청한 AZ와 시각은 **장애 타임라인**에서 확인하세요.
 
 **알림은 서버가 내려간 뒤 1~2분 걸립니다.** 정상이며, 대부분 피할 수 없는 시간입니다. (2026-12-03 시험에서 중지 시각 15:45:19 → 다운 알림 15:46, 복구 알림 15:47)
 
@@ -185,28 +197,27 @@ ALB에 접속할 PC의 공인 IPv4를 `edge_ipv4_cidrs`에 `/32`로 추가합니
 4. 이상이 없으면 **승인하고 적용**을 누릅니다. 계획에는 **만료 시각**이 표시되므로, 지났으면 "계획 확인"으로 다시 만든 뒤 누릅니다. 완료까지 10분 안팎 걸립니다.
 
 ### 4-2. 잘 만들어졌는지 확인
-- **웹 콘솔 화면:** 서버 9대가 보이고, 같은 계획을 다시 만들었을 때 **추가 0 · 변경 0 · 삭제 0 ("변경 없음")** 이 나오면 코드와 실제가 일치하는 것입니다.
-- **AWS 콘솔(EC2):** 서버 9대가 `running`인지 봅니다. (웹 2, API 2, DB 2, etcd 1, 모니터링 2)
+- **웹 콘솔 화면:** 서버 8대가 보이고, 같은 계획을 다시 만들었을 때 **추가 0 · 변경 0 · 삭제 0 ("변경 없음")** 이 나오면 코드와 실제가 일치하는 것입니다.
+- **AWS 콘솔(EC2):** 서버 8대가 `running`인지 봅니다. (웹 2, API 2, DB 2, etcd 1, 모니터링 1)
 - **ALB 주소:** 웹 콘솔의 출력에서 확인합니다. 서비스 설치 전이라 접속하면 502/503이 나옵니다. 정상입니다.
 - **점검 도구가 있는 분은** 관리 서버에서 `bash ~/mon.sh check`를 실행합니다.
 
 | 항목 | 정상 모습 |
 |---|---|
-| 서비스 5개 (docker, albatross-recovery, prometheus, grafana, loki) | 모니터링 서버 A·C 모두 `active` |
-| Grafana 알림 클러스터 | `정상, 서버 2대 연결` |
+| 서비스 5개 (docker, albatross-recovery, prometheus, grafana, loki) | 모니터링 서버 B에서 모두 `active` |
+| Grafana 알림 클러스터 | 모니터링이 한 대라 쓰지 않습니다. `mon.sh`에 이 줄이 나와도 무시합니다. |
 | Grafana 알림 규칙 | 12개, 모두 정상 평가 |
 | Telegram 알림 | 설정을 넣었으면 `켜짐`, 안 넣었으면 `꺼짐`(정상) |
 | Loki | `ready` (켜진 직후 약 1분은 503일 수 있음). 끝까지 동작하는지는 4-3장의 시험 로그로 확인합니다. |
-| Grafana 알림 클러스터 | 켜진 직후 몇 분은 한 서버에서 `서버 1대 연결, 연결 실패 1대`로 보일 수 있습니다. 두 서버가 몇 분 간격으로 켜지기 때문이고, 5분쯤 뒤 `서버 2대 연결`로 바뀝니다. |
-| `EC2 지표: 서버 N대` | 정상은 9대입니다. 방금 지운 서버가 `종료됨` 상태로 약 1시간 AWS에 남아 있으면 18대, 27대처럼 늘어 보이고, 시간이 지나면 9대로 돌아옵니다. |
+| `EC2 지표: 서버 N대` | 정상은 8대입니다. 방금 지운 서버가 `종료됨` 상태로 약 1시간 AWS에 남아 있으면 16대, 24대처럼 늘어 보이고, 시간이 지나면 8대로 돌아옵니다. |
 | 수집 대상 | grafana·loki·prometheus·recovery는 `up` |
 | Telegraf 수집 대상이 `down` | EC2 부팅 직후라면 cloud-init의 Telegraf 설치가 끝날 때까지 기다립니다. |
 | 마지막 줄 HTTPS 502 | Nginx 설치 전이면 정상 |
 
 ### 4-3. (선택) 화면 보기와 자동 복구 시험
 점검 도구(`mon.sh`)가 있을 때만 해당합니다.
-- **화면 보기:** `bash ~/mon.sh ui a` 후 브라우저에서 `http://localhost:13000`. 제목에 `모니터링 서버 A`가 표시됩니다. C는 `Ctrl+C`로 끊고 `ui c`로 봅니다. (같은 주소를 쓰므로 한 번에 하나만 볼 수 있습니다.)
-- **"자동 조치 요청 누적"** 은 **이 모니터링 서버**가 서버를 켜 달라고 요청한 횟수입니다. 모니터링 서버를 다시 켜면 0으로 돌아가고, 같은 서버에 대한 조치는 두 대 중 한 대만 하므로 두 화면을 더해야 전체가 됩니다.
+- **화면 보기:** `bash ~/mon.sh ui b` 후 브라우저에서 `http://localhost:13000`을 엽니다. 제목에 `모니터링 서버 B`가 표시됩니다.
+- **"자동 조치 요청 누적"** 은 모니터링 서버가 서버를 켜 달라고 요청한 횟수입니다. 모니터링 서버가 한 대라 이 값이 전체입니다. 모니터링 서버를 다시 켜면 0으로 돌아갑니다.
 - **자동 복구 시험:** `bash ~/mon.sh test web-a`. 서버를 일부러 끄고 자동으로 다시 켜지는지 봅니다. 한 번에 한 대만, 몇 분 간격으로 하세요. (같은 서버는 4분 안에 다시 조치하지 않습니다.)
 - **시험 줄에 한국 시각 붙이기 (`mon.sh`, 한 번만):** 각 줄이 `[ 97초 14:54:05 KST]`처럼 나옵니다. `mon.sh`는 Git에 없는 파일이라 사람마다 각자 한 번 실행합니다. 두 번 실행하지 마세요.
   ```bash
@@ -214,9 +225,9 @@ ALB에 접속할 PC의 공인 IPv4를 `edge_ipv4_cidrs`에 `/32`로 추가합니
   ```
   확인: `grep -c "초 %s KST" ~/mon.sh`가 1이면 됩니다.
 - **모니터링 서버 이름이 바뀐 뒤 `mon.sh`가 서버를 못 찾으면 (한 번만):** `sed -i 's/\$P-monitoring-/monitoring-/g' ~/mon.sh ; bash ~/mon.sh check`
-- **Loki 시험 로그 (끝까지 동작하는지 확인):** 모니터링 A에 시험 로그 한 줄을 넣고 다시 읽습니다. 정상 결과는 `push=204`와 `loki test ok` 두 줄입니다. 로그 수집기(Ansible)가 설치되기 전에는 Loki가 비어 있는 것이 정상이라, 이 시험이 Loki가 쓰고 읽을 수 있다는 유일한 확인입니다.
+- **Loki 시험 로그 (끝까지 동작하는지 확인):** 모니터링 B에 시험 로그 한 줄을 넣고 다시 읽습니다. 정상 결과는 `push=204`와 `loki test ok` 두 줄입니다. 로그 수집기(Ansible)가 설치되기 전에는 Loki가 비어 있는 것이 정상이라, 이 시험이 Loki가 쓰고 읽을 수 있다는 유일한 확인입니다.
   ```bash
-  ID=$(aws ec2 describe-instances --region ap-northeast-2 --filters Name=tag:Name,Values=monitoring-a Name=instance-state-name,Values=running --query "Reservations[].Instances[].InstanceId" --output text); B=$(printf '%s' 'TS=$(date +%s)000000000; curl -s -o /dev/null -w "push=%{http_code}\n" -X POST http://127.0.0.1:3100/loki/api/v1/push -H "Content-Type: application/json" -d "{\"streams\":[{\"stream\":{\"host\":\"loki-test\"},\"values\":[[\"$TS\",\"loki test ok\"]]}]}"; sleep 3; curl -sG http://127.0.0.1:3100/loki/api/v1/query_range --data-urlencode "query={host=\"loki-test\"}" | grep -o "loki test ok" | head -1' | base64 -w0); C=$(aws ssm send-command --region ap-northeast-2 --instance-ids $ID --document-name AWS-RunShellScript --parameters "{\"commands\":[\"echo $B | base64 -d | bash\"]}" --query Command.CommandId --output text); sleep 10; aws ssm get-command-invocation --region ap-northeast-2 --command-id $C --instance-id $ID --query StandardOutputContent --output text
+  ID=$(aws ec2 describe-instances --region ap-northeast-2 --filters Name=tag:Name,Values=monitoring-b Name=instance-state-name,Values=running --query "Reservations[].Instances[].InstanceId" --output text); B=$(printf '%s' 'TS=$(date +%s)000000000; curl -s -o /dev/null -w "push=%{http_code}\n" -X POST http://127.0.0.1:3100/loki/api/v1/push -H "Content-Type: application/json" -d "{\"streams\":[{\"stream\":{\"host\":\"loki-test\"},\"values\":[[\"$TS\",\"loki test ok\"]]}]}"; sleep 3; curl -sG http://127.0.0.1:3100/loki/api/v1/query_range --data-urlencode "query={host=\"loki-test\"}" | grep -o "loki test ok" | head -1' | base64 -w0); C=$(aws ssm send-command --region ap-northeast-2 --instance-ids $ID --document-name AWS-RunShellScript --parameters "{\"commands\":[\"echo $B | base64 -d | bash\"]}" --query Command.CommandId --output text); sleep 10; aws ssm get-command-invocation --region ap-northeast-2 --command-id $C --instance-id $ID --query StandardOutputContent --output text
   ```
   `bash ~/mon.sh ui a`로 연 Grafana 홈 대시보드의 "최근 로그" 칸에도 같은 줄이 보입니다. Grafana는 로그인 없이 읽기만 되도록 해 두었고(`grafana.ini`), 수정은 `admin` 로그인(`bash ~/mon.sh password a`)이 필요합니다.
 
@@ -238,12 +249,11 @@ ALB에 접속할 PC의 공인 IPv4를 `edge_ipv4_cidrs`에 `/32`로 추가합니
 ### 알고 있어야 할 동작
 - **웹 콘솔은 오류 전문을 보여 주지 않습니다.** "계획을 만들지 못했습니다"만 나오고 원인은 숨겨집니다. 계획 개수가 이상하면 6장을 먼저 보세요. 원인이 안 보일 때는 관리 서버 터미널에서 `terraform plan`으로 오류 문장을 볼 수 있습니다. (터미널은 `~/.ssh`를 볼 수 있어서 결과가 콘솔과 다를 수 있습니다.)
 - **웹 콘솔은 삭제·교체를 막습니다.** 이미 만든 환경에서 삭제나 교체가 필요한 변경(예: `monitoring/` 파일 수정으로 모니터링 서버가 교체되는 경우)은 적용되지 않습니다. 그때는 전체를 지우고 새로 만드는 것이 가장 간단합니다.
-- **만드는 즉시 요금이 나옵니다.** 서버 9대, NAT, 로드밸런서가 대상입니다. 쓰지 않을 때는 지우세요.
+- **만드는 즉시 요금이 나옵니다.** 서버 8대, NAT, 로드밸런서가 대상입니다. 쓰지 않을 때는 지우세요.
 - **접속 허용 IP를 만든 뒤에 바꾸면 웹 콘솔로는 적용할 수 없습니다.** 보안 그룹 규칙이 교체(삭제 후 생성)되기 때문입니다.
 - **HTTPS 경고는 정상입니다.** 자체 서명 인증서라서 브라우저가 "안전하지 않음"을 표시합니다. 도메인과 공인 인증서를 연결하면 사라집니다.
 - **자동 복구는 일부러 끈 서버도 켭니다.** 막으려면 그 서버의 EC2 태그에 `AutoRecover=false`를 추가합니다.
 - **"인프라 삭제"를 하면 Telegram에 "서버 삭제됨" 알림이 갈 수 있습니다.** 모니터링 서버가 아직 살아 있는 동안 다른 서버들이 사라지는 것을 보기 때문입니다. 정상이고, 한 메시지에 모아서 옵니다.
-- **Telegram 알림이 같은 내용으로 두 번 올 수 있습니다.** 모니터링 서버 2대가 각자 판단하고 서로 알려 중복을 줄이지만(최선형) 완전하지는 않습니다.
 - **플러그인을 새로 쓰는 코드를 넣으면** `terraform init`이 필요하고, 바뀐 `.terraform.lock.hcl`을 함께 Git에 올려야 합니다.
 - **`terraform.tfstate`에는 비밀이 들어 있습니다.** 인증서 개인키가 상태 기록에 저장됩니다. 파일을 복사하거나 공유하지 마세요.
 
@@ -258,8 +268,8 @@ ALB에 접속할 PC의 공인 IPv4를 `edge_ipv4_cidrs`에 `/32`로 추가합니
 
 ### 자동 복구의 한계
 - **일부러 중지한 서버도 다시 켜집니다.** (위 태그로 막기)
-- 같은 서버는 240초 안에 다시 조치하지 않고, 1시간에 3회로 제한합니다. 횟수는 모니터링 서버마다 따로 셉니다.
-- 모니터링 서버가 2대 모두 꺼지면 자동 복구가 없습니다. 한 대만 살아 있으면 나머지를 다시 켜 줍니다.
+- 같은 서버는 240초 안에 다시 조치하지 않고, 1시간에 3회로 제한합니다.
+- **모니터링 서버 자신이 멈추면 다시 켜 줄 서버가 없습니다.** 모니터링 서버가 한 대뿐이기 때문입니다. AWS 콘솔에서 `monitoring-b`를 직접 시작하세요. (0-6장)
 - Nginx·DB 같은 **프로세스 장애는 조치하지 않습니다.** EC2 상태만 봅니다.
 - EC2 부팅 직후에는 Telegraf가 켜지기 전까지 지표가 비어 있을 수 있습니다. 서비스 가동 전에도 Telegraf가 시작되면 CPU와 메모리 지표를 볼 수 있습니다.
 
@@ -283,7 +293,6 @@ ALB에 접속할 PC의 공인 IPv4를 `edge_ipv4_cidrs`에 `/32`로 추가합니
 | 채팅 ID를 추가했는데 새 사람에게 안 옴 | 서버가 처음 켜질 때만 읽습니다. SSM 값을 바꾼 뒤 "인프라 삭제 → 구성"을 해야 적용됩니다. |
 | Telegram을 켰는데 `Telegram 알림: 켜짐`이고도 메시지가 안 옴 | Grafana → Alerting → Contact points → `Telegram_Alert` → Test로 시험합니다. 봇이 그 채팅에 초대되지 않았거나 채팅 ID가 틀린 경우가 대부분입니다. 서버에서 `docker logs grafana`에 `telegram` 오류가 남습니다. |
 | Telegram을 켠 뒤 Grafana가 켜지지 않음 | 알림 설정 파일 오류일 수 있습니다. 서버 안에서 `cd /etc/albatross-mon/grafana/provisioning/alerting ; mv policies.off policies.yml ; rm telegram.yml ; systemctl restart grafana`로 Telegram만 끄면 이전처럼 돌아옵니다(자동 복구는 영향 없음). 이 경우 `docker logs grafana` 마지막 줄을 팀에 알려 주세요. |
-| 켜진 직후 `Grafana 알림 클러스터: 확인 필요, 서버 1대 연결`, `MonitoringTargetDown 10.40.x.10:3000 [pending]` | 두 모니터링 서버가 몇 분 간격으로 켜져서 생기는 일시적 현상입니다. 5분 뒤 다시 확인하세요. 계속되면 시험(`mon.sh test`)을 하지 말고 팀에 알려 주세요. |
 | 계획이 `plan_failed`이고 로그에 `monitoring user data too large` | `monitoring/` 파일이 16KB 한도에 가까워진 것입니다. 파일을 줄입니다(5장 규칙). |
 | 일부러 끈 서버가 계속 다시 켜짐 | 자동 복구가 정상 동작하는 것입니다. EC2 태그 `AutoRecover=false`를 추가하면 막습니다. |
 | 접속하면 브라우저가 "안전하지 않음" 경고 | 자체 서명 인증서라서 정상입니다. |
@@ -321,10 +330,10 @@ docker exec albatross-mgmt-api-1 sh -c 'export TF_PLUGIN_CACHE_DIR=/srv/team-ter
 | 파일 | 한 줄 설명 | 쉬운 설명 | 누가 실행하나 |
 |---|---|---|---|
 | `target-variables.tf` | 새 구성의 입력 항목 | 새 구성에만 필요한 설정(투표 서버 위치, 모니터링 서브넷 등)과 잘못된 값을 미리 막는 검사를 둡니다. 모니터링 서버의 고정 IP도 여기서 계산합니다. | Terraform |
-| `target-network.tf` | 추가 구역 | etcd 투표용 서버가 들어갈 세 번째 구역(AZ B)과, 모니터링 서버가 들어갈 전용 구역을 만듭니다. | Terraform |
-| `target-security.tf` | 출입 규칙 | "이 서버는 저 서버의 이 번호 문만 열 수 있다"를 정합니다. SSH는 열지 않습니다. 로그 전송(3100), 알림 공유(9094), 지표 수집(9273) 통로도 여기 있습니다. | Terraform |
+| `target-network.tf` | 추가 구역 | 세 번째 구역(AZ B)에 etcd 투표용 서브넷과 모니터링 전용 서브넷(기본 `10.40.32.0/24`)을 만듭니다. 둘 다 AZ B의 라우트 테이블을 씁니다. | Terraform |
+| `target-security.tf` | 출입 규칙 | "이 서버는 저 서버의 이 번호 문만 열 수 있다"를 정합니다. SSH는 열지 않습니다. 로그 전송(3100)과 지표 수집(9273) 통로도 여기 있습니다. | Terraform |
 | `target-database.tf` | DB 입구 | DB 서버 중 **현재 책임자(Primary)** 에게만 연결해 주는 내부 로드밸런서(NLB), `db-writer` 주소, 투표 전용 서버(etcd witness)를 만듭니다. | Terraform |
-| `target-monitoring.tf` | 경비실 | 모니터링 서버 2대(A, C)와 전용 디스크, 필요한 권한(서버 조회·시작·재부팅)을 만들고, `monitoring/` 폴더의 파일들을 서버 첫 부팅 때 전달합니다. | Terraform |
+| `target-monitoring.tf` | 경비실 | AZ B의 모니터링 서버 1대와 전용 디스크, 필요한 권한(서버 조회·시작·재부팅)을 만들고, `monitoring/` 폴더의 파일들을 서버 첫 부팅 때 전달합니다. | Terraform |
 | `target-outputs.tf` | 새 구성 알림판 | 새 구성의 주소와 점검 대상 목록을 내보냅니다. | Terraform |
 
 ### 7-3. 설정·문서 파일
@@ -350,9 +359,9 @@ docker exec albatross-mgmt-api-1 sh -c 'export TF_PLUGIN_CACHE_DIR=/srv/team-ter
 |---|---|
 | `setup.sh.tftpl` | **첫 부팅 때 가장 먼저 실행되는 설치 스크립트.** Docker 설치, 전용 디스크 연결, (있으면) Telegram 설정 읽기(채팅 ID가 여러 개면 받는 곳을 하나씩 만듦), Prometheus·Grafana·Loki·복구 프로그램 시작을 순서대로 합니다. |
 | `prometheus.service.tftpl` | Prometheus를 컨테이너로 항상 실행하는 설정 (데이터 15일 보관) |
-| `prometheus.yml.tftpl` | 무엇을 수집할지 정한 목록: EC2 상태, 모니터링 서버끼리, Loki, API·DB의 지표 수집기(Telegraf) |
+| `prometheus.yml.tftpl` | 무엇을 수집할지 정한 목록: EC2 상태, 모니터링 서버 자신(Prometheus·Grafana·Loki), Web·API·DB·etcd의 지표 수집기(Telegraf) |
 | `grafana.service.tftpl` | Grafana를 컨테이너로 항상 실행하는 설정. 비밀번호는 서버 안의 별도 파일에서 읽습니다. |
-| `grafana.ini.tftpl` | Grafana 기본 설정. 모니터링 서버 2대가 알림 상태를 서로 공유하는 주소도 여기 들어갑니다. |
+| `grafana.ini.tftpl` | Grafana 기본 설정 |
 | `grafana/alert-rules.yml` | **어떤 상태를 장애로 볼지** 정한 규칙 12개. 서버를 다시 켜는 규칙(서버 중지, 상태 검사 실패 등), **Telegram용 규칙 5개**(서버 다운 4종 + 서버 복구, 이유 문구 포함), 수집 대상 무응답 규칙 |
 | `grafana/contact-points.yml`, `grafana/policies.yml` | 알림이 울리면 **같은 서버의 복구 프로그램에 전달**하도록 정한 기본 설정 |
 | `grafana/telegram.yml` | **Telegram 알림 설정**(연락처, 메시지 틀, 알림 길). 서버가 처음 켜질 때 Parameter Store에 설정이 있으면 `policies.yml` 대신 켜집니다. 없으면 켜지지 않습니다. 첫 번째 채팅 ID는 이 파일이 쓰고, 나머지 채팅 ID는 `setup.sh`가 받는 곳(receiver)을 더해 줍니다. |
@@ -385,7 +394,7 @@ docker exec albatross-mgmt-api-1 sh -c 'export TF_PLUGIN_CACHE_DIR=/srv/team-ter
 5. `recovery.py`가 상태를 다시 확인하고 **같은 서버를 시작**합니다. 시험에서 82~108초 안에 다시 켜졌습니다.
 6. (Telegram을 켰다면) 같은 조건을 보는 **Telegram용 규칙**이 `🔴 서버 다운` 메시지를 이유와 함께 보냅니다. 서버가 다시 올라오면 `recovery.py`가 "내려갔다가 올라온 기록"을 10분 동안 지표로 내보내고, 규칙이 `🟢 서버 복구` 메시지를 보냅니다.
 
-모니터링 서버가 2대라서 한 대가 죽어도 다른 한 대가 서버를 되살립니다. 둘 다 죽으면 자동 복구가 없습니다.
+모니터링 서버는 한 대입니다. 모니터링 서버 자신이 멈추면 자동 복구가 없으므로 직접 다시 켜야 합니다.
 
 ## 8. Git에 올리는 파일
 
@@ -410,6 +419,8 @@ git diff --cached --name-only -- . ':(exclude)team.auto.tfvars' | grep -E 'tfvar
 ## 9. 장애조치 보고서
 
 ### 9-1. 목적과 결론
+> 이 보고서는 모니터링 서버를 A·C에 한 대씩 두던 때(2026-12-02)의 시험 기록입니다. 지금은 AZ B에 한 대만 둡니다(0-6장).
+
 **목적:** 서버가 갑자기 죽었을 때 서비스가 계속되는지, 죽은 서버가 스스로 되살아나는지 확인합니다.
 
 **결론 (한눈에)**

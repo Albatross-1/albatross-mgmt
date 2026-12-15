@@ -73,11 +73,13 @@ def add_loki_inventory(values: dict, inventory: dict, region: str, project: str)
         addresses.add(str(address))
 
     inventory_vars["loki_push_urls"] = sorted(set(urls))
+    # 모니터링이 한 대(target-v2의 AZ B)면 모든 노드가 AZ와 상관없이 그 Loki로 로그를 보낸다.
+    single = next(iter(monitors.values())) if len(monitors) == 1 else None
     instances = {node["id"]: (name, node["availability_zone"]) for name, node in values["instances"].items()}
     for group in inventory["all"]["children"].values():
         for node_id, host in group["hosts"].items():
             name, az = instances[node_id]
-            address = monitors.get(checked(az, az_pattern, "AZ"))
+            address = single or monitors.get(checked(az, az_pattern, "AZ"))
             if address in addresses:
                 host["albatross_loki"] = {"host": name, "az": az, "project": project, "domain": f"http://{address}:3100"}
 

@@ -79,7 +79,7 @@ def stack_inputs(session, stack, account: str) -> dict | None:
         target_architecture = {
             "witness_availability_zone": witness[0],
             "witness_db_cidr": f"10.{network}.22.0/24",
-            "monitoring_cidrs": {"a": f"10.{network}.30.0/24", "c": f"10.{network}.31.0/24"},
+            "monitoring_cidr": f"10.{network}.32.0/24",
             "witness_instance_type": instance_type,
         }
     ami = session.client("ssm", region_name=stack.region, config=AWS_CONFIG).get_parameter(

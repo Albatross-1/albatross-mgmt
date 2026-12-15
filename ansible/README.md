@@ -12,4 +12,4 @@
 
 Amazon Linux와 Ubuntu의 Target V2는 EC2가 처음 부팅할 때 Terraform에서 Telegraf를 설치합니다. 서비스 가동에서는 기존 수집기의 설정과 지표 응답을 확인합니다.
 
-Telegraf는 호스트 지표를 내보냅니다. Loki가 등록된 노드는 같은 AZ로 로그를 보냅니다. 관리 화면에서 지표와 로그를 확인하는 방법은 [Prometheus·Loki 연결](docs/metrics.md#prometheus와-loki-연결)에 있습니다.
+Telegraf는 호스트 지표를 내보냅니다. Loki가 등록된 노드는 같은 AZ의 Loki로 로그를 보냅니다. 모니터링 서버가 한 대뿐인 구성(target-v2의 AZ B)에서는 모든 노드가 그 서버로 보냅니다. 관리 화면에서 지표와 로그를 확인하는 방법은 [Prometheus·Loki 연결](docs/metrics.md#prometheus와-loki-연결)에 있습니다.

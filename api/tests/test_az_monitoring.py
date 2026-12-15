@@ -420,6 +420,53 @@ class AzMonitoringTests(TestCase):
         self.assertEqual((snapshot["series"], snapshot["overview"]), ([], {}))
         self.assertEqual([series["latest"] for series in snapshot["process_series"]], [100])
 
+    def test_single_az_b_monitor_serves_metrics_and_logs_for_every_node_az(self):
+        # target-v2: 모니터링은 AZ B 한 대뿐이고, AZ A·C 노드의 지표·서비스 상태·로그를 모두 이 서버에서 읽는다.
+        vpc = "vpc-0123456789abcdef0"
+        registry = Path(os.environ["MGMT_STACKS_FILE"])
+        seed = json.loads(registry.read_bytes())
+        seed["stacks"][0].update(vpc_mode="existing", vpc_id=vpc)
+        registry.write_text(json.dumps(seed), encoding="utf-8")
+        self.inventory.return_value = vpc, self.inventory.return_value[1]
+        self.inventory.return_value[1].append(
+            instance("i-monitor-b", ZONE_B, role="monitoring").model_copy(update={"private_ip": "10.0.2.10"}))
+        b, b_logs = self.server(ZONE_B), self.server(ZONE_B, loki=True)
+        stamp = datetime.now(UTC).isoformat()
+        route = {"state": "ready", "reason": None, "checked_at": stamp, "instance_id": "i-monitor-b"}
+        (self.root / "status.json").write_text(json.dumps({"version": 1, "stacks": {"amazon": {
+            "region": REGION, "vpc_id": vpc, "zones": {ZONE_B: {
+                **route, "socket": f"amazon-{ZONE_B}.sock", "loki": {**route, "socket": f"amazon-{ZONE_B}-loki.sock"},
+            }},
+        }}}), encoding="utf-8")
+
+        b.overview = True
+        chart_a, chart_c = self.chart("i-a"), self.chart("i-c")
+        self.assertEqual(chart_a["overview"]["cpu"]["latest"], 23)
+        self.assertEqual(chart_a["monitoring"], {"availability_zone": ZONE_A, "status": "observed", "reason": None})
+        self.assertEqual((chart_c["monitoring"]["availability_zone"], chart_c["monitoring"]["status"]),
+                         (ZONE_C, "awaiting_samples"))
+        self.assertTrue(any(f'az="{ZONE_C}"' in call for call in b.calls))
+
+        b.vectors = [vector("up", node, az, 1) for node, az in (("i-a", ZONE_A), ("i-c", ZONE_C))] + [
+            vector("service_health", node, az, 1, service="FastAPI") for node, az in (("i-a", ZONE_A), ("i-c", ZONE_C))]
+        health = self.health()
+        for node, az in (("i-a", ZONE_A), ("i-c", ZONE_C)):
+            self.assertEqual(health["node_status"][node], {"availability_zone": az, "status": "observed", "reason": None})
+            self.assertEqual(health["az_status"][az]["status"], "observed")
+            self.assertTrue(any(row["node_id"] == node and row["name"] == "FastAPI" and row["state"] == "healthy"
+                                for row in health["services"]))
+
+        now = str(int(datetime.now(UTC).timestamp() * 1_000_000_000) - 1_000_000)
+        b_logs.streams = [{"stream": {"instance_id": node, "az": az, "unit": "api.service"}, "values": [[now, text]]}
+                          for node, az, text in (("i-a", ZONE_A, "from a"), ("i-c", ZONE_C, "from c"))]
+        for node, az, text in (("i-a", ZONE_A, "from a"), ("i-c", ZONE_C, "from c")):
+            result = self.logs(node)
+            self.assertEqual((result["availability_zone"], result["status"]), (az, "observed"))
+            self.assertEqual([line["message"] for source in result["sources"] for line in source["lines"]], [text])
+        self.assertEqual(len(b_logs.calls), 2)
+        self.assertEqual(self.logs("i-b")["status"], "not_monitored")
+        self.assertEqual((self.a.calls, self.c.calls), ([], []))
+
     def test_overview_view_queries_only_normalized_metrics_in_the_selected_az(self):
         self.a.overview = True
         response = self.client.get("/api/metrics/nodes/i-a?stack_id=amazon&view=overview")

@@ -37,7 +37,7 @@ WITNESS = "i-0123456789abcdef6"
 DB_IPS = {DB_WEST: "10.0.2.4", DB_EAST: "10.0.3.5"}
 ACCOUNT = "111122223333"
 REGION = "ap-northeast-2"
-MONITORS = {REGION+"a": "i-0123456789abcdef7", REGION+"c": "i-0123456789abcdef8"}
+MONITORS = {REGION+"b": "i-0123456789abcdef7"}
 ALB_DNS = f"test-alb-0001.{REGION}.elb.amazonaws.com"
 EDGE = f"arn:aws:elasticloadbalancing:{REGION}:{ACCOUNT}:loadbalancer/app/test/1"
 GROUP = f"arn:aws:elasticloadbalancing:{REGION}:{ACCOUNT}:targetgroup/test-web/2"
@@ -173,7 +173,7 @@ class DemoIntegrationTests(TestCase):
         self.assertEqual(run.target.id, target)
         if self.west_state != "running" or getattr(self, "states", {}).get(target, "running") != "running":
             return {}
-        return {REGION+"c": run.outage_at.timestamp() + 0.000001}
+        return {REGION+"b": run.outage_at.timestamp() + 0.000001}
 
     def clear_fixture(self):
         with connect(TEST_DSN) as connection:
@@ -699,7 +699,7 @@ class DemoIntegrationTests(TestCase):
         self.http.get(self.base).raise_for_status()
         events = {event["kind"]: event for event in self.timeline()}
         self.assertIn("ec2_running", events)
-        self.assertEqual(events["monitor_start"]["monitor_zone"], REGION+"c")
+        self.assertEqual(events["monitor_start"]["monitor_zone"], REGION+"b")
         self.assertLess(events["ec2_down"]["observed_at"], events["monitor_start"]["observed_at"])
         self.assertLess(events["monitor_start"]["observed_at"], events["ec2_running"]["observed_at"])
         self.assertNotIn("web_rejoined", [event["kind"] for event in self.timeline()])
@@ -917,7 +917,7 @@ class DemoIntegrationTests(TestCase):
 
     def test_missing_or_disabled_monitors_block_only_ec2_and_are_rechecked(self):
         self.assertTrue(self.selected_view()["ec2_enabled"])
-        for samples in ({}, {REGION+"a": 1}, {REGION+"a": 1, REGION+"c": 0}):
+        for samples in ({}, {REGION+"b": 0}, {REGION+"a": 1}):
             with patch.object(recovery, "recovery_samples", return_value=samples):
                 self.assertFalse(self.selected_view()["ec2_enabled"])
                 self.assertTrue(self.selected_view()["service_enabled"])
@@ -939,7 +939,7 @@ class DemoIntegrationTests(TestCase):
         self.observe()
         self.west_state, self.west_health = "running", "healthy"
         self.probes.return_value = [self.probe(WEST)]
-        with patch.object(recovery, "recovery_samples", return_value={REGION+"a": 1}):
+        with patch.object(recovery, "recovery_samples", return_value={REGION+"b": 1}):
             self.observe()
             self.assertTrue(demo_active(self.stack_id))
             with patch.object(demo, "OBSERVATION_WINDOW", timedelta(0)):

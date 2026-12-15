@@ -56,6 +56,41 @@ class DeploymentInputTests(TestCase):
         self.assertNotIn("loki_push_urls", published["vars"])
         self.assertNotIn("albatross_loki", published["children"]["web"]["hosts"][node])
 
+    def test_single_az_b_monitor_receives_logs_from_every_node_az(self):
+        # target-v2: 모니터링은 AZ B 한 대뿐이고, AZ A·C의 모든 노드가 그 Loki로 로그를 보낸다. az 라벨은 노드 자신의 AZ다.
+        nodes = {f"{role}-{zone}": (f"i-00000{index}", f"ap-northeast-2{zone}", role)
+                 for index, (role, zone) in enumerate((("db", "a"), ("db_standby", "c"), ("web", "a"),
+                                                       ("web", "c"), ("api", "a"), ("api", "c")), 1)}
+        witness, monitor = "i-000007", "i-000008"
+        audited = {ident: {"address": f"10.40.10.{index}", "ssh_user": "ec2-user", "ssh_port": 22}
+                   for index, ident in enumerate([*(ident for ident, _, _ in nodes.values()), witness, monitor], 1)}
+        audited[monitor]["address"] = "10.40.32.10"
+        children = {}
+        for ident, _, role in nodes.values():
+            children.setdefault(role, {"hosts": {}})["hosts"][ident] = {
+                "albatross_node_id": ident, "ansible_host": audited[ident]["address"], "ansible_user": "ec2-user"}
+        target = "http://10.40.32.10:3100/loki/api/v1/push"
+        values = {
+            "management_env": {"AWS_REGION": "ap-northeast-2", "MGMT_AWS_PROJECT": "lab"},
+            "alb": {"name": "lab-edge", "dns_name": "lab.example.com", "protocol": "HTTP", "probe_paths": ["/healthz"]},
+            "deployment_inventory": {"all": {"vars": {"db_hostname": "db-writer.lab.internal", "db_app_networks": []},
+                                             "children": children}},
+            "audit_nodes": audited,
+            "instances": {name: {"id": ident, "role": role, "availability_zone": az}
+                          for name, (ident, az, role) in nodes.items()},
+            "target_architecture": {"db_writer_host": "db-writer.lab.internal", "etcd_witness_id": witness,
+                                    "monitoring": {"b": {"id": monitor, "ip": "10.40.32.10"}},
+                                    "loki_push_urls": [target]},
+        }
+        outputs = {key: {"value": value} for key, value in values.items()}
+        published = json.loads(sync.deployment_files(outputs, Path("ops"))["deployment.json"])["all"]
+        self.assertEqual(published["vars"]["loki_push_urls"], [target])
+        hosts = {ident: host for group in published["children"].values() for ident, host in group["hosts"].items()}
+        self.assertEqual(set(hosts), {ident for ident, _, _ in nodes.values()})
+        for name, (ident, az, _) in nodes.items():
+            self.assertEqual(hosts[ident]["albatross_loki"], {"az": az, "host": name, "project": "lab",
+                                                              "domain": "http://10.40.32.10:3100"})
+
     def test_patroni_keeps_the_writer_dns_and_distinguishes_audit_only_nodes(self):
         primary, standby, witness, monitoring = ("i-000001", "i-000002", "i-000003", "i-000004")
         web_a, web_c, api_a, api_c = ("i-000005", "i-000006", "i-000007", "i-000008")
@@ -90,7 +125,10 @@ class DeploymentInputTests(TestCase):
         groups = json.loads(files["deployment.json"])["all"]["children"]
         self.assertEqual(set(groups), {"db", "db_standby", "web", "api"})
         self.assertEqual(groups["api"]["hosts"][api_a]["albatross_loki"]["az"], "ap-northeast-2a")
-        self.assertNotIn("albatross_loki", groups["api"]["hosts"][api_c])
+        # 모니터링이 한 대면 다른 AZ(c)의 노드도 그 Loki로 보낸다. az 라벨은 노드 자신의 AZ다.
+        self.assertEqual(groups["api"]["hosts"][api_c]["albatross_loki"],
+                         {"host": api_c, "az": "ap-northeast-2c", "project": "lab",
+                          "domain": f"http://{audited[monitoring]['address']}:3100"})
         values["instances"][api_c]["availability_zone"] = "ap-northeast-2a"
         with self.assertRaisesRegex(ValueError, "same two availability zones"):
             sync.deployment_files(outputs, Path("ops"))

@@ -32,7 +32,7 @@ class AzMonitoring:
     monitors: dict[str, set[str]] | None = None
 
     def monitor_ids(self, az: str) -> set[str] | None:
-        return self.monitors.get(az, set()) if self.monitors is not None else None
+        return self.monitors.get(self.routes.route_az(az), set()) if self.monitors is not None else None
 
     def outside_scope(self, node: Instance, *, require_running: bool = True) -> MonitoringStatus | None:
         az = node.availability_zone

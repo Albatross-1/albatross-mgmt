@@ -1,4 +1,4 @@
-# [모니터링] 모니터링 EC2 최대 3대(AZ a, c + 제3 AZ b). 각 서버에 Prometheus + Grafana + Loki + 복구 프로그램, 별도 EBS.
+# [모니터링] 모니터링 EC2 1대(제3 AZ b, etcd witness와 같은 AZ). Prometheus + Grafana + Loki + 복구 프로그램, 별도 EBS.
 # 서버가 만들어지면 cloud-init(user_data)이 서비스를 자동으로 실행합니다.
 # Prometheus가 지표를 모으고, Loki가 로그를 저장하며, Grafana가 장애를 판단해 알림을 보내고,
 # albatross-recovery가 알림(webhook)을 받으면 기존 서버를 다시 켭니다.
@@ -24,10 +24,7 @@ locals {
         grafana_targets    = jsonencode([for i in values(local.monitoring_ips) : "${i}:3000"])
         loki_targets       = jsonencode([for i in values(local.monitoring_ips) : "${i}:3100"])
       })
-      "/etc/albatross-mon/grafana/grafana.ini" = templatefile("${path.module}/monitoring/grafana.ini.tftpl", {
-        self_ip = ip
-        peers   = join(",", [for z, i in local.monitoring_ips : "${i}:9094" if z != zone])
-      })
+      "/etc/albatross-mon/grafana/grafana.ini" = file("${path.module}/monitoring/grafana.ini.tftpl")
       "/etc/albatross-mon/loki.yml" = templatefile("${path.module}/monitoring/loki.yml.tftpl", {
         retention = local.loki_retention
       })

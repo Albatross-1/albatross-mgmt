@@ -20,6 +20,6 @@ AWS 그룹의 기본 검사는 배포한 Nginx, FastAPI, PostgreSQL을 조회합
 
 [configure-prometheus-ssm.yml](../management/configure-prometheus-ssm.yml)은 관리 VM에 조회용 SSM 서비스를 구성합니다. 호스트 서비스는 Compose의 운영 디렉터리, API 그룹, AWS 접속 설정을 읽고 각 스택에 등록된 리전과 AZ를 사용합니다.
 
-Loki를 제공하는 스택은 Terraform 출력에서 전송 주소와 모니터링 노드의 AZ를 같이 제공합니다. 배포 인벤토리를 만들 때 각 EC2에는 같은 AZ의 사설 Loki 주소가 설정됩니다. 기존 `albatross-telegraf` 서비스는 호스트 지표를 Prometheus에 제공하고, Nginx 접근·오류 로그와 Nginx·FastAPI·DB의 systemd 저널은 Loki에 보냅니다. 이 경로의 파일과 저널 유닛은 이전 수집기 플레이북에 정의되어 있습니다. 팀원별 리전, 경로, 사설 IP 입력은 필요 없습니다.
+Loki를 제공하는 스택은 Terraform 출력에서 전송 주소와 모니터링 노드의 AZ를 같이 제공합니다. 배포 인벤토리를 만들 때 각 EC2에는 같은 AZ의 사설 Loki 주소가 설정됩니다. 모니터링 서버가 한 대뿐이면(target-v2는 AZ B) AZ와 상관없이 모든 EC2에 그 주소가 설정됩니다. 기존 `albatross-telegraf` 서비스는 호스트 지표를 Prometheus에 제공하고, Nginx 접근·오류 로그와 Nginx·FastAPI·DB의 systemd 저널은 Loki에 보냅니다. 이 경로의 파일과 저널 유닛은 이전 수집기 플레이북에 정의되어 있습니다. 팀원별 리전, 경로, 사설 IP 입력은 필요 없습니다.
 
-서비스 가동 뒤 AWS 노드의 로그 창을 열어 최근 30분 로그를 확인합니다. 로그가 없다면 해당 노드의 `journalctl -u telegraf` 또는 `journalctl -u albatross-telegraf`에서 수집기와 전송 상태를 확인합니다. 같은 AZ에 Loki 주소가 등록된 노드만 로그를 전송합니다.
+서비스 가동 뒤 AWS 노드의 로그 창을 열어 최근 30분 로그를 확인합니다. 로그가 없다면 해당 노드의 `journalctl -u telegraf` 또는 `journalctl -u albatross-telegraf`에서 수집기와 전송 상태를 확인합니다. Loki 주소가 배정된 노드만 로그를 전송합니다.

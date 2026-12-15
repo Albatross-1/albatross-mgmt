@@ -42,12 +42,12 @@ run "default_ubuntu_stack_boots_within_limits" {
 
   assert {
     condition = (
-      length(aws_instance.monitoring) == 2 &&
+      length(aws_instance.monitoring) == 1 &&
       length(aws_instance.etcd_witness) == 1 &&
       length(aws_lb_listener_rule.api) == 1 &&
       aws_instance.node["web-a"].ami == "ami-0123456789abcdef0"
     )
-    error_message = "기본 구성은 모니터링 2대, etcd 감시 노드 1대, /api 경로 규칙, Ubuntu AMI를 사용해야 합니다."
+    error_message = "기본 구성은 모니터링 1대(AZ B), etcd 감시 노드 1대, /api 경로 규칙, Ubuntu AMI를 사용해야 합니다."
   }
 
   assert {

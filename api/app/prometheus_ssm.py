@@ -87,11 +87,22 @@ class PrometheusRoutes:
         if isinstance(stack, dict) and stack.get("region") == self.region and stack.get("vpc_id") in (None, self.vpc_id):
             zones = stack.get("zones")
             if isinstance(zones, dict):
-                return az in zones
+                # 모니터링이 한 AZ에만 있으면(target-v2의 AZ B) 모든 AZ의 노드를 그 서버가 맡는다.
+                return az in zones or len(zones) == 1
         return az in {self.region + "a", self.region + "c"}
+
+    def route_az(self, az: str) -> str:
+        """노드 AZ를 조회할 모니터링 AZ로 바꾼다. 게시된 모니터링 AZ가 하나뿐이면 모든 노드가 그 AZ로 간다."""
+        stack = (self.stacks or {}).get(self.stack_id)
+        zones = stack.get("zones") if isinstance(stack, dict) and stack.get("region") == self.region else None
+        if isinstance(zones, dict) and az not in zones and len(zones) == 1:
+            return next(iter(zones))
+        return az
 
     def zone(self, az: str, *, channel: Literal["prometheus", "loki"] = "prometheus",
              monitor_ids: set[str] | None = None) -> tuple[MonitoringStatus, UnixQuery | None]:
+        az = self.route_az(az)
+
         def unavailable(reason: str) -> tuple[MonitoringStatus, None]:
             return MonitoringStatus(status="unavailable", reason=reason), None
 

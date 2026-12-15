@@ -1,6 +1,6 @@
 # target-v2-ubuntu
 
-[장애 시연](../../docs/operations/failover-demo.md)을 위해 Web·FastAPI·DB 서버마다 한 대만 중지하는 FIS 템플릿을 준비합니다. 중지된 EC2는 두 AZ의 Grafana와 `recovery.py`가 감지해 다시 켭니다. 계획에 전용 IAM 역할과 정책도 포함됩니다. 시연 리소스가 필요 없으면 첫 적용 전에 `enable_failover_demo = false`로 설정하세요.
+[장애 시연](../../docs/operations/failover-demo.md)을 위해 Web·FastAPI·DB 서버마다 한 대만 중지하는 FIS 템플릿을 준비합니다. 중지된 EC2는 AZ B 모니터링 서버의 Grafana와 `recovery.py`가 감지해 다시 켭니다. 계획에 전용 IAM 역할과 정책도 포함됩니다. 시연 리소스가 필요 없으면 첫 적용 전에 `enable_failover_demo = false`로 설정하세요.
 
 이 폴더는 [target-v2-amazon](../target-v2-amazon/README.md)과 같은 V2 AWS 인프라를 Ubuntu Server 24.04 LTS(amd64)로 만듭니다. 네트워크, 로드밸런서, Patroni·etcd DB, 모니터링, 자동 복구, Telegram 알림, DB 백업, 도메인 HTTPS 자동화는 Amazon 구성과 같습니다. 다른 점은 운영체제에 딸린 부분뿐이며 3장에 목록을 정리했습니다.
 
@@ -10,8 +10,8 @@
 
 | 항목 | 기본값 |
 |---|---|
-| 리전과 가용 영역 | 서울(`ap-northeast-2`). 서비스는 A·C, etcd witness는 B |
-| EC2 9대 | Web 2, API 2, DB 2(Primary·Standby), etcd witness 1, 모니터링 2 |
+| 리전과 가용 영역 | 서울(`ap-northeast-2`). 서비스는 A·C, etcd witness와 모니터링은 B |
+| EC2 8대 | Web 2, API 2, DB 2(Primary·Standby), etcd witness 1, 모니터링 1 |
 | 로드밸런서 | 공개 ALB 1개(HTTPS 443), DB writer용 내부 NLB 1개 |
 | 원격 접속 | AWS Systems Manager(SSM). SSH 사용자 `ubuntu` |
 | VPC 대역 | `10.92.0.0/16` (`team.auto.tfvars`) |
@@ -20,7 +20,7 @@
 사용자 → 공개 ALB(443) ┬ 기본 경로      → Web EC2 (A, C)
                       └ /api, /api/*   → API EC2 (A, C) → DB NLB → 현재 Primary
 etcd 투표: DB A + DB C + witness B
-모니터링 A ↔ C: Prometheus·Grafana·Loki·recovery.py, 서로 감시하며 꺼진 EC2를 다시 켬
+모니터링 B 1대: Prometheus·Grafana·Loki·recovery.py, A·C의 지표·로그를 받고 꺼진 EC2를 다시 켬
 ```
 
 공개 ALB 하나가 `/api`와 `/api/*` 요청을 API EC2로 바로 보냅니다. 내부 API 로드밸런서와 ECS(Fargate) HAProxy는 없습니다.
@@ -84,14 +84,22 @@ dns_zone_id     = "Z0123456789ABCDEFGHIJ"
 
 APT 저장소 주소를 바꾸는 까닭은 보안 그룹입니다. 프라이빗 EC2의 외부 연결은 TCP 443만 열려 있는데 Ubuntu 기본 미러는 `http`(80)를 씁니다. 리전 미러 주소(`<리전>.ec2.archive.ubuntu.com`)는 그대로 두고 프로토콜만 바꿉니다.
 
-## 4. 주의사항
+## 4. 모니터링 서버를 AZ B 한 대로 줄였습니다
+
+AZ A·C에 한 대씩 두던 모니터링 서버를 **AZ B(etcd witness와 같은 구역) 한 대**로 줄였습니다. 지표·로그·대시보드·알림은 예전과 같습니다. AZ A·C의 Web·API·DB 지표와 로그는 모두 이 서버로 모입니다. 모니터링 서브넷은 기본 `10.92.32.0/24`, 서버 IP는 `10.92.32.10`입니다. 다른 대역은 `target_architecture.monitoring_cidr`에 적습니다. 예전 입력값 `monitoring_cidrs`가 남아 있어도 계획은 만들어집니다. 그 값은 쓰지 않습니다.
+
+- **이미 만든 스택은 인프라 삭제 후 다시 만들어야 합니다.** Web·API·DB의 로그 전송 주소는 첫 부팅 때 정해집니다. 그런데 Terraform은 이미 만든 서버의 부팅 설정 변경을 무시합니다. 적용만 하면 기존 서버가 사라진 A·C 모니터링으로 로그를 계속 보냅니다. 다시 만들어도 앱 DB는 자동 백업과 복원으로 유지됩니다. 예전 모니터링 서버의 지표(15일)와 로그(7일)는 사라집니다. 적용만 했을 때의 계획은 추가 5개, 변경 0개, 삭제 20개입니다.
+- **모니터링 서버 자신이 멈추면 자동으로 되살릴 서버가 없습니다.** 예전에는 A·C가 서로를 다시 켰습니다. `monitoring-b`가 멈추면 AWS 콘솔에서 직접 시작하세요.
+- **AZ B 장애는 etcd witness와 모니터링 서버에 함께 영향을 줍니다.** DB는 etcd 3대 중 2대(AZ A·C)로 계속 동작합니다. 다만 AZ B가 복구될 때까지 지표·로그·알림과 자동 복구는 멈춥니다.
+
+## 5. 주의사항
 
 - **AWS CLI를 snap으로 설치하지 마세요.** `recovery.py`는 `DynamicUser` systemd 서비스(읽기 전용 파일 시스템, 권한 제한)로 도는데, 이 안에서는 snap-confine이 실행되지 않습니다. 그러면 EC2 조회가 실패하고 Prometheus의 Telegraf 대상이 0개가 되어, 콘솔의 서버 지표와 서비스 상태가 "첫 수집 대기"에 머뭅니다.
 - **모니터링 user data 여유가 적습니다.** 모니터링 서버로 보내는 cloud-init은 압축 후 16KB가 한도입니다. Ubuntu는 AWS CLI 설치와 APT 설정이 더해져 Amazon보다 큽니다. 그래서 `recovery.py` 사본에서는 줄 끝 주석과 빈 줄도 뺍니다. 지금 남은 여유는 base64 기준 약 350자입니다. `monitoring/` 파일을 늘리면 `terraform test`의 `ubuntu_boot.tftest.hcl`이 먼저 실패하고 계획 단계의 사전 조건도 막습니다. 설명은 단독 주석 줄로 적으세요. 단독 주석 줄은 서버 사본에서 빠집니다.
 - **`monitoring/` 파일을 바꾸면 모니터링 서버가 교체됩니다.** 웹 콘솔은 교체가 들어간 적용을 막습니다. 이미 만든 환경은 지우고 다시 만드는 편이 가장 간단합니다.
 - **서비스 EC2는 부팅 설정이 바뀌어도 교체되지 않습니다.** `ami`, `user_data`는 변경을 무시합니다.
 
-## 5. 테스트
+## 6. 테스트
 
 ```bash
 terraform fmt -check -recursive
@@ -99,9 +107,9 @@ terraform validate
 terraform test
 ```
 
-`tests/database_backup.tftest.hcl`은 Amazon 구성과 같은 백업 버킷 테스트입니다. 이 테스트는 SSH 공개 키 파일(`/opt/albatross/team-terraform.pub`)이나 개인 입력이 있는 환경에서 통과합니다. 키가 없는 곳에서는 `terraform test -var 'ssh_public_key=ssh-ed25519 AAAA... test'`처럼 테스트용 공개 키를 넘깁니다. `tests/ubuntu_boot.tftest.hcl`은 Ubuntu 전용 부팅 설정(user data 크기, APT HTTPS, `ubuntu` 사용자, Telegram 경로)을 확인합니다.
+`tests/database_backup.tftest.hcl`은 Amazon 구성과 같은 백업 버킷 테스트입니다. 이 테스트는 SSH 공개 키 파일(`/opt/albatross/team-terraform.pub`)이나 개인 입력이 있는 환경에서 통과합니다. 키가 없는 곳에서는 `terraform test -var 'ssh_public_key=ssh-ed25519 AAAA... test'`처럼 테스트용 공개 키를 넘깁니다. `tests/ubuntu_boot.tftest.hcl`은 Ubuntu 전용 부팅 설정(user data 크기, APT HTTPS, `ubuntu` 사용자, Telegram 경로)을 확인합니다. `tests/monitoring_az_b.tftest.hcl`은 모니터링이 AZ B에 한 대만 있는지, 그 서브넷이 기존 서브넷과 겹치지 않는지, 모든 서비스 EC2가 이 서버로 로그를 보내는지 확인합니다.
 
-## 6. 파일
+## 7. 파일
 
 | 파일 | 하는 일 |
 |---|---|
@@ -112,9 +120,9 @@ terraform test
 | `database-backup.tf` | DB 사설 DNS, S3 백업 버킷과 접근 권한. 백업 작업 자체는 Ansible 담당 |
 | `telegraf.tf`, `telegraf/` | 서비스 EC2와 etcd witness의 Telegraf 첫 부팅 설치, Loki 로그 전송 |
 | `telegram-path.tf` | Telegram 설정을 읽을 Parameter Store 경로 |
-| `target-variables.tf`, `target-network.tf`, `target-security.tf` | V2 입력 검증, witness·모니터링 서브넷, 서버 간 포트 규칙 |
+| `target-variables.tf`, `target-network.tf`, `target-security.tf` | V2 입력 검증, AZ B의 witness·모니터링 서브넷, 서버 간 포트 규칙 |
 | `target-database.tf` | DB writer NLB, `db-writer` 사설 DNS, etcd witness EC2 |
-| `target-monitoring.tf`, `monitoring/` | 모니터링 EC2 2대, 데이터 EBS, Prometheus·Grafana·Loki·recovery.py 설정 |
+| `target-monitoring.tf`, `monitoring/` | AZ B의 모니터링 EC2 1대, 데이터 EBS, Prometheus·Grafana·Loki·recovery.py 설정 |
 | `outputs.tf`, `target-outputs.tf` | 웹 콘솔과 Ansible이 읽는 출력(인벤토리, ALB, DB writer 주소, Loki 주소) |
 | `team.auto.tfvars` | 팀 공통 입력(VPC 대역, 사설 도메인, 백업 버킷 접두사) |
 | `tests/` | `terraform test` 테스트 |

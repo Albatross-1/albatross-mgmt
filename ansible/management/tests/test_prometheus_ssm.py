@@ -65,7 +65,7 @@ else:
     session = f"{identity}:{remote_port}"
     with (root / "sessions").open("a") as archive:
         archive.write(session + "\n")
-    assert not identity.endswith("2")
+    assert not identity.endswith("2") or (root / "allow-b").exists()
     print("Starting session with SessionId: fixture-" + identity, flush=True)
 
     class Handler(BaseHTTPRequestHandler):
@@ -197,6 +197,24 @@ class PrometheusSSMTests(unittest.TestCase):
         self.assertEqual(sessions.count(f"{C}:9090"), 1)
         self.assertEqual(sessions.count(f"{C}:3100"), 1)
         self.assertFalse(any(record.startswith(B) for record in sessions))
+
+    def test_single_b_monitor_output_publishes_only_zone_b(self):
+        # target-v2: Terraform 출력의 모니터링이 AZ B 한 대면 b 경로만 게시하고 a·c 모니터링에는 연결하지 않는다.
+        (self.root / "allow-b").touch()
+        self.write(self.ops / "terraform/amazon/terraform.tfstate", {
+            "lineage": "fixture-lineage",
+            "outputs": {
+                "vpc_id": {"value": VPC},
+                "management_env": {"value": {"AWS_REGION": REGION, "MGMT_AWS_PROJECT": PROJECT}},
+                "target_architecture": {"value": {"monitoring": {"b": {"id": B, "ip": "10.90.1.2"}}}},
+            },
+        })
+        self.start()
+        zones = self.await_zones((("b", "state", "ready"), ("b-loki", "state", "ready")))
+        self.assertEqual(set(zones), {REGION + "b"})
+        self.assertEqual((zones[REGION + "b"]["instance_id"], zones[REGION + "b"]["loki"]["instance_id"]), (B, B))
+        self.assertEqual(json.loads(self.get(zones[REGION + "b"]["socket"])[1])["identity"], B)
+        self.assertCountEqual((self.root / "sessions").read_text().splitlines(), [f"{B}:9090", f"{B}:3100"])
 
     def test_loki_socket_is_read_only_and_reconnects_without_restarting_prometheus(self):
         self.start()

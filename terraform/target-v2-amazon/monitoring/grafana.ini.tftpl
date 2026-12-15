@@ -18,10 +18,3 @@ check_for_plugin_updates = false
 
 [dashboards]
 default_home_dashboard_path = /etc/grafana/provisioning/dashboard-files/albatross.json
-
-; 모니터링 서버끼리 알림 상태를 공유해 같은 알림이 여러 번 전달되는 것을 줄입니다(최선형, 완전하지 않음).
-; 서버마다 직접 평가하므로 한 대가 죽어도 나머지가 계속 판단합니다.
-[unified_alerting]
-ha_listen_address = ${self_ip}:9094
-ha_advertise_address = ${self_ip}:9094
-ha_peers = ${peers}

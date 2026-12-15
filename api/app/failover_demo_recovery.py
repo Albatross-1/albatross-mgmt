@@ -51,11 +51,11 @@ def recovery_samples(stack_id: str, region: str, vpc_id: str, target: str, monit
 
 
 def require_monitors(stack_id: str, region: str, vpc_id: str, target: str, monitors: dict[str, str]):
-    if len(monitors) != 2 or len(set(monitors.values())) != 2 or target in monitors.values():
-        raise DemoUnavailable("선택한 VPC의 서로 다른 두 AZ에 실행 중인 모니터링 서버가 각각 한 대씩 필요합니다.")
+    if len(monitors) != 1 or target in monitors.values():
+        raise DemoUnavailable("선택한 VPC에 실행 중인 모니터링 서버가 한 대 필요합니다.")
     samples = recovery_samples(stack_id, region, vpc_id, target, monitors, before_stop=True)
     if samples.keys() != monitors.keys():
-        raise DemoUnavailable("두 AZ에서 최신 복구 지표를 확인할 수 없습니다. 모니터링 서버의 recovery.py 버전과 Prometheus 연결을 확인하세요.")
+        raise DemoUnavailable("모니터링 서버에서 최신 복구 지표를 확인할 수 없습니다. 모니터링 서버의 recovery.py 버전과 Prometheus 연결을 확인하세요.")
     if not all(value == 1 for value in samples.values()):
         raise DemoUnavailable("EC2 자동 복구가 준비되지 않았습니다. Grafana의 InstanceStopped 규칙과 복구 대기 시간·시간당 횟수 제한을 확인하세요.")
 

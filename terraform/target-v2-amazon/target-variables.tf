@@ -5,8 +5,7 @@ variable "target_architecture" {
   type = object({
     witness_availability_zone = string # etcd 3번이 들어갈 제3 가용 영역
     witness_db_cidr           = string # 제3 AZ 프라이빗 DB 서브넷
-    monitoring_cidrs          = map(string) # zones의 키별 프라이빗 모니터링 서브넷 { a = "...", c = "..." }
-    monitoring_witness_cidr   = optional(string, null) # 제3 AZ(B)의 모니터링 서브넷. 넣으면 모니터링 서버가 3대(a, b, c)가 됩니다.
+    monitoring_cidr           = optional(string, null) # 제3 AZ(B) 모니터링 서브넷. 비우면 VPC 대역의 x.x.32.0/24(예: 10.40.32.0/24)
     ami_id                    = optional(string, null) # etcd·모니터링 EC2용 AMI. 비우면 최신 Amazon Linux 2023
     ssh_user                  = optional(string, "ec2-user")
     witness_instance_type     = optional(string, "t3.micro")
@@ -16,7 +15,6 @@ variable "target_architecture" {
   default = {
     witness_availability_zone = "ap-northeast-2b"
     witness_db_cidr           = "10.40.22.0/24"
-    monitoring_cidrs          = { a = "10.40.30.0/24", c = "10.40.31.0/24" }
   }
 
   validation {
@@ -29,22 +27,19 @@ variable "target_architecture" {
   validation {
     condition = var.target_architecture == null ? true : (
       startswith(var.target_architecture.witness_availability_zone, var.aws_region) &&
-      !contains([for z in values(var.zones) : z.availability_zone], var.target_architecture.witness_availability_zone) &&
-      length(var.target_architecture.monitoring_cidrs) == 2 &&
-      length(setsubtract(keys(var.target_architecture.monitoring_cidrs), keys(var.zones))) == 0
+      !contains([for z in values(var.zones) : z.availability_zone], var.target_architecture.witness_availability_zone)
     )
-    error_message = "Use a third availability zone for the etcd witness and give one monitoring CIDR for each of the two zone keys."
+    error_message = "Use a third availability zone for the etcd witness and the monitoring server."
   }
 
   validation {
     condition = var.target_architecture == null ? true : (
-      var.target_architecture.monitoring_witness_cidr == null ? true : (
-        can(cidrnetmask(var.target_architecture.monitoring_witness_cidr)) &&
-        !contains(keys(var.zones), "b") &&
-        var.target_architecture.monitoring_witness_cidr != var.target_architecture.witness_db_cidr
+      var.target_architecture.monitoring_cidr == null ? true : (
+        can(cidrnetmask(var.target_architecture.monitoring_cidr)) &&
+        var.target_architecture.monitoring_cidr != var.target_architecture.witness_db_cidr
       )
     )
-    error_message = "monitoring_witness_cidr must be a valid CIDR different from witness_db_cidr, and the zones keys must not use the name \"b\" (reserved for the third-AZ monitoring server)."
+    error_message = "monitoring_cidr must be a valid CIDR different from witness_db_cidr."
   }
 
   validation {
@@ -63,17 +58,13 @@ variable "target_architecture" {
 locals {
   target_enabled = var.target_architecture != null
   target_count   = local.target_enabled ? 1 : 0
-  # 모니터링 서버: AZ별 1대(a, c) + 제3 AZ(b) 1대. IP는 서로의 설정에 미리 넣을 수 있도록 고정합니다.
-  # b는 etcd witness와 같은 가용 영역(witness_availability_zone)에 만들어져 a·c가 모두 죽어도 살아 있습니다.
-  monitoring = local.target_enabled ? merge(
-    var.target_architecture.monitoring_cidrs,
-    { for k, v in { b = var.target_architecture.monitoring_witness_cidr } : k => v if v != null }
-  ) : {}
+  # 모니터링 서버: 제3 AZ(B)에 1대. etcd witness와 같은 가용 영역(witness_availability_zone)에 두고,
+  # AZ A·C의 모든 서버가 이 한 대로 지표·로그를 보냅니다. 키 "b"는 리소스 주소·이름(monitoring-b)에 씁니다.
+  monitoring = local.target_enabled ? {
+    b = coalesce(var.target_architecture.monitoring_cidr, cidrsubnet(local.vpc_cidr, 8, 32))
+  } : {}
   monitoring_ips = { for zone, cidr in local.monitoring : zone => cidrhost(cidr, 10) }
-  monitoring_az = local.target_enabled ? merge(
-    { for zone in keys(var.target_architecture.monitoring_cidrs) : zone => var.zones[zone].availability_zone },
-    { for k, v in { b = var.target_architecture.witness_availability_zone } : k => v if var.target_architecture.monitoring_witness_cidr != null }
-  ) : {}
+  monitoring_az  = { for zone in keys(local.monitoring) : zone => var.target_architecture.witness_availability_zone }
   # PostgreSQL 데이터 노드(운영 + 대기)
   db_data_nodes = {
     for name, node in var.instances : name => node

@@ -108,7 +108,7 @@ MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update --ansible-source=wor
 
 - FastAPI 초기화가 실패하면 API 노드의 `fastapi-prepare-db` 로그에서 DB 연결과 Vault의 초기 관리자 이메일을 확인합니다.
 - Nginx `/healthz`가 `503`이면 웹 루트의 `index.html`과 Nginx 계정의 파일·상위 디렉터리 읽기 권한을 확인합니다.
-- Prometheus 수집이 시간 초과되면 Telegraf가 실행 중인지, 같은 AZ의 Prometheus에서 대상 TCP `9273`에 닿는지 확인합니다.
+- Prometheus 수집이 시간 초과되면 Telegraf가 실행 중인지, 모니터링 서버의 Prometheus에서 대상 TCP `9273`에 닿는지 확인합니다.
 
 예시 서비스가 가동 중이어도 선택한 스택의 구성 계획을 다시 확인할 수 있습니다. 관리 대상 인프라는 삭제 확인창에서 바로 삭제할 수 있으며 DB 백업 S3는 보존합니다. 같은 스택에서 Terraform 또는 Ansible 가동·중지 작업이 진행 중이면 완료 뒤 다시 시도하세요. 일부만 삭제됐으면 콘솔에서 원인을 확인하세요. [운영 설정](management.md#인벤토리와-권한)
 

@@ -1,5 +1,5 @@
 # Loki 단일 서버 설정. 서버마다 따로 저장합니다(서버끼리 복제하지 않음).
-# 로그를 보낼 때는 모니터링 서버 전부(또는 하나 이상)의 :3100/loki/api/v1/push 로 보냅니다.
+# 모든 서버의 Telegraf가 모니터링 서버(b)의 :3100/loki/api/v1/push 로 로그를 보냅니다.
 auth_enabled: false
 
 server:

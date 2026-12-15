@@ -42,7 +42,7 @@ run "all_servers_boot_in_seoul_time" {
   assert {
     condition = (
       length(local.workload_user_data) == length(var.instances) &&
-      length(local.monitoring_cloud_config) == 2 &&
+      length(local.monitoring_cloud_config) == 1 &&
       alltrue([for data in values(local.monitoring_user_data) : length(data) <= 21800])
     )
     error_message = "모든 서버에 부팅 설정이 있어야 하며 모니터링 user data는 EC2 한도를 넘지 않아야 합니다."

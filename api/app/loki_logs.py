@@ -125,7 +125,8 @@ def query_node_logs(endpoint: UnixQuery, node: Instance, project: str, end: date
 def loki_route(monitoring: AzMonitoring, az: str, nodes: list[Instance]) -> tuple[MonitoringStatus, UnixQuery | None]:
     monitor_ids = monitoring.monitor_ids(az)
     if monitor_ids is None:
-        monitor_ids = {item.id for item in nodes if item.availability_zone == az
+        monitor_az = monitoring.routes.route_az(az)
+        monitor_ids = {item.id for item in nodes if item.availability_zone == monitor_az
                        and item.role == "monitoring" and item.state == "running"}
     return monitoring.routes.zone(az, channel="loki", monitor_ids=monitor_ids)
 

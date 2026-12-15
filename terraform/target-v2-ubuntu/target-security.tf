@@ -29,12 +29,7 @@ locals {
     db-to-db-etcd      = { from = "db", to = "db", port = 2379, end = 2380 }
     db-to-witness-etcd = { from = "db", to = "etcd", port = 2379, end = 2380 }
     witness-to-db-etcd = { from = "etcd", to = "db", port = 2379, end = 2380 }
-    # 모니터링 이중화(a·b·c): 서로 수집하고(Prometheus 9090, Grafana 3000), Grafana 알림 상태를 공유합니다(9094).
-    mon-prometheus = { from = "monitoring", to = "monitoring", port = 9090, end = 9090 }
-    mon-grafana    = { from = "monitoring", to = "monitoring", port = 3000, end = 3000 }
-    mon-cluster    = { from = "monitoring", to = "monitoring", port = 9094, end = 9094 }
-    # Loki(3100): 모니터링 서버끼리 Loki 지표를 수집하고, 서비스 EC2의 Telegraf가 같은 AZ의 Loki로 로그를 보냅니다.
-    mon-loki     = { from = "monitoring", to = "monitoring", port = 3100, end = 3100 }
+    # Loki(3100): 모든 서비스 EC2의 Telegraf가 AZ B 모니터링 서버의 Loki로 로그를 보냅니다.
     logs-web     = { from = "web", to = "monitoring", port = 3100, end = 3100 }
     logs-api     = { from = "api", to = "monitoring", port = 3100, end = 3100 }
     logs-db      = { from = "db", to = "monitoring", port = 3100, end = 3100 }
@@ -77,23 +72,4 @@ resource "aws_vpc_security_group_egress_rule" "target_https" {
   ip_protocol       = "tcp"
   from_port         = 443
   to_port           = 443
-}
-
-# Grafana 알림 클러스터(gossip)는 TCP와 UDP 9094를 모두 사용합니다.
-resource "aws_vpc_security_group_egress_rule" "mon_gossip" {
-  count                        = local.target_count
-  security_group_id            = local.sg["monitoring"]
-  referenced_security_group_id = local.sg["monitoring"]
-  ip_protocol                  = "udp"
-  from_port                    = 9094
-  to_port                      = 9094
-}
-
-resource "aws_vpc_security_group_ingress_rule" "mon_gossip" {
-  count                        = local.target_count
-  security_group_id            = local.sg["monitoring"]
-  referenced_security_group_id = local.sg["monitoring"]
-  ip_protocol                  = "udp"
-  from_port                    = 9094
-  to_port                      = 9094
 }

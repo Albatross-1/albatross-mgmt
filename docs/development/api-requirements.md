@@ -32,7 +32,7 @@ Ansible 배포 목록은 요청마다 한 번 읽는다. 실행 직전에는 스
 | `GET /api/stacks/{stack_id}/nodes/{node_id}/logs` | 인증된 운영자가 AWS 노드의 실제 AZ에 등록된 Loki에서 최근 로그를 읽는다. |
 | `GET /api/inventory/aws?stack_id=…`, `GET /api/inventory/vmware` | 선택 스택의 리전·`Project` 태그에서 확인한 VPC와 실제 리소스 및 등록된 VMware 노드를 전달한다. AWS `Name`이 비어 있으면 화면에서 해당 리소스 ID를 사용한다. |
 | `GET /api/metrics/management-host` | 로그인한 관리 콘솔에서 현재 VMware 게스트의 CPU 사용률, RAM 사용량·전체 용량과 관측 시각을 조회한다. |
-| `GET /api/metrics/nodes/{node_id}` | 선택한 AWS 노드의 최근 시계열과 수집 시각을 제공한다. AZ 모드에서는 같은 AZ에 등록한 Prometheus만 조회한다. |
+| `GET /api/metrics/nodes/{node_id}` | 선택한 AWS 노드의 최근 시계열과 수집 시각을 제공한다. AZ 모드에서는 같은 AZ에 등록한 Prometheus만 조회한다. 모니터링 AZ가 하나만 게시되면(target-v2의 AZ B) 모든 AZ의 노드를 그 Prometheus에서 노드 AZ 라벨로 조회한다. |
 | `GET /api/metrics/service-health`, `GET /api/metrics/vmware-targets` | 관측된 서비스 상태와 수집기 상태를 구분한다. 등록된 VMware 노드의 수집 주소를 Prometheus에 제공한다. |
 | `GET /api/traffic/alb?stack_id=…` | 선택 스택의 VPC에서 ALB 서브넷·리스너 규칙·대상 그룹·등록 대상 상태·프로브 결과를 제공한다. 인프라 관측은 `include_probes=false`로 AWS 구조와 등록 대상을 조회한다. 이때 `probes`는 빈 배열이고 `example_origin`은 null이다. 기본 호출은 활성 퍼블릭 ALB의 `/healthz`가 같은 VPC에서 실행 중인 Web EC2로 확인되면 `example_origin`을 제공한다. |
 | `GET /api/stacks/{stack_id}/example/nginx/{resource}` | 격리된 스택별 로컬 게이트웨이 호스트에 예시 웹의 허용된 문서와 정적 파일을 제공한다. 활성 ALB와 Web EC2 응답을 재확인하고 설정된 서비스 이름으로 TLS를 검증한다. |
@@ -79,15 +79,15 @@ Ansible 배포 목록은 요청마다 한 번 읽는다. 실행 직전에는 스
 
 - 관리 VM 현재값 API는 기존 콘솔 세션을 확인하고 AWS 인증 및 스택 선택 없이 동작한다. Compose는 호스트 `/proc/stat`과 `/proc/meminfo`를 각각 API의 `/run/albatross-host/stat`과 `/run/albatross-host/meminfo`에 읽기 전용으로 마운트하고 `MGMT_HOST_PROC_DIR=/run/albatross-host`를 설정한다. 응답의 `status`는 `ready`, `warming_up`, `unavailable`이며 `observed_at`은 UTC다. 첫 CPU 구간은 `cpu_percent=null`이다. `memory_used_bytes`는 `MemTotal - MemAvailable`이고 `memory_total_bytes`와 함께 제공한다. 읽지 못한 항목과 전체 미확인 시각은 각각 `null`이다.
 - AWS 인벤토리의 EC2 `state`는 AWS 수명주기다. `aws_status_checks`의 `system`과 `instance`는 AWS 검사 원값을 보존하고 `status`로 `observed`, `unavailable`, `permission_denied`, `not_applicable`을 구분한다. 서버는 확인한 VPC의 실행 중인 인스턴스 ID를 `ec2:DescribeInstanceStatus`로 조회한다. 검사 권한이 없어도 인벤토리와 수명주기는 제공한다.
-- `MGMT_PROMETHEUS_SSM_DIR=/run/albatross-prometheus-ssm`을 설정하면 읽기 전용 디렉터리의 `status.json`과 등록 Unix 소켓을 사용한다. API는 선택 스택·리전·AWS 실측 VPC·노드의 전체 AZ를 대조하고 90초 이내의 등록을 받아들인다. 호스트 실행기는 스택 등록 파일의 리전과 Terraform 출력의 모니터링 AZ를 사용하며 AZ마다 소켓을 따로 연다. 이전 구성에서 모니터링 출력이 생략되면 각 리전의 A·C를 사용한다. etcd 감시자와 모니터링 범위 밖 노드는 `not_monitored`이며, 다른 스택이나 미등록 노드의 차트는 `404`다. 기존 단일 Prometheus URL은 이 변수가 비어 있을 때 사용한다.
+- `MGMT_PROMETHEUS_SSM_DIR=/run/albatross-prometheus-ssm`을 설정하면 읽기 전용 디렉터리의 `status.json`과 등록 Unix 소켓을 사용한다. API는 선택 스택·리전·AWS 실측 VPC·노드의 전체 AZ를 대조하고 90초 이내의 등록을 받아들인다. 호스트 실행기는 스택 등록 파일의 리전과 Terraform 출력의 모니터링 AZ를 사용하며 AZ마다 소켓을 따로 연다. 이전 구성에서 모니터링 출력이 생략되면 각 리전의 A·C를 사용한다. 게시된 모니터링 AZ가 하나뿐이면 다른 AZ의 노드도 그 소켓으로 조회한다. etcd 감시자와 모니터링 범위 밖 노드는 `not_monitored`이며, 다른 스택이나 미등록 노드의 차트는 `404`다. 기존 단일 Prometheus URL은 이 변수가 비어 있을 때 사용한다.
 - AZ 모드에서 노드 지표의 `monitoring`과 서비스 헬스의 `az_status`, `node_status`는 `observed`, `preparing`, `awaiting_samples`, `unavailable`, `permission_denied`, `not_monitored` 및 기계 판독용 `reason`을 제공한다. 확인된 VPC가 없으면 서비스 헬스는 빈 목록과 상태 맵을 반환한다. VPC를 조회할 수 없으면 기존 AWS 오류 응답을 사용한다. 연결 실패의 상태 응답은 지표를 비우며 서비스 결과는 성공한 AZ를 보존한다.
-- 웹에서 등록한 VPC는 호스트 SSM 실행기가 등록 목록에서 자동으로 읽는다. 연결한 state의 모니터링 EC2 정보를 우선 사용하고, 관측 전용 VPC는 AWS가 반환한 같은 VPC·프로젝트의 모니터링 EC2를 사용한다. 지표·서비스 상태·Loki 조회 전에 발행된 모니터링 EC2가 요청 노드와 같은 VPC·AZ에서 실행 중인지 다시 대조한다.
+- 웹에서 등록한 VPC는 호스트 SSM 실행기가 등록 목록에서 자동으로 읽는다. 연결한 state의 모니터링 EC2 정보를 우선 사용하고, 관측 전용 VPC는 AWS가 반환한 같은 VPC·프로젝트의 모니터링 EC2를 사용한다. 지표·서비스 상태·Loki 조회 전에 발행된 모니터링 EC2가 요청 노드와 같은 VPC에서, 노드 AZ에 배정된 모니터링 AZ(모니터링이 한 대면 그 AZ)에서 실행 중인지 다시 대조한다.
 - 팀 Amazon 대상은 Prometheus의 `job=telegraf`, `instance_id`, `az`를 사용한다. 프로젝트 라벨이 없는 표본은 AWS·SSM 범위 검증과 정확한 AZ/EC2 ID 대조가 끝난 뒤 해석한다. `service_health`는 최신 `up=1`인 같은 노드의 서비스 확인이며 `up` 자체는 Telegraf 수집기 확인이다. 배포·중지 여부는 기존 배포 상태에서 읽는다. 서비스 증거가 없으면 표본 대기 또는 조회 불가로 표시한다.
-- A/C 모니터링 EC2의 서비스 상태는 동일 AZ Prometheus의 `up` 표본에서 검증된 EC2의 사설 IP·포트에 해당하는 Prometheus·Grafana·Loki만 읽는다. 프로세스 상주 메모리와 스크레이프 표본은 노드 지표의 선택형 `process_series`로 반환하며 EC2 호스트 지표와 구분한다.
+- 모니터링 EC2의 서비스 상태는 그 EC2가 있는 AZ Prometheus의 `up` 표본에서 검증된 EC2의 사설 IP·포트에 해당하는 Prometheus·Grafana·Loki만 읽는다. 프로세스 상주 메모리와 스크레이프 표본은 노드 지표의 선택형 `process_series`로 반환하며 EC2 호스트 지표와 구분한다.
 - 요청 집계는 인증된 스택의 AWS 인벤토리에서 Web·API 노드를 고르고 AZ마다 해당 Loki에서 최신 1,000건까지 읽는다. AZ별 상한에 도달하면 해당 노드에 `truncated=true`를 표시한다. 노드별 `total`, `succeeded`, `last_request_at`, `last_status`를 제공하며 요청 원문과 URL, IP, 쿼리 값은 전달하지 않는다. 정상 조회 결과가 비면 0건이며 조회 불가·권한 부족·준비 중이면 건수는 null이다. 하나의 AZ가 실패해도 다른 AZ의 결과는 유지한다.
 - Web은 Nginx 페이지 GET, API는 FastAPI 로그인·회원 가입·Items 요청만 집계한다. HTTP 2xx와 304가 성공이다. 정적 파일과 헬스체크는 제외한다. 자동 재조회도 요청에 포함되므로 방문자 수나 고유 작업 수로 해석하지 않는다.
 - 노드 로그의 `include_health` 기본값은 true다. false이면 Web·API 노드에서 `/healthz`, `/nginx_status`, `/api/v1/utils/health-check`, `/api/v1/utils/db-readiness`의 GET·HEAD 2xx 응답을 Loki 단계에서 먼저 제외한다. 오류 응답과 본문에 경로가 등장하는 일반 로그는 보존한다.
-- AWS 노드 로그는 같은 스택·VPC·AZ의 Loki 소켓에서 최근 30분 최대 200줄을 조회한다. 예시 서비스의 Telegraf는 Terraform 출력에서 같은 AZ로 연결한 사설 Loki에 로그를 전송하고 `instance_id`, `az`, `project`를 붙인다. API는 Albatross Telegraf가 전송한 로그 본문을 꺼내 기존 응답에 담는다. 수집 로그의 `instance_id`가 현재 EC2 ID와 일치해야 하며, `az` 또는 `project` 라벨이 있으면 인벤토리의 범위와 일치해야 한다. 성공한 빈 응답은 `observed`와 빈 `sources`, 연결 대기·조회 불가·권한 부족·범위 밖은 상태와 빈 `sources`로 반환한다. 미등록 또는 다른 스택의 노드는 404다. 새로고침도 같은 GET이며 VMware·ALB 스냅샷의 기존 계약을 유지한다.
+- AWS 노드 로그는 같은 스택·VPC에서 노드 AZ에 배정된 Loki 소켓(모니터링이 한 대면 그 서버)에서 최근 30분 최대 200줄을 조회한다. 예시 서비스의 Telegraf는 Terraform 출력에서 연결한 사설 Loki(target-v2는 AZ B 한 대)에 로그를 전송하고 `instance_id`, `az`, `project`를 붙인다. API는 Albatross Telegraf가 전송한 로그 본문을 꺼내 기존 응답에 담는다. 수집 로그의 `instance_id`가 현재 EC2 ID와 일치해야 하며, `az` 또는 `project` 라벨이 있으면 인벤토리의 범위와 일치해야 한다. 성공한 빈 응답은 `observed`와 빈 `sources`, 연결 대기·조회 불가·권한 부족·범위 밖은 상태와 빈 `sources`로 반환한다. 미등록 또는 다른 스택의 노드는 404다. 새로고침도 같은 GET이며 VMware·ALB 스냅샷의 기존 계약을 유지한다.
 
 ### 호스트 Terraform 구성 폴더와 재실행 결과
 
@@ -195,7 +195,7 @@ Ansible 배포 목록은 요청마다 한 번 읽는다. 실행 직전에는 스
 - DB 조회는 선택 대상과 별도로 `workloads.db.primary`를 반환한다. 같은 VPC의 Writer 대상 중 실행 중이고 `/primary`가 정상인 한 대만 표시한다. 불명확할 때는 `null`이다. 대기 DB를 선택해도 리더를 자동으로 중지 대상으로 바꾸지 않는다.
 - 자동 대상은 등록한 Terraform state, 해당 리전에서 조회한 AWS VPC 소유권, 같은 VPC에서 실제 관측한 EC2의 ID와 역할로 확인한다. HTTPS 프로브는 확인한 AWS ALB로 연결한다. 별도 주소와 공개 도메인이 없으면 같은 state의 ALB용 실습 인증서와 호스트 이름을 검증한다. Terraform이 관리하는 FIS 템플릿은 해당 ID로 AWS에서 읽어 VPC·EC2 태그, 대상 한 대의 ARN과 중지 동작을 대조한다. 자동 기동 예약을 포함한 템플릿을 거부한다. 선택한 노드와 확인창에 표시한 DB Standby가 달라졌으면 시작 요청은 409를 반환한다.
 - 시작 `POST`는 관리 세션·동일 출처, `Idempotency-Key`, 선택한 VPC·EC2와 서비스·작업 종류를 확인한다. 같은 VPC 또는 스택에서 한 시연만 진행하고 Terraform 및 예시 서비스 작업과 함께 실행하지 않는다.
-- 관리 API는 요청을 보내기 직전에 복구 조건과 대체 경로를 확인한다. 서비스 시연은 고정한 SSM 문서에서 한 서비스의 비정상 종료만 유발한다. Web과 FastAPI는 systemd 재시작을, DB는 Patroni의 복구와 역할을 관측한다. EC2 시연은 두 AZ의 최신 복구 지표와 `AutoRecover` 태그를 확인한 뒤 AWS FIS로 한 대만 중지한다. 관리 API에는 복구 실행 경로를 두지 않는다.
+- 관리 API는 요청을 보내기 직전에 복구 조건과 대체 경로를 확인한다. 서비스 시연은 고정한 SSM 문서에서 한 서비스의 비정상 종료만 유발한다. Web과 FastAPI는 systemd 재시작을, DB는 Patroni의 복구와 역할을 관측한다. EC2 시연은 모니터링 서버(AZ B 한 대)의 최신 복구 지표와 `AutoRecover` 태그를 확인한 뒤 AWS FIS로 한 대만 중지한다. 관리 API에는 복구 실행 경로를 두지 않는다.
 - `GET .../runs/{run_id}`와 `GET .../timeline`은 실제로 관측한 종료, 대체 응답, systemd 재시작 또는 모니터링 서버의 시작 요청, EC2 실행 상태와 원래 노드 응답을 구분한다. DB 전환에는 승격과 Writer 쓰기·롤백, 기존 노드의 복제 재합류가 필요하다. 원래 Primary가 계속 쓰기를 처리하면 별도 기록한다. 전환이나 복구 주체를 확인하지 못한 실행은 `unverified`로 남긴다. 이전 시연의 기록은 유지한다.
 
 ## VPC 목록 표시 설정

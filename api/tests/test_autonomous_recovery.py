@@ -19,7 +19,7 @@ from app.failover_demo_policy import DemoUnavailable
 
 REPO = Path(__file__).resolve().parents[2]
 TARGET = "i-0123456789abcdef0"
-ZONES = {"ap-northeast-2a": "i-0123456789abcdef1", "ap-northeast-2c": "i-0123456789abcdef2"}
+ZONES = {"ap-northeast-2b": "i-0123456789abcdef1"}
 SCOPE = ("lab", "ap-northeast-2", "vpc-0123456789abcdef0", TARGET)
 
 
@@ -182,7 +182,7 @@ patroni primary
             observer.require_monitors(*SCOPE, ZONES)
             routes.assert_called_with(Path("/fixture"), *SCOPE[:3], {})
             self.assertIn("albatross_recovery_ready", query.call_args.args[-1]["query"])
-            for invalid in ({}, {"a": "one"}, {"a": "one", "c": "one"}):
+            for invalid in ({}, {"ap-northeast-2b": TARGET}, {"ap-northeast-2a": "one", "ap-northeast-2c": "two"}):
                 with self.assertRaises(DemoUnavailable):
                     observer.require_monitors(*SCOPE, invalid)
             for value in (now.timestamp(), now.timestamp()-50, "NaN"):

@@ -1,5 +1,5 @@
 # 서비스 EC2와 etcd 감시 노드에 Telegraf를 설치합니다.
-# Prometheus는 :9273에서 지표를 수집합니다. 서비스 로그는 같은 AZ의 Loki로 보냅니다.
+# Prometheus는 :9273에서 지표를 수집합니다. 서비스 로그는 AZ와 상관없이 모니터링 서버(b) 한 대의 Loki로 보냅니다.
 locals {
   telegraf_templates = { for f in fileset("${path.module}/telegraf/templates", "*.conf") : f => file("${path.module}/telegraf/templates/${f}") }
   telegraf_boot_files = concat(
@@ -41,7 +41,7 @@ locals {
           content     = templatefile("${path.module}/telegraf/service-health.conf.tftpl", { role = node.role })
           permissions = "0644"
         },
-        ], contains(keys(local.monitoring_ips), node.zone) ? [{
+        ], length(local.monitoring_ips) > 0 ? [{
           path = "/opt/albatross/telegraf-loki.conf"
           content = templatefile("${path.module}/telegraf/loki.conf.tftpl", {
             role          = node.role
@@ -49,7 +49,7 @@ locals {
             project       = var.project
             host          = name
             journal_units = local.telegraf_journal_units[node.role]
-            loki_domain   = "http://${local.monitoring_ips[node.zone]}:3100"
+            loki_domain   = "http://${one(values(local.monitoring_ips))}:3100"
           })
           permissions = "0644"
       }] : [])
