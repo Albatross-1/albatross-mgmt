@@ -9,6 +9,7 @@ import os
 import subprocess
 import threading
 import time
+from urllib.request import urlopen
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PROJECT = os.environ["PROJECT"]
@@ -22,6 +23,7 @@ ACTIONS = {"InstanceStopped": "start-instances", "InstanceStatusCheckFailed": "r
 
 lock = threading.Lock()
 snapshot = {"ok": False, "time": 0, "instances": []}
+last_start = {}
 attempts = {}  # 인스턴스 ID -> 조치 시각 목록
 results = {}   # (id, name, action, result) -> 횟수
 
@@ -68,12 +70,33 @@ def collect(instance_id=None):
     return found
 
 
+def rule_ready():
+    """Ubuntu uses Prometheus rules and Alertmanager's recovery webhook."""
+    def get(path):
+        with urlopen("http://127.0.0.1:9090/api/v1/" + path, timeout=2) as response:
+            return json.load(response)["data"]
+
+    try:
+        return (any(rule["name"] == "InstanceStopped" and rule["health"] == "ok"
+                    for group in get("rules?type=alert")["groups"] for rule in group["rules"])
+                and bool(get("alertmanagers")["activeAlertmanagers"]))
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        log("recovery rule check failed:", error)
+        return False
+
+
+def available(ident, now):
+    history = [t for t in attempts.get(ident, []) if now - t < 3600]
+    return len(history) < MAX_PER_HOUR and (not history or now - history[-1] >= COOLDOWN)
+
+
 def poll_forever():
     while True:
         try:
             found = collect()
+            ready = rule_ready()
             with lock:
-                snapshot.update(ok=True, time=time.time(), instances=found)
+                snapshot.update(ok=True, ready=ready, time=time.time(), instances=found)
         except Exception as error:  # 조회 실패 시 오래된 상태는 내보내지 않습니다.
             log("collect failed:", error)
             with lock:
@@ -95,6 +118,12 @@ def metrics():
             base = {"instance_id": i["id"], "name": i["name"], "az": i["az"]}
             lines.append("albatross_instance_state%s 1" % labels(**base, state=i["state"]))
             lines.append("albatross_instance_auto_recover%s %d" % (labels(**base), i["auto"]))
+            key = labels(instance_id=i["id"])
+            ready = (i["state"] == "running" and i["auto"] and snapshot.get("ready", False)
+                     and available(i["id"], time.time()))
+            lines.append("albatross_recovery_ready%s %d" % (key, ready))
+            if i["id"] in last_start:
+                lines.append("albatross_recovery_start_seconds%s %f" % (key, last_start[i["id"]]))
             for check, ok in i["checks"].items():
                 lines.append("albatross_instance_status_ok%s %d" % (labels(**base, check=check), ok))
         lines.append("# TYPE albatross_recovery_actions_total counter")
@@ -156,7 +185,13 @@ def recover(alertname, instance_id):
     if limited:
         return record(item, action, "skipped_limit")
     try:
-        aws(action, "--instance-ids", instance_id)
+        result = aws(action, "--instance-ids", instance_id)
+        # 알림이 여러 번 와도 실제 stopped → pending 응답을 받은 요청만 기록한다.
+        for change in result.get("StartingInstances", []):
+            if (action == "start-instances" and change["InstanceId"] == instance_id
+                    and change["PreviousState"]["Name"] == "stopped" and change["CurrentState"]["Name"] == "pending"):
+                with lock:
+                    last_start[instance_id] = time.time()
     except Exception:
         record(item, action, "error")
         raise

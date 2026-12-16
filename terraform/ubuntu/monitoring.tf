@@ -1,11 +1,18 @@
-# [모니터링] AZ마다 Prometheus, Grafana, Loki, Alertmanager를 실행하는 EC2 1대와 별도 EBS.
+# [모니터링] HA 기본 구성은 witness AZ에 Prometheus, Grafana, Loki, Alertmanager를 실행하는 EC2 1대와 별도 EBS.
 # 서버가 만들어지면 cloud-init(user_data)이 서비스를 자동으로 실행합니다.
 # albatross-recovery: EC2 상태를 지표로 만들고, Alertmanager 알림을 받으면 기존 서버를 다시 켭니다.
 locals {
-  monitoring = !local.enable_nat ? {} : (
-    var.monitoring_cidrs == null ? {
-      for index, zone in sort(keys(local.zones)) : zone => cidrsubnet(local.vpc_cidr, local.subnet_newbits, 30 + index)
-    } : var.monitoring_cidrs
+  # 기존 A·C 입력은 서비스 서브넷과 분리된 새 대역으로 전환합니다.
+  monitoring_zone         = trimprefix(coalesce(local.witness_zone, "${var.aws_region}b"), var.aws_region)
+  monitoring_default_cidr = cidrsubnet(local.vpc_cidr, local.subnet_newbits, local.subnet_newbits > 5 ? 32 : 30)
+  central_monitoring = tomap({
+    (local.monitoring_zone) = try(var.monitoring_cidrs[local.monitoring_zone], local.monitoring_default_cidr)
+  })
+  legacy_monitoring = var.monitoring_cidrs == null ? {
+    for index, zone in sort(keys(local.zones)) : zone => cidrsubnet(local.vpc_cidr, local.subnet_newbits, 30 + index)
+  } : var.monitoring_cidrs
+  monitoring = !local.enable_nat || try(length(var.monitoring_cidrs) == 0, false) ? {} : (
+    local.target_enabled ? local.central_monitoring : local.legacy_monitoring
   )
   monitoring_ips     = { for zone, cidr in local.monitoring : zone => cidrhost(cidr, 10) }
   prometheus_image   = "docker.io/prom/prometheus:v3.13.4"
@@ -20,6 +27,8 @@ locals {
         alertmanager_image = local.alertmanager_image
         grafana_image      = local.grafana_image
         loki_image         = local.loki_image
+        telegram_prefix    = var.telegram_ssm_prefix
+        region             = var.aws_region
         volume_serial      = replace(aws_ebs_volume.monitoring[zone].id, "-", "")
       })
       "/opt/albatross/recovery.py"          = file("${path.module}/monitoring/recovery.py")
@@ -133,7 +142,7 @@ resource "aws_instance" "monitoring" {
 
   # 부팅 직후 패키지·이미지를 받으므로 외부 경로와 보안 그룹 규칙이 먼저 있어야 합니다.
   depends_on = [
-    aws_route.private_egress, aws_route_table_association.monitoring,
+    aws_route.private_egress, aws_route.witness_egress, aws_route_table_association.monitoring,
     aws_vpc_security_group_egress_rule.monitoring_https,
     aws_vpc_security_group_egress_rule.monitoring_flow, aws_vpc_security_group_ingress_rule.monitoring_flow,
   ]
@@ -165,4 +174,15 @@ resource "aws_volume_attachment" "monitoring" {
   device_name = "/dev/sdf"
   volume_id   = aws_ebs_volume.monitoring[each.key].id
   instance_id = aws_instance.monitoring[each.key].id
+}
+
+variable "telegram_ssm_prefix" {
+  description = "선택 사항. Telegram bot-token과 chat-id를 읽을 SSM 경로입니다."
+  type        = string
+  default     = "/albatross-amazon/telegram"
+  nullable    = false
+  validation {
+    condition     = var.telegram_ssm_prefix == "" || can(regex("^(/[A-Za-z0-9_.-]+)+$", var.telegram_ssm_prefix))
+    error_message = "Use an absolute SSM path without a trailing slash or an empty string."
+  }
 }

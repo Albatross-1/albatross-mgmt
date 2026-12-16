@@ -49,6 +49,24 @@ retry docker pull ${prometheus_image}
 retry docker pull ${alertmanager_image}
 retry docker pull ${grafana_image}
 retry docker pull ${loki_image}
+# 토큰은 Terraform 상태와 cloud-init에 넣지 않고 부팅 시 SSM에서 읽습니다.
+%{ if telegram_prefix != "" }
+tg() { aws ssm get-parameter --region '${region}' --name "${telegram_prefix}/$1" --with-decryption --query Parameter.Value --output text 2>/dev/null; }
+if token=$(tg bot-token) && chats=$(tg chat-id) && [[ $token =~ ^[0-9]+:[a-zA-Z0-9_-]+$ && $chats =~ ^-?[0-9]+(,-?[0-9]+)*$ ]]; then
+  install -m 0400 -o 65534 /dev/null /etc/albatross-mon/telegram-token
+  printf '%s' "$token" > /etc/albatross-mon/telegram-token
+  sed -i '/^    telegram_configs:/,$d' /etc/albatross-mon/alertmanager.yml
+  {
+    echo '    telegram_configs:'
+    for chat in $${chats//,/ }; do
+      printf '      - bot_token_file: /etc/albatross/telegram-token\n        chat_id: %s\n        send_resolved: true\n' "$chat"
+    done
+  } >> /etc/albatross-mon/alertmanager.yml
+else
+  echo "Telegram 설정을 읽지 못해 알림 없이 시작합니다."
+fi
+unset token chats
+%{ endif }
 systemctl daemon-reload
 systemctl enable --now albatross-recovery alertmanager prometheus loki grafana
 echo "[완료] 모니터링 서비스 시작"

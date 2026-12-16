@@ -5,7 +5,7 @@ global:
 rule_files:
   - /etc/albatross/rules.yml
 
-# 각 Prometheus가 두 Alertmanager 모두에 알림을 보냅니다.
+# 설정된 Alertmanager로 알림을 보냅니다.
 alerting:
   alertmanagers:
     - static_configs:

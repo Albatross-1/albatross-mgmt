@@ -1,5 +1,5 @@
 # 서비스 및 모니터링 EC2에 첫 부팅 시 Telegraf를 설치합니다.
-# Prometheus는 :9273에서 지표를 수집합니다. 서비스 로그는 같은 AZ의 Loki로 보냅니다.
+# Prometheus는 :9273에서 지표를 수집합니다. 서비스 로그는 HA 구성에서 witness AZ의 Loki로 보냅니다.
 locals {
   ubuntu_apt_https_commands = [["sed", "-i", "/^URIs:/s|http://|https://|g", "/etc/apt/sources.list.d/ubuntu.sources"]]
 
@@ -21,6 +21,10 @@ locals {
     db_restore = ["postgresql.service"]
   }
 
+  workload_loki_ips = {
+    for zone in keys(local.zones) : zone => local.monitoring_ips[local.target_enabled ? local.monitoring_zone : zone]
+    if length(local.monitoring_ips) > 0
+  }
   workload_user_data = {
     for name, node in local.instances : name => base64gzip("#cloud-config\n${yamlencode({
       write_files = concat(local.telegraf_boot_files, [
@@ -34,7 +38,7 @@ locals {
           content     = templatefile("${path.module}/telegraf/service-health.conf.tftpl", { role = node.role })
           permissions = "0644"
         },
-        ], contains(keys(local.monitoring_ips), node.zone) ? [{
+        ], contains(keys(local.workload_loki_ips), node.zone) ? [{
           path = "/opt/albatross/telegraf-loki.conf"
           content = templatefile("${path.module}/telegraf/loki.conf.tftpl", {
             role          = node.role
@@ -42,7 +46,7 @@ locals {
             project       = var.project
             host          = name
             journal_units = local.telegraf_journal_units[node.role]
-            loki_domain   = "http://${local.monitoring_ips[node.zone]}:3100"
+            loki_domain   = "http://${local.workload_loki_ips[node.zone]}:3100"
           })
           permissions = "0644"
       }] : [])

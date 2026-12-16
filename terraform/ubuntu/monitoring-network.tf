@@ -1,7 +1,7 @@
 resource "aws_subnet" "monitoring" {
   for_each                = local.monitoring
   vpc_id                  = aws_vpc.project.id
-  availability_zone       = local.zones[each.key].availability_zone
+  availability_zone       = local.target_enabled ? local.witness_zone : local.zones[each.key].availability_zone
   cidr_block              = each.value
   map_public_ip_on_launch = false
   tags                    = { Name = "${var.project}-monitoring-${each.key}" }
@@ -10,22 +10,23 @@ resource "aws_subnet" "monitoring" {
 resource "aws_route_table_association" "monitoring" {
   for_each       = local.monitoring
   subnet_id      = aws_subnet.monitoring[each.key].id
-  route_table_id = aws_route_table.private[each.key].id
+  route_table_id = local.target_enabled ? aws_route_table.witness[0].id : aws_route_table.private[each.key].id
 }
 
 variable "monitoring_cidrs" {
-  description = "AZ 키별 모니터링 프라이빗 서브넷 CIDR. 기본값은 VPC의 30·31번 서브넷이며, 빈 맵으로 모니터링 서버 생성을 끕니다."
+  description = "AZ 키별 모니터링 프라이빗 서브넷 CIDR. HA에서는 witness AZ 키 하나를 사용하며, 빈 맵으로 모니터링 서버 생성을 끕니다."
   type        = map(string)
   default     = null
 
   validation {
     condition = var.monitoring_cidrs == null ? true : (
       length(var.monitoring_cidrs) == 0 || (
-        toset(keys(var.monitoring_cidrs)) == toset(keys(local.zones)) &&
+        (toset(keys(var.monitoring_cidrs)) == toset(keys(local.zones)) ||
+        (local.target_enabled && keys(var.monitoring_cidrs) == tolist([local.monitoring_zone]))) &&
         alltrue([for cidr in values(var.monitoring_cidrs) : can(cidrhost(cidr, 10))])
       )
     )
-    error_message = "Specify a monitoring subnet for each availability zone, or use an empty map."
+    error_message = "Use the witness AZ key for HA, service AZ keys for legacy inputs, or an empty map to disable monitoring."
   }
 }
 
@@ -48,9 +49,11 @@ locals {
     {
       prometheus   = { from = "monitoring", to = "monitoring", port = 9090, protocol = "tcp" }
       alertmanager = { from = "monitoring", to = "monitoring", port = 9093, protocol = "tcp" }
-      cluster_tcp  = { from = "monitoring", to = "monitoring", port = 9094, protocol = "tcp" }
-      cluster_udp  = { from = "monitoring", to = "monitoring", port = 9094, protocol = "udp" }
       host_metrics = { from = "monitoring", to = "monitoring", port = 9273, protocol = "tcp" }
+    },
+    local.target_enabled ? {} : {
+      cluster_tcp = { from = "monitoring", to = "monitoring", port = 9094, protocol = "tcp" }
+      cluster_udp = { from = "monitoring", to = "monitoring", port = 9094, protocol = "udp" }
     },
   )
 }

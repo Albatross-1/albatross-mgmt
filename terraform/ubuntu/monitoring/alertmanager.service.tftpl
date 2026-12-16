@@ -6,7 +6,7 @@ RequiresMountsFor=/data
 
 [Service]
 ExecStartPre=-/usr/bin/docker rm -f alertmanager
-ExecStart=/usr/bin/docker run --rm --name alertmanager --network host --user 65534:65534 -v /etc/albatross-mon:/etc/albatross:ro -v /data/alertmanager:/alertmanager ${image} --config.file=/etc/albatross/alertmanager.yml --storage.path=/alertmanager --web.listen-address=0.0.0.0:9093 --cluster.listen-address=0.0.0.0:9094 --cluster.advertise-address=${self_ip}:9094 --cluster.peer=${peer_ip}:9094
+ExecStart=/usr/bin/docker run --rm --name alertmanager --network host --user 65534:65534 -v /etc/albatross-mon:/etc/albatross:ro -v /data/alertmanager:/alertmanager ${image} --config.file=/etc/albatross/alertmanager.yml --storage.path=/alertmanager --web.listen-address=0.0.0.0:9093 %{ if peer_ip == null }--cluster.listen-address=%{ else }--cluster.listen-address=0.0.0.0:9094 --cluster.advertise-address=${self_ip}:9094 --cluster.peer=${peer_ip}:9094%{ endif }
 ExecStop=/usr/bin/docker stop alertmanager
 Restart=always
 RestartSec=10

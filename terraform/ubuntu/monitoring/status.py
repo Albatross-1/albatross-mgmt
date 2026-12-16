@@ -25,7 +25,7 @@ if sys.argv[1] == "check":
         state = subprocess.run(["systemctl", "is-active", unit], stdout=subprocess.PIPE, universal_newlines=True)
         print("서비스 %s: %s" % (unit, state.stdout.strip()))
     show("Alertmanager 클러스터", lambda: "%s, peer %d대" % (
-        (lambda c: (c["status"], len(c["peers"])))(json.loads(get(9093, "/api/v2/status"))["cluster"])))
+        (lambda c: (c["status"], len(c.get("peers") or [])))(json.loads(get(9093, "/api/v2/status"))["cluster"])))
     show("Prometheus가 연결한 Alertmanager", lambda: "%d대" % len(
         json.loads(get(9090, "/api/v1/alertmanagers"))["data"]["activeAlertmanagers"]))
     show("수집 대상", lambda: ", ".join("%s %s=%s" % (t["labels"]["job"], t["labels"]["instance"], t["health"])
