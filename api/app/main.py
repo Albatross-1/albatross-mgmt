@@ -45,6 +45,7 @@ from .inventory import (
 )
 from .management_host import ManagementHostMetrics, ManagementHostSampler
 from .observations.aws_inventory import observe_vpc_inventory
+from .observations.incident_watch import observe_incidents, router as incident_watch_router
 from .observations.routes import observe_nginx_recovery, read_service_health, router as observations_router
 from .recovery_api import make_router as make_recovery_router, observe_service_recovery
 from .observations.settings import monitoring_directory
@@ -91,6 +92,7 @@ async def lifespan(app: FastAPI):
         yield
         return
     observers = [asyncio.create_task(observe_failover_demos(demo_catalog, elb_client, ec2_client))]
+    observers.append(asyncio.create_task(observe_incidents()))
     observers.append(asyncio.create_task(observe_releases()))
     observers.append(asyncio.create_task(observe_service_recovery(ec2_client, recovery_health, recovery_traffic)))
     if monitoring_directory():
@@ -151,6 +153,7 @@ async def audit_database_error(_: Request, exc: psycopg.Error):
 
 
 app.include_router(auth_router)
+app.include_router(incident_watch_router)
 app.include_router(free_tier_router)
 app.include_router(console_release_router)
 app.include_router(audit_router, dependencies=[Depends(require_prod_audits)])

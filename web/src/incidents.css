@@ -114,3 +114,17 @@
 .incident-activity .availability-list > li { min-block-size: 3.55rem; }
 .incident-activity .availability-list-paged { align-content: start; min-block-size: 28.4rem; }
 .incident-report-placeholder { min-block-size: 12rem; }
+
+.observed-row details { display: block; }
+.observed-row summary { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 4px 8px; cursor: pointer; }
+.observed-row summary::before { content: '▸'; color: var(--muted); grid-row: span 2; }
+.observed-row details[open] summary::before { content: '▾'; }
+.observed-row summary::-webkit-details-marker { display: none; }
+.observed-row .availability-event-title { align-items: center; }
+.observed-evidence { display: grid; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.observed-evidence > div { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; font-size: .8125rem; }
+.observed-row:has(details[open]) { align-items: start; }
+@media (max-width: 640px) {
+  .observed-row { grid-template-columns: auto minmax(0, 1fr); align-items: start; }
+  .observed-row > time { grid-column: 2; white-space: normal; }
+}

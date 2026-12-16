@@ -69,6 +69,12 @@ DB를 선택하면 `workloads.db.primary`에 Writer의 `/primary` 상태 검사�
 
 모의 장애 진행은 `GET /api/stacks/{stack_id}/failover-demo/runs/{run_id}`에서 조회합니다. `vpc_id`, `node_id`, `workload`가 실행 기록과 일치해야 합니다. 가동과 중지의 모의 측정 방법은 [운영 현황 성능 측정](../docs/development/console-benchmark.md)에 있습니다.
 
+## 장애 관측 API
+
+관리 VM의 FastAPI가 등록된 스택에서 EC2 상태와 서비스 응답을 주기적으로 확인합니다. 브라우저를 닫아도 계속 기록합니다. 복구 워커를 실행할 필요는 없습니다.
+
+`GET /api/stacks/{stack_id}/observed-incidents`로 최근 관측 기록을 읽습니다. `vpc_id`를 지정하면 해당 VPC로 좁혀집니다. 자세한 기준은 [장애 감지와 복구](../docs/operations/service-recovery.md)를 참고하세요.
+
 ## 서비스 복구 API
 
 로그인한 사용자는 `/api/stacks/{stack_id}/recovery`에서 대상과 이력을 조회합니다. 설정 변경과 실행 요청에는 동일 출처 검사를 적용합니다. 자동 감지는 운영 환경의 관리 API가 맡고 호스트 워커가 대상 한 대를 다시 검증한 뒤 작업을 실행합니다. [요청 경로와 복구 조건](../docs/operations/service-recovery.md)

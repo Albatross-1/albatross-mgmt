@@ -7,6 +7,8 @@ import { RecoveryTimeline } from '../recovery/RecoveryTimeline'
 import { useRecoveryQuery } from '../recovery/ManualRecoveryControl'
 import { recoveryPath } from '../recovery/manualRecovery'
 import type { History } from '../recovery/recoveryReport'
+import { useObservedIncidents } from './ObservedIncidents'
+import { observedNames, type ObservedCategory } from './observedIncident'
 import { IncidentActivity } from './IncidentActivity'
 import { useDemoHistory } from './FailoverHistory'
 import { useNginxRecovery } from './nginxRecovery'
@@ -224,9 +226,12 @@ export function Incidents({ id, report, stackSelector, stack }: { id?: string; r
   const recoveryPending = Boolean(managed && !history && !recoveryError)
   const protectedHistory = history && { ...history, runs: history.runs.filter((run) => run.vpc === history.vpc) }
   const [revision, setRevision] = useState(0)
+  const [allVpcs, setAllVpcs] = useState('')
+  const includeHistory = scope === allVpcs
+  const observed = useObservedIncidents(stack?.stack_id, includeHistory ? null : vpcId ?? null, revision)
   const demos = useDemoHistory(stack?.stack_id, vpcId ?? undefined, revision)
   const nginx = useNginxRecovery(stack?.stack_id, vpcId ?? undefined)
-  const [choice, setChoice] = useState<{ scope: string; category: Category | 'all' }>()
+  const [choice, setChoice] = useState<{ scope: string; category: Category | ObservedCategory | 'all' }>()
   const category = report && choice?.scope === scope ? choice.category : 'all'
   const [historyScope, setHistoryScope] = useState<string>()
   const grouped = groupDemos(demos.events)
@@ -241,14 +246,17 @@ export function Incidents({ id, report, stackSelector, stack }: { id?: string; r
   const visibleRecords = category === 'all' ? records : records.filter(record => recordCategory(record) === category)
   const showDatabase = category === 'database' || category === 'all'
   const showNginx = report && (category === 'nginx' || (category === 'all' && (nginx.events.length > 0 || nginx.error)))
-  const showRecovery = category !== 'database' && category !== 'nginx'
+  const isObservation = Object.hasOwn(observedNames, category)
+  const showObserved = report && (isObservation || (category === 'all'
+    && (observed.records.length > 0 || observed.loading || observed.error)))
+  const showRecovery = !isObservation && category !== 'database' && category !== 'nginx'
   const includeNormal = category === 'all' || category === 'service' || category === 'ec2'
   const includeDemos = category === 'all' || category === 'demoService' || category === 'demoServer'
   const waiting = (includeNormal && recoveryPending) || (includeDemos && Boolean(demos.loading))
   const historyError = [includeNormal && recoveryError, includeDemos && demos.error && '모의 사고 기록을 갱신하지 못했습니다.'].filter(Boolean).join(' ')
-  const hasOtherRecords = records.length > 0 || previous.length > 0 || nginx.events.length > 0
+  const hasOtherRecords = observed.records.length > 0 || records.length > 0 || previous.length > 0 || nginx.events.length > 0
   const historyVisible = !report || category !== 'all' || records.length > 0 || waiting || Boolean(historyError)
-    || (!nginx.events.length && !list?.length)
+    || (!observed.records.length && !nginx.events.length && !list?.length)
   const previousOption = vpcId && previous.length > 0 && includeDemos && <label className="incident-previous">
     <input type="checkbox" checked={includePrevious} onChange={event => setHistoryScope(event.target.checked ? scope : undefined)} />
     이전 VPC 모의 사고 포함
@@ -272,6 +280,10 @@ export function Incidents({ id, report, stackSelector, stack }: { id?: string; r
       {report && <ReportSections incident />}
       {stack && report && <div className="incident-categories" role="group" aria-label="사고 유형">
         <button type="button" aria-pressed={category === 'all'} onClick={() => setChoice({ scope, category: 'all' })}>전체</button>
+        {(Object.keys(observedNames) as ObservedCategory[]).map(key =>
+          <button type="button" key={key} aria-pressed={category === key} onClick={() => setChoice({ scope, category: key })}>
+            {observedNames[key]} <span>{observed.error ? '!' : observed.loading ? '…' : observed.records.filter(row => row.category === key).length}</span>
+          </button>)}
         {(Object.keys(categoryNames) as Category[]).map(key => {
           const loading = key === 'database' ? !list : key === 'nginx' ? nginx.loading
             : key === 'demoService' || key === 'demoServer' ? demos.loading : recoveryPending
@@ -282,13 +294,21 @@ export function Incidents({ id, report, stackSelector, stack }: { id?: string; r
           </button>
         })}
       </div>}
+      {stack && vpcId && (!report || category === 'all' || isObservation) && <label className="incident-previous">
+        <input type="checkbox" checked={includeHistory} onChange={event => setAllVpcs(event.target.checked ? scope : '')} />
+        이전 VPC 관측 기록 포함
+      </label>}
+      {stack && showObserved && <IncidentActivity key={scope + category + includeHistory} stack={stack}
+        observedOnly observed={{ ...observed, records: observed.records.filter(row => category === 'all' || row.category === category) }}
+        incidents={[]} runs={[]} select={select} recoveryPending={false} demos={demos} nginx={{ events: [] }} />}
       {report && previousOption}
       {stack && showRecovery && historyVisible &&
         <RecoveryTimeline key={scope + category} stack={stack} report={report} records={visibleRecords}
           selected={selected} select={select} history={protectedHistory} showSummary={category === 'all' && Boolean(protectedHistory?.runs.length)}
-          previousOption={!report && previousOption} error={historyError} emptyCategory={category === 'all' ? undefined : categoryNames[category]}
+          previousOption={!report && previousOption} error={historyError} emptyCategory={category === 'all' ? undefined : { ...categoryNames, ...observedNames }[category]}
           pending={waiting} refreshing={Boolean(managed && recovery.refreshing)} refresh={refreshRecovery} />}
-      {stack && (!report || showNginx) && <IncidentActivity key={scope + (report ? 'nginx' : 'timeline')} stack={stack}
+      {stack && (!report || showNginx) && <IncidentActivity key={scope + (report ? 'nginx' : 'timeline') + includeHistory} stack={stack}
+        observed={report ? undefined : observed}
         incidents={report ? [] : list ?? (error ? [] : undefined)} runs={report ? [] : protectedHistory?.runs ?? []}
         select={select} recoveryPending={recoveryPending} demos={demos} nginx={nginx} nginxOnly={report} />}
       {showDatabase && <>

@@ -38,3 +38,7 @@
 ## 실습 VPC 장애·복구 기록
 
 관리 DB의 `albatross_failover_demo_run`은 스택 및 VPC별 실행 상태를 보존한다. `albatross_failover_demo_event`는 실행 ID와 관측 단계별 한 행을 저장한다. 같은 스택이나 VPC에서 활성 실행은 한 건만 허용한다.
+
+## 서버·서비스 장애 관측
+
+관리 API가 `observations/incident_schema.sql`을 적용한다. `albatross_watch_state`는 스택·리전·계정·VPC별 마지막 표본과 처리 시각을 저장한다. 같은 범위의 한 EC2에서 같은 신호의 미복구 사건은 `albatross_observed_incident`에 한 건만 유지한다. 관측 내역과 직전 부하 근거는 이후에도 조회할 수 있다. 기존 PostgreSQL 복구 및 시연 테이블의 행을 바꾸지 않는다.
