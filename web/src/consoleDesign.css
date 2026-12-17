@@ -371,9 +371,7 @@ html:has(.console-overview) { scrollbar-gutter: stable; } /* 관리 콘솔의 ht
 .infrastructure-console-entries li > time, .infrastructure-console-entries li > :nth-child(2) { color: var(--muted); } /* 관리 콘솔의 글자색을 지정한다 */
 .infrastructure-console-entries li[data-error='true'] > :last-child { color: var(--red, #a12d29); } /* 관리 콘솔의 글자색을 지정한다 */
 .infrastructure-console-footer { display: flex; align-items: center; justify-content: space-between; padding: 4px 12px 4px 16px; } /* 관리 콘솔의 배치 방식, 교차축 정렬, 2가지 추가 속성을 지정한다 */
-.infrastructure-console-clear { display: inline-flex; align-items: center; gap: 4px; } /* 관리 콘솔의 배치 방식, 교차축 정렬, 항목 간격을 지정한다 */
-.infrastructure-console-follow { display: inline-grid; place-items: center; min-inline-size: 44px; --bs-btn-padding-x: 0; } /* 관리 콘솔의 배치 방식, place-items, 2가지 추가 속성을 지정한다 */
-.infrastructure-console-footer button[aria-disabled='true'] { opacity: .55; cursor: default; } /* 관리 콘솔의 불투명도, 포인터 모양을 지정한다 */
+.infrastructure-console-action { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-inline-size: 7rem; white-space: nowrap; } /* 버튼 문구가 바뀌어도 아이콘과 글자를 한 줄에 두고 폭을 유지한다 */
 
 .console-terraform { overflow: hidden; } /* 관리 콘솔의 넘친 내용 처리를 지정한다 */
 .console-terraform > header { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; padding: 15px clamp(13px, 2.2vw, 26px); background: linear-gradient(110deg,#edf4ff,var(--surface-soft)); border-bottom: 1px solid var(--line); } /* 관리 콘솔의 배치 방식, 항목 줄바꿈, 5가지 추가 속성을 지정한다 */

@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowDownToLine, ChevronDown, LoaderCircle, Plug, SquareTerminal, Unplug } from 'lucide-react' /* 실행 로그에 쓸 아이콘을 선택한다 */
+import { ArrowDown, ChevronDown, Eraser, LoaderCircle, Plug, SquareTerminal, Unplug } from 'lucide-react' /* 실행 로그에 쓸 아이콘을 선택한다 */
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react' /* 실행 로그에 필요한 React 기능을 불러온다 */
 import { formatTime } from './utils/time' /* 실행 로그에 필요한 time 모듈을 불러온다 */
 import { consoleLogText } from './utils/consoleLogText' /* 실행 로그에 필요한 consoleLogText 모듈을 불러온다 */
@@ -143,12 +143,16 @@ export function InfrastructureConsole({ stackId, active, openRequest = 0, watchD
   const previous = cleared ? entries.filter(({ id }) => id <= cleared.lastEntryId) : [] /* 이전 조건에 맞는 항목만 남긴다 */
   const current = cleared ? entries.filter(({ id }) => id > cleared.lastEntryId) : entries /* 현재 조건에 맞는 항목만 남긴다 */
 
-  function clearView() { /* 실행 로그에서 화면을 비운다 */
-    if (!lastEntry || !log.current) return /* 마지막 항목 조건이 성립하지 않는 경우를 처리한다 */
-    setCleared({ lastEntryId: lastEntry.id, height: log.current.offsetHeight }) /* Cleared를 새 상태로 갱신한다 */
-    setFollowing(true) /* Following을 새 상태로 갱신한다 */
-  } /* clearView의 처리 범위를 닫는다 */
+  function handleLogAction() { /* 로그를 읽는 위치에 맞춰 한 가지 작업만 실행한다 */
+    if (!following) { /* 이전 출력을 읽고 있다면 비우지 않고 맨 아래로 돌아간다 */
+      setFollowing(true) /* 마지막 줄로 이동하고 이후 출력도 따라간다 */
+      return /* 같은 클릭으로 화면까지 비우지 않는다 */
+    } /* 이미 맨 아래에 있을 때만 표시 기준을 바꾼다 */
+    if (!lastEntry || !log.current) return /* 비울 로그가 없으면 현재 화면을 유지한다 */
+    setCleared({ lastEntryId: lastEntry.id, height: log.current.offsetHeight }) /* 높이와 이전 행을 보존하고 다음 출력부터 보여 준다 */
+  } /* 저장된 기록이나 스트림 연결은 변경하지 않는다 */
 
+  const LogActionIcon = following ? Eraser : ArrowDown /* 비우기와 마지막 줄 이동을 아이콘으로 구분한다 */
   const ConnectionIcon = connection === 'ready' ? Plug : connection === 'closed' ? Unplug : LoaderCircle /* 연결 아이콘 값을 결정할 조건을 비교한다 */
 
   return <section className="card panel infrastructure-console" aria-labelledby="infrastructure-console-title">{/* 실행 로그 구역을 배치한다 */}
@@ -173,7 +177,7 @@ export function InfrastructureConsole({ stackId, active, openRequest = 0, watchD
         role="log" aria-label="인프라 실행 출력" aria-live="off" tabIndex={0} /* 실행 로그의 역할을 정한다 */
         onScroll={(event) => { /* onScroll을 하위 컴포넌트에 전달한다 */
           const { scrollHeight, scrollTop, clientHeight } = event.currentTarget /* 실행 로그의 scrollHeight을 정한다 */
-          setFollowing(scrollHeight - scrollTop - clientHeight < 20) /* Following을 새 상태로 갱신한다 */
+          setFollowing(scrollHeight - scrollTop - clientHeight <= 1) /* 소수점 오차만 허용해 마지막 줄까지 내렸을 때만 비우기를 표시한다 */
         }}>{/* InfrastructureConsole의 처리 범위를 닫는다 */}
         {cleared ? <>{/* 표시 조건에 맞는 실행 로그 내용만 렌더링한다 */}
           <ConsoleRows entries={previous} />{/* 실행 로그에서 ConsoleRows을 렌더링한다 */}
@@ -186,16 +190,12 @@ export function InfrastructureConsole({ stackId, active, openRequest = 0, watchD
       </div>{/* 실행 로그 영역을 닫는다 */}
       <div className="infrastructure-console-footer">{/* 실행 로그 영역을 배치한다 */}
         <span className="subtle">KST</span>{/* 실행 로그 문구를 배치한다 */}
-        <div className="inventory-actions">{/* 실행 로그 영역을 배치한다 */}
-          <button className="btn btn-outline ops-button infrastructure-console-clear" type="button" disabled={!lastEntry} /* 실행 로그 작업 버튼을 화면에 배치한다 */
-            title="이후 로그 보기. 위로 스크롤하면 이전 로그를 볼 수 있습니다." onClick={clearView}>{/* 실행 로그의 제목을 정한다 */}
-            <ArrowDownToLine size={14} aria-hidden="true" />비우기
-          </button>{/* 1행 실행 로그의 장식 요소를 화면 읽기 순서에서 뺀다 · 실행 로그 버튼을 닫는다 */}
-          <button className="btn btn-text ops-button infrastructure-console-follow" type="button" /* 실행 로그 작업 버튼을 화면에 배치한다 */
-            aria-label="로그 맨 아래로 이동" title="로그 맨 아래로 이동" aria-disabled={following} onClick={() => { if (!following) setFollowing(true) }}>{/* 실행 로그에서 보조 기기가 읽을 이름을 지정한다 */}
-            <ArrowDown size={17} aria-hidden="true" />{/* 실행 로그의 장식 요소를 화면 읽기 순서에서 뺀다 */}
-          </button>{/* 실행 로그 버튼을 닫는다 */}
-        </div>{/* 실행 로그 영역을 닫는다 */}
+        <button className="btn btn-outline ops-button infrastructure-console-action" type="button" /* 스크롤 위치가 달라져도 같은 버튼을 사용한다 */
+          disabled={following && !current.length} onClick={handleLogAction} /* 비운 뒤에도 위로 스크롤하면 맨 아래로 돌아갈 수 있다 */
+          title={following ? '화면만 비웁니다. 위로 스크롤하면 이전 로그를 볼 수 있습니다.' : '맨 아래로 이동해 새 로그를 따라갑니다.'}>{/* 저장된 로그가 지워지지 않음을 안내한다 */}
+          <LogActionIcon size={15} aria-hidden="true" />{/* 스크린 리더는 버튼 문구만 읽는다 */}
+          {following ? '비우기' : '맨 아래로'}{/* 현재 작업을 버튼 이름으로 표시한다 */}
+        </button>{/* 한 번 누르면 화면을 비우거나 마지막 줄로 이동한다 */}
       </div>{/* 실행 로그 영역을 닫는다 */}
     </div>{/* 실행 로그 영역을 닫는다 */}
   </section> /* 실행 로그 구역을 닫는다 */
