@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import { test } from 'node:test'
 import { serviceIdentity } from '../src/components/serviceMarks.ts'
-import { routingLabel, backupScheduleLabel } from '../src/observations/resourceLabels.ts'
+import { routingLabel, backupScheduleLabel, inspectorTitle, connectivityLabel, exposureLabel } from '../src/observations/resourceLabels.ts'
 
 test('ALB combines matching groups and reports mixed or missing attributes separately', () => {
   const web = { name: 'web', load_balancing_algorithm: 'round_robin' }
@@ -31,4 +31,18 @@ test('service names resolve to bundled SVGs without constructing paths from unkn
     assert.ok(existsSync(new URL('../public/service-marks/' + mark + '.svg', import.meta.url)))
   }
   assert.equal(serviceIdentity('../custom'), undefined)
+})
+
+test('resource panels describe the selected kind and preserve unknown AWS values', () => {
+  for (const [kind, title] of Object.entries({
+    vpc: 'VPC 상세', zone: '가용 영역 상세', subnet: '서브넷 상세', nat: 'NAT 게이트웨이 상세',
+    alb: 'ALB 상세', s3: 'S3 백업 상세', node: '서비스 상세',
+  })) assert.equal(inspectorTitle(kind), title)
+  assert.equal(inspectorTitle(), '리소스 상세')
+  assert.equal(connectivityLabel('public'), '퍼블릭')
+  assert.equal(connectivityLabel('private'), '프라이빗')
+  assert.equal(exposureLabel('internet-facing'), '인터넷 연결')
+  assert.equal(exposureLabel('internal'), '내부 전용')
+  assert.equal(exposureLabel('unknown'), 'unknown')
+  assert.equal(connectivityLabel(null), null)
 })

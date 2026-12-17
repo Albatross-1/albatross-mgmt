@@ -5,7 +5,7 @@ import { albMapTopology } from './albMapTopology' /* 인프라 구성도에 필�
 import { albStatus } from './albTargetStatus' /* 인프라 구성도에 필요한 albTargetStatus 모듈을 불러온다 */
 import type { AwsInstance, AwsInventory, AwsRoute, AwsSubnet } from '../../observations/awsInventory' /* awsInventory에서 타입 정보만 가져온다 */
 import type { DatabaseBackup } from '../../observations/databaseBackup' /* databaseBackup에서 타입 정보만 가져온다 */
-import { backupScheduleLabel, routingLabel } from '../../observations/resourceLabels' /* ALB와 S3의 설정을 표시한다. */
+import { backupScheduleLabel, connectivityLabel, exposureLabel, routingLabel } from '../../observations/resourceLabels' /* ALB와 S3의 설정을 표시한다. */
 import { formatDateTime } from '../../utils/time' /* 인프라 구성도에 필요한 time 모듈을 불러온다 */
 import type { TrafficSnapshot } from '../../observations/trafficData' /* trafficData에서 타입 정보만 가져온다 */
 import { TopologyConnections } from './TopologyConnections' /* 인프라 구성도에 필요한 TopologyConnections 모듈을 불러온다 */
@@ -314,23 +314,23 @@ export function NetworkInspector({ selection, inventory, traffic, backup, onSele
   const backupPrefix = backup?.destination && `s3://${backup.destination.bucket_name}/backups/` /* 백업 접두사 값을 결정할 조건을 비교한다 */
   const data = selection.kind === 'subnet' ? { title: subnet?.name ?? subnet?.id ?? '서브넷', type: subnet && exposure[subnet.exposure], /* 데이터 값을 결정할 조건을 비교한다 */
     facts: [['ID', subnet?.id], ['가용 영역', subnet?.availability_zone], ['CIDR', subnet?.cidrs.join(' · ')], ['라우팅 테이블', subnet?.route_table_id], /* 확인 정보 항목에 대응하는 값을 지정한다 */
-      ['기본 경로', subnet?.default_routes?.map(showRoute).join('\n')], ['공인 IPv4 자동 할당', subnet?.map_public_ip_on_launch == null ? undefined : subnet.map_public_ip_on_launch ? '사용' : '사용 안 함'], ...common] } /* 인프라 구성도 값과 기대값을 비교한다 */
+      ['기본 경로', subnet?.default_routes?.length === 0 ? '기본 경로 없음' : subnet?.default_routes?.map(showRoute).join('\n')], ['공인 IPv4 자동 할당', subnet?.map_public_ip_on_launch == null ? undefined : subnet.map_public_ip_on_launch ? '사용' : '사용 안 함'], ...common] } /* 인프라 구성도 값과 기대값을 비교한다 */
     : selection.kind === 'nat' ? { title: 'NAT 게이트웨이', type: nat?.name, facts: [['ID', nat?.id], /* 인프라 구성도 조건이 거짓일 때 사용할 값을 정한다 */
       ...(nat?.subnet_id ? [['서브넷 ID', nat.subnet_id]] : [['범위', nat?.availability_mode === 'regional' ? '리전' : 'VPC 공용']]), /* 인프라 구성도에서 를 호출한다 */
-      ['연결 유형', nat?.connectivity_type], ...common] } /* ‘연결 유형’ 문구를 인프라 구성도에 포함한다 */
-    : selection.kind === 'alb' ? { title: 'ALB', type: alb?.name, facts: [['분산 방식', alb ? routingLabel(alb.groups) : undefined], ['ARN', alb?.arn], ['공개 범위', alb?.scheme], /* 인프라 구성도 조건이 거짓일 때 사용할 값을 정한다 */
+      ['연결 유형', connectivityLabel(nat?.connectivity_type)], ...common] } /* ‘연결 유형’ 문구를 인프라 구성도에 포함한다 */
+    : selection.kind === 'alb' ? { title: 'ALB', type: alb?.name, facts: [['분산 방식', alb ? routingLabel(alb.groups) : undefined], ['ARN', alb?.arn], ['공개 범위', exposureLabel(alb?.scheme)], /* 인프라 구성도 조건이 거짓일 때 사용할 값을 정한다 */
       ['리스너', alb?.listeners.map(({ protocol, port }) => protocol + ' ' + port).join(' · ')], /* 인프라 구성도에서 사용할 콜백의 입력과 동작을 지정한다 */
       ['대상 그룹', alb?.groups.map(({ name }) => name).join('\n')], ...common] } /* 인프라 구성도에서 사용할 콜백의 입력과 동작을 지정한다 */
     : selection.kind === 'zone' ? { title: 'AZ ' + selection.id.slice(-1).toUpperCase(), type: selection.id, /* 인프라 구성도 조건이 거짓일 때 사용할 값을 정한다 */
       facts: [['서브넷', String(inventory?.subnets.filter(({ availability_zone }) => availability_zone === selection.id).length ?? 0) + '개'], ...common] } /* 확인 정보 값에 표시할 문구를 연결한다 */
     : selection.kind === 's3' ? { title: 'S3 DB 백업', type: backup?.destination?.bucket_name, facts: [ /* 인프라 구성도 조건이 거짓일 때 사용할 값을 정한다 */
-      ['백업 경로', backupPrefix], /* ‘백업 경로’ 문구를 인프라 구성도에 포함한다 */
-      ...(backupPrefix && observed ? [['최근 덤프', `${backupPrefix}${observed.backup_id}/data.dump`]] : []), /* 인프라 구성도에서 를 호출한다 */
       ['백업 주기', backupScheduleLabel(schedule, backup?.configured_on_calendar)], /* ‘백업 주기’ 문구를 인프라 구성도에 포함한다 */
       ...(schedule?.next_run_at && schedule.enabled && schedule.status === 'active' ? [['다음 백업', formatDateTime(Date.parse(schedule.next_run_at)) + ' KST']] : []), /* 인프라 구성도에서 를 호출한다 */
       ...(schedule ? [['주기 확인 시각', formatDateTime(Date.parse(schedule.observed_at)) + ' KST']] : []), /* 인프라 구성도에서 를 호출한다 */
       ['백업을 만든 EC2', backupSource?.name ?? observed?.source_instance_id], ['가용 영역', backupSource?.availability_zone], /* ‘백업을 만든’ 문구를 인프라 구성도에 포함한다 */
       ['최근 백업', observed?.created_at && formatDateTime(Date.parse(observed.created_at)) + ' KST'], /* ‘최근 백업’ 문구를 인프라 구성도에 포함한다 */
+      ['백업 경로', backupPrefix], /* ‘백업 경로’ 문구를 인프라 구성도에 포함한다 */
+      ...(backupPrefix && observed ? [['최근 덤프', `${backupPrefix}${observed.backup_id}/data.dump`]] : []), /* 인프라 구성도에서 를 호출한다 */
       ['최근 확인', observed && formatDateTime(Date.parse(observed.observed_at)) + ' KST'], ...common, /* ‘최근 확인’ 문구를 인프라 구성도에 포함한다 */
     ] } /* NetworkInspector의 처리 범위를 닫는다 */
     : { title: 'VPC', type: vpc?.name, facts: [['ID', vpc?.id], ['CIDR', vpc?.cidrs.join(' · ')], ['리전', inventory?.region]] } /* 인프라 구성도 조건이 거짓일 때 사용할 값을 정한다 */

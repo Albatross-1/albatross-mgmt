@@ -52,7 +52,7 @@ export function ManagementHostMetrics() { /* 관리 VM 지표의 ManagementHostM
       } catch { /* 관리 VM 지표에서 처리 중 발생한 오류를 받아 처리한다 */
         if (!signal.aborted) { /* 취소되지 않은 요청만 후속 처리를 진행한다 */
           setDelayed(true) /* Delayed를 새 상태로 갱신한다 */
-          setSnapshot((previous) => previous ?? unavailable) /* 스냅샷을 새 상태로 갱신한다 */
+          setSnapshot((previous) => previous?.status === 'ready' ? previous : unavailable) // 지연 시 마지막 정상 수치만 유지한다.
         } /* ManagementHostMetrics의 처리 범위를 닫는다 */
       } /* ManagementHostMetrics의 처리 범위를 닫는다 */
       return 5_000 /* 5_000를 호출부에 반환한다 */
@@ -62,26 +62,34 @@ export function ManagementHostMetrics() { /* 관리 VM 지표의 ManagementHostM
   const cpu = snapshot?.cpu_percent ?? null /* 관리 VM 지표의 CPU를 정한다 */
   const used = snapshot?.memory_used_bytes ?? null /* 관리 VM 지표의 used를 정한다 */
   const total = snapshot?.memory_total_bytes ?? null /* 관리 VM 지표의 합계를 정한다 */
-  const observed = snapshot?.observed_at /* 관리 VM 지표의 관측을 정한다 */
+  const observed = snapshot?.observed_at
+  const waiting = !snapshot || snapshot.status === 'warming_up'
+  const waitingLabel = snapshot ? '첫 수집 대기' : '지표 조회 중'
+  // 첫 응답을 기다리는 동안에는 조회 실패나 0으로 오해할 수 있는 값을 넣지 않는다.
+  const missingValue = waiting
+    ? <span className="home-host-skeleton" aria-hidden="true"><i /><i /></span>
+    : <span className="subtle">미확인</span>
   return <section className="card panel home-host" aria-labelledby="home-host-title">{/* 관리 VM 지표 구역을 배치한다 */}
     <header className="home-host-heading">{/* 관리 VM 지표 머리글을 배치한다 */}
       <div><Server size={19} aria-hidden="true" /><h2 id="home-host-title">관리 VM</h2></div>{/* ‘관리 VM’ 영역을 표시한다 */}
       <div className="home-host-time">{/* 관리 VM 지표 영역을 배치한다 */}
-        {!snapshot || snapshot.status === 'warming_up' ? <span role="status">{/* 표시 조건에 맞는 관리 VM 지표 내용만 렌더링한다 */}
-          <span aria-hidden="true"><ResourceMark status={{ label: '첫 수집 대기', tone: 'blue' }} /></span>첫 수집 대기
-        </span> : snapshot.status === 'unavailable' ? <span role="status">조회 불가</span> : delayed ? <span role="status">최근 자료 표시 중</span> : null}{/* 1행 관리 VM 지표의 장식 요소를 화면 읽기 순서에서 뺀다 · 관리 VM 지표 문구를 닫는다 */}
-        {observed ? <time dateTime={observed}>최근 수집 {formatTime(Date.parse(observed))} KST</time> : <span>수집 시각 미확인</span>}{/* 표시 조건에 맞는 관리 VM 지표 내용만 렌더링한다 */}
+        {waiting ? <span role="status">
+          <span aria-hidden="true"><ResourceMark status={{ label: waitingLabel, tone: 'blue' }} /></span>{waitingLabel}
+        </span> : snapshot.status === 'unavailable' ? <span role="status">지표 조회 실패 · 자동 재시도 중</span>
+          : delayed ? <span role="status">최근 자료 표시 중</span> : null}
+        {observed ? <time dateTime={observed}>최근 수집 {formatTime(Date.parse(observed))} KST</time>
+          : snapshot?.status === 'ready' && <span>수집 시각 미확인</span>}
       </div>{/* 관리 VM 지표 영역을 닫는다 */}
     </header>{/* 관리 VM 지표 머리글을 닫는다 */}
-    <dl className="home-host-readings">{/* 관리 VM 지표 설명 목록을 배치한다 */}
+    <dl className="home-host-readings" aria-busy={waiting}>{/* 관리 VM 지표 설명 목록을 배치한다 */}
       <div>{/* 관리 VM 지표 영역을 배치한다 */}
         <dt><Cpu size={16} aria-hidden="true" />CPU 사용률</dt>{/* 관리 VM 지표의 장식 요소를 화면 읽기 순서에서 뺀다 */}
-        <dd>{cpu === null ? <span className="subtle">미확인</span> : <><strong>{formatMetric(cpu, '%')}</strong>{/* ‘미확인’ 항목값을 표시한다 */}
+        <dd>{cpu === null ? missingValue : <><strong>{formatMetric(cpu, '%')}</strong>
           <meter min={0} max={100} value={cpu} aria-label="CPU 사용률" /></>}</dd>{/* 관리 VM 지표 meter을 배치한다 */}
       </div>{/* 관리 VM 지표 영역을 닫는다 */}
       <div>{/* 관리 VM 지표 영역을 배치한다 */}
         <dt><MemoryStick size={16} aria-hidden="true" />RAM 사용량</dt>{/* 관리 VM 지표의 장식 요소를 화면 읽기 순서에서 뺀다 */}
-        <dd><strong>{gib(used)}</strong>{total !== null && <small> / {gib(total)}</small>}{/* 합계를 항목값에 표시한다 */}
+        <dd>{used === null ? missingValue : <strong>{gib(used)}</strong>}{used !== null && total !== null && <small> / {gib(total)}</small>}
           {used !== null && total !== null && <meter min={0} max={total} value={used} aria-label="RAM 사용량" /* 표시 조건에 맞는 관리 VM 지표 내용만 렌더링한다 */
             aria-valuetext={gib(used) + ' / ' + gib(total)} />}</dd>{/* 관리 VM 지표에서 접근성 상태를 보조 기기에 전달한다 */}
       </div>{/* 관리 VM 지표 영역을 닫는다 */}

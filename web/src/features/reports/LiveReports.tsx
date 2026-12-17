@@ -12,13 +12,15 @@ import { FixAction } from '../audit/FixAction' /* 보고서에 필요한 FixActi
 import { failedDbPeers, hasCheckObservations, nodeReport } from './checkObservations' /* 보고서에 필요한 checkObservations 모듈을 불러온다 */
 import type { NodeReport } from './checkObservations' /* checkObservations에서 타입 정보만 가져온다 */
 
-export function LiveReports({ preferredNodeId, onSelect, onAuditRequested }: { /* 보고서의 LiveReports을 화면에 구성한다 */
+export function LiveReports({ preferredNodeId, onSelect, onAuditRequested, awaitingVpc }: { /* 보고서의 LiveReports을 화면에 구성한다 */
+  awaitingVpc?: boolean
   preferredNodeId?: string /* preferredNodeId 항목에 대응하는 값을 지정한다 */
   onSelect: (nodeId: string) => void /* onSelect 호출에 필요한 인수를 정한다 */
   onAuditRequested: (nodeId: string, scope?: AuditScope) => void /* onAuditRequested 호출에 필요한 인수를 정한다 */
 }) { /* LiveReports의 처리 단계를 마친다 */
   const jobs = useAuditRuns() /* 보고서에서 작업 목록을 관리할 훅을 호출한다 */
   const runs = jobs.runs ?? [] /* 보고서의 실행 목록을 정한다 */
+  const needsVpc = awaitingVpc && !runs.length // 기존 점검 이력이나 진행 중인 작업은 그대로 표시한다.
   const reports = latestReportsByNode(runs) /* latestReportsByNode 호출 결과를 보고서 목록 값으로 사용한다 */
   const [detail, setDetail] = useState<AuditDetail>() /* 상세 정보를 화면 상태로 두고 갱신 함수를 받는다 */
   // A completed scan on another server must not replace the report being read.
@@ -159,8 +161,9 @@ export function LiveReports({ preferredNodeId, onSelect, onAuditRequested }: { /
           ? <LoadingPanel label={selectedId ? '점검 결과 조회 중' : '보고서 조회 중'} count={13} /> /* 보고서 조건이 참일 때 사용할 값을 정한다 */
           : jobs.runs && <section className="card panel report-no-results" role="status">{/* 보고서 조건이 거짓일 때 사용할 값을 정한다 */}
             <FileText size={22} aria-hidden="true" />{/* 보고서의 장식 요소를 화면 읽기 순서에서 뺀다 */}
-            <strong>{runs.some(pendingRun) ? '점검을 마치면 보고서가 표시됩니다.' : '아직 완료된 점검이 없습니다.'}</strong>{/* 보고서 강조 문구를 배치한다 */}
-            <a href="#audit">CCE 점검 보기</a>{/* 보고서 링크를 배치한다 */}
+            <strong>{needsVpc ? '점검할 VPC가 연결되지 않았습니다.' : runs.some(pendingRun) ? '점검을 마치면 보고서가 표시됩니다.' : '아직 완료된 점검이 없습니다.'}</strong>
+            {needsVpc && <span className="subtle">인프라를 구성하고 CCE 점검을 마치면 보고서가 표시됩니다.</span>}
+            <a className="btn btn-outline ops-button" href={needsVpc ? '#overview' : '#audit'}>{needsVpc ? '운영 현황으로 이동' : 'CCE 점검 보기'}</a>
           </section> /* 보고서 구역을 닫는다 */
       )}{/* LiveReports의 처리 범위를 닫는다 */}
         <dialog ref={dialog} className="report-action-dialog" aria-labelledby="live-repair-title">{/* 보고서 대화상자를 배치한다 */}

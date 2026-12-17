@@ -23,9 +23,9 @@
 .report-options { display: grid; grid-template-columns: repeat(2, minmax(124px, auto)) minmax(156px, auto); gap: 8px; } /* 보고서의 배치 방식, 열 너비, 항목 간격을 지정한다 */
 .report-options > :nth-child(n+4) { grid-column: 1 / -1; } /* 보고서의 열 범위를 지정한다 */
 .report-options-loading i { display: block; min-height: 44px; background: var(--raised); border-radius: 99px; } /* 보고서의 배치 방식, 최소 높이, 2가지 추가 속성을 지정한다 */
-.report-no-results { display: grid; min-height: 14rem; align-content: center; justify-items: center; gap: 10px; font-size: .9375rem; } /* 보고서의 배치 방식, 최소 높이, 4가지 추가 속성을 지정한다 */
+.report-no-results { display: grid; min-height: 14rem; align-content: center; justify-items: center; gap: 10px; padding: 18px; font-size: .9375rem; text-align: center; text-wrap: balance; }
 .report-no-results svg { color: var(--muted); } /* 보고서의 글자색을 지정한다 */
-.report-no-results a { padding: 10px; } /* 보고서의 안쪽 여백을 지정한다 */
+
 .report-read-error { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: .875rem; color: var(--bad); overflow-wrap: anywhere; } /* 보고서의 배치 방식, 교차축 정렬, 5가지 추가 속성을 지정한다 */
 @media (max-width: 860px) { /* 보고서에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
   .report-toolbar.report-controls { grid-template-columns: minmax(0, 1fr); padding: 14px; } /* 보고서의 열 너비, 안쪽 여백을 지정한다 */

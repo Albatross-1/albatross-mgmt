@@ -53,8 +53,8 @@ function serviceIssue(error: unknown, action?: Action): OperationGuidance { /* �
     ? operationGuidance(serviceReasonCode(error.reasonCode ?? error.code, action), error.message, error.status, fallback) : fallback /* 예시 서비스 조건이 참일 때 사용할 값을 정한다 */
 } /* serviceIssue의 처리 범위를 닫는다 */
 
-export function AnsibleDeployment({ stackId, vpcId, subtitle, refresh, active, prerequisite, observationOnly, terraformBusy, onBusyChange, onObservation, onViewRun }: { /* 예시 서비스의 AnsibleDeployment을 화면에 구성한다 */
-  stackId?: string; vpcId?: string; subtitle?: string; refresh: number; active: boolean; prerequisite?: OperationGuidance; observationOnly: boolean /* 스택 ID 항목에 대응하는 값을 지정한다 */
+export function AnsibleDeployment({ stackId, vpcId, subtitle, refresh, active, prerequisite, checkingInventory, noVpc, observationOnly, terraformBusy, onBusyChange, onObservation, onViewRun }: { /* 예시 서비스의 AnsibleDeployment을 화면에 구성한다 */
+  stackId?: string; vpcId?: string; subtitle?: string; refresh: number; active: boolean; prerequisite?: OperationGuidance; observationOnly: boolean; checkingInventory?: boolean; noVpc?: boolean /* 스택 ID 항목에 대응하는 값을 지정한다 */
   terraformBusy: boolean; onBusyChange: (busy: boolean) => void /* Terraform 작업 진행 여부 항목에 대응하는 값을 지정한다 */
   onObservation: (value: DeploymentObservation | undefined) => void; onViewRun: (runId: string) => void /* onObservation 호출에 필요한 인수를 정한다 */
 }) { /* AnsibleDeployment의 처리 단계를 마친다 */
@@ -259,15 +259,17 @@ export function AnsibleDeployment({ stackId, vpcId, subtitle, refresh, active, p
   const registering = !loadError && !working && currentLifecycle?.code === 'worker_registering'
   const unknown = Boolean(loadError || state === 'unknown' && reason) /* 미확인 값을 결정할 조건을 비교한다 */
   const pendingStatus = enabledScope && !currentLifecycle && !unknown /* 대기 중인 상태 값을 결정할 조건을 비교한다 */
-  const stateLabel = prerequisite ? '실행 대상 미확인' : anotherWork ? '다른 작업 진행 중' /* 조건에 맞춰 상태 라벨을 선택한다 */
+  const stateLabel = checkingInventory ? '인프라 조회 중' : noVpc ? (terraformBusy ? '인프라 작업 중' : '인프라 미구성')
+    : prerequisite ? '가동 조건 확인 필요' : anotherWork ? '다른 작업 진행 중' /* 조건에 맞춰 상태 라벨을 선택한다 */
     : registering ? '서비스 가동 준비 중' : unknown ? '배포 대상 확인 불가' : lifecycleLabels[state ?? 'unknown'] /* 예시 서비스 조건이 거짓일 때 사용할 값을 정한다 */
-  const tone: Tone = prerequisite ? 'muted' : anotherWork || pendingStatus || registering ? 'blue' : unknown || state === 'partial' ? 'bad' /* 상태 색상 값을 결정할 조건을 비교한다 */
+  const tone: Tone = checkingInventory || (noVpc && terraformBusy) ? 'blue' : prerequisite ? 'muted' : anotherWork || pendingStatus || registering ? 'blue' : unknown || state === 'partial' ? 'bad' /* 상태 색상 값을 결정할 조건을 비교한다 */
     : state === 'starting' || state === 'stopping' || state === 'updating' ? 'blue' : state === 'running' ? 'good' : 'muted' /* 예시 서비스 조건이 거짓일 때 사용할 값을 정한다 */
   const shownVpc = vpcId ?? currentLifecycle?.vpc_id /* 예시 서비스의 shownVpc를 정한다 */
   const seenAt = currentLifecycle?.observed_at /* 예시 서비스의 seenAt을 정한다 */
   const canShowDelivery = enabledScope && stackId && vpcId && delivery?.vpc_id === vpcId /* canShowDelivery 값을 결정할 조건을 비교한다 */
-  const deliveryPending = Boolean(registering || enabledScope && !lifecycle && !loadError) /* deliveryPending 값을 결정할 조건을 비교한다 */
-  const deliveryMessage = loadError ? loadError.reason : observationOnly ? '관측 전용 VPC의 배포 설정은 변경할 수 없습니다.' /* 조건에 맞춰 deliveryMessage를 선택한다 */
+  const deliveryPending = Boolean(checkingInventory || registering || enabledScope && !lifecycle && !loadError) /* deliveryPending 값을 결정할 조건을 비교한다 */
+  const deliveryMessage = noVpc ? (terraformBusy ? '인프라 작업이 끝나면 배포 대상을 확인합니다.' : '인프라 구성 후 예시 서비스를 가동하면 자동 배포를 설정할 수 있습니다.')
+    : loadError ? loadError.reason : observationOnly ? '관측 전용 VPC의 배포 설정은 변경할 수 없습니다.' /* 조건에 맞춰 deliveryMessage를 선택한다 */
     : prerequisite ? prerequisite.reason : !vpcId ? 'VPC가 준비되면 배포 설정을 확인할 수 있습니다.' : '이 VPC의 배포 설정을 확인할 수 없습니다.' /* 예시 서비스 조건이 거짓일 때 사용할 값을 정한다 */
   return <section className="card panel ansible-deployment" aria-labelledby={title}>{/* 예시 서비스 구역을 배치한다 */}
     <header className="panel-heading ansible-service-heading">{/* 예시 서비스 머리글을 배치한다 */}
@@ -285,11 +287,11 @@ export function AnsibleDeployment({ stackId, vpcId, subtitle, refresh, active, p
       </div>{/* 예시 서비스 영역을 닫는다 */}
       <div className="inventory-actions">{/* 예시 서비스 영역을 배치한다 */}
         <button className="btn btn-primary ops-button" type="button" /* 예시 서비스 작업 버튼을 화면에 배치한다 */
-          onClick={() => void deploy('start')}>{/* 예시 서비스에서 클릭할 때 처리할 작업을 연결한다 */}
+          disabled={Boolean(prerequisite || ownBusy || terraformBusy || registering)} onClick={() => void deploy('start')}>{/* 예시 서비스에서 클릭할 때 처리할 작업을 연결한다 */}
           <Play size={14} aria-hidden="true" />서비스 가동
         </button>{/* 1행 예시 서비스의 장식 요소를 화면 읽기 순서에서 뺀다 · 예시 서비스 버튼을 닫는다 */}
         <button className="btn btn-outline ops-button" type="button" /* 예시 서비스 작업 버튼을 화면에 배치한다 */
-          onClick={() => void deploy('stop')}>{/* 예시 서비스에서 클릭할 때 처리할 작업을 연결한다 */}
+          disabled={Boolean(prerequisite || ownBusy || terraformBusy || registering)} onClick={() => void deploy('stop')}>{/* 예시 서비스에서 클릭할 때 처리할 작업을 연결한다 */}
           <Square size={14} aria-hidden="true" />서비스 중지
         </button>{/* 1행 예시 서비스의 장식 요소를 화면 읽기 순서에서 뺀다 · 예시 서비스 버튼을 닫는다 */}
       </div>{/* 예시 서비스 영역을 닫는다 */}

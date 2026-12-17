@@ -26,3 +26,21 @@ export function backupScheduleLabel(schedule: DatabaseBackup['schedule'], config
   const label = daily ? '매일 ' + daily[1] + ' KST' : rule
   return schedule ? label : label + ' · Ansible 설정'
 }
+
+const inspectorTitles = {
+  vpc: 'VPC 상세', zone: '가용 영역 상세', subnet: '서브넷 상세',
+  nat: 'NAT 게이트웨이 상세', alb: 'ALB 상세', s3: 'S3 백업 상세', node: '서비스 상세',
+} as const
+
+// 노드와 네트워크 자원이 같은 패널을 쓰더라도 제목은 선택한 종류에 맞춘다.
+export function inspectorTitle(kind?: keyof typeof inspectorTitles) {
+  return kind ? inspectorTitles[kind] : '리소스 상세'
+}
+
+export function connectivityLabel(value?: string | null) {
+  return value === 'public' ? '퍼블릭' : value === 'private' ? '프라이빗' : value
+}
+
+export function exposureLabel(value?: string | null) {
+  return value === 'internet-facing' ? '인터넷 연결' : value === 'internal' ? '내부 전용' : value
+}

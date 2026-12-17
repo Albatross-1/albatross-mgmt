@@ -115,7 +115,7 @@ function ManagementViews({ onStackConfigured, visible, stack, renderSelector, aw
             <header className="page-heading"><h1 tabIndex={-1}>점검 보고서</h1></header>{/* ‘점검 보고서’ 머리글을 표시한다 */}
             {stackSelector}{/* 스택 선택자를 화면에 표시한다 */}
             <Suspense fallback={<LoadingPanel label="보고서 화면 준비 중" count={8} />}>{/* 운영 콘솔에서 Suspense를 렌더링한다 */}
-              <LiveReports preferredNodeId={selection.reportNodeId} onSelect={selectReportNode} onAuditRequested={openAudit} />{/* 운영 콘솔에서 LiveReports을 렌더링한다 */}
+              <LiveReports awaitingVpc={stack?.vpc_mode === 'new' && !stack.vpc_id} preferredNodeId={selection.reportNodeId} onSelect={selectReportNode} onAuditRequested={openAudit} />{/* 운영 콘솔에서 LiveReports을 렌더링한다 */}
             </Suspense>{/* 운영 콘솔 Suspense를 닫는다 */}
           </div> /* 운영 콘솔 영역을 닫는다 */
         )}{/* ManagementViews의 처리 범위를 닫는다 */}

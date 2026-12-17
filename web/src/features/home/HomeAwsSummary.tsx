@@ -1,6 +1,6 @@
 import { ArrowUpRight, Cloud, Gauge, LoaderCircle, RefreshCw, TriangleAlert } from 'lucide-react' /* AWS 사용량에 쓸 아이콘을 선택한다 */
 import { useEffect, useRef, useState } from 'react' /* AWS 사용량에 필요한 React 기능을 불러온다 */
-import { fetchHomeResources, fetchStoredFreeTierUsage, HomeAwsRequestError, HomeAwsResponseError, refreshFreeTierUsage, storedFreeTierError } from './homeAwsData' /* AWS 사용량에 필요한 homeAwsData 모듈을 불러온다 */
+import { creditNotice, fetchHomeResources, fetchStoredFreeTierUsage, HomeAwsRequestError, HomeAwsResponseError, refreshFreeTierUsage, storedFreeTierError } from './homeAwsData' /* AWS 사용량에 필요한 homeAwsData 모듈을 불러온다 */
 import type { FreeTierSnapshot, FreeTierUsage, ResourceRegion } from './homeAwsData' /* homeAwsData에서 타입 정보만 가져온다 */
 import { LoadingRows } from '../../components/PanelLoading' /* AWS 사용량에 필요한 PanelLoading 모듈을 불러온다 */
 import { formatDateTime } from '../../utils/time' /* AWS 사용량에 필요한 time 모듈을 불러온다 */
@@ -79,11 +79,11 @@ function FreeTierCreditBalance({ usage }: { usage?: FreeTierSnapshot }) { /* AWS
         {credit?.status === 'ready' ? <>{/* 표시 조건에 맞는 AWS 사용량 내용만 렌더링한다 */}
           <strong className="mono">{amount}</strong>{/* 수량을 강조 문구에 표시한다 */}
           <time dateTime={credit.collected_at}>{formatDateTime(Date.parse(credit.collected_at))} KST 조회</time>{/* AWS 사용량 시각을 배치한다 */}
-        </> : <small>{credit?.status === 'unavailable' ? 'AWS에서 잔액을 확인할 수 없습니다.' : '잔액은 사용량을 조회하면 함께 확인됩니다.'}</small>}{/* AWS 사용량에서 여러 요소를 추가 태그 없이 묶는다 */}
+        </> : <small>{creditNotice(credit)}</small>}{/* AWS 사용량에서 여러 요소를 추가 태그 없이 묶는다 */}
       </div>{/* AWS 사용량 영역을 닫는다 */}
     </div>{/* AWS 사용량 영역을 닫는다 */}
     <a href="https://console.aws.amazon.com/billing/home#/credits" target="_blank" rel="noreferrer">{/* AWS 사용량 링크를 배치한다 */}
-      크레딧 사용 내역 <ArrowUpRight size={13} aria-hidden="true" />{/* ‘크레딧 사용 내역’ 문구를 AWS 사용량에 포함한다 */}
+      AWS에서 확인 <ArrowUpRight size={13} aria-hidden="true" />{/* ‘크레딧 사용 내역’ 문구를 AWS 사용량에 포함한다 */}
     </a>{/* AWS 사용량 링크를 닫는다 */}
   </div> /* AWS 사용량 영역을 닫는다 */
 } /* FreeTierCreditBalance의 처리 범위를 닫는다 */

@@ -375,7 +375,9 @@ html:has(.console-overview) { scrollbar-gutter: stable; } /* 관리 콘솔의 ht
 .console-terraform-summary { display: grid; place-items: center; flex: none; inline-size: 30px; block-size: 30px; } /* 관리 콘솔의 배치 방식, place-items, 3가지 추가 속성을 지정한다 */
 .console-terraform-summary .status-mark { inline-size: 30px; block-size: 30px; } /* 관리 콘솔의 글 방향 크기, 블록 방향 크기를 지정한다 */
 .console-terraform-summary .status-mark svg { width: 16px; height: 16px; } /* 관리 콘솔의 너비, 높이를 지정한다 */
-.console-map-placeholder { min-block-size: 16rem; } /* 관리 콘솔의 min-block-size를 지정한다 */
+.console-map-placeholder { min-block-size: 16rem; display: flex; flex-direction: column; }
+.console-map-empty { flex: 1; display: grid; place-items: center; align-content: center; gap: 8px; text-align: center; text-wrap: balance; }
+.console-map-empty svg { color: var(--muted); } /* 관리 콘솔의 min-block-size를 지정한다 */
 .console-map-placeholder-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } /* 관리 콘솔의 배치 방식, 열 너비, 항목 간격을 지정한다 */
 @media (max-width: 560px) { /* 관리 콘솔에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
   .console-map-placeholder-grid { grid-template-columns: minmax(0, 1fr); } /* 관리 콘솔의 열 너비를 지정한다 */
