@@ -11,6 +11,11 @@ locals {
     [for name, body in local.telegraf_templates : { path = "/opt/albatross/telegraf-templates/${name}", content = body, permissions = "0644" }]
   )
   telegraf_start = [["bash", "/opt/albatross/telegraf-setup.sh"]]
+  # 인스턴스 프로파일 자격 증명이 IMDS에 나오면 SSM Agent를 한 번 재시작합니다(boot/ssm-ready.sh).
+  # 별도 systemd 단위로 띄워 Telegraf 설치를 늦추지 않습니다. 모니터링 서버는 user data를 바꾸면 교체되므로 넣지 않습니다.
+  ssm_ready_file  = { path = "/opt/albatross/ssm-ready.sh", content = file("${path.module}/boot/ssm-ready.sh"), permissions = "0755" }
+  ssm_ready_start = [["systemd-run", "--unit=albatross-ssm-ready", "--collect", "/bin/bash", "/opt/albatross/ssm-ready.sh"]]
+  boot_start      = concat(local.ssm_ready_start, local.telegraf_start)
   # 모니터링 서버에서 모니터링 패키지를 설치하기 전에 APT 미러를 HTTPS로 전환합니다.
   ubuntu_apt_https_commands = [["sed", "-i", "/^URIs:/s|http://|https://|g", "/etc/apt/sources.list.d/ubuntu.sources"]]
   telegraf_journal_units = {
@@ -23,14 +28,14 @@ locals {
 
   node_user_data = "#cloud-config\n${yamlencode({
     timezone    = "Asia/Seoul"
-    write_files = local.telegraf_boot_files
-    runcmd      = local.telegraf_start
+    write_files = concat(local.telegraf_boot_files, [local.ssm_ready_file])
+    runcmd      = local.boot_start
   })}"
 
   workload_user_data = {
     for name, node in var.instances : name => "#cloud-config\n${yamlencode({
       timezone = "Asia/Seoul"
-      write_files = concat(local.telegraf_boot_files, [
+      write_files = concat(local.telegraf_boot_files, [local.ssm_ready_file], [
         {
           path        = "/opt/albatross/telegraf-service-health.sh"
           content     = file("${path.module}/telegraf/service-health.sh")
@@ -53,7 +58,7 @@ locals {
           })
           permissions = "0644"
       }] : [])
-      runcmd = local.telegraf_start
+      runcmd = local.boot_start
     })}"
   }
 }

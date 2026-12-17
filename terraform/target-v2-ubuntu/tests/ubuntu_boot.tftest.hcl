@@ -55,7 +55,7 @@ run "default_ubuntu_stack_boots_within_limits" {
       alltrue([
         for data in concat(values(local.workload_user_data), [local.node_user_data]) :
         length(base64gzip(data)) <= 21800 &&
-        jsonencode(yamldecode(data).runcmd) == jsonencode(local.telegraf_start) &&
+        jsonencode(yamldecode(data).runcmd) == jsonencode(local.boot_start) &&
         strcontains(data, "/etc/os-release") &&
         strcontains(data, "/etc/apt/sources.list.d/ubuntu.sources")
       ])

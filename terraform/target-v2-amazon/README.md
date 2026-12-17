@@ -297,6 +297,9 @@ ALB에 접속할 PC의 공인 IPv4를 `edge_ipv4_cidrs`에 `/32`로 추가합니
 | 일부러 끈 서버가 계속 다시 켜짐 | 자동 복구가 정상 동작하는 것입니다. EC2 태그 `AutoRecover=false`를 추가하면 막습니다. |
 | 접속하면 브라우저가 "안전하지 않음" 경고 | 자체 서명 인증서라서 정상입니다. |
 
+### 재구성 직후 SSM 미등록 (자동 처리)
+인프라를 새로 만든 직후 EC2 8대 중 1대가 SSM에 등록되지 않을 때가 있었습니다. Terraform이 IAM 역할과 인스턴스 프로파일을 만들자마자 EC2가 켜지면 SSM Agent가 자격 증명을 받지 못해 첫 등록에 실패합니다(`unable to acquire credentials`). 그 뒤로는 재시도 간격이 길어져 한참 Offline으로 남습니다. 웹은 "배포 대상 확인 중"에서 멈추고 서비스 가동과 삭제 전 DB 백업도 막혔습니다. 지금은 Web·API·DB와 etcd witness가 첫 부팅 때 `boot/ssm-ready.sh`를 별도 systemd 단위(`albatross-ssm-ready`)로 실행합니다. 이 스크립트는 IMDS에서 인스턴스 프로파일 자격 증명이 나올 때까지 10초마다, 최대 10분 동안 확인합니다. 자격 증명이 확인되면 SSM Agent를 한 번 재시작합니다. 10분이 지나도 자격 증명이 없으면 재시작하지 않고 끝내므로 부팅이나 Telegraf 설치를 막지 않습니다. 결과는 서버의 `/var/log/albatross-ssm-ready.log`와 `journalctl -t albatross-ssm-ready`에 남고 자격 증명 값은 기록하지 않습니다. 등록 상태는 `aws ssm describe-instance-information --region ap-northeast-2 --query "InstanceInformationList[].[InstanceId,PingStatus]" --output table`로 봅니다. 첫 부팅 설정이라 이미 만든 스택에는 인프라 삭제 후 다시 만들어야 적용됩니다. 모니터링 서버는 부팅 설정을 바꾸면 교체되므로 넣지 않았습니다.
+
 ### 콘솔과 같은 환경에서 계획 돌리기 (진짜 오류 문장 보기)
 웹 콘솔은 오류 문장을 숨깁니다. 콘솔 컨테이너 안에서 같은 계획을 직접 돌리면 숨겨진 문장이 나옵니다. 계획만 보고 AWS와 상태 기록은 바꾸지 않습니다.
 
