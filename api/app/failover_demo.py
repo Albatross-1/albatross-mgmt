@@ -313,9 +313,9 @@ def with_manual_request(run: DemoRun) -> DemoRun:
     try:
         stack = selected_stack(run.stack_id)
         tasks = stack and service_store(run.stack_id, web_managed=bool(stack.terraform_lineage))
-        at = tasks and tasks.manual_demo_request(run.stack_id, run.vpc_id, run.target.id, str(run.run_id))
-        if at and run.outage_at <= at <= run.outage_at + MANUAL_WAIT:
-            return run.model_copy(update={"restore_requested_at": at})
+        requested_at = tasks and tasks.manual_demo_request(run.stack_id, run.vpc_id, run.target.id, str(run.run_id))
+        if requested_at and run.outage_at <= requested_at <= run.outage_at + MANUAL_WAIT:
+            return run.model_copy(update={"restore_requested_at": requested_at})
     except (OSError, ValueError, sqlite3.Error, ExecutionError, HTTPException):
         logger.warning("Cannot read manual start for demo %s", run.run_id)
     return run

@@ -77,15 +77,15 @@ def ec2_reading(node: Instance, at: float) -> Reading | None:
 def pressure(load: dict, at: float) -> dict:
     result = {}
     for key, series in load.items():
-        before = [(t, value) for t, value in series if 0 < at - t <= LOAD_WINDOW]
+        before = [(sample_time, value) for sample_time, value in series if 0 < at - sample_time <= LOAD_WINDOW]
         if not before:
             continue
         recent = before[-MIN_HIGH_SAMPLES:]
         high = (len(recent) == MIN_HIGH_SAMPLES and recent[-1][0] - recent[0][0] >= 20
                 and at - recent[-1][0] <= 35
-                and all(b[0] - a[0] <= 35 for a, b in zip(recent, recent[1:]))
-                and all(v >= HIGH_PERCENT for _, v in recent))
-        result[key] = {"peak": round(max(v for _, v in before), 1), "sustained": high,
+                and all(later[0] - earlier[0] <= 35 for earlier, later in zip(recent, recent[1:]))
+                and all(usage >= HIGH_PERCENT for _, usage in recent))
+        result[key] = {"peak": round(max(usage for _, usage in before), 1), "sustained": high,
                        "samples": len(before), "last_at": isotime(before[-1][0])}
     return result
 
@@ -101,7 +101,7 @@ def advance(previous: dict, sample: Sample, context: Context, now: float) -> lis
     for key in ("cpu", "memory"):
         points = dict(load.get(key, []))
         points.update(sample.load.get(key, []))
-        load[key] = sorted((t, v) for t, v in points.items() if now - 2 * LOAD_WINDOW <= t <= now)
+        load[key] = sorted((sample_time, usage) for sample_time, usage in points.items() if now - 2 * LOAD_WINDOW <= sample_time <= now)
     changes = []
     for signal, readings in sample.readings.items():
         state = previous.setdefault("signals", {}).setdefault(signal, {})

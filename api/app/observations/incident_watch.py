@@ -80,7 +80,7 @@ def instances(client, stack, known):
                                    private_ip=raw.get("PrivateIpAddress"), subnet_id=raw.get("SubnetId"),
                                    state=raw["State"]["Name"])
 
-    found = {n.id: n for n in fetch([{"Name": "vpc-id", "Values": [stack.vpc_id]}])}
+    found = {instance.id: instance for instance in fetch([{"Name": "vpc-id", "Values": [stack.vpc_id]}])}
     missing = sorted(known.keys() - found.keys())
     for offset in range(0, len(missing), 100):
         ids = missing[offset:offset+100]
@@ -123,8 +123,8 @@ def add_workload_data(monitor, az, samples, rows, now):
         for metric, key in (("cpu_usage_active", "cpu"), ("cpu_usage_idle", "cpu"), ("mem_used_percent", "memory")):
             if sample.load.get(key):
                 continue
-            sample.load[key] = [(stamp, 100 - next(iter(v)) if metric == "cpu_usage_idle" else next(iter(v)))
-                                for stamp, v in series[ident, metric].items() if len(v) == 1]
+            sample.load[key] = [(stamp, 100 - next(iter(readings)) if metric == "cpu_usage_idle" else next(iter(readings)))
+                                for stamp, readings in series[ident, metric].items() if len(readings) == 1]
         for metric, signal in (("up", "Telegraf"), ("service_health", SERVICES.get(sample.node.role))):
             if not signal:
                 continue
@@ -165,7 +165,7 @@ def observe_monitor(monitor, sample, now):
 
 
 def telemetry(directory, stack, samples, now):
-    monitor = bind_monitoring(directory, stack, stack.vpc_id, [s.node for s in samples.values()],
+    monitor = bind_monitoring(directory, stack, stack.vpc_id, [sample.node for sample in samples.values()],
                               *prometheus_labels(stack))
     zones = defaultdict(dict)
     for sample in samples.values():
@@ -228,8 +228,8 @@ async def observe_incidents():
                         except Exception as exc:
                             logger.warning("Incident poll unavailable for %s (%s)", stack.stack_id, type(exc).__name__)
 
-                await asyncio.gather(*(observe(s) for s in registry.stacks
-                                       if s.vpc_mode != "terraform" and s.stack_id not in hidden))
+                await asyncio.gather(*(observe(registered_stack) for registered_stack in registry.stacks
+                                       if registered_stack.vpc_mode != "terraform" and registered_stack.stack_id not in hidden))
         except Exception as exc:
             logger.warning("Incident observer unavailable (%s)", type(exc).__name__)
         await asyncio.sleep(POLL_SECONDS)

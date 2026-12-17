@@ -28,7 +28,7 @@ function viaRail(from: Box, to: Box, x: number, side: 'left' | 'right') {
 
 export function TopologyConnections({ links, selectedAlb }: { links: ArchitectureLink[]; selectedAlb?: string }) {
   const layer = useRef<SVGSVGElement>(null)
-  const [segments, setSegments] = useState<{ link: ArchitectureLink; d: string; endpoint?: { x: number; y: number } }[]>([])
+  const [segments, setSegments] = useState<{ link: ArchitectureLink; pathData: string; endpoint?: { x: number; y: number } }[]>([])
 
   useLayoutEffect(() => {
     const canvas = layer.current?.parentElement
@@ -60,7 +60,7 @@ export function TopologyConnections({ links, selectedAlb }: { links: Architectur
         const from = boundsFor(source)
         const to = boundsFor(target)
         const area = link.zone ? anchors.get('topology-az:' + link.zone)?.closest('.flow-zone') : undefined
-        let d = direct(from, to)
+        let pathData = direct(from, to)
         let endpoint: { x: number; y: number } | undefined
 
         if (link.kind === 'alb' || link.kind === 'shared-nat') {
@@ -72,15 +72,15 @@ export function TopologyConnections({ links, selectedAlb }: { links: Architectur
           const track = zoneBox.top - (isNat ? 9 : 21)
           const rail = isNat ? zoneBox.right + 4 : zoneBox.left - 4
           endpoint = { x: isNat ? to.right : to.left, y: to.y }
-          d = ['M', from.x, from.bottom, 'V', track, 'H', rail, 'V', endpoint.y, 'H', endpoint.x].join(' ')
+          pathData = ['M', from.x, from.bottom, 'V', track, 'H', rail, 'V', endpoint.y, 'H', endpoint.x].join(' ')
         } else if (link.kind === 'backup') {
           const viewport = scrollport?.getBoundingClientRect()
           const sourceX = from.x + canvasBounds.left
           if (viewport && (sourceX < viewport.left || sourceX > viewport.right)) return []
           const track = to.top - 8
-          d = ['M', from.x, from.bottom, 'V', track, 'H', to.x, 'V', to.top].join(' ')
+          pathData = ['M', from.x, from.bottom, 'V', track, 'H', to.x, 'V', to.top].join(' ')
         } else if (link.kind === 'nat' && area) {
-          d = viaRail(from, to, boundsFor(area).right + 5, 'right')
+          pathData = viaRail(from, to, boundsFor(area).right + 5, 'right')
         } else if (link.crossZone) {
           const sourceArea = source.closest('.flow-zone')
           const targetArea = target.closest('.flow-zone')
@@ -88,19 +88,19 @@ export function TopologyConnections({ links, selectedAlb }: { links: Architectur
             const sourceBox = boundsFor(sourceArea)
             const targetBox = boundsFor(targetArea)
             if (sourceBox.left === targetBox.left) {
-              d = viaRail(from, to, sourceBox.left - 5, 'left')
+              pathData = viaRail(from, to, sourceBox.left - 5, 'left')
             } else {
               const rightward = sourceBox.x < targetBox.x
               const rail = rightward ? (sourceBox.right + targetBox.left) / 2 : (targetBox.right + sourceBox.left) / 2
               const sourceSubnet = source.closest('.flow-subnet')
               const belowSubnet = sourceSubnet ? boundsFor(sourceSubnet).bottom + 4 : from.bottom + 4
-              d = ['M', from.x, from.bottom, 'V', belowSubnet, 'H', rail, 'V', to.y, 'H', rightward ? to.left : to.right].join(' ')
+              pathData = ['M', from.x, from.bottom, 'V', belowSubnet, 'H', rail, 'V', to.y, 'H', rightward ? to.left : to.right].join(' ')
             }
           }
         }
-        return [{ link, d, endpoint }]
+        return [{ link, pathData, endpoint }]
       })
-      const signature = next.map(({ link, d }) => [link.kind, link.from, link.to, d].join('|')).join(';')
+      const signature = next.map(({ link, pathData }) => [link.kind, link.from, link.to, pathData].join('|')).join(';')
       if (signature === lastGeometry) return
       lastGeometry = signature
       setSegments(next)
@@ -143,8 +143,8 @@ export function TopologyConnections({ links, selectedAlb }: { links: Architectur
   }
   return <svg ref={layer} className="flow-map-lines" data-alb-selected={selectedAlb ? true : undefined} width="100%" height="100%" aria-hidden="true">
     {[...groups].map(([key, group]) => <g key={key} data-kind={group[0].link.kind} data-selected={group[0].link.from === selectedAlb || undefined}>
-      {group.map(({ link, d, endpoint }) => <g key={link.to}>
-        <path d={d} data-kind={link.kind} data-from={link.from} data-to={link.to} />
+      {group.map(({ link, pathData, endpoint }) => <g key={link.to}>
+        <path d={pathData} data-kind={link.kind} data-from={link.from} data-to={link.to} />
         {endpoint && <circle cx={endpoint.x} cy={endpoint.y} r={2.5} />}
       </g>)}
     </g>)}

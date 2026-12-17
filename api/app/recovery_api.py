@@ -95,7 +95,7 @@ MANUAL_TAGS = {"AutoRecover": "false", "AlbatrossManualRecovery": "true"}
 
 def server_mode(tags):
     # Only modify the default pair or the exact manual pair. Preserve team overrides.
-    actual = {k: tags[k] for k in MANUAL_TAGS if k in tags}
+    actual = {tag_key: tags[tag_key] for tag_key in MANUAL_TAGS if tag_key in tags}
     if not actual:
         return "automatic"
     return "manual" if actual == MANUAL_TAGS else "custom"
@@ -349,7 +349,7 @@ def poll_automatic_recovery(previous, ec2_client, read_health, read_traffic):
                 continue
             service, targets, stamp = evidence_for(stack, item["instance_id"], item["role"], read_health, read_traffic)
             if (service == "healthy" and (item["role"] in DB_ROLES or
-                    (targets and all(t["state"] == "healthy" for t in targets)))
+                    (targets and all(target["state"] == "healthy" for target in targets)))
                     and stamp and stamp > datetime.fromisoformat(item["incident_at"]).timestamp() + 10):
                 store.close_external_drill(item["run_id"])
         except (*READ_ERRORS, WorkflowError, ExecutionError, HTTPException):
@@ -457,7 +457,7 @@ def make_router(ec2_client, read_health, read_traffic, fresh_catalog=None, elb=N
                 if mode != body.expected or body.automatic == (mode == "automatic"):
                     raise failure("server_tags_changed")
                 mutate = ec2.delete_tags if body.automatic else ec2.create_tags
-                mutate(Resources=[instance_id], Tags=[{"Key": k, "Value": v} for k, v in MANUAL_TAGS.items()])
+                mutate(Resources=[instance_id], Tags=[{"Key": tag_key, "Value": tag_value} for tag_key, tag_value in MANUAL_TAGS.items()])
                 _, mode = server_target(stack, runner, instance_id, ec2)
                 if mode != ("automatic" if body.automatic else "manual"):
                     raise failure("server_tags_failed")

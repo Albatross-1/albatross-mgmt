@@ -75,8 +75,8 @@ def read_activity(monitoring: AzMonitoring, nodes: list[Instance]) -> RequestAct
             rows, limited = query_entries(endpoint, group, monitoring.project, now, pipeline=ACTIVITY_FILTER,
                                           seconds=WINDOW_SECONDS, limit=ZONE_LIMIT)
             # A single truncated zone query can omit earlier events for any node in this AZ.
-            counts = {n.id: NodeActivity(node_id=n.id, availability_zone=az, status="observed", total=0,
-                                         succeeded=0, truncated=limited) for n in group}
+            counts = {instance.id: NodeActivity(node_id=instance.id, availability_zone=az, status="observed", total=0,
+                                         succeeded=0, truncated=limited) for instance in group}
             newest: dict[str, int] = {}
             for row in rows:
                 pattern = REQUESTS.get((by_id[row.node_id].role, row.stream))

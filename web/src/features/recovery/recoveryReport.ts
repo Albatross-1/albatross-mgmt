@@ -55,21 +55,21 @@ export function serviceCause(run: RecoveryRun) {
 }
 
 function stopEvidence(run: RecoveryRun) {
-  const e = run.evidence
-  if (run.action === 'start_ec2' || e?.origin !== 'simulation' || !e.incident_at || !e.service_stop_confirmed) return
+  const evidence = run.evidence
+  if (run.action === 'start_ec2' || evidence?.origin !== 'simulation' || !evidence.incident_at || !evidence.service_stop_confirmed) return
   const unit = services[run.action]?.unit
   if (unit) return '정상 응답 확인 → systemctl stop ' + unit + ' → 중지 확인(inactive)'
 }
 
 function historySteps(run: RecoveryRun, events: RecoveryEvent[] | undefined) {
-  const e = run.evidence
-  const incident = e?.incident_at
+  const evidence = run.evidence
+  const incident = evidence?.incident_at
   const unlinked = run.code === 'service_down' || run.code === 'external_recovery'
   const timeline: RecoveryEvent[] = []
   if (incident && seconds(incident, run.created_at) !== null) {
-    if (run.action !== 'start_ec2' && e.origin === 'simulation' && e.drill_requested_at
-        && seconds(e.drill_requested_at, incident) !== null) {
-      timeline.push({ at: e.drill_requested_at, code: 'drill_requested' })
+    if (run.action !== 'start_ec2' && evidence.origin === 'simulation' && evidence.drill_requested_at
+        && seconds(evidence.drill_requested_at, incident) !== null) {
+      timeline.push({ at: evidence.drill_requested_at, code: 'drill_requested' })
     }
     timeline.push({ at: incident, code: unlinked ? 'service_down' : 'observed' })
   }
@@ -77,14 +77,14 @@ function historySteps(run: RecoveryRun, events: RecoveryEvent[] | undefined) {
     if (run.code === 'external_recovery') timeline.push({ at: run.updated_at, code: run.code })
     return timeline
   }
-  const first = e?.first_observed_at
-  const sample = first ?? e?.observed_at
+  const first = evidence?.first_observed_at
+  const sample = first ?? evidence?.observed_at
   if (sample && (!incident || seconds(incident, sample) !== null) && seconds(sample, run.created_at) !== null) {
     timeline.push({ at: sample, code: incident ? 'detected' : 'observed' })
-    if (first && e?.observed_at && run.trigger_kind === 'automatic' && run.action !== 'start_ec2'
-        && e.service_state === 'unhealthy' && Date.parse(e.observed_at) > Date.parse(first)
-        && seconds(e.observed_at, run.created_at) !== null) {
-      timeline.push({ at: e.observed_at, code: 'confirmed' })
+    if (first && evidence?.observed_at && run.trigger_kind === 'automatic' && run.action !== 'start_ec2'
+        && evidence.service_state === 'unhealthy' && Date.parse(evidence.observed_at) > Date.parse(first)
+        && seconds(evidence.observed_at, run.created_at) !== null) {
+      timeline.push({ at: evidence.observed_at, code: 'confirmed' })
     }
   }
   return timeline.concat(events?.length ? events : [{ at: run.updated_at, code: run.code }])

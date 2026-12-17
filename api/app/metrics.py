@@ -179,11 +179,11 @@ def node_overview(url: PrometheusTarget, node_label: str, node_id: str, project_
         candidates = by_key[key]
         values = {}
         if not unavailable and len(candidates) == 1:
-            for at, raw in candidates[0].get("values", []):
+            for sample_seconds, raw in candidates[0].get("values", []):
                 value = float(raw)
                 if math.isfinite(value) and value >= 0 and (unit != "%" or value <= 100):
-                    values[round(float(at) * 1000)] = value
-        points = [Point(at=at * 1000, value=values.get(at * 1000)) for at in range(start, end + 1, STEP_SECONDS)]
+                    values[round(float(sample_seconds) * 1000)] = value
+        points = [Point(at=sample_seconds * 1000, value=values.get(sample_seconds * 1000)) for sample_seconds in range(start, end + 1, STEP_SECONDS)]
         latest = points[-1].value
         state = "unavailable" if unavailable or len(candidates) > 1 else "missing" if latest is None else "observed"
         overview[key] = OverviewSeries(unit=unit, status=state, latest=latest, points=points)
@@ -223,11 +223,11 @@ def node_metrics(
 
         points = []
         for seconds, reading in entry["values"]:
-            at = round(float(seconds) * 1000)
-            if points and at - points[-1].at > STEP_SECONDS * 1000:
+            timestamp_ms = round(float(seconds) * 1000)
+            if points and timestamp_ms - points[-1].at > STEP_SECONDS * 1000:
                 points.append(Point(at=points[-1].at + STEP_SECONDS * 1000, value=None))
             value = float(reading)
-            points.append(Point(at=at, value=value if math.isfinite(value) else None))
+            points.append(Point(at=timestamp_ms, value=value if math.isfinite(value) else None))
         last = points[-1]
         latest_max_age = 0 if availability_zone else 2 * STEP_SECONDS
         snapshots.append(MetricSeries(

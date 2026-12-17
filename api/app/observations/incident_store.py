@@ -159,7 +159,7 @@ class IncidentLog:
                     snapshot[node.id] = {"terminal": True}
             # Keep a tombstone while AWS still reports shutting-down. The final
             # terminated row can reappear for a while, even with a new VM boot.
-            shutting_down = {s.node.id for s in samples if s.node.state == "shutting-down"}
+            shutting_down = {sample.node.id for sample in samples if sample.node.state == "shutting-down"}
             for ident in list(snapshot):
                 if snapshot[ident].get("terminal") and ident not in shutting_down:
                     del snapshot[ident]

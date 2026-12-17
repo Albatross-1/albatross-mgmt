@@ -90,7 +90,7 @@ def nginx_samples(
     for node, fields in nodes.items():
         if fields.keys() != FIELDS or any(len(entries) != 1 for entries in fields.values()):
             continue
-        metrics = [{k: v for k, v in entries[0][0].items() if k != "field"} for entries in fields.values()]
+        metrics = [{label: label_value for label, label_value in entries[0][0].items() if label != "field"} for entries in fields.values()]
         if any(metric != metrics[0] for metric in metrics[1:]):
             continue
         try:

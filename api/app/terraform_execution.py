@@ -207,9 +207,9 @@ class TerraformExecutor:
             "AWS_EC2_METADATA_DISABLED": "true",
         }
         self.environment.update({
-            k: os.environ[k] for k in (
+            variable_name: os.environ[variable_name] for variable_name in (
                 "AWS_PROFILE", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE", "AWS_CA_BUNDLE",
-            ) if k in os.environ
+            ) if variable_name in os.environ
         })
         self.environment.update(AWS_REGION=target.region, AWS_DEFAULT_REGION=target.region)
 
@@ -655,7 +655,7 @@ class TerraformExecutor:
 
     def checkout_inputs(self, destination: Path):
         files = {
-            p.name for p in self.root.iterdir() if p.name.endswith((".tfvars", ".tfvars.json"))
+            input_path.name for input_path in self.root.iterdir() if input_path.name.endswith((".tfvars", ".tfvars.json"))
         }
         # The team installer writes this registered input file. Keep local PEM inputs with the snapshot.
         inputs = self.root / "terraform.tfvars.json"

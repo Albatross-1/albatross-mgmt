@@ -82,10 +82,10 @@ def sync_parameters(session, region: str, generation: UUID) -> bool:
     try:
         ssm = session.client("ssm", region_name=region)
         response = ssm.get_parameters(Names=list(desired), WithDecryption=True)
-        current = {p["Name"]: p for p in response["Parameters"]}
+        current = {parameter["Name"]: parameter for parameter in response["Parameters"]}
         # Never implicitly convert a plaintext parameter or overwrite an unreadable one.
         if (set(response.get("InvalidParameters", [])) != desired.keys() - current.keys()
-                or any(p["Type"] != "SecureString" for p in current.values())):
+                or any(parameter["Type"] != "SecureString" for parameter in current.values())):
             raise TelegramError("telegram_sync_failed")
         changed = False
         for name, value in desired.items():

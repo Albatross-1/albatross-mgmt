@@ -97,12 +97,12 @@ def query_entries(endpoint: UnixQuery, nodes: list[Instance], project: str, end:
             raise ValueError("Unexpected Loki stream")
         stream = stream[:128]
         for raw_ns, message in entries:
-            ns = int(raw_ns)
-            if not start_ns <= ns <= end_ns:
+            timestamp_ns = int(raw_ns)
+            if not start_ns <= timestamp_ns <= end_ns:
                 continue
             if not isinstance(message, str):
                 raise ValueError("Unexpected Loki line")
-            rows.append(LokiEntry(node.id, stream, labels, ns, message))
+            rows.append(LokiEntry(node.id, stream, labels, timestamp_ns, message))
     return rows, received == limit
 
 

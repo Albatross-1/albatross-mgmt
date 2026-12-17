@@ -172,7 +172,7 @@ def link_existing_states(stacks, describe):
     """Update old web-only VPC cards when their original local workspace is found."""
     registry = web_registry_path()
     runtime = os.getenv("MGMT_TERRAFORM_RUN_DIR")
-    pending = [s for s in stacks if s.vpc_mode == "existing" and not s.state_source]
+    pending = [registered_stack for registered_stack in stacks if registered_stack.vpc_mode == "existing" and not registered_stack.state_source]
     if not (registry and runtime and pending and Path(runtime).is_dir()):
         return stacks
     from .terraform_execution import TerraformExecutor, TerraformTarget, ExecutionError
@@ -268,7 +268,7 @@ def update_stack(stack_id: str, body: StackUpdate) -> StackConfig:
             changes["configuration_id"] = body.configuration_id
             initialize_state(registry, current)
         updated = current.model_copy(update=changes)
-        index = next((i for i, item in enumerate(web.stacks) if item.stack_id == stack_id), None)
+        index = next((stack_index for stack_index, item in enumerate(web.stacks) if item.stack_id == stack_id), None)
         if index is not None:
             web.stacks[index] = updated
         else:

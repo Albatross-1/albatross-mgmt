@@ -701,7 +701,7 @@ def collect_unix_fix(run, node, settings, code, operation, *, consent=False, bac
     if description.mode != "auto":
         raise AuditUnavailable("이 항목은 운영자가 직접 검토해야 합니다.")
     variables = {"kisa_control": code, "kisa_cce_sha": revision, "kisa_cce_repository": str(settings.repo)}
-    if code == "U-38" and operation != "rollback" and any(i.name == "allow-services" for i in description.inputs):
+    if code == "U-38" and operation != "rollback" and any(parameter.name == "allow-services" for parameter in description.inputs):
         entry = cce_baseline().get(code, {})
         args = entry.get("args", []) if isinstance(entry, dict) else []
         if args != []:

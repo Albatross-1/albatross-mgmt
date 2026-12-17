@@ -135,8 +135,8 @@ def sweep_task_definitions(runner: TerraformExecutor):
                         return
                     response = ecs.delete_task_definitions(taskDefinitions=[arn])
                     if response.get("failures") or not any(
-                        d.get("taskDefinitionArn") == arn and d.get("status") == "DELETE_IN_PROGRESS"
-                        for d in response.get("taskDefinitions", [])
+                        definition.get("taskDefinitionArn") == arn and definition.get("status") == "DELETE_IN_PROGRESS"
+                        for definition in response.get("taskDefinitions", [])
                     ):
                         raise ValueError("ECS did not accept the deletion")
                     status = "DELETE_IN_PROGRESS"

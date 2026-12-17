@@ -15,11 +15,11 @@ from .prometheus_ssm import PrometheusRoutes, indexed_stacks
 
 
 def monitor_ids(inventory) -> dict[str, str]:
-    nodes = [n for n in inventory.instances if n.role == "monitoring"]
+    nodes = [monitor for monitor in inventory.instances if monitor.role == "monitoring"]
     # A stopped partner must not turn a legacy pair into a single-monitor deployment.
-    if any(n.state != "running" for n in nodes):
+    if any(monitor.state != "running" for monitor in nodes):
         return {}
-    result = {n.availability_zone: n.id for n in nodes if n.availability_zone}
+    result = {monitor.availability_zone: monitor.id for monitor in nodes if monitor.availability_zone}
     return result if len(nodes) == len(result) else {}
 
 
@@ -106,13 +106,13 @@ def service_result(invocation: dict, run: DemoRun, now: datetime) -> dict:
         return {}
     try:
         body = json.loads(invocation.get("StandardOutputContent", ""))
-        down = body["terminated_at"]
-        if type(down) not in (int, float) or not run.started_at.timestamp() <= down <= now.timestamp():
+        terminated_at = body["terminated_at"]
+        if type(terminated_at) not in (int, float) or not run.started_at.timestamp() <= terminated_at <= now.timestamp():
             return {}
-        evidence = {"outage_at": datetime.fromtimestamp(down, UTC)}
-        up = body.get("systemd_restart_at")
-        if run.workload != "db" and type(up) in (int, float) and down < up <= now.timestamp():
-            evidence["systemd_restart_at"] = datetime.fromtimestamp(up, UTC)
+        evidence = {"outage_at": datetime.fromtimestamp(terminated_at, UTC)}
+        restarted_at = body.get("systemd_restart_at")
+        if run.workload != "db" and type(restarted_at) in (int, float) and terminated_at < restarted_at <= now.timestamp():
+            evidence["systemd_restart_at"] = datetime.fromtimestamp(restarted_at, UTC)
         return evidence
     except (TypeError, ValueError, KeyError, AttributeError, OverflowError):
         return {}
