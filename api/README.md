@@ -67,6 +67,8 @@ Terraform 통합 테스트는 Linux에서 PATH에 Terraform이 있으면 임시 
 
 일반 스택의 공급자 선택은 Terraform에 맡깁니다. `local-exec`는 관리 VM의 실행기 계정으로 동작합니다. 일반 스택도 기존 `configuration-plans`와 `confirm`을 사용합니다. 승인할 때 Plan 만료와 state 변경 여부를 다시 확인합니다. `destroy`는 저장된 적용본을 사용합니다. [입력 파일과 실행 범위](../terraform/README.md#일반-terraform-폴더-실행)를 확인하세요.
 
+`local-exec`에서 `ansible-playbook`을 실행하면 **인프라 콘솔 로그**에 `PLAY`, `TASK`, 서버별 결과와 `PLAY RECAP`이 나옵니다. 실행 명령과 인자는 표시하지 않습니다. API는 저장 전에 비밀번호·토큰·개인키 등 식별 가능한 민감값을 가립니다. 이름표 없이 비밀값을 출력하는 작업에는 `no_log: true`를 설정하세요. Plan 단계에서는 플레이북을 실행하지 않습니다.
+
 ## 운영 현황과 관측 API
 
 `GET /api/stacks/{stack_id}/expected-topology`의 `nginx_access`에는 스택의 EC2 ID별 HTTPS 주소가 들어갑니다. 공개 ALB를 쓰면 DNS 별칭과 인증서가 연결된 443 리스너, Web 대상 그룹과 EC2 등록을 대조합니다. 일반 스택에서 [서버별 주소](../terraform/README.md#nginx-접속-버튼)를 지정할 때는 `nginx_https_urls` 출력을 씁니다. API가 이 주소로 직접 요청을 보내지는 않습니다.
