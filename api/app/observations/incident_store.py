@@ -100,7 +100,7 @@ def context_for(db, stack, at):
     return Context(destroying=destroying, deployed=deployed, jobs=jobs, maintenance=maintenance, demos=demos)
 
 
-def scope(stack):
+def incident_scope_key(stack):
     return stack.stack_id, stack.region, stack.vpc_owner, stack.vpc_id
 
 
@@ -112,12 +112,12 @@ class IncidentLog:
     def previous_nodes(self, stack):
         with connect(self.dsn) as db:
             row = db.execute("""SELECT snapshot FROM public.albatross_watch_state
-                WHERE (stack_id, region, account, vpc_id)=(%s,%s,%s,%s)""", scope(stack)).fetchone()
+                WHERE (stack_id, region, account, vpc_id)=(%s,%s,%s,%s)""", incident_scope_key(stack)).fetchone()
             return {key: Instance.model_validate(value["node"]) for key, value in row[0].items()
                     if not value.get("terminal")} if row else {}
 
     def save(self, stack: StackConfig, samples: list[Sample], at: datetime):
-        key = scope(stack)
+        key = incident_scope_key(stack)
         with connect(self.dsn) as db:
             db.execute("""INSERT INTO public.albatross_watch_state VALUES (%s,%s,%s,%s,'epoch','{}')
                           ON CONFLICT DO NOTHING""", key)

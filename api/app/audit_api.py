@@ -62,7 +62,7 @@ class SyncCatalog(BaseModel):
     branch: str | None = Field(default=None, min_length=1, max_length=1024)
 
 
-def store() -> AuditStore:
+def open_audit_store() -> AuditStore:
     try:
         return AuditStore(database_dsn())
     except ValueError as exc:
@@ -209,7 +209,7 @@ def apply_repository_sync(settings: AuditSettings, indexes: dict[RepositoryId, B
 
     if selections == original:
         return candidate
-    if candidate.revision != current_revision and store().has_pending_jobs():
+    if candidate.revision != current_revision and open_audit_store().has_pending_jobs():
         raise HTTPException(status_code=409, detail="대기 중이거나 실행 중인 CCE 작업이 끝난 뒤 동기화하세요.")
     for repo_id, selection in selections.items():
         if selection != original.get(repo_id):
@@ -262,12 +262,12 @@ def sync_catalog(request: Request, settings: Settings, body: SyncCatalog | None 
 
 @router.get("/runs")
 def audit_runs(settings: Settings) -> list[AuditRun]:
-    return store().current_runs(settings.nodes)
+    return open_audit_store().current_runs(settings.nodes)
 
 
 @router.get("/runs/{run_id}")
 def audit_detail(run_id: UUID, settings: Settings) -> AuditDetail:
-    record = store().detail(run_id, settings.nodes)
+    record = open_audit_store().detail(run_id, settings.nodes)
     if record is None:
         raise HTTPException(status_code=404, detail="현재 등록된 서버의 점검 결과를 찾지 못했습니다.")
     return record
@@ -288,14 +288,14 @@ def start_scans(body: StartScans, settings: QueueSettings) -> list[AuditRun]:
     if node_ids - settings.nodes.keys():
         raise HTTPException(status_code=422, detail="점검 대상으로 등록된 노드만 선택할 수 있습니다.")
     try:
-        return store().enqueue({node_id: settings.nodes[node_id] for node_id in node_ids}, settings.revision, audit_scope=body.audit_scope)
+        return open_audit_store().enqueue({node_id: settings.nodes[node_id] for node_id in node_ids}, settings.revision, audit_scope=body.audit_scope)
     except PendingRun:
         raise HTTPException(status_code=409, detail="선택한 노드에 대기 중이거나 실행 중인 점검이 있습니다.") from None
 
 
 @router.post("/runs/{run_id}/repair", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(json_request)])
 def repair_and_recheck(run_id: UUID, settings: QueueSettings) -> AuditRun:
-    audit_store = store()
+    audit_store = open_audit_store()
     current = audit_store.detail(run_id, settings.nodes)
     if current is None:
         raise HTTPException(status_code=404, detail="현재 등록된 서버의 점검 결과를 찾지 못했습니다.")
@@ -315,7 +315,7 @@ def repair_and_recheck(run_id: UUID, settings: QueueSettings) -> AuditRun:
 
 @router.post("/runs/{run_id}/recheck", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(json_request)])
 def recheck_report(run_id: UUID, settings: QueueSettings) -> AuditRun:
-    audit_store = store()
+    audit_store = open_audit_store()
     current = audit_store.detail(run_id, settings.nodes)
     if current is None:
         raise HTTPException(status_code=404, detail="현재 등록된 서버의 점검 결과를 찾지 못했습니다.")
@@ -357,7 +357,7 @@ def fix_target(settings: AuditSettings, node_id: NodeId):
 @router.get("/fixes/{node_id}/{code}")
 def read_fix(node_id: NodeId, code: FixCode, settings: Settings) -> FixJob | None:
     node = fix_target(settings, node_id)
-    return store().fixes.get(node_id, node.fingerprint(), settings.revision, code)
+    return open_audit_store().fixes.get(node_id, node.fingerprint(), settings.revision, code)
 
 
 def queue_unix_fix(settings, node_id, code, operation, **options):
@@ -373,11 +373,11 @@ def queue_unix_fix(settings, node_id, code, operation, **options):
         if reason := missing_baseline(code):
             raise HTTPException(422, reason)
         if operation == "apply" and not options.get("consent"):
-            job = store().fixes.get(node_id, node.fingerprint(), settings.revision, code)
+            job = open_audit_store().fixes.get(node_id, node.fingerprint(), settings.revision, code)
             if job and job.preview and job.preview.consent_required:
                 raise HTTPException(422, "조치 영향에 대한 명시적 동의가 필요합니다.")
     try:
-        return store().fixes.queue(node_id, node, settings.revision, code, operation, **options)
+        return open_audit_store().fixes.queue(node_id, node, settings.revision, code, operation, **options)
     except StaleFix as exc:
         raise HTTPException(409, str(exc)) from None
 

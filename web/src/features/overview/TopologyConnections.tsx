@@ -8,9 +8,9 @@ export type ArchitectureLink = {
   zone?: string
   crossZone?: boolean
 }
-type Box = { left: number; right: number; top: number; bottom: number; x: number; y: number }
+type NodeBounds = { left: number; right: number; top: number; bottom: number; x: number; y: number }
 
-function direct(from: Box, to: Box) {
+function directPath(from: NodeBounds, to: NodeBounds) {
   if (Math.abs(to.y - from.y) < 20) {
     const rightward = from.x < to.x
     return ['M', rightward ? from.right : from.left, from.y, 'L', rightward ? to.left : to.right, to.y].join(' ')
@@ -22,7 +22,7 @@ function direct(from: Box, to: Box) {
   return ['M', from.x, start, 'C', from.x, middle, to.x, middle, to.x, end].join(' ')
 }
 
-function viaRail(from: Box, to: Box, x: number, side: 'left' | 'right') {
+function pathViaSideRail(from: NodeBounds, to: NodeBounds, x: number, side: 'left' | 'right') {
   return ['M', from[side], from.y, 'H', x, 'V', to.y, 'H', to[side]].join(' ')
 }
 
@@ -40,8 +40,8 @@ export function TopologyConnections({ links, selectedAlb }: { links: Architectur
 
     const measure = () => {
       const canvasBounds = canvas.getBoundingClientRect()
-      const boxes = new Map<Element, Box>()
-      const boundsFor = (element: Element): Box => {
+      const boxes = new Map<Element, NodeBounds>()
+      const boundsFor = (element: Element): NodeBounds => {
         const existing = boxes.get(element)
         if (existing) return existing
         const rect = element.getBoundingClientRect()
@@ -60,7 +60,7 @@ export function TopologyConnections({ links, selectedAlb }: { links: Architectur
         const from = boundsFor(source)
         const to = boundsFor(target)
         const area = link.zone ? anchors.get('topology-az:' + link.zone)?.closest('.flow-zone') : undefined
-        let pathData = direct(from, to)
+        let pathData = directPath(from, to)
         let endpoint: { x: number; y: number } | undefined
 
         if (link.kind === 'alb' || link.kind === 'shared-nat') {
@@ -80,7 +80,7 @@ export function TopologyConnections({ links, selectedAlb }: { links: Architectur
           const track = to.top - 8
           pathData = ['M', from.x, from.bottom, 'V', track, 'H', to.x, 'V', to.top].join(' ')
         } else if (link.kind === 'nat' && area) {
-          pathData = viaRail(from, to, boundsFor(area).right + 5, 'right')
+          pathData = pathViaSideRail(from, to, boundsFor(area).right + 5, 'right')
         } else if (link.crossZone) {
           const sourceArea = source.closest('.flow-zone')
           const targetArea = target.closest('.flow-zone')
@@ -88,7 +88,7 @@ export function TopologyConnections({ links, selectedAlb }: { links: Architectur
             const sourceBox = boundsFor(sourceArea)
             const targetBox = boundsFor(targetArea)
             if (sourceBox.left === targetBox.left) {
-              pathData = viaRail(from, to, sourceBox.left - 5, 'left')
+              pathData = pathViaSideRail(from, to, sourceBox.left - 5, 'left')
             } else {
               const rightward = sourceBox.x < targetBox.x
               const rail = rightward ? (sourceBox.right + targetBox.left) / 2 : (targetBox.right + sourceBox.left) / 2

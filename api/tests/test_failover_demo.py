@@ -127,6 +127,9 @@ class DemoIntegrationTests(TestCase):
         self.enterContext(patch.object(demo, "client", side_effect=lambda service, region: {
             "ssm": self.ssm, "fis": self.fis, "sts": self.sts,
         }[service]))
+        self.enterContext(patch("app.failover.provider.client", demo.client))
+        self.enterContext(patch("app.failover.evidence.selected_stack", demo.selected_stack))
+        self.enterContext(patch("app.failover.evidence.service_store", demo.service_store))
         self.ssm.describe_instance_information.return_value = {"InstanceInformationList": [
             {"InstanceId": WEST, "PingStatus": "Online", "PlatformType": "Linux", "AgentVersion": "3.3.2746.0"},
         ]}
@@ -777,7 +780,7 @@ class DemoIntegrationTests(TestCase):
         self.api_responder = API_WEST
         self.observe()
         self.assertTrue(self.http.get(self.base).json()["active_run"])
-        with patch.object(demo, "OBSERVATION_WINDOW", timedelta(0)):
+        with patch("app.failover.evidence.OBSERVATION_WINDOW", timedelta(0)):
             self.observe()
         self.assertEqual(self.http.get(self.base).json()["workloads"]["api"]["run"]["phase"], "unverified")
         self.assertNotIn("completed", {item["kind"] for item in self.timeline()})
@@ -956,7 +959,7 @@ class DemoIntegrationTests(TestCase):
         with patch.object(recovery, "recovery_samples", return_value={REGION+"b": 1}):
             self.observe()
             self.assertTrue(demo_active(self.stack_id))
-            with patch.object(demo, "OBSERVATION_WINDOW", timedelta(0)):
+            with patch("app.failover.evidence.OBSERVATION_WINDOW", timedelta(0)):
                 self.observe()
         events = {event["kind"] for event in self.timeline()}
         self.assertTrue({"ec2_running", "web_rejoined", "unverified"} <= events)
@@ -966,7 +969,7 @@ class DemoIntegrationTests(TestCase):
     def test_monitoring_loss_expires_without_restoring_from_management(self):
         self.start().raise_for_status()
         self.catalog.side_effect = OSError("unavailable")
-        with patch.object(demo, "OBSERVATION_WINDOW", timedelta(0)):
+        with patch("app.failover.evidence.OBSERVATION_WINDOW", timedelta(0)):
             self.observe()
         self.assertFalse(demo_active(self.stack_id))
         self.assertIn("unverified", {event["kind"] for event in self.timeline()})

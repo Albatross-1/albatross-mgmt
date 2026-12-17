@@ -182,11 +182,11 @@ class StackTests(TestCase):
 
     def test_audit_worker_enrolls_both_stacks_and_api_uses_selected_membership(self):
         self.assertEqual(set(load_settings().nodes), {ROCKY_NODE, UBUNTU_NODE})
-        with patch("app.audit_api.store") as store:
+        with patch("app.audit_api.open_audit_store") as store:
             store.return_value.current_runs.return_value = []
             self.assertEqual(self.client.get("/api/audit/runs?stack_id=ubuntu").status_code, 200)
         self.assertEqual(set(store.return_value.current_runs.call_args.args[0]), {UBUNTU_NODE})
-        with patch("app.audit_api.store") as store:
+        with patch("app.audit_api.open_audit_store") as store:
             store.return_value.current_runs.return_value = []
             self.assertEqual(self.client.get("/api/audit/runs").status_code, 200)
         self.assertEqual(set(store.return_value.current_runs.call_args.args[0]), {ROCKY_NODE})
@@ -226,7 +226,7 @@ class StackTests(TestCase):
         }
         publication.write_text(json.dumps({"version": 1, "stacks": entries}), encoding="utf-8")
         with patch.dict(os.environ, {"MGMT_WEB_STACKS_FILE": str(projected), "MGMT_AUDIT_SSM_DIR": str(self.root)}):
-            with patch("app.audit_api.store") as store:
+            with patch("app.audit_api.open_audit_store") as store:
                 store.return_value.current_runs.return_value = []
                 self.assertEqual(self.client.get("/api/audit/runs?stack_id=web-vpc").status_code, 200)
                 self.assertEqual(set(store.return_value.current_runs.call_args.args[0]), {UBUNTU_NODE})
@@ -235,7 +235,7 @@ class StackTests(TestCase):
 
             entries["web-vpc"]["vpc_id"] = VPC
             publication.write_text(json.dumps({"version": 1, "stacks": entries}), encoding="utf-8")
-            with patch("app.audit_api.store") as store:
+            with patch("app.audit_api.open_audit_store") as store:
                 store.return_value.current_runs.return_value = []
                 self.assertEqual(self.client.get("/api/audit/runs?stack_id=web-vpc").status_code, 200)
                 self.assertEqual(store.return_value.current_runs.call_args.args[0], {})
@@ -247,7 +247,7 @@ class StackTests(TestCase):
             entries["web-vpc"] = targets(UBUNTU_NODE, second_vpc, "web-project", lineage)
             publication.write_text(json.dumps({"version": 1, "stacks": entries}), encoding="utf-8")
             self.assertEqual(set(load_settings().nodes), {replacement_node, UBUNTU_NODE})
-            with patch("app.audit_api.store") as store:
+            with patch("app.audit_api.open_audit_store") as store:
                 store.return_value.current_runs.return_value = []
                 for stack_id, expected in (("rocky", {replacement_node}), ("web-vpc", {UBUNTU_NODE})):
                     self.assertEqual(self.client.get(f"/api/audit/runs?stack_id={stack_id}").status_code, 200)

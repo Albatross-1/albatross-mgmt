@@ -1,31 +1,31 @@
 import asyncio
 import http.client
-import json
 import logging
 import os
-import re
-import sqlite3
-from collections import Counter
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from functools import lru_cache
-from pathlib import Path
 from time import monotonic
 from typing import Any
-from uuid import UUID
 
 import psycopg
 from botocore.session import get_session
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
 
+from .terraform.topology import router as topology_router
+from .deployments.console import router as console_router
+from .terraform.controller import router as terraform_history_router
+from .core.scope import aws_scope
+from .observations.incidents import incident_store, router as incident_router
+from .deployments.progress import router as progress_router
+from .recovery.database import router as database_recovery_router
 from .audit_api import router as audit_router
-from .audit_runner import AuditUnavailable, load_settings, vmware_nodes
+from .audit_runner import AuditUnavailable, vmware_nodes
 from .audit_source import seed_bundled_source
-from .audit_store import AuditStore
 from .auth import (
-    BOOTSTRAP_FILE_VAR, initialize_console_auth, require_management_access, require_same_origin, router as auth_router,
-    session_is_active,
+    BOOTSTRAP_FILE_VAR, initialize_console_auth, require_management_access, require_same_origin,
+    router as auth_router,
 )
 from .aws_clients import aws_client, clear_clients
 from .aws_free_tier import router as free_tier_router
@@ -35,12 +35,9 @@ from .compatibility.standalone import legacy_probe_settings
 from .core.aws_errors import aws_read_errors
 from .core.http import error, mode
 from .database_backup import DatabaseBackup, read_database_backup
-from .database_settings import database_dsn
 from .demo_data import DemoDataUnavailable, read_demo_data
-from .deployment_console import MAX_CURSOR, ConsoleSpool, console_directory, spool_path
 from .example_web import example_path, read_example_page
 from .failover_demo import make_router as make_failover_demo_router, observe_failover_demos
-from .incidents import Incident, IncidentCce, IncidentDetail, IncidentStore, Scope
 from .inventory import (
     AwsInventory, describe_vpc, find_vpc, instances_in_vpc, query_inventory, tag,
 )
@@ -50,25 +47,21 @@ from .observations.incident_watch import observe_incidents, router as incident_w
 from .observations.routes import observe_nginx_recovery, read_service_health, router as observations_router
 from .recovery_api import make_router as make_recovery_router, observe_service_recovery
 from .observations.settings import monitoring_directory
-from .operations import OperationRuns, read_operation_runs
-from .recovery_status import WATCH_FILENAME, RecoveryStatus, RecoveryWatch, read_recovery_status, read_recovery_watch
 from .service_logs import router as service_logs_router
 from .stack_registration import (
     StackCreate, StackUpdate, StackVisibility, current_stacks, hidden_stack_ids, link_existing_states, register_stack,
     set_stack_hidden, update_stack, vpc_registered,
 )
 from .stacks import (
-    ExpectedTopology, StackConfig, StackConfigError, StackId, StackList, StackSelection, StackSummary, VpcId, legacy_stack,
+    StackConfig, StackConfigError, StackId, StackList, StackSelection, StackSummary, legacy_stack,
     load_stack_registry, selected_stack, web_registry_path,
 )
 from .terraform_configurations import catalogue, configuration_modes
-from .terraform_runs import TerraformRunDetail, TerraformRunStore, TerraformRuns
 from .terraform_api import router as terraform_router
 from .terraform_ecs_cleanup import observe_ecs_cleanup
 from .terraform_source_api import router as terraform_source_router
 from .ansible_api import router as ansible_router
 from .deployments.releases import observe_releases
-from .terraform_topology import dashboard_topology
 from .traffic import Edge, TrafficSnapshot, discover_edges, example_edge, snapshot
 from .vmware import ScrapeTarget, VmwareInventory, inventory_from, scrape_targets
 
@@ -159,6 +152,12 @@ app.include_router(free_tier_router)
 app.include_router(console_release_router)
 app.include_router(audit_router, dependencies=[Depends(require_prod_audits)])
 app.include_router(terraform_router)
+app.include_router(terraform_history_router)
+app.include_router(topology_router)
+app.include_router(console_router)
+app.include_router(incident_router)
+app.include_router(progress_router)
+app.include_router(database_recovery_router)
 app.include_router(terraform_source_router)
 app.include_router(ansible_router)
 app.include_router(service_logs_router)
@@ -392,76 +391,6 @@ def patch_stack_visibility(stack_id: StackId, body: StackVisibility) -> StackVis
     return body
 
 
-@app.get("/api/stacks/{stack_id}/console/stream")
-async def deployment_console(stack_id: str, request: Request,
-                             last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
-                             after: int | None = Query(default=None, ge=0, le=MAX_CURSOR)):
-    if mode() != "prod":
-        raise error(409, "DEPLOY_CONSOLE_DISABLED", "운영 배포 콘솔은 prod 환경에서 연결됩니다.")
-    await asyncio.to_thread(selected_stack, stack_id)
-    if (directory := console_directory()) is None:
-        raise error(503, "DEPLOY_CONSOLE_UNCONFIGURED", "배포 콘솔 기록 디렉터리를 설정하세요.")
-    if last_event_id and (not re.fullmatch(r"[0-9]{1,19}", last_event_id) or int(last_event_id) > MAX_CURSOR):
-        raise error(400, "DEPLOY_CONSOLE_CURSOR_INVALID", "배포 콘솔 이벤트 ID를 확인하세요.")
-    spool = ConsoleSpool(spool_path(directory, stack_id))
-    cursor = int(last_event_id) if last_event_id else after
-    session_digest = getattr(request.state, "console_session_digest", None)
-
-    async def stream():
-        position = cursor
-        heartbeat = monotonic()
-        check_session_at = heartbeat + 5
-        yield f"retry: 1000\nevent: ready\ndata: {json.dumps({'stack_id': stack_id})}\n\n"
-        while not await request.is_disconnected():
-            if session_digest is not None and monotonic() >= check_session_at:
-                try:
-                    if not await asyncio.to_thread(session_is_active, session_digest):
-                        return
-                except HTTPException:
-                    return
-                check_session_at = monotonic() + 5
-            try:
-                reset, rows = await asyncio.to_thread(spool.read, position)
-            except sqlite3.Error as exc:
-                logger.warning("Deployment console read failed with %s", type(exc).__name__)
-                return
-            if reset:
-                yield 'event: reset\ndata: {"reason":"history_unavailable"}\n\n'
-            if rows:
-                for position, kind, payload in rows:
-                    yield f"id: {position}\nevent: {kind}\ndata: {payload}\n\n"
-                heartbeat = monotonic()
-                continue
-            if monotonic() - heartbeat >= 10:
-                yield ": keepalive\n\n"
-                heartbeat = monotonic()
-            await asyncio.sleep(0.35)
-
-    return StreamingResponse(stream(), media_type="text/event-stream", headers={
-        "Cache-Control": "no-store, no-transform", "X-Accel-Buffering": "no",
-    })
-
-
-@app.get("/api/stacks/{stack_id}/expected-topology", response_model=ExpectedTopology | None)
-def expected_topology(stack_id: str, response: Response) -> ExpectedTopology | None:
-    stack = selected_stack(stack_id)
-    response.headers["Cache-Control"] = "no-store"
-    if stack is None:
-        return None
-    if stack.expected_topology_file is None:
-        return dashboard_topology(stack)
-    try:
-        topology = ExpectedTopology.model_validate_json(stack.expected_topology_file.read_bytes())
-        if topology.stack_id != stack_id:
-            raise ValueError("Expected topology belongs to another stack")
-    except FileNotFoundError:
-        return None
-    except (OSError, ValueError):
-        raise error(503, "EXPECTED_TOPOLOGY_UNAVAILABLE", "스택의 Terraform 기대 구성 파일을 확인하세요.") from None
-    # Static expectations describe planned resources, not verified HTTPS destinations.
-    return topology.model_copy(update={"nginx_access": {}})
-
-
 @app.get("/api/stacks/{stack_id}/database-backup", response_model=DatabaseBackup)
 def database_backup(stack_id: str, response: Response) -> DatabaseBackup:
     stack = selected_stack(stack_id)
@@ -507,137 +436,6 @@ def vmware_targets() -> list[ScrapeTarget]:
     if not project:
         return []
     return scrape_targets(vmware_nodes(), project)
-
-
-def aws_scope(stack: StackConfig | None = None) -> tuple[str, str]:
-    if stack:
-        return stack.region, stack.project
-    region = os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION")
-    project = os.getenv("MGMT_AWS_PROJECT")
-    if not region or not project or not project.strip():
-        raise error(503, "AWS_SCOPE_MISSING", "Terraform과 같은 AWS 리전과 MGMT_AWS_PROJECT를 설정하세요.")
-    return region, project
-
-
-def incident_scope(stack: StackConfig | None = None) -> Scope:
-    if mode() == "dev":
-        return ("dev", stack.region, stack.project) if stack else ("dev", "", "")
-    return ("prod", *aws_scope(stack))
-
-
-def incident_store() -> IncidentStore:
-    try:
-        return IncidentStore(database_dsn())
-    except ValueError as exc:
-        raise error(503, "INCIDENT_DB_UNAVAILABLE", str(exc)) from None
-
-
-@app.get("/api/incidents", response_model=list[Incident])
-def incidents(response: Response, stack: StackSelection, vpc_id: str | None = None) -> list[Incident]:
-    scope = incident_scope(stack)
-    response.headers["Cache-Control"] = "no-store"
-    return incident_store().list_incidents(scope, vpc_id=vpc_id)
-
-
-@app.get("/api/incidents/{incident_id}", response_model=IncidentDetail)
-def incident_detail(incident_id: UUID, response: Response, stack: StackSelection, vpc_id: str | None = None) -> IncidentDetail:
-    scope = incident_scope(stack)
-    store = incident_store()
-    result = store.detail(scope, incident_id, vpc_id=vpc_id)
-    if result is None:
-        raise error(404, "INCIDENT_NOT_FOUND", "이 환경에서 사고 기록을 찾지 못했습니다.")
-    response.headers["Cache-Control"] = "no-store"
-    node_id = result.incident.target_id
-    if scope[0] == "dev":
-        result.cce = store.demo_cce(node_id)
-        return result
-    try:
-        node = (load_settings(stack) if stack else load_settings()).nodes.get(node_id)
-        audit = AuditStore(store.dsn).current_detail(node_id, node) if node else None
-    except (AuditUnavailable, psycopg.Error) as exc:
-        logger.warning("Incident CCE query failed with %s", type(exc).__name__)
-        result.cce_unavailable = True
-        return result
-    if audit and audit.report and audit.finished_at:
-        counts = Counter(finding.status for finding in audit.report.findings if finding.assessment != 'not_applicable')
-        result.cce = IncidentCce(node_id=node_id, checked_at=audit.finished_at, passed=counts['pass'],
-                                 failed=counts['fail'], unknown=counts['unknown'])
-    return result
-
-
-@app.get("/api/operations/runs", response_model=OperationRuns)
-def operation_runs(response: Response, vpc_id: str = Query(min_length=1)) -> OperationRuns:
-    response.headers["Cache-Control"] = "no-store"
-    location = os.getenv("MGMT_ANSIBLE_PROGRESS_DIR", "").strip()
-    try:
-        runs = read_operation_runs(Path(location), vpc_id) if location else []
-    except OSError:
-        raise error(503, "OPERATION_RUNS_UNAVAILABLE", "Ansible 실행 진행 기록을 읽지 못했습니다.") from None
-    return OperationRuns(runs=runs)
-
-
-def terraform_history(stack_id: str) -> TerraformRunStore:
-    if mode() != "prod":
-        raise error(409, "TERRAFORM_HISTORY_DISABLED", "운영 Terraform 이력은 prod 환경에서 연결됩니다.")
-    selected_stack(stack_id)
-    try:
-        return TerraformRunStore(database_dsn())
-    except ValueError as exc:
-        raise error(503, "TERRAFORM_HISTORY_UNAVAILABLE", str(exc)) from None
-
-
-@app.get("/api/stacks/{stack_id}/terraform/runs", response_model=TerraformRuns)
-def terraform_runs(stack_id: str, response: Response, limit: int = Query(default=25, ge=1, le=100)) -> TerraformRuns:
-    response.headers["Cache-Control"] = "no-store"
-    return TerraformRuns(runs=terraform_history(stack_id).list(stack_id, limit))
-
-
-@app.get("/api/stacks/{stack_id}/terraform/runs/{run_id}", response_model=TerraformRunDetail)
-def terraform_run(stack_id: str, run_id: UUID, response: Response) -> TerraformRunDetail:
-    run = terraform_history(stack_id).detail(stack_id, run_id)
-    if run is None:
-        raise error(404, "TERRAFORM_RUN_NOT_FOUND", "이 스택에서 Terraform 실행을 찾지 못했습니다.")
-    response.headers["Cache-Control"] = "no-store"
-    return run
-
-
-@app.get("/api/database/recovery", response_model=RecoveryStatus | None)
-def database_recovery(response: Response, stack: StackSelection, vpc_id: str | None = None) -> RecoveryStatus | None:
-    if mode() != "prod":
-        raise error(409, "RECOVERY_DISABLED", "운영 DB 복구 상태는 prod 환경에서 연결됩니다.")
-    region, project = aws_scope(stack)
-    response.headers["Cache-Control"] = "no-store"
-    location = recovery_status_location(stack)
-    if not location:
-        return None
-    try:
-        status = read_recovery_status(location)
-    except (OSError, ValueError):
-        raise error(503, "RECOVERY_STATUS_UNAVAILABLE", "DB 복구 실행 기록을 읽지 못했습니다.") from None
-    return status if status and (status.region, status.project) == (region, project) and (vpc_id is None or status.vpc_id == vpc_id) else None
-
-
-@app.get("/api/database/recovery-watch", response_model=RecoveryWatch | None)
-def database_recovery_watch(response: Response, stack: StackSelection, vpc_id: str | None = None) -> RecoveryWatch | None:
-    if mode() != "prod":
-        raise error(409, "RECOVERY_DISABLED", "운영 DB 복구 감시 상태는 prod 환경에서 연결됩니다.")
-    region, project = aws_scope(stack)
-    response.headers["Cache-Control"] = "no-store"
-    location = recovery_status_location(stack)
-    if not location:
-        return None
-    try:
-        watch = read_recovery_watch(location.with_name(WATCH_FILENAME))
-    except (OSError, ValueError):
-        raise error(503, "RECOVERY_WATCH_UNAVAILABLE", "DB 복구 감시 기록을 읽지 못했습니다.") from None
-    return watch if watch and (watch.region, watch.project) == (region, project) and (vpc_id is None or watch.vpc_id == vpc_id) else None
-
-
-def recovery_status_location(stack: StackConfig | None) -> Path | None:
-    if stack and not stack.legacy:
-        return stack.recovery_status_file
-    location = os.getenv("MGMT_DB_RECOVERY_STATUS_FILE")
-    return Path(location) if location else None
 
 
 @app.get("/api/inventory/aws", response_model=AwsInventory)

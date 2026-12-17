@@ -1,20 +1,18 @@
 import { LoadingRows } from '../../components/PanelLoading'
 import { ManualRecoveryControl } from '../recovery/ManualRecoveryControl'
 import { recoveryActionForDetails } from '../recovery/manualRecovery'
-import { Activity, ChevronDown, Cloud, ExternalLink, RefreshCw, Server, ShieldCheck, TriangleAlert } from 'lucide-react'
+import { Cloud, RefreshCw, TriangleAlert } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import { albStatus } from './albTargetStatus'
-import { catalogHasChecks, useAuditCatalog } from '../audit/auditApi'
+import { useAuditCatalog } from '../audit/auditApi'
 import type { AuditScope } from '../audit/auditApi'
 import { FailoverDemo } from '../incidents/FailoverDemo'
 import type { DemoRun, Workload } from '../incidents/FailoverDemo'
 import { nodeObservation } from '../incidents/failoverScope'
 import { fetchAwsInventory } from '../../observations/awsInventory'
-import type { AwsInstance, AwsInventory, AwsSubnet } from '../../observations/awsInventory'
+import type { AwsInstance, AwsInventory } from '../../observations/awsInventory'
 import { databaseEvidence } from './databaseEvidence'
 import { useDatabaseBackup } from '../../observations/databaseBackup'
-import type { DatabaseEvidence } from './databaseEvidence'
 import { ArchitectureMap, NetworkInspector } from './ArchitectureMap'
 import type { ResourceSelection } from './ArchitectureMap'
 import { OverviewWorkbench } from './OverviewWorkbench'
@@ -32,11 +30,9 @@ import type { ManagedStack } from '../stacks/stackScope'
 import { fetchNodeOverview } from '../../observations/metricsData'
 import { startPolling } from '../../observations/polling'
 import { nodeRequestActivity } from '../../observations/requestActivity'
-import type { NodeRequestActivity } from '../../observations/requestActivity'
 import { useRequestActivity } from '../../observations/useRequestActivity'
-import { compareAvailabilityZones, computeStatus, isMonitoringWitness, monitoringConnectionStatus, monitoringForNode, monitoringStatus, serviceObservationsForDisplay, serviceStatus } from '../monitoring/monitoringStatus'
+import { compareAvailabilityZones, computeStatus, isMonitoringWitness, monitoringForNode, serviceObservationsForDisplay, serviceStatus } from '../monitoring/monitoringStatus'
 import type { DeploymentObservation, MonitoringObservation, NodeStatus, NodeStatuses } from '../monitoring/monitoringStatus'
-import { NodeStatusList } from './TopologyNodeCard'
 import { useOperationRuns } from '../ansible/OperationRunsPanel'
 import { InfrastructureConsole } from '../../InfrastructureConsole'
 import type { DestroyConsoleUpdate } from '../../InfrastructureConsole'
@@ -48,192 +44,17 @@ import { ProvisioningPanel } from '../terraform/ProvisioningPanel'
 import { needsProvisioningWatch, provisioningPollInterval } from '../terraform/provisioningTimeline'
 import { RecoveryPanel } from '../incidents/RecoveryPanel'
 import { useRecoveryStatus } from '../incidents/recoveryStatus'
-import type { RecoveryPhase } from '../incidents/recoveryStatus'
 import { healthForVpc, healthPollInterval, useServiceHealth } from '../../observations/serviceHealth'
-import type { ServiceObservation } from '../../observations/serviceHealth'
-import { formatDateTimeWithSeconds, formatTime } from '../../utils/time'
+import { formatTime } from '../../utils/time'
 import { useNginxRecovery } from '../incidents/nginxRecovery'
-import type { NginxNode } from '../incidents/nginxRecovery'
 import { useAlbTraffic } from '../../observations/trafficData'
 import type { AlbTarget } from '../../observations/trafficData'
-import { ResourceMark, WorkloadMark } from '../../components/visuals'
-import type { ResourceStatus, Tone } from '../../components/visuals'
+import { WorkloadMark } from '../../components/visuals'
+import type { ResourceStatus } from '../../components/visuals'
 import { folderNginxAccess, nginxAccess } from './nginxAccess'
-import { runningServiceNames, serviceNames } from './workloadIdentity'
-
-const serviceStates = {
-  healthy: { label: '정상', tone: 'good' },
-  unhealthy: { label: '응답 확인 실패', tone: 'bad' },
-  unknown: { label: '미확인', tone: 'muted' },
-} satisfies Record<ServiceObservation['state'], { label: string; tone: Tone }>
-
-const collectorStates = {
-  healthy: { label: '응답 확인', tone: 'good' },
-  unhealthy: { label: '연결 실패', tone: 'bad' },
-  unknown: serviceStates.unknown,
-} satisfies Record<ServiceObservation['state'], { label: string; tone: Tone }>
-
-function collectorStatus(services: ServiceObservation[]): ResourceStatus {
-  const checks = services.filter(({ kind }) => kind === 'collector')
-  if (checks.some(({ state }) => state === 'unhealthy')) return collectorStates.unhealthy
-  return checks.length > 0 && checks.every(({ state }) => state === 'healthy') ? collectorStates.healthy : collectorStates.unknown
-}
-
-function MonitoringServiceMarks({ services }: { services: readonly ServiceObservation[] }) {
-  return <ul className="console-monitoring-services">
-    {services.map(({ name, state }) => {
-      const [label] = serviceNames([name])
-      return <li key={name}>
-        <WorkloadMark names={[label ?? name]} />
-        <strong>{label ?? name}</strong>
-        <ResourceMark status={state === 'healthy' ? { label: '응답 확인', tone: 'good' } : serviceStates[state]} />
-      </li>
-    })}
-  </ul>
-}
-
-type DatabaseCheck = DatabaseEvidence['checks'][number]
-
-const databaseCheckStates = {
-  connected: { label: 'DB 조회 성공', tone: 'good' },
-  unavailable: { label: 'DB 조회 실패', tone: 'bad' },
-  unidentified: { label: 'DB 대상 미확인', tone: 'muted' },
-} satisfies Record<DatabaseCheck['state'], { label: string; tone: Tone }>
-
-const recoveryNodeStates: Record<RecoveryPhase, { label: string; tone: Tone }> = {
-  restoring: { label: '복원 중', tone: 'blue' },
-  restore_failed: { label: '복원 실패', tone: 'bad' },
-  switching_dns: { label: '복원 확인', tone: 'blue' },
-  dns_active: { label: '앱 연결 대기', tone: 'blue' },
-  dns_observed: { label: '앱 연결 대기', tone: 'blue' },
-  dns_failed: { label: '전환 확인 필요', tone: 'bad' },
-}
-
-function NginxConnect({ url }: { url: string }) {
-  return <button type="button" className="btn btn-solid ops-button console-nginx-connect"
-    onClick={() => window.open(url, '_blank', 'noopener,noreferrer')}>접속<ExternalLink size={15} aria-hidden="true" /></button>
-}
-
-function InstanceDetails({ instance, subnet, statuses, requests, children, workloads, services, targets, nginxUrl, databaseEndpoint, databaseConnected, databaseCheck, recoveryPhase, healthError, nginx, audit, onAudit }: {
-  instance?: AwsInstance
-  subnet?: AwsSubnet
-  statuses?: NodeStatuses
-  requests?: NodeRequestActivity
-  children?: ReactNode
-  workloads: readonly string[]
-  services: ServiceObservation[]
-  targets: AlbTarget[]
-  nginxUrl?: string
-  databaseEndpoint?: AwsInventory['database_endpoint']
-  databaseConnected: boolean
-  databaseCheck?: DatabaseCheck
-  recoveryPhase?: RecoveryPhase
-  healthError?: string
-  nginx?: NginxNode
-  audit: ReturnType<typeof useAuditCatalog>
-  onAudit: (id: string, scope?: AuditScope) => void
-}) {
-  const witness = instance && isMonitoringWitness(instance)
-  const monitoringNode = instance?.role === 'monitoring'
-  const monitoringChecks = monitoringNode ? services.filter(({ kind }) => kind === 'service') : []
-  const checks = instance?.aws_status_checks
-  const enrolled = audit.catalog?.targets.some(({ id }) => id === instance?.id) ?? false
-  let auditHint: string | undefined
-  if (audit.error) auditHint = '점검 설정 확인 필요'
-  else if (!audit.catalog) auditHint = '점검 대상 조회 중'
-  else if (!enrolled) auditHint = '점검 대상 등록 대기'
-  else if (!audit.catalog.ready) auditHint = audit.catalog.repositories?.some(({ source }) => source)
-    ? '실행할 점검 항목이 없습니다.' : 'Git 스크립트 동기화 필요'
-  const nginxScope = enrolled && workloads.includes('NGINX') ? audit.catalog?.scopes?.find(({ id }) => id === 'nginx') : undefined
-  const facts = instance ? [
-    ...(checks?.status === 'observed' ? [
-      { label: 'AWS 시스템 검사', value: checks.system },
-      { label: 'AWS 인스턴스 검사', value: checks.instance },
-    ] : []),
-    ...(targets.length > 0 ? [{ label: 'ALB 대상 상태', value: targets.map((target) => albStatus(target).label).join(' · ') }] : []),
-    ...(databaseCheck ? [{ label: 'DB 연결', value: databaseCheckStates[databaseCheck.state].label }] : []),
-    ...(recoveryPhase ? [{ label: 'DB 복구', value: recoveryNodeStates[recoveryPhase].label }] : []),
-    ...(databaseConnected ? [{ label: 'PostgreSQL', value: '앱 연결 확인' }] : []),
-    ...(databaseEndpoint && workloads.includes('PostgreSQL') ? [{ label: '사설 DB 접속 주소', value: `${databaseEndpoint.hostname}:${databaseEndpoint.port}` }] : []),
-    { label: '인스턴스 ID', value: instance.id },
-    { label: '가용 영역', value: instance.availability_zone },
-    { label: '서브넷', value: subnet?.name ?? instance.subnet_id },
-    ...(subnet?.name ? [{ label: '서브넷 ID', value: instance.subnet_id }] : []),
-    { label: 'CIDR', value: subnet?.cidrs.join(' · ') },
-    { label: '유형', value: instance.instance_type },
-    { label: '프라이빗 IP', value: instance.private_ip },
-  ] : []
-
-  return (
-    <div className="console-inspector-body">
-      {instance && <div className="console-selected-service">
-        <WorkloadMark names={workloads} /><div><h3>{workloads.join(' · ') || 'EC2'}</h3><p>{instance.name ?? instance.id}</p></div>
-        {workloads.length > 0 && <span className="flow-compute-label">EC2</span>}
-        {nginxUrl && <NginxConnect url={nginxUrl} />}
-      </div>}
-      {instance ? (
-        <div className="live-instance-details console-live-detail">
-          {statuses && <NodeStatusList detail compute="EC2" statuses={statuses} requests={requests} />}
-          {children}
-          {!witness && <>
-          {monitoringNode ? <section className="live-services" aria-labelledby="monitoring-service-checks-title">
-            <header><h3 id="monitoring-service-checks-title">모니터링 서비스</h3></header>
-            {monitoringChecks.length > 0 ? <MonitoringServiceMarks services={monitoringChecks} />
-              : <p className="live-empty">{healthError ?? '확인된 응답이 없습니다.'}</p>}
-          </section> : <dl className="console-detail-checks">
-            <div><dt>지표 수집기</dt><dd><ResourceMark status={collectorStatus(services)} /></dd></div>
-          </dl>}
-          <div className="instance-audit-actions">
-            <button className="btn btn-outline ops-button" type="button" disabled={!enrolled}
-              aria-describedby={auditHint ? 'instance-audit-hint' : undefined} onClick={() => onAudit(instance.id)}><ShieldCheck size={16} aria-hidden="true" />이 서버 점검</button>
-            {nginxScope && <button className="btn btn-outline ops-button" type="button" disabled={!catalogHasChecks(audit.catalog, nginxScope.id)}
-              onClick={() => onAudit(instance.id, nginxScope.id)}>Nginx 점검</button>}
-            {auditHint && <small id="instance-audit-hint" className="subtle" role="status" title={audit.error}>{auditHint}</small>}
-          </div></>}
-          <details className="detail-disclosure">
-            <summary>{witness ? 'EC2·네트워크 정보' : '서비스·네트워크 정보'} <ChevronDown size={16} aria-hidden="true" /></summary>
-            {instance.name === null && <p className="subtle">Name 태그 없음</p>}
-            {!witness && !monitoringNode && <section className="live-services" aria-labelledby="service-checks-title">
-              <header>
-                <h3 id="service-checks-title">헬스체크 대상</h3>
-                <span className="subtle">{healthPollInterval / 1000}초마다 조회</span>
-              </header>
-              {services.length > 0 && (
-                <ul>{services.map((service) => {
-                  const collector = service.kind === 'collector'
-                  const check = (collector ? collectorStates : serviceStates)[service.state]
-                  const scope = enrolled && !collector && service.state === 'healthy'
-                    && audit.catalog?.scopes?.find(({ service: name }) => name === service.name)
-                  return <li key={`${service.kind}:${service.name}`}>
-                    <span>{collector && '수집기 · '}{service.name}</span>
-                    <span className="live-service-actions">
-                      <ResourceMark status={check} />
-                      {scope && scope.id !== nginxScope?.id && <button className="btn btn-text ops-button live-service-audit" type="button"
-                        disabled={!catalogHasChecks(audit.catalog, scope.id)}
-                        title={`${service.name} 점검`} aria-label={`${service.name} 점검`} onClick={() => onAudit(instance.id, scope.id)}>
-                        <ShieldCheck size={16} aria-hidden="true" />
-                      </button>}
-                    </span>
-                  </li>
-                })}</ul>
-              )}
-              {nginx && <dl className="console-detail-checks">
-                <div><dt>Linux 자동 재시작 (systemd)</dt><dd>{nginx.restarts}회</dd></div>
-                <div><dt>Linux 재시작 관측 시각</dt><dd>{nginx.last_restart_at
-                  ? <time dateTime={nginx.last_restart_at}>{formatDateTimeWithSeconds(Date.parse(nginx.last_restart_at))}</time>
-                  : '관측 기록 없음'}</dd></div>
-                <div><dt>Nginx 표본 시각</dt><dd><time dateTime={nginx.observed_at}>{formatDateTimeWithSeconds(Date.parse(nginx.observed_at))}</time></dd></div>
-              </dl>}
-              {instance.role === 'web' && !nginx && <p className="subtle">Nginx 재시작 정보 없음</p>}
-              {!services.some(({ kind }) => kind !== 'collector') && <p className="live-empty">{healthError ?? '수집된 서비스 상태 없음'}</p>}
-            </section>}
-            <dl>{facts.map(({ label, value }) => <div key={label}><dt>{label}</dt><dd className="mono">{value || '—'}</dd></div>)}</dl>
-          </details>
-        </div>
-      ) : <p className="subtle">조회된 인스턴스가 없습니다.</p>}
-    </div>
-  )
-}
+import { runningServiceNames } from './workloadIdentity'
+import { InstanceDetails, NginxAccessButton } from './components/InstanceDetails'
+import { InventorySummary, StackMonitoring } from './components/OverviewSummary'
 
 type InventoryState = { inventory?: AwsInventory; loading: boolean; error?: string }
 type OverviewHeaderState = { stackId?: string; awsVersion: number; inventory?: AwsInventory; loading: boolean }
@@ -572,7 +393,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
         {folderLinks.map(({ id, url }) => <div key={id} className="console-selected-service">
           <WorkloadMark names={['NGINX']} />
           <div><h3>NGINX</h3><p>{id}</p></div>
-          <NginxConnect url={url} />
+          <NginxAccessButton url={url} />
         </div>)}
       </section>}
       {!terraformOnly && <>
@@ -640,52 +461,4 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
       </div>
     </>
   )
-}
-
-function StackMonitoring({ infrastructure, zones, hasVpc, failed }: {
-  infrastructure: ResourceStatus; zones: [string, MonitoringObservation][]; hasVpc: boolean; failed: boolean
-}) {
-  return <section className="card panel console-stack-observation" aria-label="인프라 및 모니터링 상태">
-    <div className="console-observation-state"><Cloud size={16} aria-hidden="true" /><strong>{infrastructure.label}</strong>
-      <span aria-hidden="true"><ResourceMark status={infrastructure} /></span></div>
-    {hasVpc && (zones.length ? <ul className="console-observation-zones" aria-label="가용 영역별 모니터링">
-      {zones.map(([zone, observation]) => <li className="console-observation-state" key={zone}>
-        <code title={zone}>AZ {zone.slice(-1).toUpperCase()}</code>
-        <ResourceMark status={monitoringConnectionStatus(observation)} />
-        <ResourceMark status={monitoringStatus[observation.status]} />
-      </li>)}
-    </ul> : <span className="console-observation-state"><Activity size={16} aria-hidden="true" />
-        {failed ? '모니터링 조회 불가' : '모니터링 상태 확인 대기'}
-    </span>)}
-  </section>
-}
-
-function InventorySummary({ health, services, observed, loading }: {
-  health: NodeStatus[]; services: NodeStatus[]; observed: boolean; loading: boolean
-}) {
-  const total = health.length
-  const awaiting: ResourceStatus | undefined = observed ? undefined : loading
-    ? { label: 'AWS 서버 요약 조회 중', tone: 'blue' } : { label: 'AWS 서버 미확인', tone: 'muted' }
-
-  return (
-    <section className="summary-strip overview-summary console-live-summary" aria-label="운영 요약" aria-busy={loading}>
-      <section className="stat">
-        <h2><Server size={16} aria-hidden="true" />AWS 인스턴스</h2>
-        <div className="console-summary-reading"><strong>{observed ? `${total}대` : '—'}</strong></div>
-      </section>
-      <SummaryCheck title="AWS EC2 검사" icon={<Server size={16} aria-hidden="true" />} checks={health} awaiting={awaiting} />
-      <SummaryCheck title="서비스 응답" icon={<Activity size={16} aria-hidden="true" />} checks={services} awaiting={awaiting} />
-    </section>
-  )
-}
-
-function SummaryCheck({ title, icon, checks, awaiting }: { title: string; icon: ReactNode; checks: NodeStatus[]; awaiting?: ResourceStatus }) {
-  const good = checks.filter(({ tone }) => tone === 'good').length
-  const failed = checks.find(({ tone }) => tone === 'bad')
-  const status: ResourceStatus = failed ? { ...failed, tone: 'bad' }
-    : good && good === checks.length ? { label: '전체 확인', tone: 'good' } : { label: '일부 또는 전체 확인 대기', tone: 'muted' }
-  return <section className="stat">
-    <h2>{icon}{title}</h2>
-    <div className="console-summary-reading"><strong>{awaiting ? '—' : `${good} / ${checks.length}`}</strong><ResourceMark status={awaiting ?? status} /></div>
-  </section>
 }

@@ -107,7 +107,7 @@ def running_state(store, stack, vpc, runner):
     return state.digest
 
 
-def note(store, row, reason, latest=None):
+def record_release_check(store, row, reason, latest=None):
     with store.transaction(write=True) as db:
         db.execute("""UPDATE app_releases SET checked=?, latest=coalesce(?,latest), reason=?
             WHERE stack=? AND vpc=? AND role=? AND version=? AND enabled=1""",
@@ -160,7 +160,7 @@ def reconcile(store, cache):
                     sqlite3.Error, psycopg.Error, ValueError, OSError):
                 reason = "release_waiting"
         if reason != item["reason"] or role in refreshed or (latest and latest != item["current"] and not reason):
-            note(store, row, reason, latest)
+            record_release_check(store, row, reason, latest)
 
 
 async def observe_releases():

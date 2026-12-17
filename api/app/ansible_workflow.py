@@ -440,88 +440,8 @@ def public_release(version: str, manifest: dict) -> dict:
     return {"version": version, "source": manifest["source"], "images": images}
 
 
-class DeploymentStore:
-    def __init__(self, directory):
-        self.path = Path(directory) / "workspace.sqlite3"
-        with self.transaction(write=True) as connection:
-            connection.execute("""CREATE TABLE IF NOT EXISTS deployments (
-                id TEXT PRIMARY KEY, stack TEXT NOT NULL, request TEXT NOT NULL,
-                revision TEXT NOT NULL, retry_of TEXT, status TEXT NOT NULL,
-                started TEXT NOT NULL, updated TEXT NOT NULL, events TEXT NOT NULL DEFAULT '[]',
-                vpc TEXT, vpn TEXT, source_kind TEXT NOT NULL DEFAULT 'approved', UNIQUE(stack, request)
-            )""")
-            columns = {row["name"] for row in connection.execute("PRAGMA table_info(deployments)")}
-            if "source_kind" not in columns:
-                connection.execute("ALTER TABLE deployments ADD COLUMN source_kind TEXT NOT NULL DEFAULT 'approved'")
-            if "action" not in columns:
-                connection.execute("ALTER TABLE deployments ADD COLUMN action TEXT NOT NULL DEFAULT 'start'")
-            if "state_digest" not in columns:
-                connection.execute("ALTER TABLE deployments ADD COLUMN state_digest TEXT")
-            if "source_files" not in columns:
-                connection.execute("ALTER TABLE deployments ADD COLUMN source_files TEXT")
-            connection.execute("""CREATE TABLE IF NOT EXISTS console_releases (
-                sequence INTEGER PRIMARY KEY, confirmed_at TEXT NOT NULL, release TEXT NOT NULL
-            )""")
-            connection.execute("""CREATE TABLE IF NOT EXISTS app_releases (
-                stack TEXT NOT NULL, vpc TEXT NOT NULL, role TEXT NOT NULL,
-                enabled INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL DEFAULT 0,
-                current TEXT, previous TEXT, latest TEXT, attempted TEXT, checked TEXT,
-                reason TEXT, PRIMARY KEY(stack,vpc,role)
-            )""")
-            connection.execute("""CREATE INDEX IF NOT EXISTS delivery_history
-                ON deployments(stack, vpc, source_kind, started DESC)""")
-            connection.execute("""CREATE TABLE IF NOT EXISTS service_observations (
-                stack TEXT PRIMARY KEY, state_digest TEXT NOT NULL, observed_at TEXT NOT NULL,
-                vpc TEXT, state TEXT NOT NULL, code TEXT NOT NULL
-            )""")
-            connection.execute("""CREATE TABLE IF NOT EXISTS recovery_runs (
-                run_id TEXT PRIMARY KEY, stack TEXT NOT NULL, request TEXT NOT NULL,
-                account TEXT NOT NULL, vpc TEXT NOT NULL, instance_id TEXT NOT NULL,
-                role TEXT NOT NULL, action TEXT NOT NULL, status TEXT NOT NULL,
-                state_digest TEXT NOT NULL, targets TEXT NOT NULL, evidence TEXT NOT NULL,
-                created_at TEXT NOT NULL, updated_at TEXT NOT NULL, code TEXT NOT NULL,
-                UNIQUE(stack, request)
-            )""")
-            connection.execute("""CREATE INDEX IF NOT EXISTS recovery_runs_stack
-                ON recovery_runs(stack, created_at DESC)""")
-            recovery_columns = {row["name"] for row in connection.execute("PRAGMA table_info(recovery_runs)")}
-            if "trigger_kind" not in recovery_columns:
-                connection.execute("ALTER TABLE recovery_runs ADD COLUMN trigger_kind TEXT NOT NULL DEFAULT 'manual'")
-            if "policy_revision" not in recovery_columns:
-                connection.execute("ALTER TABLE recovery_runs ADD COLUMN policy_revision INTEGER")
-            connection.execute("""CREATE TABLE IF NOT EXISTS recovery_events (
-                run_id TEXT NOT NULL, at TEXT NOT NULL, code TEXT NOT NULL
-            )""")
-            connection.execute("""CREATE INDEX IF NOT EXISTS recovery_event_run ON recovery_events(run_id)""")
-            connection.execute("""CREATE TRIGGER IF NOT EXISTS recovery_event_insert AFTER INSERT ON recovery_runs
-                BEGIN INSERT INTO recovery_events VALUES (NEW.run_id, NEW.created_at, NEW.code); END""")
-            connection.execute("""CREATE TRIGGER IF NOT EXISTS recovery_event_change AFTER UPDATE OF code ON recovery_runs
-                WHEN NEW.code <> OLD.code
-                BEGIN INSERT INTO recovery_events VALUES (NEW.run_id, NEW.updated_at, NEW.code); END""")
-            connection.execute("""CREATE TABLE IF NOT EXISTS recovery_workers (
-                stack TEXT PRIMARY KEY, observed_at TEXT NOT NULL
-            )""")
-            connection.execute("""CREATE TABLE IF NOT EXISTS auto_recovery_workers (
-                stack TEXT PRIMARY KEY, observed_at TEXT NOT NULL
-            )""")
-            connection.execute("""CREATE TABLE IF NOT EXISTS recovery_policies (
-                stack TEXT NOT NULL, vpc TEXT NOT NULL, instance_id TEXT NOT NULL,
-                auto_restart INTEGER NOT NULL, maintenance INTEGER NOT NULL, revision INTEGER NOT NULL,
-                PRIMARY KEY (stack, vpc, instance_id)
-            )""")
-
-            connection.execute("""CREATE TABLE IF NOT EXISTS recovery_drills (
-                run_id TEXT PRIMARY KEY, stack TEXT NOT NULL, request TEXT NOT NULL, vpc TEXT NOT NULL,
-                instance_id TEXT NOT NULL, account TEXT NOT NULL, role TEXT NOT NULL, state_digest TEXT NOT NULL,
-                targets TEXT NOT NULL, settings TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL,
-                status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-                samples TEXT NOT NULL DEFAULT '[]', stop INTEGER NOT NULL DEFAULT 0,
-                incident_at TEXT, recovery_id TEXT, code TEXT NOT NULL DEFAULT 'queued', UNIQUE(stack, request)
-            )""")
-            connection.execute("""CREATE INDEX IF NOT EXISTS drills_scope
-                ON recovery_drills(stack,vpc,instance_id,status)""")
-            connection.execute("""CREATE TABLE IF NOT EXISTS drill_workers (
-                stack TEXT PRIMARY KEY, observed_at TEXT NOT NULL)""")
+class _DrillRecords:
+    """복구 훈련의 접수부터 결과 기록까지 관리한다."""
 
     def drill_history(self, stack, vpc, instance=None):
         with self.transaction(write=True) as db:
@@ -619,39 +539,10 @@ class DeploymentStore:
                 db.execute("""UPDATE recovery_drills SET status=?,code=?,updated_at=?,samples=?,
                     incident_at=coalesce(incident_at,?) WHERE run_id=?""", (status, code, now(), encode(data), incident, rid))
 
-    @contextmanager
-    def transaction(self, write=False):
-        with closing(sqlite3.connect(self.path, timeout=10)) as connection, connection:
-            connection.row_factory = sqlite3.Row
-            if write:
-                connection.execute("BEGIN IMMEDIATE")
-            yield connection
 
-    @staticmethod
-    def response(row):
-        if row is None:
-            raise WorkflowError("deployment_not_found")
-        return {
-            "stack_id": row["stack"], "run_id": row["id"], "source_revision": row["revision"],
-            "source_kind": row["source_kind"], "retry_of": row["retry_of"], "status": row["status"],
-            "action": row["action"],
-            "created_at": row["started"], "updated_at": row["updated"], "vpc_id": row["vpc"],
-            "vpn_endpoint_id": row["vpn"], "events": json.loads(row["events"]),
-        }
 
-    def replay(self, stack, request, retry_of, action):
-        with self.transaction() as connection:
-            row = connection.execute("SELECT * FROM deployments WHERE stack=? AND request=?", (stack, request)).fetchone()
-        if row:
-            if (retry_of, action) != (row["retry_of"], row["action"]):
-                raise WorkflowError("idempotency_conflict")
-            return self.response(row)
-
-    def active(self, stack):
-        with self.transaction() as connection:
-            row = connection.execute("SELECT * FROM deployments WHERE stack=? AND status IN (?, ?)",
-                                     (stack, *RUNNING)).fetchone()
-        return self.response(row) if row else None
+class _RecoveryRecords:
+    """복구 정책, 실행 잠금과 서버별 복구 이력을 관리한다."""
 
     @staticmethod
     def _expire_recovery(connection):
@@ -903,6 +794,127 @@ class DeploymentStore:
                 connection.execute("""UPDATE recovery_drills SET status='recovered',updated_at=?
                     WHERE recovery_id=? AND status='waiting' AND EXISTS (
                     SELECT 1 FROM recovery_runs WHERE run_id=? AND status='succeeded')""", (now(), run_id, run_id))
+
+
+
+class DeploymentStore(_DrillRecords, _RecoveryRecords):
+    """호스트 워커와 API가 같은 SQLite 트랜잭션 경계를 사용한다."""
+
+    def __init__(self, directory):
+        self.path = Path(directory) / "workspace.sqlite3"
+        with self.transaction(write=True) as connection:
+            connection.execute("""CREATE TABLE IF NOT EXISTS deployments (
+                id TEXT PRIMARY KEY, stack TEXT NOT NULL, request TEXT NOT NULL,
+                revision TEXT NOT NULL, retry_of TEXT, status TEXT NOT NULL,
+                started TEXT NOT NULL, updated TEXT NOT NULL, events TEXT NOT NULL DEFAULT '[]',
+                vpc TEXT, vpn TEXT, source_kind TEXT NOT NULL DEFAULT 'approved', UNIQUE(stack, request)
+            )""")
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(deployments)")}
+            if "source_kind" not in columns:
+                connection.execute("ALTER TABLE deployments ADD COLUMN source_kind TEXT NOT NULL DEFAULT 'approved'")
+            if "action" not in columns:
+                connection.execute("ALTER TABLE deployments ADD COLUMN action TEXT NOT NULL DEFAULT 'start'")
+            if "state_digest" not in columns:
+                connection.execute("ALTER TABLE deployments ADD COLUMN state_digest TEXT")
+            if "source_files" not in columns:
+                connection.execute("ALTER TABLE deployments ADD COLUMN source_files TEXT")
+            connection.execute("""CREATE TABLE IF NOT EXISTS console_releases (
+                sequence INTEGER PRIMARY KEY, confirmed_at TEXT NOT NULL, release TEXT NOT NULL
+            )""")
+            connection.execute("""CREATE TABLE IF NOT EXISTS app_releases (
+                stack TEXT NOT NULL, vpc TEXT NOT NULL, role TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL DEFAULT 0,
+                current TEXT, previous TEXT, latest TEXT, attempted TEXT, checked TEXT,
+                reason TEXT, PRIMARY KEY(stack,vpc,role)
+            )""")
+            connection.execute("""CREATE INDEX IF NOT EXISTS delivery_history
+                ON deployments(stack, vpc, source_kind, started DESC)""")
+            connection.execute("""CREATE TABLE IF NOT EXISTS service_observations (
+                stack TEXT PRIMARY KEY, state_digest TEXT NOT NULL, observed_at TEXT NOT NULL,
+                vpc TEXT, state TEXT NOT NULL, code TEXT NOT NULL
+            )""")
+            connection.execute("""CREATE TABLE IF NOT EXISTS recovery_runs (
+                run_id TEXT PRIMARY KEY, stack TEXT NOT NULL, request TEXT NOT NULL,
+                account TEXT NOT NULL, vpc TEXT NOT NULL, instance_id TEXT NOT NULL,
+                role TEXT NOT NULL, action TEXT NOT NULL, status TEXT NOT NULL,
+                state_digest TEXT NOT NULL, targets TEXT NOT NULL, evidence TEXT NOT NULL,
+                created_at TEXT NOT NULL, updated_at TEXT NOT NULL, code TEXT NOT NULL,
+                UNIQUE(stack, request)
+            )""")
+            connection.execute("""CREATE INDEX IF NOT EXISTS recovery_runs_stack
+                ON recovery_runs(stack, created_at DESC)""")
+            recovery_columns = {row["name"] for row in connection.execute("PRAGMA table_info(recovery_runs)")}
+            if "trigger_kind" not in recovery_columns:
+                connection.execute("ALTER TABLE recovery_runs ADD COLUMN trigger_kind TEXT NOT NULL DEFAULT 'manual'")
+            if "policy_revision" not in recovery_columns:
+                connection.execute("ALTER TABLE recovery_runs ADD COLUMN policy_revision INTEGER")
+            connection.execute("""CREATE TABLE IF NOT EXISTS recovery_events (
+                run_id TEXT NOT NULL, at TEXT NOT NULL, code TEXT NOT NULL
+            )""")
+            connection.execute("""CREATE INDEX IF NOT EXISTS recovery_event_run ON recovery_events(run_id)""")
+            connection.execute("""CREATE TRIGGER IF NOT EXISTS recovery_event_insert AFTER INSERT ON recovery_runs
+                BEGIN INSERT INTO recovery_events VALUES (NEW.run_id, NEW.created_at, NEW.code); END""")
+            connection.execute("""CREATE TRIGGER IF NOT EXISTS recovery_event_change AFTER UPDATE OF code ON recovery_runs
+                WHEN NEW.code <> OLD.code
+                BEGIN INSERT INTO recovery_events VALUES (NEW.run_id, NEW.updated_at, NEW.code); END""")
+            connection.execute("""CREATE TABLE IF NOT EXISTS recovery_workers (
+                stack TEXT PRIMARY KEY, observed_at TEXT NOT NULL
+            )""")
+            connection.execute("""CREATE TABLE IF NOT EXISTS auto_recovery_workers (
+                stack TEXT PRIMARY KEY, observed_at TEXT NOT NULL
+            )""")
+            connection.execute("""CREATE TABLE IF NOT EXISTS recovery_policies (
+                stack TEXT NOT NULL, vpc TEXT NOT NULL, instance_id TEXT NOT NULL,
+                auto_restart INTEGER NOT NULL, maintenance INTEGER NOT NULL, revision INTEGER NOT NULL,
+                PRIMARY KEY (stack, vpc, instance_id)
+            )""")
+
+            connection.execute("""CREATE TABLE IF NOT EXISTS recovery_drills (
+                run_id TEXT PRIMARY KEY, stack TEXT NOT NULL, request TEXT NOT NULL, vpc TEXT NOT NULL,
+                instance_id TEXT NOT NULL, account TEXT NOT NULL, role TEXT NOT NULL, state_digest TEXT NOT NULL,
+                targets TEXT NOT NULL, settings TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL,
+                status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                samples TEXT NOT NULL DEFAULT '[]', stop INTEGER NOT NULL DEFAULT 0,
+                incident_at TEXT, recovery_id TEXT, code TEXT NOT NULL DEFAULT 'queued', UNIQUE(stack, request)
+            )""")
+            connection.execute("""CREATE INDEX IF NOT EXISTS drills_scope
+                ON recovery_drills(stack,vpc,instance_id,status)""")
+            connection.execute("""CREATE TABLE IF NOT EXISTS drill_workers (
+                stack TEXT PRIMARY KEY, observed_at TEXT NOT NULL)""")
+
+    @contextmanager
+    def transaction(self, write=False):
+        with closing(sqlite3.connect(self.path, timeout=10)) as connection, connection:
+            connection.row_factory = sqlite3.Row
+            if write:
+                connection.execute("BEGIN IMMEDIATE")
+            yield connection
+
+    @staticmethod
+    def response(row):
+        if row is None:
+            raise WorkflowError("deployment_not_found")
+        return {
+            "stack_id": row["stack"], "run_id": row["id"], "source_revision": row["revision"],
+            "source_kind": row["source_kind"], "retry_of": row["retry_of"], "status": row["status"],
+            "action": row["action"],
+            "created_at": row["started"], "updated_at": row["updated"], "vpc_id": row["vpc"],
+            "vpn_endpoint_id": row["vpn"], "events": json.loads(row["events"]),
+        }
+
+    def replay(self, stack, request, retry_of, action):
+        with self.transaction() as connection:
+            row = connection.execute("SELECT * FROM deployments WHERE stack=? AND request=?", (stack, request)).fetchone()
+        if row:
+            if (retry_of, action) != (row["retry_of"], row["action"]):
+                raise WorkflowError("idempotency_conflict")
+            return self.response(row)
+
+    def active(self, stack):
+        with self.transaction() as connection:
+            row = connection.execute("SELECT * FROM deployments WHERE stack=? AND status IN (?, ?)",
+                                     (stack, *RUNNING)).fetchone()
+        return self.response(row) if row else None
 
     def has_successful_start(self, stack, excluding):
         # A completed start can have created database credentials. A stop cannot.

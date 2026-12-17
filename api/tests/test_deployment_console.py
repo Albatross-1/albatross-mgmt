@@ -11,7 +11,7 @@ from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock, Mock, patch
 
 from app.deployment_console import ConsoleSpool, DashboardConsole, ansible_task_names, public_line, record, spool_path
-from app.main import deployment_console
+from app.deployments.console import deployment_console
 from app.terraform_execution import ExecutionError, TerraformExecutor
 
 
@@ -165,8 +165,8 @@ class DeploymentConsoleStreamTests(IsolatedAsyncioTestCase):
             request = SimpleNamespace(is_disconnected=AsyncMock(return_value=False),
                                       state=SimpleNamespace(console_session_digest=session_digest))
             with (patch.dict(os.environ, environment, clear=True),
-                  patch("app.main.monotonic", side_effect=[0, 5]),
-                  patch("app.main.session_is_active", return_value=False) as active):
+                  patch("app.deployments.console.monotonic", side_effect=[0, 5]),
+                  patch("app.deployments.console.session_is_active", return_value=False) as active):
                 response = await deployment_console("fixture-stack", request, last_event_id=None, after=None)
                 self.assertIn("event: ready", await anext(response.body_iterator))
                 with self.assertRaises(StopAsyncIteration):

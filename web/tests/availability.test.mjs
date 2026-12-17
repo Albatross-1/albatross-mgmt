@@ -18,7 +18,8 @@ test('ALB renders measured target health without inferring a failover', () => {
 test('Web details retain a fallback when only HTTP health is available', async () => {
   const { readFile } = await import('node:fs/promises')
   const source = await readFile(new URL('../src/features/overview/LiveOverview.tsx', import.meta.url), 'utf8')
-  assert.match(source, /instance\.role === 'web' && !nginx && <p[^>]*>Nginx 재시작 정보 없음<\/p>/)
+  const details = await readFile(new URL('../src/features/overview/components/InstanceDetails.tsx', import.meta.url), 'utf8')
+  assert.match(details, /instance\.role === 'web' && !nginx && <p[^>]*>Nginx 재시작 정보 없음<\/p>/)
   assert.match(source, /services=\{nodeServices\}/)
   assert.match(source, /nginxRecovery\.nodes\[instance\.id\]/)
 })

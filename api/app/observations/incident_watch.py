@@ -92,7 +92,7 @@ def instances(client, stack, known):
     return list(found.values())
 
 
-def points(row, now):
+def recent_percentage_samples(row, now):
     for stamp, raw in row["values"]:
         value = float(raw)
         if math.isfinite(value) and now - 120 <= stamp <= now and 0 <= value <= 100:
@@ -116,7 +116,7 @@ def add_workload_data(monitor, az, samples, rows, now):
             continue
         if metric == "service_health" and labels.get("service") != SERVICES.get(sample.node.role):
             continue
-        for stamp, value in points(row, now):
+        for stamp, value in recent_percentage_samples(row, now):
             series[ident, metric][stamp].add(value)
 
     for ident, sample in samples.items():
@@ -156,7 +156,7 @@ def observe_monitor(monitor, sample, now):
             if job not in targets or labels.get("instance") != targets[job]:
                 continue
             signal = MONITOR_SERVICES[job][0]
-            for stamp, value in points(row, now):
+            for stamp, value in recent_percentage_samples(row, now):
                 if value in (0, 1):
                     sample.readings.setdefault(signal, []).append(
                         Reading(stamp, "scrape_ok" if value else "scrape_failed", "Prometheus", value == 1))

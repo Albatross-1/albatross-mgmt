@@ -96,7 +96,7 @@ class AuditSourceTests(TestCase):
             "MGMT_AUDIT_REPO": str(self.repo), "MGMT_AUDIT_REVISION": self.initial,
             "MGMT_AUDIT_NODES": str(nodes), "MGMT_AUDIT_KNOWN_HOSTS": str(hosts), **remote_settings,
         }, clear=True))
-        self.store = self.enterContext(patch("app.audit_api.store")).return_value
+        self.store = self.enterContext(patch("app.audit_api.open_audit_store")).return_value
         self.store.has_pending_jobs.return_value = False
         self.client = self.enterContext(TestClient(app))
 

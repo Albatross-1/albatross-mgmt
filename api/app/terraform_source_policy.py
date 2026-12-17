@@ -29,13 +29,13 @@ class UnsupportedSource(ValueError):
     pass
 
 
-def blocks(mapping, name):
+def hcl_blocks(mapping, name):
     value = mapping.get(name, [])
     return value if isinstance(value, list) else [value]
 
 
-def labelled(mapping, name):
-    for group in blocks(mapping, name):
+def iter_labelled_blocks(mapping, name):
+    for group in hcl_blocks(mapping, name):
         for kind, entries in group.items():
             for label, settings in entries.items():
                 yield kind, label, settings
@@ -50,7 +50,7 @@ def provider_reference(value, allowed):
 def validate_meta(body, allowed):
     if "provider" in body:
         provider_reference(body["provider"], allowed)
-    for block in [body, *blocks(body, "lifecycle"), *blocks(body, "dynamic")]:
+    for block in [body, *hcl_blocks(body, "lifecycle"), *hcl_blocks(body, "dynamic")]:
         if block.keys() & {"action_trigger", "connection", "provisioner", "invoke"}:
             raise UnsupportedSource
 
@@ -60,16 +60,16 @@ def validate_execution_source(document, directory: Path, root: Path, *, protect_
     allowed_providers = FOLDER_PROVIDERS if terraform_only else PROVIDERS
     if not isinstance(document, dict) or document.keys() - DECLARATIONS:
         raise UnsupportedSource
-    for terraform in blocks(document, "terraform"):
+    for terraform in hcl_blocks(document, "terraform"):
         if terraform.keys() - {"required_providers", "required_version"}:
             raise UnsupportedSource
-        for providers in blocks(terraform, "required_providers"):
+        for providers in hcl_blocks(terraform, "required_providers"):
             for name, definition in providers.items():
                 if (name not in allowed_providers or not isinstance(definition, dict)
                         or definition.get("source") not in {f"hashicorp/{name}", f"registry.terraform.io/hashicorp/{name}"}
                         or definition.keys() - {"source", "version", "configuration_aliases"}):
                     raise UnsupportedSource
-    for group in blocks(document, "provider"):
+    for group in hcl_blocks(document, "provider"):
         for name, settings in group.items():
             for body in settings if isinstance(settings, list) else [settings]:
                 allowed = {"alias"}
@@ -79,7 +79,7 @@ def validate_execution_source(document, directory: Path, root: Path, *, protect_
                         allowed |= {"allowed_account_ids", "forbidden_account_ids"}
                 if name not in allowed_providers or body.keys() - allowed:
                     raise UnsupportedSource
-    for group in blocks(document, "module"):
+    for group in hcl_blocks(document, "module"):
         for body in group.values():
             source = body.get("source")
             if not isinstance(source, str) or not source.startswith(("./", "../")) or "${" in source:
@@ -90,7 +90,7 @@ def validate_execution_source(document, directory: Path, root: Path, *, protect_
             for key, value in body.get("providers", {}).items():
                 provider_reference(key, allowed_providers)
                 provider_reference(value, allowed_providers)
-    for kind, _, body in labelled(document, "resource"):
+    for kind, _, body in iter_labelled_blocks(document, "resource"):
         validate_meta(body, allowed_providers)
         if terraform_only and (kind == "null_resource" or kind.startswith(("random_", "time_"))):
             continue
@@ -103,9 +103,9 @@ def validate_execution_source(document, directory: Path, root: Path, *, protect_
         if protect_vpc and kind in EXTERNAL_VPC_RESOURCES:
             raise UnsupportedSource
     for name in ("removed", "import"):
-        for body in blocks(document, name):
+        for body in hcl_blocks(document, name):
             validate_meta(body, allowed_providers)
-    for kind, _, body in labelled(document, "data"):
+    for kind, _, body in iter_labelled_blocks(document, "data"):
         validate_meta(body, allowed_providers)
         if terraform_only and kind in FOLDER_AWS_DATA:
             continue
