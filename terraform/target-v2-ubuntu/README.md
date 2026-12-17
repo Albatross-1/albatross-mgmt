@@ -95,7 +95,7 @@ AZ A·C에 한 대씩 두던 모니터링 서버를 **AZ B(etcd witness와 같�
 ## 5. 주의사항
 
 - **AWS CLI를 snap으로 설치하지 마세요.** `recovery.py`는 `DynamicUser` systemd 서비스(읽기 전용 파일 시스템, 권한 제한)로 도는데, 이 안에서는 snap-confine이 실행되지 않습니다. 그러면 EC2 조회가 실패하고 Prometheus의 Telegraf 대상이 0개가 되어, 콘솔의 서버 지표와 서비스 상태가 "첫 수집 대기"에 머뭅니다.
-- **모니터링 user data 여유가 적습니다.** 모니터링 서버로 보내는 cloud-init은 압축 후 16KB가 한도입니다. Ubuntu는 AWS CLI 설치와 APT 설정이 더해져 Amazon보다 큽니다. 그래서 `recovery.py` 사본에서는 줄 끝 주석과 빈 줄도 뺍니다. 지금 남은 여유는 base64 기준 약 350자입니다. `monitoring/` 파일을 늘리면 `terraform test`의 `ubuntu_boot.tftest.hcl`이 먼저 실패하고 계획 단계의 사전 조건도 막습니다. 설명은 단독 주석 줄로 적으세요. 단독 주석 줄은 서버 사본에서 빠집니다.
+- **모니터링 user data 여유가 적습니다.** 모니터링 서버로 보내는 cloud-init은 압축 후 16KB가 한도입니다. Ubuntu는 AWS CLI 설치와 APT 설정이 더해져 Amazon보다 큽니다. 그래서 `recovery.py` 사본에서는 줄 끝 주석과 빈 줄도 뺍니다. 2026-12-17 기준 크기는 21,140자로, 한도 21,800자까지 약 660자가 남았습니다(CPU·메모리 Telegram 알림을 넣기 전 20,516자). `monitoring/` 파일을 늘리면 `terraform test`의 `ubuntu_boot.tftest.hcl`이 먼저 실패하고 계획 단계의 사전 조건도 막습니다. 설명은 단독 주석 줄로 적으세요. 단독 주석 줄은 서버 사본에서 빠집니다.
 - **`monitoring/` 파일을 바꾸면 모니터링 서버가 교체됩니다.** 웹 콘솔은 교체가 들어간 적용을 막습니다. 이미 만든 환경은 지우고 다시 만드는 편이 가장 간단합니다.
 - **서비스 EC2는 부팅 설정이 바뀌어도 교체되지 않습니다.** `ami`, `user_data`는 변경을 무시합니다.
 - **재구성 직후 SSM 미등록은 부팅 때 자동으로 처리합니다.** 인프라를 새로 만든 직후 EC2 8대 중 1대가 SSM에 등록되지 않을 때가 있었습니다. Terraform이 IAM 역할과 인스턴스 프로파일을 만들자마자 EC2가 켜지면 SSM Agent가 자격 증명을 받지 못해 첫 등록에 실패합니다(`unable to acquire credentials`). 그 뒤로는 재시도 간격이 길어져 한참 Offline으로 남습니다. 웹은 "배포 대상 확인 중"에서 멈추고 서비스 가동과 삭제 전 DB 백업도 막혔습니다. 지금은 Web·API·DB와 etcd witness가 첫 부팅 때 `boot/ssm-ready.sh`를 별도 systemd 단위(`albatross-ssm-ready`)로 실행합니다. 이 스크립트는 IMDS에서 인스턴스 프로파일 자격 증명이 나올 때까지 10초마다, 최대 10분 동안 확인합니다. 자격 증명이 확인되면 SSM Agent를 한 번 재시작합니다. 10분이 지나도 자격 증명이 없으면 재시작하지 않고 끝내므로 부팅이나 Telegraf 설치를 막지 않습니다. 결과는 서버의 `/var/log/albatross-ssm-ready.log`와 `journalctl -t albatross-ssm-ready`에 남고 자격 증명 값은 기록하지 않습니다. 등록 상태는 `aws ssm describe-instance-information --region ap-northeast-2 --query "InstanceInformationList[].[InstanceId,PingStatus]" --output table`로 봅니다. 첫 부팅 설정이라 이미 만든 스택에는 인프라 삭제 후 다시 만들어야 적용됩니다. 모니터링 서버는 부팅 설정을 바꾸면 교체되므로 넣지 않았습니다.
@@ -108,7 +108,7 @@ terraform validate
 terraform test
 ```
 
-`tests/database_backup.tftest.hcl`은 Amazon 구성과 같은 백업 버킷 테스트입니다. 이 테스트는 SSH 공개 키 파일(`/opt/albatross/team-terraform.pub`)이나 개인 입력이 있는 환경에서 통과합니다. 키가 없는 곳에서는 `terraform test -var 'ssh_public_key=ssh-ed25519 AAAA... test'`처럼 테스트용 공개 키를 넘깁니다. `tests/ubuntu_boot.tftest.hcl`은 Ubuntu 전용 부팅 설정(user data 크기, APT HTTPS, `ubuntu` 사용자, Telegram 경로)을 확인합니다. `tests/ssm_ready.tftest.hcl`은 서비스·etcd EC2의 user data에 `ssm-ready.sh`와 runcmd 줄이 들어가는지 확인합니다. `tests/monitoring_az_b.tftest.hcl`은 모니터링이 AZ B에 한 대만 있는지, 그 서브넷이 기존 서브넷과 겹치지 않는지, 모든 서비스 EC2가 이 서버로 로그를 보내는지 확인합니다.
+`tests/database_backup.tftest.hcl`은 Amazon 구성과 같은 백업 버킷 테스트입니다. 이 테스트는 SSH 공개 키 파일(`/opt/albatross/team-terraform.pub`)이나 개인 입력이 있는 환경에서 통과합니다. 키가 없는 곳에서는 `terraform test -var 'ssh_public_key=ssh-ed25519 AAAA... test'`처럼 테스트용 공개 키를 넘깁니다. `tests/ubuntu_boot.tftest.hcl`은 Ubuntu 전용 부팅 설정(user data 크기, APT HTTPS, `ubuntu` 사용자, Telegram 경로)을 확인합니다. `tests/ssm_ready.tftest.hcl`은 서비스·etcd EC2의 user data에 `ssm-ready.sh`와 runcmd 줄이 들어가는지 확인합니다. `tests/monitoring_az_b.tftest.hcl`은 모니터링이 AZ B에 한 대만 있는지, 그 서브넷이 기존 서브넷과 겹치지 않는지, 모든 서비스 EC2가 이 서버로 로그를 보내는지 확인합니다. `tests/telegram_resource.tftest.hcl`은 CPU·메모리 Telegram 규칙 2개의 기준(65 초과, `for: 10s`)과, 서버(`name`)마다 묶는 resource 알림 길을 확인합니다.
 
 ## 7. 파일
 
