@@ -25,7 +25,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from app.ansible_workflow import (
-    BACKUP_REASONS, DELIVERY_SECONDS, INSTANCE_ID, MISSING_OBJECT, STOP_BACKUP_STEP, TEAM_VERSION,
+    BACKUP_REASONS, DELIVERY_SECONDS, INSTANCE_ID, ROLE_ACTION, MISSING_OBJECT, STOP_BACKUP_STEP, TEAM_VERSION,
     BackupError, BackupSkipped,
     DeploymentStore, WorkflowError, action_allowed, aws_backup_error, backups_disabled, create_backup, digest,
     ec2_checks_ok, last_stop_backup, manual_start_allowed, pinned_source, registered_backup_bucket, scoped_instance,
@@ -1551,6 +1551,139 @@ class Worker:
             if run["trigger_kind"] == "automatic" and state != "unhealthy":
                 raise Blocked("target_changed")
 
+    @staticmethod
+    def drill_peers(stack, run, outputs, groups):
+        hosts = outputs["deployment_inventory"]["value"]["all"]["children"][run["role"]]["hosts"]
+        peers = {value for ident, host in hosts.items() if ident != run["instance_id"]
+                 for value in (ident, host["ansible_host"])}
+        for group in groups:
+            result = stack.aws("elbv2", "describe-target-health", "--target-group-arn", group["arn"])
+            if not any(row["Target"]["Id"] in peers and row["Target"]["Port"] == group["port"]
+                       and row["TargetHealth"]["State"] == "healthy"
+                       for row in result["TargetHealthDescriptions"]):
+                return False
+        return True
+
+    @staticmethod
+    def db_context(stack, run, outputs, groups):
+        children = outputs["deployment_inventory"]["value"]["all"]["children"]
+        db = {node: host["ansible_host"] for kind in ("db", "db_standby")
+              for node, host in children[kind]["hosts"].items()}
+        if len(db) != 2 or run["instance_id"] not in db or len(groups) != 1:
+            raise Blocked("target_changed")
+        stack.patroni_members(run["vpc"], db)
+        other = next(node for node in db if node != run["instance_id"])
+        peer = stack.aws("ec2", "describe-instances", "--instance-ids", other)
+        scoped = scoped_instance(peer, other, run["account"], run["vpc"], stack.project, private_ip=db[other])
+        if not scoped or scoped[:2] != ("running", "db" if run["role"] == "db_standby" else "db_standby"):
+            raise Blocked("db_not_ready")
+        if run["trigger_kind"] == "drill":
+            group = groups[0]
+            if ({group["id"], group["peer"]} != set(db) or
+                    not Worker.db_writer_ok(stack, group)):
+                raise Blocked("db_not_ready")
+            leader = db[group["id"]]
+        else:
+            leader = db[other]
+        return {"db_peer": db[other], "db_leader": leader}
+
+    @staticmethod
+    def db_writer_ok(stack, group):
+        rows = stack.aws("elbv2", "describe-target-health", "--target-group-arn", group["arn"])
+        health = {row["Target"]["Id"]: row["TargetHealth"]["State"]
+                  for row in rows["TargetHealthDescriptions"] if row["Target"]["Port"] == 5432}
+        return health == {group["id"]: "healthy", group["peer"]: "unhealthy"}
+
+    def run_drill(self, stack, run, root, outputs, groups, db=None):
+        rid = run["run_id"]
+        settings = json.loads(run["settings"])
+        fault = run["kind"] == "fault"
+        policy = self.workspace.recovery_policy(stack.id, run["vpc"], run["instance_id"])
+        if (policy["revision"] != settings["revision"] or (not fault and not policy["maintenance"])
+                or settings["role"] != run["role"] or settings["kind"] != run["kind"]):
+            raise Blocked("auto_policy_changed")
+        if not db and (not self.recovery_targets_healthy(stack, groups) or not self.drill_peers(stack, run, outputs, groups)):
+            raise Blocked("drill_not_ready")
+
+        def invoke(op):
+            report = root / "progress" / "drill-result.json"
+            report.unlink(missing_ok=True)
+            result = self.exec_playbook(run, stack, root, "/trusted/lifecycle.yml", tag="drill", variables={
+                "lifecycle_hosts": "all", "lifecycle_action": "drill", "recovery_role": run["role"],
+                "recovery_instance": run["instance_id"], "drill_id": rid, "drill_op": op,
+                **(db or {}), "drill_cpu": settings["cpu"], "drill_memory": settings["memory"], "drill_seconds": settings["seconds"],
+            })
+            if result or not report.is_file():
+                raise Blocked("service_result_unknown")
+            return json.loads(report.read_bytes())
+
+        save = partial(self.workspace.drill_result, rid)
+        cancelled = partial(self.workspace.drill_cancelled, rid)
+        if fault:
+            sample = invoke("fault")
+            datetime.fromisoformat(sample["at"])
+            save("service_down", "waiting", sample, sample["at"])
+            return
+        if cancelled():
+            save("cancelled", "stopped")
+            return
+
+        def measure(op):
+            sample = invoke(op)
+            sample["alb"] = self.db_writer_ok(stack, groups[0]) if db else self.recovery_targets_healthy(stack, groups)
+            return sample
+
+        def incident(sample):
+            return sample["at"] if not sample["service"] or not sample["alb"] or sample["phase"] == "service_failed" else None
+
+        result = "safety"
+        baseline = None
+        deadline = time.monotonic() + settings["seconds"] + 20
+        try:
+            baseline = invoke("start")
+            baseline["alb"] = True
+            if baseline["phase"] == "refused":
+                save("insufficient_headroom", "failed")
+                return
+            save("started", sample=baseline)
+            while time.monotonic() < deadline:
+                if cancelled():
+                    result = "cancelled"
+                    break
+                sample = measure("poll")
+                save("sampling", sample=sample, incident=incident(sample))
+                if (incident(sample) or sample["phase"] in ("safety", "service_failed")
+                        or sample["cpu"] >= 95 or sample["memory"] >= 82
+                        or (not db and not self.drill_peers(stack, run, outputs, groups))):
+                    break
+                if sample["phase"] == "finished":
+                    result = "finished"
+                    break
+                for _ in range(6):
+                    if cancelled():
+                        break
+                    time.sleep(.4)
+        finally:
+            # Stop the bounded unit even if a poll or the ALB lookup failed.
+            if baseline is None or baseline.get("phase") != "refused":
+                final = measure("stop")
+
+        normalized = False
+        for attempt in range(4):
+            if attempt:
+                time.sleep(3)
+                final = measure("verify")
+            save("checking", sample=final, incident=incident(final))
+            if (final["phase"] == "stopped" and not incident(final)
+                    and final["memory"] <= min(75, baseline["memory"] + 6)
+                    and final["cpu"] <= min(85, baseline["cpu"] + 15)):
+                normalized = True
+                break
+        status = {"finished": "completed", "cancelled": "stopped", "safety": "safety"}[result]
+        if not normalized:
+            status = "waiting" if incident(final) else "verification_required"
+        save(result if normalized else "not_normalized", status)
+
     def recover_service(self, stack, run, outputs, private_ip, record):
         instance_id, vpc, role = run["instance_id"], run["vpc"], run["role"]
         if self.recovery_instance(stack, run, private_ip)[0] != "running":
@@ -1590,7 +1723,28 @@ class Worker:
                     raise Blocked("target_changed")
                 if not ec2_checks_ok(stack.aws("ec2", "describe-instance-status", "--instance-ids", instance_id), instance_id):
                     raise Blocked("ec2_checks_unhealthy")
-                self.check_recovery_targets(stack, run, private_ip, target_groups)
+                db = None
+                if role in ("db", "db_standby"):
+                    db = self.db_context(stack, run, outputs, target_groups)
+                else:
+                    self.check_recovery_targets(stack, run, private_ip, target_groups)
+                if run["trigger_kind"] == "drill":
+                    record("service_check")
+                    return self.run_drill(stack, run, root, outputs, target_groups, db)
+                if db:
+                    record("patroni_check")
+                    result = self.exec_playbook(run, stack, root, "/trusted/lifecycle.yml", tag="drill", variables={
+                        "lifecycle_hosts": "all", "lifecycle_action": "drill", "recovery_role": role,
+                        "recovery_instance": instance_id, "drill_id": run["run_id"], "drill_op": "join",
+                        "drill_cpu": 0, "drill_memory": 0, "drill_seconds": 0, **db,
+                    })
+                    report = progress / "drill-result.json"
+                    if result or not report.is_file():
+                        raise Blocked("service_result_unknown")
+                    outcome = json.loads(report.read_bytes()).get("code")
+                    if outcome not in ("already_healthy", "service_recovered"):
+                        raise Blocked("service_result_unknown")
+                    return outcome
                 record("service_check")
                 result = self.exec_playbook(run, stack, root, "/trusted/lifecycle.yml", tag="recovery", variables={
                     "lifecycle_hosts": "all", "lifecycle_action": "recover",
@@ -1616,13 +1770,19 @@ class Worker:
         stack = self.stacks[run["stack"]]
         run_id = run["run_id"]
         stage = "preflight"
+        drill = "kind" in run
+        if drill:
+            run = dict(run, action=ROLE_ACTION.get(run["role"]), trigger_kind="drill")
+        update = self.workspace.drill_result if drill else self.workspace.record_recovery
 
         def record(code):
             nonlocal stage
-            self.workspace.record_recovery(run_id, code)
+            update(run_id, code)
             stage = code
 
         try:
+            if drill and run["role"] not in ROLE_ACTION:
+                raise Blocked("target_unregistered")
             if not INSTANCE_ID.fullmatch(run["instance_id"]) or not action_allowed(run["role"], run["action"]):
                 raise Blocked("target_unregistered")
             with stack.reserve(wait=12):
@@ -1647,13 +1807,14 @@ class Worker:
                     code = self.recover_ec2(stack, run, private_ip, record)
                 else:
                     code = self.recover_service(stack, run, outputs, private_ip, record)
-                self.workspace.record_recovery(run_id, code, "succeeded")
+                if not drill:
+                    update(run_id, code, "succeeded")
         except (Blocked, OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
             code = str(exc) if isinstance(exc, Blocked) else "observation_failed"
             uncertain = (code in {"service_result_unknown", "ec2_checks_timeout", "target_health_timeout", "ansible_timeout"}
                          or (stage in {"ec2_start_requested", "ec2_checks_pending", "service_check", "target_health_pending"}
                              and code in {"aws_lookup_failed", "observation_failed"}))
-            self.workspace.record_recovery(run_id, code, "verification_required" if uncertain else "failed")
+            update(run_id, code, "verification_required" if uncertain or (drill and stage == "service_check") else "failed")
 
     def observe(self, stack):
         run = {"run_id": str(uuid4())}
@@ -1720,7 +1881,7 @@ def main():
                 if time.monotonic() >= next_refresh:
                     worker.observe_console_release()
                     worker.refresh_stacks(jobs)
-                    worker.workspace.recovery_heartbeat(worker.stacks, automatic=True)
+                    worker.workspace.recovery_heartbeat(worker.stacks, automatic=True, drills=True)
                     next_refresh = time.monotonic() + 5
                 for name in jobs.keys() - worker.stacks.keys():
                     if jobs[name].done():
@@ -1741,6 +1902,9 @@ def main():
                         jobs[name] = pool.submit(worker.deploy, run)
                         next_observation[name] = 0
                     elif run := worker.workspace.claim_recovery(name):
+                        jobs[name] = pool.submit(worker.recover, run)
+                        next_observation[name] = 0
+                    elif run := worker.workspace.claim_drill(name):
                         jobs[name] = pool.submit(worker.recover, run)
                         next_observation[name] = 0
                     elif time.monotonic() >= next_observation.get(name, 0):

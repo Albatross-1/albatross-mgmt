@@ -7,6 +7,9 @@ const phases = {
 
 // A returning node alone doesn't prove that traffic switched to another AZ.
 export function resultLabel(run: DemoRun): string {
+  if (run.kind === 'ec2' && run.manual_start && run.phase === 'restoring' && run.outage_at && !run.ec2_running_at) {
+    return run.restore_requested_at ? '수동 시작 접수 · 상태 확인 중' : '수동 복구 대기 · EC2 시작을 누르세요'
+  }
   if (run.phase === 'running' && run.accepted_at && !run.outage_at) return '중지 접수 · 상태 확인 중'
   if (run.phase === 'unverified' && run.outage_at) {
     if (run.workload === 'db') {
@@ -24,6 +27,7 @@ export function resultSteps(run: DemoRun) {
     if (at) steps.push({ at, label, note })
   }
   step(run.outage_at, '중지 관측', run.target.name)
+  if (run.manual_start) step(run.restore_requested_at, '운영자가 EC2 시작 요청', run.target.name)
   step(run.monitor_start_at, '모니터링 서버의 EC2 시작 요청', run.monitor_zone ?? undefined)
   step(run.ec2_running_at, 'EC2 재기동', run.target.name)
   step(run.systemd_restart_at, 'systemd 재시작')

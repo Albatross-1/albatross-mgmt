@@ -1,6 +1,6 @@
 import { jsonPost, requestJson } from '../../api/client.ts'
 
-export type RecoveryAction = 'start_ec2' | 'restart_nginx' | 'restart_fastapi'
+export type RecoveryAction = 'start_ec2' | 'restart_nginx' | 'restart_fastapi' | 'start_patroni'
 export type RecoveryRun = {
   run_id: string
   instance_id: string
@@ -12,6 +12,9 @@ export type RecoveryRun = {
   created_at: string
   updated_at: string
   evidence?: {
+    origin?: 'simulation' | 'maintenance'
+    incident_at?: string
+    drill_id?: string
     server_name?: string
     observed_at?: string
     first_observed_at?: string
@@ -34,12 +37,17 @@ export type RecoveryTarget = {
   action: RecoveryAction | null
   reason: string | null
   runs: RecoveryRun[]
+  manual_demo_id?: string | null
+  manual_until?: string | null
+  server_mode?: 'automatic' | 'manual' | 'custom' | null
+  server_counts?: { automatic: number; manual: number }
   counts?: { automatic: number; manual: number }
   policy?: RecoveryPolicy
 }
 
 export const recoveryActions: Record<RecoveryAction, string> = {
   start_ec2: 'EC2 시작',
+  start_patroni: 'PostgreSQL 복구',
   restart_nginx: 'Nginx 재시작',
   restart_fastapi: 'FastAPI 재시작',
 }
@@ -47,7 +55,7 @@ export const recoveryActions: Record<RecoveryAction, string> = {
 export function recoveryActionForDetails(role: string | null | undefined, state: string): RecoveryAction | undefined {
   if (role === 'web') return state === 'stopped' ? 'start_ec2' : 'restart_nginx'
   if (role === 'api') return state === 'stopped' ? 'start_ec2' : 'restart_fastapi'
-  if ((role === 'db' || role === 'db_standby') && state === 'stopped') return 'start_ec2'
+  if (role === 'db' || role === 'db_standby') return state === 'stopped' ? 'start_ec2' : 'start_patroni'
 }
 
 const reasons: Record<string, string> = {
@@ -67,6 +75,10 @@ const reasons: Record<string, string> = {
 }
 
 const runMessages: Record<string, string> = {
+  patroni_check: 'Patroni 실행과 대기 DB의 스트리밍 복제 확인 중',
+  db_not_ready: 'DB 리더, 복제 및 etcd 상태를 확인하세요.',
+  service_down: '서비스 중지 확인 · 복구 대기',
+  incident: '서비스 중지 또는 이상 확인',
   queued: '접수됨',
   credentials_missing: '대상 서버의 SSH 키를 확인하세요.',
   ssh_or_os_unverified: '대상 서버의 접속 정보와 운영체제를 확인하세요.',
@@ -80,6 +92,9 @@ const runMessages: Record<string, string> = {
   ec2_checks_pending: 'EC2 상태 검사 대기 중',
   service_check: '서비스 상태 확인 및 복구 중',
   target_health_pending: '해당 노드의 ALB 정상 복귀 확인 중',
+  monitor_start: '모니터링 서버가 EC2 시작을 요청했습니다.',
+  ec2_running: 'EC2 실행 상태 확인',
+  ec2_recovered: '기존 EC2 재기동 및 해당 노드의 HTTP 200 응답 확인',
   ec2_started: 'EC2 기동 및 상태 검사 완료',
   ec2_already_starting: '기동 중인 EC2의 상태 검사 완료',
   service_recovered: '서비스와 해당 노드의 ALB 상태 정상',
@@ -94,7 +109,7 @@ const runMessages: Record<string, string> = {
   target_health_timeout: '해당 노드의 ALB 복귀를 확인해야 합니다.',
   worker_interrupted: '워커가 중단됐습니다. 실제 대상 상태를 확인하세요.',
   queue_expired: '워커가 제한 시간 내에 요청을 가져가지 못했습니다.',
-  target_changed: '접수 후 ALB 상태나 배포 대상이 바뀌어 복구를 중단했습니다.',
+  target_changed: '접수 후 연결 상태나 배포 대상이 바뀌어 복구를 중단했습니다.',
   intent_changed: '접수 뒤 운영 의도가 변경됐습니다.',
   maintenance_active: '점검 모드에서 자동 재시작을 보류했습니다.',
   auto_policy_changed: '자동 재시작 설정이 변경됐습니다.',
@@ -104,14 +119,21 @@ export function recoveryReason(reason: string | null) {
   return reason ? (reasons[reason] ?? '대상과 복구 조건을 다시 확인하세요.') : ''
 }
 
-export function recoveryRunMessage(run: RecoveryRun) {
+export function recoveryRunMessage(run: Pick<RecoveryRun, 'code' | 'status'> & Partial<Pick<RecoveryRun, 'role' | 'action'>>) {
+  if (run.role === 'db' || run.role === 'db_standby') {
+    if (run.code === 'service_recovered' || run.code === 'already_healthy') return 'Patroni와 스트리밍 복제 정상'
+    if (run.code === 'ec2_recovered') return 'EC2 재기동 및 DB 복제 재합류 확인'
+  }
   return runMessages[run.code] ?? reasons[run.code]
     ?? (run.status === 'verification_required' ? '실제 대상 상태를 확인해야 합니다.' : '복구 작업을 완료하지 못했습니다.')
 }
 
 export function recoveryRunLabel(run: RecoveryRun) {
   const action = recoveryActions[run.action]
-  return run.trigger_kind === 'automatic' ? `자동 · ${action}` : `수동 · ${action}`
+  const origin = run.evidence?.origin
+  const prefix = origin === 'simulation' ? '모의 장애 · ' : origin === 'maintenance' ? '점검 중 장애 · ' : ''
+  if (run.code === 'service_down') return prefix + '복구 대기'
+  return prefix + (run.trigger_kind === 'automatic' ? `자동 · ${action}` : `수동 · ${action}`)
 }
 
 export function recoveryPath(stackId: string) {
@@ -125,9 +147,15 @@ export function recoveryRequest<T>(url: string, options: RequestInit = {}) {
   })
 }
 
-export function submitRecovery(stackId: string, instanceId: string, action: RecoveryAction, request: string) {
+export function canStartEc2(target: RecoveryTarget | undefined, blocked: boolean, demoOnly: boolean) {
+  if (target?.action !== 'start_ec2' || target.reason) return false
+  if (!target.manual_demo_id) return !blocked
+  return target.server_mode === 'manual' && (!blocked || demoOnly)
+}
+
+export function submitRecovery(stackId: string, instanceId: string, action: RecoveryAction, request: string, demoId?: string) {
   return recoveryRequest<RecoveryRun>(recoveryPath(stackId) + '/runs',
-    jsonPost({ instance_id: instanceId, action }, request))
+    jsonPost({ instance_id: instanceId, action, ...(demoId && { demo_id: demoId }) }, request))
 }
 
 export function saveRecoveryPolicy(stackId: string, instanceId: string, vpc: string, policy: RecoveryPolicy) {
@@ -136,5 +164,12 @@ export function saveRecoveryPolicy(stackId: string, instanceId: string, vpc: str
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ vpc, auto_restart, maintenance, revision }),
+  })
+}
+
+export function saveServerMode(stackId: string, instanceId: string, vpc: string, expected: 'automatic' | 'manual') {
+  return recoveryRequest(recoveryPath(stackId) + '/targets/' + encodeURIComponent(instanceId) + '/server-policy', {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ vpc, expected, automatic: expected === 'manual' }),
   })
 }

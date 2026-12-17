@@ -47,6 +47,8 @@ class DemoRun(BaseModel):
     group_arn: str
     target: DemoNode
     kind: DemoKind
+    manual_start: bool = False
+    replica_target: bool = False
     workload: DemoWorkload = "web"
     standby: DemoNode | None = None
     fis_template_id: str | None = None
@@ -91,6 +93,8 @@ class DemoEvent(BaseModel):
     vpc_id: str | None = None
     kind: DemoEventKind
     action: DemoKind
+    manual_start: bool = False
+    replica_target: bool = False
     workload: DemoWorkload = "web"
     observed_at: datetime
     monitor_zone: str | None = None
@@ -120,6 +124,7 @@ def observations(run: DemoRun):
     for kind, observed_at, response in candidates:
         if observed_at is not None:
             yield DemoEvent(run_id=run.run_id, vpc_id=run.vpc_id, action=run.kind, workload=run.workload, kind=kind,
+                            manual_start=run.manual_start, replica_target=run.replica_target,
                             observed_at=observed_at, target=run.target, response=response,
                             monitor_zone=run.monitor_zone if kind == "monitor_start" else None,
                             standby=run.standby if kind == "db_promoted" else None,

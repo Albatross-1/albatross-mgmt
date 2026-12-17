@@ -315,6 +315,20 @@ for name in ('boto3', 'botocore', 'pydantic', 'psycopg', 'app.terraform_destroy_
         with sqlite3.connect(database) as db:
             self.assertEqual(db.execute("SELECT count(*) FROM recovery_runs").fetchone()[0], 2)
 
+    def test_drill_prevents_worker_update_until_target_stops(self):
+        self.create_deployment("succeeded")
+        database = self.workspace / "workspace.sqlite3"
+        with sqlite3.connect(database) as db:
+            db.execute("CREATE TABLE recovery_drills (status TEXT, created_at TEXT)")
+            db.execute("INSERT INTO recovery_drills VALUES ('running', ?)", (datetime.now(UTC).isoformat(),))
+        for lock in (False, True):
+            with self.assertRaises(runtime.Busy), runtime.idle_workspace(self.workspace, lock=lock):
+                self.fail("Load test must not lose its worker during an update")
+        with sqlite3.connect(database) as db:
+            db.execute("UPDATE recovery_drills SET status='completed'")
+        with runtime.idle_workspace(self.workspace, lock=True):
+            pass
+
     def test_restores_files_when_new_worker_fails_to_start(self):
         self.rollout.prepare()
         actions = []

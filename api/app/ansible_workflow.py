@@ -48,9 +48,11 @@ CHECKOUT_SUFFIXES = {".yml", ".yaml", ".j2", ".py", ".sh", ".json", ".conf", ".s
 # The installed worker and API share this module, including on VMs whose
 # update command copies only the original host runtime files.
 ROLE_ACTION = {"web": "restart_nginx", "api": "restart_fastapi"}
+DB_ROLES = {"db", "db_standby"}
+ROLE_ACTION.update({role: "start_patroni" for role in DB_ROLES})
 EC2_START_ROLES = {*ROLE_ACTION, "db", "db_standby"}
 INSTANCE_ID = re.compile(r"i-(?:[a-f0-9]{8}|[a-f0-9]{17})")
-SERVICE_LABEL = {"web": "nginx", "api": "fastapi"}
+SERVICE_LABEL = {"web": "nginx", "api": "fastapi", **dict.fromkeys(DB_ROLES, "postgresql")}
 
 
 def scoped_instance(result, instance_id, account, vpc, project, *, private_ip=None):
@@ -92,6 +94,10 @@ def operation_for(state, role, tags, *, service_state="unknown", target_states=(
         return None, "ec2_state_changing"
     if role not in ROLE_ACTION:
         return None, "ec2_already_running"
+    if role in DB_ROLES:
+        if service_state == "unhealthy":
+            return "start_patroni", None
+        return None, "already_healthy" if service_state == "healthy" else "monitoring_unavailable"
     if not target_states:
         return None, "target_health_unavailable"
     if service_state == "unhealthy" or "unhealthy" in target_states:
@@ -504,6 +510,115 @@ class DeploymentStore:
                 PRIMARY KEY (stack, vpc, instance_id)
             )""")
 
+            connection.execute("""CREATE TABLE IF NOT EXISTS recovery_drills (
+                run_id TEXT PRIMARY KEY, stack TEXT NOT NULL, request TEXT NOT NULL, vpc TEXT NOT NULL,
+                instance_id TEXT NOT NULL, account TEXT NOT NULL, role TEXT NOT NULL, state_digest TEXT NOT NULL,
+                targets TEXT NOT NULL, settings TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL,
+                status TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+                samples TEXT NOT NULL DEFAULT '[]', stop INTEGER NOT NULL DEFAULT 0,
+                incident_at TEXT, recovery_id TEXT, code TEXT NOT NULL DEFAULT 'queued', UNIQUE(stack, request)
+            )""")
+            connection.execute("""CREATE INDEX IF NOT EXISTS drills_scope
+                ON recovery_drills(stack,vpc,instance_id,status)""")
+            connection.execute("""CREATE TABLE IF NOT EXISTS drill_workers (
+                stack TEXT PRIMARY KEY, observed_at TEXT NOT NULL)""")
+
+    def drill_history(self, stack, vpc, instance=None):
+        with self.transaction(write=True) as db:
+            self._expire_recovery(db)
+            rows = db.execute("""SELECT * FROM recovery_drills WHERE stack=? AND vpc=?
+                AND (? IS NULL OR instance_id=?) ORDER BY rowid DESC LIMIT 24""",
+                              (stack, vpc, instance, instance))
+            items = [dict(row) for row in rows]
+            count = db.execute("""SELECT count(*) FROM recovery_drills WHERE stack=? AND vpc=?
+                AND (? IS NULL OR instance_id=?) AND kind!='fault' AND samples!='[]'""",
+                               (stack, vpc, instance, instance)).fetchone()[0]
+            return items, count
+
+    def drill_replay(self, stack, request, vpc, instance, settings):
+        with self.transaction() as db:
+            row = db.execute("SELECT * FROM recovery_drills WHERE stack=? AND request=?", (stack, request)).fetchone()
+            if row and (row["vpc"], row["instance_id"], row["settings"]) != (vpc, instance, encode(settings)):
+                raise WorkflowError("idempotency_conflict")
+            return dict(row) if row else None
+
+    def submit_drill(self, stack, request, vpc, instance, settings, account, role, digest, targets, name):
+        with self.transaction(write=True) as db:
+            self._expire_recovery(db)
+            if self._recovery_busy(db, stack) or db.execute(
+                "SELECT 1 FROM deployments WHERE stack=? AND status IN ('queued','running')", (stack,)
+            ).fetchone() or db.execute("""SELECT 1 FROM recovery_drills WHERE stack=? AND vpc=?
+                AND status='waiting'""", (stack, vpc)).fetchone():
+                raise WorkflowError("drill_busy")
+            if not db.execute("SELECT 1 FROM drill_workers WHERE stack=? AND observed_at>=?",
+                              (stack, (datetime.now(UTC)-timedelta(seconds=45)).isoformat())).fetchone():
+                raise WorkflowError("drill_worker_missing")
+            policy = db.execute("""SELECT * FROM recovery_policies WHERE stack=? AND vpc=? AND instance_id=?""",
+                                (stack, vpc, instance)).fetchone()
+            if (not policy and role in DB_ROLES and settings["revision"] == 0 and settings["kind"] == "fault"):
+                # Existing lab VPCs have no DB policy. First drill explicitly confirms manual mode.
+                policy = {"revision": 0, "auto_restart": False, "maintenance": False}
+            if (not policy or policy["revision"] != settings["revision"]
+                    or (settings["kind"] != "fault" and not policy["maintenance"])):
+                raise WorkflowError("auto_policy_changed")
+            if settings["kind"] == "fault" and policy["auto_restart"] and not policy["maintenance"]:
+                current = datetime.now(UTC)
+                count, last = db.execute("""SELECT COUNT(*), MAX(created_at) FROM recovery_runs
+                    WHERE account=? AND vpc=? AND instance_id=? AND trigger_kind='automatic'
+                    AND action <> 'start_ec2' AND created_at>=?""",
+                    (account, vpc, instance, (current - AUTO_RECOVERY_WINDOW).isoformat())).fetchone()
+                if count >= AUTO_RECOVERY_LIMIT or (last and last > (current - AUTO_RECOVERY_COOLDOWN).isoformat()):
+                    raise WorkflowError("auto_cooldown")
+            at, rid = now(), str(uuid4())
+            db.execute("""INSERT INTO recovery_drills(run_id,stack,request,vpc,instance_id,account,role,state_digest,
+                targets,settings,name,kind,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,?)""",
+                       (rid, stack, request, vpc, instance, account, role, digest, encode(targets), encode(settings),
+                        name, settings["kind"], at, at))
+            return dict(db.execute("SELECT * FROM recovery_drills WHERE run_id=?", (rid,)).fetchone())
+
+    def waiting_drills(self):
+        with self.transaction() as db:
+            return [dict(row) for row in db.execute("SELECT * FROM recovery_drills WHERE status='waiting'")]
+
+    def close_external_drill(self, rid):
+        with self.transaction(write=True) as db:
+            db.execute("""UPDATE recovery_drills SET status='external',updated_at=? WHERE run_id=?
+                AND status='waiting' AND NOT EXISTS (SELECT 1 FROM recovery_runs WHERE
+                run_id=recovery_drills.recovery_id AND status IN ('queued','auto_queued','running'))""", (now(), rid))
+
+    def claim_drill(self, stack):
+        with self.transaction(write=True) as db:
+            self._expire_recovery(db)
+            row = db.execute("SELECT * FROM recovery_drills WHERE stack=? AND status='queued'", (stack,)).fetchone()
+            if row:
+                db.execute("UPDATE recovery_drills SET status='running',code='preflight',updated_at=? WHERE run_id=?",
+                           (now(), row["run_id"]))
+                return dict(row)
+
+    def cancel_drill(self, stack, vpc, rid):
+        # Emergency stop must not wait for the Terraform reservation held by the worker.
+        with self.transaction(write=True) as db:
+            return db.execute("""UPDATE recovery_drills SET stop=1,
+                code=CASE WHEN status='queued' THEN 'cancelled' ELSE code END,
+                status=CASE WHEN status='queued' THEN 'stopped' ELSE status END, updated_at=?
+                WHERE stack=? AND vpc=? AND run_id=? AND kind!='fault' AND status IN ('queued','running')""",
+                              (now(), stack, vpc, rid)).rowcount
+
+    def drill_cancelled(self, rid):
+        with self.transaction() as db:
+            return not db.execute("SELECT 1 FROM recovery_drills WHERE run_id=? AND status='running' AND stop=0",
+                                  (rid,)).fetchone()
+
+    def drill_result(self, rid, code, status="running", sample=None, incident=None):
+        with self.transaction(write=True) as db:
+            row = db.execute("SELECT samples FROM recovery_drills WHERE run_id=? AND status='running'", (rid,)).fetchone()
+            if row:
+                data = json.loads(row["samples"])
+                if sample:
+                    data.append(sample)
+                db.execute("""UPDATE recovery_drills SET status=?,code=?,updated_at=?,samples=?,
+                    incident_at=coalesce(incident_at,?) WHERE run_id=?""", (status, code, now(), encode(data), incident, rid))
+
     @contextmanager
     def transaction(self, write=False):
         with closing(sqlite3.connect(self.path, timeout=10)) as connection, connection:
@@ -541,23 +656,34 @@ class DeploymentStore:
     @staticmethod
     def _expire_recovery(connection):
         cutoff = (datetime.now(UTC) - RECOVERY_QUEUE_AGE).isoformat()
+        connection.execute("""UPDATE recovery_drills SET status='failed',code='queue_expired',updated_at=?
+            WHERE status='queued' AND created_at<?""", (now(), cutoff))
         connection.execute("""UPDATE recovery_runs SET status='failed', code='queue_expired', updated_at=?
             WHERE status IN ('queued', 'auto_queued') AND created_at<?""", (now(), cutoff))
 
     @staticmethod
     def _recovery_busy(connection, stack):
+        if connection.execute("SELECT 1 FROM recovery_drills WHERE stack=? AND status IN ('queued','running')",
+                              (stack,)).fetchone():
+            return True
         return connection.execute("""SELECT 1 FROM recovery_runs
             WHERE stack=? AND status IN ('queued', 'auto_queued', 'running') LIMIT 1""", (stack,)).fetchone() is not None
 
-    def recovery_busy(self, stack):
+    def recovery_busy(self, stack, *, waiting_vpc=None):
         with self.transaction(write=True) as connection:
             self._expire_recovery(connection)
+            if waiting_vpc and connection.execute("""SELECT 1 FROM recovery_drills
+                    WHERE stack=? AND vpc=? AND status='waiting'""", (stack, waiting_vpc)).fetchone():
+                return True
             return self._recovery_busy(connection, stack)
 
-    def recovery_heartbeat(self, stacks, *, automatic=False):
+    def recovery_heartbeat(self, stacks, *, automatic=False, drills=False):
         timestamp = now()
         rows = [(stack, timestamp) for stack in stacks]
         with self.transaction(write=True) as connection:
+            connection.execute("DELETE FROM drill_workers")
+            if drills:
+                connection.executemany("INSERT INTO drill_workers VALUES (?, ?)", rows)
             connection.execute("DELETE FROM recovery_workers")
             connection.executemany("INSERT INTO recovery_workers VALUES (?, ?)", rows)
             connection.execute("DELETE FROM auto_recovery_workers")
@@ -580,6 +706,9 @@ class DeploymentStore:
 
     def set_recovery_policy(self, stack, vpc, instance_id, *, auto_restart, maintenance):
         with self.transaction(write=True) as connection:
+            if connection.execute("""SELECT 1 FROM recovery_drills WHERE stack=? AND vpc=? AND instance_id=?
+                    AND status IN ('queued','running')""", (stack, vpc, instance_id)).fetchone():
+                raise WorkflowError("drill_busy")
             changed = connection.execute("""INSERT INTO recovery_policies VALUES (?, ?, ?, ?, ?, 1)
                 ON CONFLICT (stack, vpc, instance_id) DO UPDATE SET
                     auto_restart=excluded.auto_restart, maintenance=excluded.maintenance, revision=recovery_policies.revision+1
@@ -598,8 +727,12 @@ class DeploymentStore:
 
     def recovery_intent(self, stack, vpc):
         with self.transaction() as connection:
+            # App releases share the deployment queue but do not start or stop the stack.
+            # Keep in-flight operations, other VPCs and unknown actions as barriers.
             latest = connection.execute("""SELECT action, status, vpc FROM deployments
-                WHERE stack=? ORDER BY rowid DESC LIMIT 1""", (stack,)).fetchone()
+                WHERE stack=? AND NOT (source_kind='app' AND action IN ('update_web','update_api')
+                    AND vpc IS ? AND status IN ('succeeded','failed'))
+                ORDER BY rowid DESC LIMIT 1""", (stack, vpc)).fetchone()
         if latest and latest["action"] == "stop":
             return "stopped"
         if latest and (latest["action"], latest["status"], latest["vpc"]) == ("start", "succeeded", vpc):
@@ -618,9 +751,33 @@ class DeploymentStore:
         with self.transaction() as connection:
             rows = connection.execute("""SELECT trigger_kind, COUNT(*) AS total FROM recovery_runs
                 WHERE stack=? AND vpc=? AND instance_id=? AND status='succeeded'
-                AND action IN ('restart_nginx', 'restart_fastapi') AND code='service_recovered'
+                AND action IN ('restart_nginx', 'restart_fastapi', 'start_patroni') AND code='service_recovered'
                 GROUP BY trigger_kind""", (stack, vpc, instance_id)).fetchall()
         return {"automatic": 0, "manual": 0, **{row["trigger_kind"]: row["total"] for row in rows}}
+
+    def server_counts(self, stack, vpc, instance_id):
+        with self.transaction() as db:
+            rows = db.execute("""SELECT trigger_kind, COUNT(*) AS total FROM recovery_runs
+                WHERE stack=? AND vpc=? AND instance_id=? AND status='succeeded' AND action='start_ec2'
+                AND ((trigger_kind='automatic' AND code='ec2_recovered')
+                     OR (trigger_kind='manual' AND code='ec2_started'))
+                GROUP BY trigger_kind""", (stack, vpc, instance_id)).fetchall()
+        return {"automatic": 0, "manual": 0, **{row["trigger_kind"]: row["total"] for row in rows}}
+
+    def record_monitored_start(self, *, stack, vpc, account, instance, role, name, demo_id,
+                               outage, requested, running, restored):
+        # Import only an observed result. No queued command is ever exposed to a worker.
+        evidence = encode(dict(origin="simulation", drill_id=demo_id, server_name=name,
+                               incident_at=outage, ec2_state="stopped"))
+        with self.transaction(write=True) as db:
+            inserted = db.execute("""INSERT INTO recovery_runs(run_id,stack,request,account,vpc,instance_id,
+                role,action,status,state_digest,targets,evidence,created_at,updated_at,code,trigger_kind)
+                VALUES(?,?,?,?,?,?,?,'start_ec2','succeeded','','[]',?,?,?,'monitor_start','automatic')
+                ON CONFLICT(stack,request) DO NOTHING""",
+                (demo_id, stack, "monitor:" + demo_id, account, vpc, instance, role, evidence, requested, requested))
+            if inserted.rowcount:
+                for at, code in ((running, "ec2_running"), (restored, "ec2_recovered")):
+                    db.execute("UPDATE recovery_runs SET updated_at=?,code=? WHERE run_id=?", (at, code, demo_id))
 
     def recovery_summary(self, stack, vpc):
         """Aggregate the entire VPC history, independently of the recent list limit."""
@@ -640,6 +797,18 @@ class DeploymentStore:
         with self.transaction() as connection:
             return [dict(row) for row in connection.execute(
                 "SELECT at, code FROM recovery_events WHERE run_id=? ORDER BY rowid", (run_id,))]
+
+    def manual_demo_request(self, stack, vpc, instance, demo_id):
+        # Only a request explicitly linked at submission can extend observation.
+        with self.transaction() as db:
+            rows = db.execute("""SELECT created_at, evidence FROM recovery_runs
+                WHERE stack=? AND vpc=? AND instance_id=? AND action='start_ec2'
+                AND trigger_kind='manual' ORDER BY rowid DESC""", (stack, vpc, instance))
+            for row in rows:
+                evidence = json.loads(row["evidence"])
+                if evidence.get("origin") == "simulation" and evidence.get("drill_id") == demo_id:
+                    return datetime.fromisoformat(row["created_at"])
+        return None
 
     def recent_recovery(self, stack, instance_id=None, *, vpc=None):
         with self.transaction(write=True) as connection:
@@ -685,11 +854,21 @@ class DeploymentStore:
                     raise WorkflowError("auto_policy_changed")
                 current = datetime.now(UTC)
                 count, last = connection.execute("""SELECT COUNT(*), MAX(created_at) FROM recovery_runs
-                    WHERE account=? AND vpc=? AND instance_id=? AND trigger_kind='automatic' AND created_at>=?""",
+                    WHERE account=? AND vpc=? AND instance_id=? AND trigger_kind='automatic'
+                    AND action <> 'start_ec2' AND created_at>=?""",
                                                  (account, vpc, instance_id, (current - AUTO_RECOVERY_WINDOW).isoformat())).fetchone()
                 if count >= AUTO_RECOVERY_LIMIT or (last and last > (current - AUTO_RECOVERY_COOLDOWN).isoformat()):
                     raise WorkflowError("auto_cooldown")
             run_id, timestamp = str(uuid4()), now()
+            if action != "start_ec2":
+                drill = connection.execute("""SELECT * FROM recovery_drills WHERE stack=? AND vpc=?
+                    AND instance_id=? AND account=? AND role=? AND incident_at IS NOT NULL
+                    AND status='waiting' ORDER BY rowid DESC LIMIT 1""", (stack, vpc, instance_id, account, role)).fetchone()
+                if drill:
+                    evidence = dict(evidence, drill_id=drill["run_id"], incident_at=drill["incident_at"],
+                                    origin="simulation" if drill["kind"] == "fault" else "maintenance")
+                    connection.execute("UPDATE recovery_drills SET recovery_id=? WHERE run_id=?",
+                                       (run_id, drill["run_id"]))
             connection.execute("""INSERT INTO recovery_runs (run_id, stack, request, account, vpc, instance_id,
                 role, action, status, state_digest, targets, evidence, created_at, updated_at, code, trigger_kind, policy_revision)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?)""",
@@ -713,6 +892,10 @@ class DeploymentStore:
         with self.transaction(write=True) as connection:
             connection.execute("""UPDATE recovery_runs SET code=?, status=?, updated_at=?
                 WHERE run_id=? AND status='running'""", (code, status, now(), run_id))
+            if status == "succeeded":
+                connection.execute("""UPDATE recovery_drills SET status='recovered',updated_at=?
+                    WHERE recovery_id=? AND status='waiting' AND EXISTS (
+                    SELECT 1 FROM recovery_runs WHERE run_id=? AND status='succeeded')""", (now(), run_id, run_id))
 
     def has_successful_start(self, stack, excluding):
         # A completed start can have created database credentials. A stop cannot.
@@ -844,6 +1027,8 @@ class DeploymentStore:
 
     def interrupted(self):
         with self.transaction(write=True) as connection:
+            connection.execute("""UPDATE recovery_drills SET status='verification_required',
+                code='worker_interrupted',updated_at=? WHERE status='running'""", (now(),))
             rows = connection.execute("SELECT id FROM deployments WHERE status='running'").fetchall()
             connection.execute("""UPDATE recovery_runs SET status='verification_required',
                 code='worker_interrupted', updated_at=? WHERE status='running'""", (now(),))
