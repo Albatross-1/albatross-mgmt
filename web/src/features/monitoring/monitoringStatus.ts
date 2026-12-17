@@ -19,6 +19,19 @@ export const monitoringStatus: Record<MonitoringStatus, ResourceStatus> = { /* �
   not_monitored: { label: '수집 대상 아님', tone: 'muted' }, /* not_monitored 값에 표시할 문구를 연결한다 */
 } /* 수집 상태의 처리 범위를 닫는다 */
 
+export const collectorStates = { /* 지표 제목과 헬스체크 상세에서 같은 응답 문구를 쓴다 */
+  healthy: { label: '응답 확인', tone: 'good' }, /* 수집기가 정상적으로 응답했다 */
+  unhealthy: { label: '연결 실패', tone: 'bad' }, /* 수집기 연결 검사에 실패했다 */
+  unknown: { label: '미확인', tone: 'muted' }, /* 응답이 없을 때 성공으로 추정하지 않는다 */
+} satisfies Record<ServiceObservation['state'], ResourceStatus> /* 모든 수집 상태에 표시할 문구와 색을 지정한다 */
+
+export function collectorHealthStatus(observations: readonly ServiceObservation[]): ResourceStatus { /* 선택한 서버의 수집기 상태를 표시한다 */
+  const checks = observations.filter(({ kind }) => kind === 'collector') /* 같은 서버의 앱이나 DB 응답은 집계에서 뺀다 */
+  if (checks.some(({ state }) => state === 'unhealthy')) return collectorStates.unhealthy /* 수집기가 여러 개면 실패를 우선 알린다 */
+  if (!checks.length || checks.some(({ state }) => state !== 'healthy')) return collectorStates.unknown /* 누락되거나 미확인인 응답은 회색으로 남긴다 */
+  return collectorStates.healthy /* 모든 수집기가 응답했을 때만 초록 체크를 표시한다 */
+} /* 차트에 남아 있는 과거 시계열은 판정에 쓰지 않는다 */
+
 export function monitoringConnectionStatus({ status, reason }: MonitoringObservation): ResourceStatus { /* 사유를 받아 수집 상태의 monitoringConnectionStatus 작업을 처리한다 */
   if (status === 'observed' || status === 'awaiting_samples' || reason === 'scrape_failed') { /* 상태 값이 비교 기준과 일치하는지 확인한다 */
     return { label: '모니터링 연결 확인', tone: 'good', icon: Link2 } /* 수집 상태 처리 결과를 호출부에 반환한다 */

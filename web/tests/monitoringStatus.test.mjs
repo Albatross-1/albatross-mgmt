@@ -1,11 +1,21 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { compareAvailabilityZones, computeStatus, monitoringForNode, parseNodeMonitoring, serviceObservationsForDisplay, serviceStatus } from '../src/features/monitoring/monitoringStatus.ts'
+import { collectorHealthStatus, compareAvailabilityZones, computeStatus, monitoringForNode, parseNodeMonitoring, serviceObservationsForDisplay, serviceStatus } from '../src/features/monitoring/monitoringStatus.ts' /* 서버와 지표 수집기의 판정을 각각 확인한다 */
 
 const a = { id: 'i-a', role: 'api', state: 'running', availability_zone: 'ap-northeast-2a' }
 const c = { ...a, id: 'i-c', availability_zone: 'ap-northeast-2c' }
 const healthy = { node_id: a.id, name: 'FastAPI', state: 'healthy', kind: 'service' }
 const collector = { node_id: a.id, name: 'Telegraf', state: 'unhealthy', kind: 'collector' }
+
+test('지표 수집기는 서비스 응답과 구분하고 확인된 실패를 우선 표시한다', () => { /* 상태 아이콘이 서로 영향을 주지 않도록 검증한다 */
+  const connected = { ...collector, state: 'healthy' } /* 정상 응답을 받은 수집기를 준비한다 */
+  const pending = { ...collector, state: 'unknown' } /* 아직 상태를 알 수 없는 수집기를 준비한다 */
+  assert.equal(collectorHealthStatus([]).tone, 'muted') /* 관측 전에는 정상 표시가 없어야 한다 */
+  assert.equal(collectorHealthStatus([healthy]).label, '미확인') /* 앱이 정상이더라도 수집기 응답은 별도로 필요하다 */
+  assert.equal(collectorHealthStatus([connected, { ...healthy, state: 'unhealthy' }]).tone, 'good') /* 서비스 실패가 수집기 실패로 표시되면 안 된다 */
+  assert.equal(collectorHealthStatus([connected, pending]).tone, 'muted') /* 일부만 확인된 경우에는 판단을 유보한다 */
+  assert.deepEqual(collectorHealthStatus([connected, pending, collector]), { label: '연결 실패', tone: 'bad' }) /* 실패가 확인되면 다른 응답이 성공해도 경고한다 */
+}) /* 서비스 상세와 지표 제목에서 사용하는 판정을 검증한다 */
 
 test('orders the main zones before the witness and sorts later zones by name', () => {
   assert.deepEqual(['ap-northeast-2e', 'ap-northeast-2b', 'ap-northeast-2d', 'ap-northeast-2a', 'ap-northeast-2c']

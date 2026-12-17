@@ -1,0 +1,42 @@
+.console-inspector { container: inspector / inline-size; scroll-margin-block-start: 5rem; } /* 지도 옆 상세 패널의 실제 너비에 맞춰 줄바꿈한다 */
+.console-inspector > .inspector-heading { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; padding: 12px 16px; } /* 제목과 닫기 버튼 사이를 서비스 정보에 배정한다 */
+.inspector-heading > h2 { white-space: nowrap; } /* 상세 제목의 단어를 나누지 않는다 */
+.inspector-heading > .console-close { grid-column: 3; grid-row: 1; } /* 이름이 길어도 닫기 위치를 고정한다 */
+.inspector-identity, .inspector-workload, .inspector-status, .inspector-demo-status, .inspector-metric-heading, .inspector-collector { display: flex; align-items: center; gap: 6px; min-width: 0; } /* 로고와 글자, 상태 아이콘의 중심을 맞춘다 */
+.inspector-identity { flex-wrap: wrap; gap: 4px 9px; border-inline-start: 1px solid var(--line); padding-inline-start: 10px; font-size: .94rem; overflow-wrap: anywhere; } /* 서비스명과 서버명이 함께 들어가지 않으면 각각 줄을 바꾼다 */
+.inspector-workload strong { min-inline-size: 0; text-wrap: balance; } /* 여러 서비스가 있는 노드는 이름을 균형 있게 나눈다 */
+.inspector-workload .flow-service-marks { flex: none; } /* 로고가 이름에 밀려 찌그러지지 않게 한다 */
+.inspector-host { padding: 2px 6px; border-radius: 5px; background: var(--surface-soft); color: var(--muted); font: 550 .8125rem/1.4 var(--mono); } /* 서버 이름이나 ID를 서비스명과 구분한다 */
+.console-inspector > .console-inspector-body, .console-inspector > .console-node-metrics { padding: 12px 16px; } /* 상세 제목과 지표, 로그의 좌우 기준선을 맞춘다 */
+.console-inspector .console-live-detail { grid-template-columns: minmax(0, 1fr); gap: 12px; } /* 내용 길이에 관계없이 모든 영역의 너비를 맞춘다 */
+.inspector-status { justify-content: space-between; flex-wrap: wrap; gap: 8px; } /* 접속 버튼을 상태 옆에 배치하고 좁을 때는 줄을 바꾼다 */
+.inspector-status .node-status-list { display: flex; flex: 1 1 12rem; flex-wrap: wrap; gap: 6px 18px; min-inline-size: 0; padding: 0; border: 0; } /* EC2와 서비스 확인 결과를 나란히 정렬한다 */
+.inspector-status .node-status-line, .inspector-demo-status { font-size: .8125rem; overflow-wrap: anywhere; } /* 장애 사유가 길어도 인접한 버튼을 가리지 않는다 */
+.inspector-status .node-request-activity { flex-basis: 100%; } /* 최근 요청 수는 상태 아래 한 줄로 읽을 수 있게 한다 */
+.inspector-status .console-nginx-connect { margin-inline-start: auto; gap: 5px; } /* 접속 버튼이 다음 줄에서도 끝에 맞도록 한다 */
+.inspector-demo-status { margin-block-end: 12px; } /* 시연 상태와 작업 버튼 사이에 여백을 둔다 */
+.console-live-detail > .sr-control { min-inline-size: 0; margin: 0; gap: 10px; padding: 14px; } /* 복구 카드에 중복으로 붙던 외부 여백을 제거한다 */
+.console-live-detail > .sr-control h3 { font-size: 1rem; } /* 복구와 지표의 제목 크기를 맞춘다 */
+.inspector-audit { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; } /* CCE 점검 제목과 버튼을 양 끝에 맞춘다 */
+.console-live-detail .inspector-audit h3, .console-live-detail .detail-disclosure summary span { display: flex; align-items: center; gap: 6px; font-size: .875rem; font-weight: 650; } /* 점검과 네트워크 정보 제목의 크기와 간격을 통일한다 */
+.console-live-detail .detail-disclosure summary span svg { transform: none; } /* 정보를 펼쳐도 네트워크 아이콘은 회전하지 않는다 */
+.inspector-audit .instance-audit-actions { justify-content: flex-end; margin-inline-start: auto; } /* 점검 범위가 늘어도 오른쪽 정렬을 유지한다 */
+.inspector-status .ops-button, .inspector-audit .ops-button { border-radius: 9px; min-height: 40px; padding: 8px 12px; font-size: .8125rem; } /* 복구 버튼과 높이와 모서리를 맞춘다 */
+.inspector-audit .subtle { flex-basis: 100%; text-align: end; } /* 점검 대기 이유가 버튼을 밀어내지 않게 한다 */
+.inspector-metric-heading { flex-wrap: wrap; justify-content: space-between; } /* 지표와 수집기 상태를 패널 양 끝에 둔다 */
+.inspector-metric-heading h3 { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; } /* 좁은 화면에서는 가용 영역만 다음 줄로 옮긴다 */
+.inspector-metric-heading .console-metric-zone { margin: 0; overflow-wrap: anywhere; } /* 간격은 제목의 공통 여백을 따른다 */
+.inspector-collector { margin-inline-start: auto; color: var(--muted); font-size: .8125rem; white-space: nowrap; } /* 수집기 상태와 체크 표시를 함께 오른쪽 끝에 둔다 */
+@container inspector (width < 24rem) { /* 패널 폭이 줄어들면 헤더 여백부터 줄인다 */
+  .console-inspector > .inspector-heading { gap: 6px; } /* 서버명과 닫기 버튼 사이에 여유를 둔다 */
+  .inspector-identity { padding-inline-start: 6px; gap: 4px 6px; font-size: .875rem; } /* 일반 휴대폰에서도 서비스와 서버명을 제목 옆에 둔다 */
+  .inspector-metric-heading h3 { flex: 1 1 7rem; } /* 가용 영역을 제목 아래로 내려 수집기 상태를 오른쪽에 유지한다 */
+  .console-live-detail > .sr-control { padding: 10px; } /* 모바일에서 조작 버튼에 필요한 폭을 확보한다 */
+  .inspector-status .ops-button, .inspector-audit .ops-button { min-height: 44px; } /* 터치 화면에서 점검 버튼의 높이를 확보한다 */
+} /* 지도의 서버 카드 크기에는 영향을 주지 않는다 */
+@container inspector (width < 21rem) { /* 좁은 패널에서는 서비스명이 잘리지 않게 다음 행을 쓴다 */
+  .inspector-heading > .inspector-identity { grid-row: 2; grid-column: 1 / -1; padding: 0; border: 0; } /* 닫기 버튼 아래의 폭을 전부 쓴다 */
+  .inspector-audit .instance-audit-actions:has(button + button) { flex-basis: 100%; } /* 점검 버튼이 두 개일 때는 제목 아래에 모은다 */
+  .inspector-audit .instance-audit-actions button { flex: 1 0 auto; } /* 서버와 NGINX 점검을 같은 너비로 맞춘다 */
+  .inspector-status .console-nginx-connect { flex: 1 0 auto; } /* 상태 아래로 내려간 접속 버튼은 한 줄을 채운다 */
+} /* 모바일의 조작 영역을 넉넉하게 유지한다 */

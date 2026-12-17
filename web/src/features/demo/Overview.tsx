@@ -14,7 +14,7 @@ import { ServerMetrics } from '../monitoring/ServerMetrics' /* 시연용 현황�
 import { demoStageCount, TerraformProgress } from '../terraform/TerraformProgress' /* 시연용 현황에 필요한 TerraformProgress 모듈을 불러온다 */
 import { demoArchitecture } from './demoArchitecture' /* 시연용 현황에 필요한 demoArchitecture 모듈을 불러온다 */
 import { StackSelector } from '../stacks/StackSelector' /* 시연용 현황에 필요한 StackSelector 모듈을 불러온다 */
-import { FleetStatusBar, ResourceMark, StatusMark, WorkloadMark } from '../../components/visuals' /* 시연용 현황에 필요한 visuals 모듈을 불러온다 */
+import { FleetStatusBar, ResourceMark, StatusMark } from '../../components/visuals' /* 시연용 현황에 필요한 visuals 모듈을 불러온다 */
 import type { Tone } from '../../components/visuals' /* visuals에서 타입 정보만 가져온다 */
 import { serviceNames } from '../overview/workloadIdentity' /* 시연용 현황에 필요한 workloadIdentity 모듈을 불러온다 */
 
@@ -37,8 +37,8 @@ function nodeState(node: ServerNode, down: ReadonlySet<string>, restored: boolea
   return { tone: 'good', label: '정상' } /* 시연용 현황 처리 결과를 호출부에 반환한다 */
 } /* nodeState의 처리 범위를 닫는다 */
 
-function NodeDetails({ node, workloads, data, collection, requestedDown, onPrepareAudit, restoreStep, onRestoreDb }: Omit<OverviewProps, 'latestReport' | 'onViewReport'> & { /* 시연용 현황의 NodeDetails을 화면에 구성한다 */
-  node: ServerNode; workloads: readonly string[] /* 노드 항목에 대응하는 값을 지정한다 */
+function NodeDetails({ node, data, collection, requestedDown, onPrepareAudit, restoreStep, onRestoreDb }: Omit<OverviewProps, 'latestReport' | 'onViewReport'> & { /* 시연용 현황의 NodeDetails을 화면에 구성한다 */
+  node: ServerNode /* 노드 항목에 대응하는 값을 지정한다 */
 }) { /* NodeDetails의 처리 단계를 마친다 */
   const { local, cloud: { databaseRoute: db } } = data /* const을 NodeDetails 처리에 사용한다 */
   const restored = restoreStep === RESTORE_STEPS.length /* 복구 값을 결정할 조건을 비교한다 */
@@ -49,8 +49,7 @@ function NodeDetails({ node, workloads, data, collection, requestedDown, onPrepa
 
   return ( /* 시연용 현황 처리 결과를 호출부에 반환한다 */
     <div className="console-inspector-body">{/* 시연용 현황 영역을 배치한다 */}
-      <div className="console-selected-service"><WorkloadMark names={workloads} /><div><h3>{workloads.join(' · ') || compute}</h3><p>{node.name ?? node.id}</p></div>{/* 시연용 현황 영역을 배치한다 */}
-        {workloads.length > 0 && <span className="flow-compute-label">{compute}</span>}<ResourceMark status={state} /></div>{/* 표시 조건에 맞는 시연용 현황 내용만 렌더링한다 */}
+      <div className="inspector-demo-status">{compute} 상태<ResourceMark status={state} /></div>{/* 시연 서버의 실행 환경과 상태를 함께 표시한다 */}
       <div className="console-live-detail">{/* 시연용 현황 영역을 배치한다 */}
         {(node.scan || [db.primaryNodeId, db.restoreNodeId].includes(node.id)) && <div className="node-actions">{/* 표시 조건에 맞는 시연용 현황 내용만 렌더링한다 */}
             {node.scan && <button type="button" className="btn btn-outline ops-button" onClick={() => onPrepareAudit(node.id)}><ShieldCheck size={16} aria-hidden="true" />이 노드 점검</button>}{/* 표시 조건에 맞는 시연용 현황 내용만 렌더링한다 */}
@@ -172,7 +171,9 @@ export function Overview(props: OverviewProps) { /* 시연용 현황의 Overview
         <span className="stat-label">점검 미충족</span><span className="stat-value">{failures}<span>건</span></span><span className="stat-caption">현재 CCE 결과<ArrowUpRight size={14} aria-hidden="true" /></span>{/* ‘점검 미충족’ 문구를 표시한다 */}
       </button>{/* 시연용 현황 버튼을 닫는다 */}
     </section>}{/* 시연용 현황 구역을 닫는다 */}
-    {deployment !== null && <OverviewWorkbench selection={selection} onClose={close} map={ /* 표시 조건에 맞는 시연용 현황 내용만 렌더링한다 */
+    {deployment !== null && <OverviewWorkbench selection={selection} /* 시연 화면도 운영 화면과 같은 상세 제목을 사용한다 */
+      selectedNode={node && instance ? { name: node.name || node.id, workloads: serviceNamesByNode.get(node.id) ?? [] } : undefined} /* 현재 선택된 시연 서버와 서비스만 넘긴다 */
+      onClose={close} map={ /* 표시 조건에 맞는 시연용 현황 내용만 렌더링한다 */
       <ArchitectureMap inventory={inventory} traffic={traffic} local={deployed ? local : []} /* 시연용 현황에서 ArchitectureMap을 렌더링한다 */
         serviceNamesByNode={serviceNamesByNode} databaseLinks={databaseLinks} selection={selection} onSelect={setSelection} /* serviceNamesByNode를 하위 컴포넌트에 전달한다 */
         nodeStatus={(item) => { /* 노드 상태를 하위 컴포넌트에 전달한다 */
@@ -181,7 +182,7 @@ export function Overview(props: OverviewProps) { /* 시연용 현황의 Overview
             service: item.state !== 'pending' && original ? nodeState(original, collection.downNodes, restored) : undefined } /* 서비스 항목에 대응하는 값을 지정한다 */
         }} />}>{/* Overview의 처리 범위를 닫는다 */}
       {node && instance ? <>{/* 표시 조건에 맞는 시연용 현황 내용만 렌더링한다 */}
-        <NodeDetails {...props} node={node} workloads={serviceNamesByNode.get(node.id) ?? []} />{/* 시연용 현황에서 NodeDetails을 렌더링한다 */}
+        <NodeDetails {...props} node={node} />{/* 시연용 현황에서 NodeDetails을 렌더링한다 */}
         <ServerMetrics key={node.id} nodeId={node.id} load={loadDemoMetrics} paused={serverDown} />{/* 시연용 현황에서 ServerMetrics을 렌더링한다 */}
         {node.drill && deployed && <div className="console-demo-actions">{/* 표시 조건에 맞는 시연용 현황 내용만 렌더링한다 */}
           {stopRequested ? <button type="button" className="btn btn-outline ops-button" disabled={pending || (node.id === data.cloud.databaseRoute.primaryNodeId && props.restoreStep !== null)} /* 표시 조건에 맞는 시연용 현황 내용만 렌더링한다 */

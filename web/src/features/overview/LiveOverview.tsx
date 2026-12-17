@@ -31,7 +31,7 @@ import { fetchNodeOverview } from '../../observations/metricsData' /* 운영 현
 import { startPolling } from '../../observations/polling' /* 운영 현황에 필요한 polling 모듈을 불러온다 */
 import { nodeRequestActivity } from '../../observations/requestActivity' /* 운영 현황에 필요한 requestActivity 모듈을 불러온다 */
 import { useRequestActivity } from '../../observations/useRequestActivity' /* 운영 현황에 필요한 useRequestActivity 모듈을 불러온다 */
-import { compareAvailabilityZones, computeStatus, isMonitoringWitness, monitoringForNode, serviceObservationsForDisplay, serviceStatus } from '../monitoring/monitoringStatus' /* 운영 현황에 필요한 monitoringStatus 모듈을 불러온다 */
+import { collectorHealthStatus, compareAvailabilityZones, computeStatus, isMonitoringWitness, monitoringForNode, serviceObservationsForDisplay, serviceStatus } from '../monitoring/monitoringStatus' /* 운영 현황에 필요한 monitoringStatus 모듈을 불러온다 */
 import type { DeploymentObservation, MonitoringObservation, NodeStatus, NodeStatuses } from '../monitoring/monitoringStatus' /* monitoringStatus에서 타입 정보만 가져온다 */
 import { useOperationRuns } from '../ansible/OperationRunsPanel' /* 운영 현황에 필요한 OperationRunsPanel 모듈을 불러온다 */
 import { InfrastructureConsole } from '../../InfrastructureConsole' /* 운영 현황에 필요한 InfrastructureConsole 모듈을 불러온다 */
@@ -408,7 +408,12 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
         })} /* LiveOverviewContent의 처리 범위를 닫는다 */
       />}{/* LiveOverviewContent의 처리 범위를 닫는다 */}
       {inventory?.vpc ? ( /* 표시 조건에 맞는 운영 현황 내용만 렌더링한다 */
-        <OverviewWorkbench selection={selection} detailTitle={witness ? 'EC2 상세' : undefined} onClose={closeDetails} map={<ArchitectureMap inventory={inventory} traffic={mapTraffic} backup={backup} /* 운영 현황에서 OverviewWorkbench을 렌더링한다 */
+        <OverviewWorkbench selection={selection} detailTitle={witness ? 'EC2 상세' : undefined} /* 투표 전용 서버는 EC2 상세로 구분한다 */
+          selectedNode={instance && { /* 상세와 구성도에서 같은 서버를 가리킨다 */
+            name: instance.name || instance.id, /* 이름 태그가 없으면 인스턴스 ID를 쓴다 */
+            workloads: workloads.length || witness ? workloads : ['EC2'], /* 확인된 서비스가 없으면 EC2로 표시하고 투표 노드는 제목과 중복을 피한다 */
+          }} /* 선택한 서버가 사라지면 이전 이름도 지운다 */
+          onClose={closeDetails} map={<ArchitectureMap inventory={inventory} traffic={mapTraffic} backup={backup} /* 운영 현황에서 OverviewWorkbench을 렌더링한다 */
           serviceNamesByNode={serviceNamesByNode} databaseLinks={databaseLinks} /* serviceNamesByNode를 하위 컴포넌트에 전달한다 */
           selection={selection} onSelect={setSelection} nodeStatus={statusFor} nodeRequests={requestsFor} />}>{/* 선택 정보를 하위 컴포넌트에 전달한다 */}
           {selection?.kind === 'node' ? <>{/* 표시 조건에 맞는 운영 현황 내용만 렌더링한다 */}
@@ -429,6 +434,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
             </InstanceDetails>{/* 운영 현황 InstanceDetails을 닫는다 */}
             {active && instance && !witness && <Fragment key={instance.id}>{/* 표시 조건에 맞는 운영 현황 내용만 렌더링한다 */}
               <ServerMetrics nodeId={instance.id} load={loadNodeOverview} refreshMs={healthPollInterval} /* 운영 현황에서 ServerMetrics을 렌더링한다 */
+                collectorStatus={instance.role === 'monitoring' ? undefined : collectorHealthStatus(nodeServices)} /* 호스트 지표에는 별도의 수집기 판정을 붙이지 않는다 */
                 availabilityZone={instance.availability_zone} monitoringNode={instance.role === 'monitoring'} />{/* 가용 영역을 하위 컴포넌트에 전달한다 */}
               {stackId && <NodeLogsPanel stackId={stackId} /* 표시 조건에 맞는 운영 현황 내용만 렌더링한다 */
                 node={{ id: instance.id, name: instance.name }} availabilityZone={instance.availability_zone} />}{/* 노드를 하위 컴포넌트에 전달한다 */}

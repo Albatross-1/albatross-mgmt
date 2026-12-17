@@ -1,4 +1,4 @@
-import { ChevronDown, ExternalLink, ShieldCheck } from 'lucide-react' /* 서버 상세에 쓸 아이콘을 선택한다 */
+import { ChevronDown, ExternalLink, Network, ShieldCheck } from 'lucide-react' /* 서버 상세에 쓸 아이콘을 선택한다 */
 import type { ReactNode } from 'react' /* react에서 타입 정보만 가져온다 */
 import { albStatus } from '../albTargetStatus' /* 서버 상세에 필요한 albTargetStatus 모듈을 불러온다 */
 import { catalogHasChecks, useAuditCatalog } from '../../audit/auditApi' /* 서버 상세에 필요한 auditApi 모듈을 불러온다 */
@@ -6,7 +6,7 @@ import type { AuditScope } from '../../audit/auditApi' /* auditApi에서 타입 
 import type { AwsInstance, AwsInventory, AwsSubnet } from '../../../observations/awsInventory' /* awsInventory에서 타입 정보만 가져온다 */
 import type { DatabaseEvidence } from '../databaseEvidence' /* databaseEvidence에서 타입 정보만 가져온다 */
 import type { NodeRequestActivity } from '../../../observations/requestActivity' /* requestActivity에서 타입 정보만 가져온다 */
-import { isMonitoringWitness } from '../../monitoring/monitoringStatus' /* 서버 상세에 필요한 monitoringStatus 모듈을 불러온다 */
+import { collectorStates, isMonitoringWitness } from '../../monitoring/monitoringStatus' /* 서버 상세에 필요한 monitoringStatus 모듈을 불러온다 */
 import type { NodeStatuses } from '../../monitoring/monitoringStatus' /* monitoringStatus에서 타입 정보만 가져온다 */
 import { NodeStatusList } from '../TopologyNodeCard' /* 서버 상세에 필요한 TopologyNodeCard 모듈을 불러온다 */
 import type { RecoveryPhase } from '../../incidents/recoveryStatus' /* recoveryStatus에서 타입 정보만 가져온다 */
@@ -16,7 +16,7 @@ import { formatDateTimeWithSeconds } from '../../../utils/time' /* 서버 상세
 import type { NginxNode } from '../../incidents/nginxRecovery' /* nginxRecovery에서 타입 정보만 가져온다 */
 import type { AlbTarget } from '../../../observations/trafficData' /* trafficData에서 타입 정보만 가져온다 */
 import { ResourceMark, WorkloadMark } from '../../../components/visuals' /* 서버 상세에 필요한 visuals 모듈을 불러온다 */
-import type { ResourceStatus, Tone } from '../../../components/visuals' /* visuals에서 타입 정보만 가져온다 */
+import type { Tone } from '../../../components/visuals' /* visuals에서 타입 정보만 가져온다 */
 import { serviceNames } from '../workloadIdentity' /* 서버 상세에 필요한 workloadIdentity 모듈을 불러온다 */
 
 const serviceStates = { /* 서버 상세의 serviceStates을 정한다 */
@@ -24,18 +24,6 @@ const serviceStates = { /* 서버 상세의 serviceStates을 정한다 */
   unhealthy: { label: '응답 확인 실패', tone: 'bad' }, /* 비정상 값에 표시할 문구를 연결한다 */
   unknown: { label: '미확인', tone: 'muted' }, /* 미확인 값에 표시할 문구를 연결한다 */
 } satisfies Record<ServiceObservation['state'], { label: string; tone: Tone }> /* 서버 상세의 처리 단계를 마친다 */
-
-const collectorStates = { /* 서버 상세의 collectorStates을 정한다 */
-  healthy: { label: '응답 확인', tone: 'good' }, /* 정상 응답 값에 표시할 문구를 연결한다 */
-  unhealthy: { label: '연결 실패', tone: 'bad' }, /* 비정상 값에 표시할 문구를 연결한다 */
-  unknown: serviceStates.unknown, /* 미확인 항목에 대응하는 값을 지정한다 */
-} satisfies Record<ServiceObservation['state'], { label: string; tone: Tone }> /* 서버 상세의 처리 단계를 마친다 */
-
-function collectorHealthStatus(services: ServiceObservation[]): ResourceStatus { /* 수집기 응답이 하나라도 실패하면 전체를 실패로 표시한다 */
-  const checks = services.filter(({ kind }) => kind === 'collector') /* 검사 목록 조건에 맞는 항목만 남긴다 */
-  if (checks.some(({ state }) => state === 'unhealthy')) return collectorStates.unhealthy /* checks.some 조건에 해당하면 여기서 결과를 반환한다 */
-  return checks.length > 0 && checks.every(({ state }) => state === 'healthy') ? collectorStates.healthy : collectorStates.unknown /* 서버 상세의 조건 충족 여부를 반환한다 */
-} /* collectorHealthStatus의 처리 범위를 닫는다 */
 
 function MonitoringServiceMarks({ services }: { services: readonly ServiceObservation[] }) { /* 서버 상세의 MonitoringServiceMarks을 화면에 구성한다 */
   return <ul className="console-monitoring-services">{/* 서버 상세 목록을 배치한다 */}
@@ -124,32 +112,34 @@ export function InstanceDetails({ instance, subnet, statuses, requests, children
 
   return ( /* 서버 상세 처리 결과를 호출부에 반환한다 */
     <div className="console-inspector-body">{/* 서버 상세 영역을 배치한다 */}
-      {instance && <div className="console-selected-service">{/* 표시 조건에 맞는 서버 상세 내용만 렌더링한다 */}
-        <WorkloadMark names={workloads} /><div><h3>{workloads.join(' · ') || 'EC2'}</h3><p>{instance.name ?? instance.id}</p></div>{/* 서버 상세에서 WorkloadMark을 렌더링한다 */}
-        {workloads.length > 0 && <span className="flow-compute-label">EC2</span>}{/* 표시 조건에 맞는 서버 상세 내용만 렌더링한다 */}
-        {nginxUrl && <NginxAccessButton url={nginxUrl} />}{/* 표시 조건에 맞는 서버 상세 내용만 렌더링한다 */}
-      </div>}{/* 서버 상세 영역을 닫는다 */}
       {instance ? ( /* 표시 조건에 맞는 서버 상세 내용만 렌더링한다 */
         <div className="live-instance-details console-live-detail">{/* 서버 상세 영역을 배치한다 */}
-          {statuses && <NodeStatusList detail compute="EC2" statuses={statuses} requests={requests} />}{/* 표시 조건에 맞는 서버 상세 내용만 렌더링한다 */}
+          <div className="inspector-status">{/* 서비스 접속을 서버 상태 옆에서 바로 찾을 수 있게 한다 */}
+            {statuses && <NodeStatusList detail compute="EC2" statuses={statuses} requests={requests} />}{/* 구성도와 동일한 EC2 및 서비스 상태를 사용한다 */}
+            {nginxUrl && <NginxAccessButton url={nginxUrl} />}{/* 기존 연결 조건을 통과한 NGINX만 접속을 제공한다 */}
+          </div>{/* 장애 복구 제어와 상태 정보를 분리한다 */}
           {children}{/* children을 화면에 표시한다 */}
           {!witness && <>{/* 표시 조건에 맞는 서버 상세 내용만 렌더링한다 */}
-          {monitoringNode ? <section className="live-services" aria-labelledby="monitoring-service-checks-title">{/* 표시 조건에 맞는 서버 상세 내용만 렌더링한다 */}
+          {monitoringNode && <section className="live-services" aria-labelledby="monitoring-service-checks-title">{/* 표시 조건에 맞는 서버 상세 내용만 렌더링한다 */}
             <header><h3 id="monitoring-service-checks-title">모니터링 서비스</h3></header>{/* ‘모니터링 서비스’ 머리글을 표시한다 */}
             {monitoringChecks.length > 0 ? <MonitoringServiceMarks services={monitoringChecks} /> /* 표시 조건에 맞는 서버 상세 내용만 렌더링한다 */
               : <p className="live-empty">{healthError ?? '확인된 응답이 없습니다.'}</p>}{/* 서버 상세 조건이 거짓일 때 사용할 값을 정한다 */}
-          </section> : <dl className="console-detail-checks">{/* 서버 상세 구역을 닫는다 */}
-            <div><dt>지표 수집기</dt><dd><ResourceMark status={collectorHealthStatus(services)} /></dd></div>{/* ‘지표 수집기’ 영역을 표시한다 */}
-          </dl>}{/* 서버 상세 설명 목록을 닫는다 */}
-          <div className="instance-audit-actions">{/* 서버 상세 영역을 배치한다 */}
-            <button className="btn btn-outline ops-button" type="button" disabled={!enrolled} /* 서버 상세 작업 버튼을 화면에 배치한다 */
-              aria-describedby={auditHint ? 'instance-audit-hint' : undefined} onClick={() => onAudit(instance.id)}><ShieldCheck size={16} aria-hidden="true" />이 서버 점검</button>{/* 서버 상세에서 접근성 상태를 보조 기기에 전달한다 */}
-            {nginxScope && <button className="btn btn-outline ops-button" type="button" disabled={!catalogHasChecks(audit.catalog, nginxScope.id)} /* 표시 조건에 맞는 서버 상세 내용만 렌더링한다 */
-              onClick={() => onAudit(instance.id, nginxScope.id)}>Nginx 점검</button>}{/* 서버 상세에서 클릭할 때 처리할 작업을 연결한다 */}
-            {auditHint && <small id="instance-audit-hint" className="subtle" role="status" title={audit.error}>{auditHint}</small>}{/* 표시 조건에 맞는 서버 상세 내용만 렌더링한다 */}
-          </div></>}{/* 서버 상세 영역을 닫는다 */}
+          </section>}{/* 모니터링 서버의 개별 서비스 응답을 유지한다 */}
+          <section className="inspector-audit" aria-labelledby="inspector-audit-title">{/* CCE와 장애 복구 작업을 구분한다 */}
+            <h3 id="inspector-audit-title"><ShieldCheck size={16} aria-hidden="true" />CCE 점검</h3>{/* 어느 서버를 점검하는지는 상세 제목에서 확인한다 */}
+            <div className="instance-audit-actions">{/* 점검 범위별 버튼을 같은 줄 끝에 맞춘다 */}
+              <button className="btn btn-outline ops-button" type="button" disabled={!enrolled} /* 등록된 인스턴스만 점검 대상으로 넘긴다 */
+                aria-describedby={auditHint ? 'instance-audit-hint' : undefined} onClick={() => onAudit(instance.id)}>이 서버 점검</button>{/* 해당 서버의 기본 점검 화면을 연다 */}
+              {nginxScope && <button className="btn btn-outline ops-button" type="button" disabled={!catalogHasChecks(audit.catalog, nginxScope.id)} /* NGINX 점검 스크립트가 있어야 선택할 수 있다 */
+                onClick={() => onAudit(instance.id, nginxScope.id)}>Nginx 점검</button>}{/* 서버와 점검 범위를 함께 넘긴다 */}
+            </div>{/* 안내가 길어져도 버튼 위치를 유지한다 */}
+            {auditHint && <small id="instance-audit-hint" className="subtle" role="status" title={audit.error}>{auditHint}</small>}{/* 점검을 시작할 수 없는 이유를 아래에 표시한다 */}
+          </section></>}{/* 투표 전용 서버에서는 점검을 노출하지 않는다 */}
           <details className="detail-disclosure">{/* 서버 상세 상세 영역을 배치한다 */}
-            <summary>{witness ? 'EC2·네트워크 정보' : '서비스·네트워크 정보'} <ChevronDown size={16} aria-hidden="true" /></summary>{/* 서버 상세의 장식 요소를 화면 읽기 순서에서 뺀다 */}
+            <summary>{/* CCE 점검과 같은 기준선에 상세 정보 제목을 배치한다 */}
+              <span><Network size={16} aria-hidden="true" />{witness ? 'EC2·네트워크 정보' : '서비스·네트워크 정보'}</span>{/* 투표 전용 서버의 정보 범위를 구분한다 */}
+              <ChevronDown size={16} aria-hidden="true" />{/* 펼친 상태는 화살표 방향으로 구분한다 */}
+            </summary>{/* 세부 진단은 펼쳤을 때만 보여 준다 */}
             {instance.name === null && <p className="subtle">Name 태그 없음</p>}{/* 표시 조건에 맞는 서버 상세 내용만 렌더링한다 */}
             {!witness && !monitoringNode && <section className="live-services" aria-labelledby="service-checks-title">{/* 표시 조건에 맞는 서버 상세 내용만 렌더링한다 */}
               <header>{/* 서버 상세 머리글을 배치한다 */}
