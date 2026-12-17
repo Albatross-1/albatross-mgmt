@@ -35,7 +35,7 @@ SENSITIVE_FIELD = re.compile(  # 출력 형식에 따라 JSON, 셸 변수, 명�
     r"""\b[\w.-]*(?:password|passwd|secret|token|private[_-]?key|access[_-]?key|api[_-]?key|"""
     r"""auth[_-]?key|ansible_(?:ssh_|become_)?pass|authorization|credential|cookie)[\w.-]*"""
     r"""(?:\\*["'])?\s*[:=]\s*|"""
-    r"""--(?:password|token|private-key|secret-key|api-key|auth-?key|extra-vars)(?:\s+|=|["']\s*,\s*)""",
+    r"""--(?:password|token|private-key|secret-key|api-key|auth-?key|extra-vars)(?:\s+|=|\\*["']\s*,\s*)""",
     re.IGNORECASE,
 )
 CREDENTIAL_IN_URL = re.compile(r"""(?<=://)[^/\s?#"\x27]+@""")  # 사용자 정보에 @가 있어도 호스트 앞까지 가린다.

@@ -25,6 +25,8 @@ def mask_ansible_fields(text: str) -> str:
     start = 0
     while field := SENSITIVE_FIELD.search(text, start):
         parts.append(text[start:field.end()])
+        if field.end() == len(text) and text.rstrip().endswith(","):
+            return "".join(parts)  # 다음 줄에 이어지는 명령 인자는 리소스별로 가린다.
         value = QUOTED.match(text, field.end())
         if value:
             quote = text[field.end()]
@@ -49,6 +51,7 @@ class LocalExecConsole:
         self.console = console
         self.forward = forward
         self.playbooks: set[str] = set()  # for_each로 동시에 실행된 대상은 서로 섞지 않는다.
+        self.pending_argument: set[str] = set()  # 여러 줄로 출력된 명령 배열의 다음 값
         self.command_echo = False  # stderr에서 여러 줄로 나뉜 실행 명령을 읽는 동안만 켠다.
         self.ansible_error = False
         self.repeated_output = False  # 이미 stdout에 남긴 Ansible 결과인지 구분한다.
@@ -67,6 +70,7 @@ class LocalExecConsole:
     def provisioner_line(self, address: str, text: str) -> None:
         if text.startswith(("Executing:", "Suppressed by quiet=true")):  # 실행 명령에는 -e로 전달한 값이나 환경변수가 들어간다.
             self.playbooks.discard(address)
+            self.pending_argument.discard(address)
             if ANSIBLE_COMMAND.search(text):
                 self.playbooks.add(address)
             return
@@ -74,6 +78,14 @@ class LocalExecConsole:
             self.playbooks.add(address)
         if address not in self.playbooks:
             return
+        if address in self.pending_argument and text.strip():
+            self.pending_argument.discard(address)
+            # Ansible은 명령 인자를 한 줄에 하나씩 들여써서 출력하기도 한다.
+            indent = text[:len(text) - len(text.lstrip())]
+            value = QUOTED.match(text, len(indent))
+            text = indent + (f'"{MASK}"' + text[value.end():] if value else MASK)
+        if text.rstrip().endswith(",") and any(m.end() == len(text) for m in SENSITIVE_FIELD.finditer(text)):
+            self.pending_argument.add(address)
         safe = self.console.terminal_line(address, text, mask_fields=mask_ansible_fields)
         if safe:
             label = STRING_INDEX.sub("[*]", address)

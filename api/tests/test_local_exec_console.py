@@ -147,6 +147,26 @@ class LocalExecConsoleTests(TestCase):
         self.assertIn('@example.test/log", "result": "ok"', text[4])
         self.assertIn('"rc": 2', text[5])
 
+    def test_escaped_and_multiline_command_arrays_redact_only_the_right_argument(self):
+        prefix = "terraform_data.web (local-exec): "
+        other = "terraform_data.api (local-exec): "
+        text = self.emit(
+            prefix + "PLAY [web] *****",
+            prefix + r'  "cmd": "result [\"tailscale\", \"--authkey\", \"hidden-nested\"]", "rc": 9',
+            prefix + '  "cmd": [',
+            prefix + '    "cloudflared",',
+            prefix + '    "--token",',
+            other + "TASK [API] *****",
+            other + "ok: [other-node]",
+            prefix + '    "hidden-separated",',
+            prefix + '    "keep-this-argument"',
+            prefix + '  ]',
+        )
+        self.assertNotIn("hidden", str(text))
+        self.assertIn('"rc": 9', text[1])
+        self.assertIn(other + "ok: [other-node]", text)
+        self.assertIn(prefix + '    "keep-this-argument"', text)
+
     def test_wrapped_values_quotes_and_long_messages(self):
         prefix = 'module.db[0].terraform_data.setup (local-exec): '
         message = "설치 결과 " + "x" * 600
