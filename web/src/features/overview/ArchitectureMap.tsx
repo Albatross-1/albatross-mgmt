@@ -5,7 +5,7 @@ import { albMapTopology } from './albMapTopology' /* 인프라 구성도에 필�
 import { albStatus } from './albTargetStatus' /* 인프라 구성도에 필요한 albTargetStatus 모듈을 불러온다 */
 import type { AwsInstance, AwsInventory, AwsRoute, AwsSubnet } from '../../observations/awsInventory' /* awsInventory에서 타입 정보만 가져온다 */
 import type { DatabaseBackup } from '../../observations/databaseBackup' /* databaseBackup에서 타입 정보만 가져온다 */
-import { backupScheduleLabel } from '../../observations/databaseBackup' /* 인프라 구성도에 필요한 databaseBackup 모듈을 불러온다 */
+import { backupScheduleLabel, routingLabel } from '../../observations/resourceLabels' /* ALB와 S3의 설정을 표시한다. */
 import { formatDateTime } from '../../utils/time' /* 인프라 구성도에 필요한 time 모듈을 불러온다 */
 import type { TrafficSnapshot } from '../../observations/trafficData' /* trafficData에서 타입 정보만 가져온다 */
 import { TopologyConnections } from './TopologyConnections' /* 인프라 구성도에 필요한 TopologyConnections 모듈을 불러온다 */
@@ -318,7 +318,7 @@ export function NetworkInspector({ selection, inventory, traffic, backup, onSele
     : selection.kind === 'nat' ? { title: 'NAT 게이트웨이', type: nat?.name, facts: [['ID', nat?.id], /* 인프라 구성도 조건이 거짓일 때 사용할 값을 정한다 */
       ...(nat?.subnet_id ? [['서브넷 ID', nat.subnet_id]] : [['범위', nat?.availability_mode === 'regional' ? '리전' : 'VPC 공용']]), /* 인프라 구성도에서 를 호출한다 */
       ['연결 유형', nat?.connectivity_type], ...common] } /* ‘연결 유형’ 문구를 인프라 구성도에 포함한다 */
-    : selection.kind === 'alb' ? { title: 'ALB', type: alb?.name, facts: [['ARN', alb?.arn], ['공개 범위', alb?.scheme], /* 인프라 구성도 조건이 거짓일 때 사용할 값을 정한다 */
+    : selection.kind === 'alb' ? { title: 'ALB', type: alb?.name, facts: [['분산 방식', alb ? routingLabel(alb.groups) : undefined], ['ARN', alb?.arn], ['공개 범위', alb?.scheme], /* 인프라 구성도 조건이 거짓일 때 사용할 값을 정한다 */
       ['리스너', alb?.listeners.map(({ protocol, port }) => protocol + ' ' + port).join(' · ')], /* 인프라 구성도에서 사용할 콜백의 입력과 동작을 지정한다 */
       ['대상 그룹', alb?.groups.map(({ name }) => name).join('\n')], ...common] } /* 인프라 구성도에서 사용할 콜백의 입력과 동작을 지정한다 */
     : selection.kind === 'zone' ? { title: 'AZ ' + selection.id.slice(-1).toUpperCase(), type: selection.id, /* 인프라 구성도 조건이 거짓일 때 사용할 값을 정한다 */
@@ -326,7 +326,7 @@ export function NetworkInspector({ selection, inventory, traffic, backup, onSele
     : selection.kind === 's3' ? { title: 'S3 DB 백업', type: backup?.destination?.bucket_name, facts: [ /* 인프라 구성도 조건이 거짓일 때 사용할 값을 정한다 */
       ['백업 경로', backupPrefix], /* ‘백업 경로’ 문구를 인프라 구성도에 포함한다 */
       ...(backupPrefix && observed ? [['최근 덤프', `${backupPrefix}${observed.backup_id}/data.dump`]] : []), /* 인프라 구성도에서 를 호출한다 */
-      ['백업 주기', backupScheduleLabel(schedule)], /* ‘백업 주기’ 문구를 인프라 구성도에 포함한다 */
+      ['백업 주기', backupScheduleLabel(schedule, backup?.configured_on_calendar)], /* ‘백업 주기’ 문구를 인프라 구성도에 포함한다 */
       ...(schedule?.next_run_at && schedule.enabled && schedule.status === 'active' ? [['다음 백업', formatDateTime(Date.parse(schedule.next_run_at)) + ' KST']] : []), /* 인프라 구성도에서 를 호출한다 */
       ...(schedule ? [['주기 확인 시각', formatDateTime(Date.parse(schedule.observed_at)) + ' KST']] : []), /* 인프라 구성도에서 를 호출한다 */
       ['백업을 만든 EC2', backupSource?.name ?? observed?.source_instance_id], ['가용 영역', backupSource?.availability_zone], /* ‘백업을 만든’ 문구를 인프라 구성도에 포함한다 */

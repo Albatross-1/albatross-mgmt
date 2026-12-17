@@ -63,7 +63,7 @@ from .terraform_ecs_cleanup import observe_ecs_cleanup  # terraform_ecs_cleanup�
 from .terraform_source_api import router as terraform_source_router  # terraform_source_api에서 router as terraform_source_router을 가져온다
 from .ansible_api import router as ansible_router  # ansible_api에서 router as ansible_router을 가져온다
 from .deployments.releases import observe_releases  # deployments.releases에서 observe_releases을 가져온다
-from .traffic import Edge, TrafficSnapshot, discover_edges, example_edge, snapshot  # traffic에서 Edge 등 5개 이름을 가져온다
+from .traffic import Edge, TrafficSnapshot, discover_edges, example_edge, snapshot, with_routing_algorithms  # 선택한 ALB의 대상 그룹 속성은 상세 요청에만 붙인다.
 from .vmware import ScrapeTarget, VmwareInventory, inventory_from, scrape_targets  # vmware에서 ScrapeTarget 등 4개 이름을 가져온다
 
 logger = logging.getLogger(__name__)  # 모듈 이름으로 관리 API 로그를 구분한다
@@ -475,7 +475,8 @@ def aws_inventory(response: Response, stack: StackSelection) -> AwsInventory:  #
 
 
 @app.get("/api/traffic/alb", response_model=TrafficSnapshot)  # 관리 API의 GET 요청을 아래 함수에 연결한다
-def traffic(response: Response, stack: StackSelection, include_probes: bool = True) -> TrafficSnapshot:  # 관리 API에서 alb 경로의 GET 요청을 처리한다
+def traffic(response: Response, stack: StackSelection, include_probes: bool = True,
+            routing_for: str | None = None) -> TrafficSnapshot:  # 관리 API에서 alb 경로의 GET 요청을 처리한다
     if mode() != "prod":  # 실행 모드 값이 비교 기준과 일치하는지 확인한다
         raise error(409, "AWS_TRAFFIC_DISABLED", "운영 ALB 조회는 prod 환경에서 연결됩니다.")  # 관리 API 처리를 중단하고 AWS_TRAFFIC_DISABLED 오류를 알린다
     region, project = aws_scope(stack)  # 리전, 프로젝트를 결과에서 나누어 받는다
@@ -485,6 +486,8 @@ def traffic(response: Response, stack: StackSelection, include_probes: bool = Tr
                                 refresh_topology=stack is not None, ca_file=traffic_probe_ca(stack) if include_probes else None,  # refresh_topology 값을 결정할 조건을 비교한다
                                 vpc_id=stack.vpc_id if stack else None)  # 조건에 맞춰 VPC ID를 선택한다
     response.headers["Cache-Control"] = "no-store"  # 사용자별 응답을 브라우저와 프록시 캐시에 남기지 않는다
+    if routing_for:
+        traffic = with_routing_algorithms(elb_client(region), traffic, routing_for)
     return traffic.model_copy(update={"stack_id": stack.stack_id}) if stack else traffic  # model_copy 호출 결과를 반환한다
 
 

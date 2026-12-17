@@ -15,7 +15,7 @@ export type AlbEdge = { /* ALB 상태에서 사용할 AlbEdge 타입을 정의�
     port: number /* 포트 항목에 대응하는 값을 지정한다 */
     routes: { id: string; priority?: number | null; paths: string[]; hosts: string[]; other_conditions: string[]; default: boolean; forward: { group_arn: string; weight: number | null }[] }[] /* 경로 목록 항목에 대응하는 값을 지정한다 */
   }[] /* AlbEdge의 처리 단계를 마친다 */
-  groups: { arn: string; name: string; port: number; target_type: string }[] /* 그룹 목록 항목에 대응하는 값을 지정한다 */
+  groups: { arn: string; name: string; port: number; target_type: string; load_balancing_algorithm?: string | null }[] /* 그룹 목록 항목에 대응하는 값을 지정한다 */
 } /* AlbEdge의 처리 범위를 닫는다 */
 
 export type AlbTarget = { /* ALB 상태에서 사용할 AlbTarget 타입을 정의한다 */
@@ -51,14 +51,17 @@ export type TrafficSnapshot = { /* ALB 상태에서 사용할 TrafficSnapshot �
 export type TrafficState = { snapshot?: TrafficSnapshot; error?: string } /* ALB 상태에서 사용할 TrafficState 타입을 정의한다 */
 
 export function useAlbTraffic(vpcId?: string, refresh = 0, { /* ALB 상태에서 alb_traffic를 관리한다 */
-  stackId, includeProbes = true, /* 스택 ID, includeProbes을 결과에서 나누어 받는다 */
-}: { stackId?: string; includeProbes?: boolean } = {}): TrafficState { /* useAlbTraffic의 처리 단계를 마친다 */
+  stackId, includeProbes = true, routingFor, /* 스택 ID, includeProbes을 결과에서 나누어 받는다 */
+}: { stackId?: string; includeProbes?: boolean; routingFor?: string } = {}): TrafficState { /* useAlbTraffic의 처리 단계를 마친다 */
   const scope = JSON.stringify([stackId, vpcId, includeProbes]) /* stringify 호출 결과를 범위 값으로 사용한다 */
   const [state, setState] = useState<{ scope: string; result: TrafficState }>() /* 상태를 화면 상태로 두고 갱신 함수를 받는다 */
 
   useEffect(() => { /* ALB 상태 상태와 외부 동작을 동기화한다 */
     if (!vpcId) return /* ALB 상태의 VPC 식별자 조건을 검사한다 */
-    const endpoint = scopedApi(includeProbes ? '/api/traffic/alb' : '/api/traffic/alb?include_probes=false', stackId) /* 조건에 맞춰 엔드포인트를 선택한다 */
+    const query = new URLSearchParams()
+    if (!includeProbes) query.set('include_probes', 'false')
+    if (routingFor) query.set('routing_for', routingFor)
+    const endpoint = scopedApi('/api/traffic/alb' + (query.size ? '?' + query : ''), stackId) /* 조건에 맞춰 엔드포인트를 선택한다 */
 
     return startPolling(async (signal) => { /* startPolling 호출 결과를 반환한다 */
       try { /* ALB 상태 작업 중 발생할 예외를 이 범위에서 처리한다 */
@@ -84,7 +87,7 @@ export function useAlbTraffic(vpcId?: string, refresh = 0, { /* ALB 상태에서
       } /* useAlbTraffic의 처리 범위를 닫는다 */
       return 5_000 /* 5_000를 호출부에 반환한다 */
     }).stop /* useAlbTraffic의 처리 단계를 마친다 */
-  }, [vpcId, refresh, scope, stackId, includeProbes]) /* ALB 상태에서 이 값들이 바뀔 때 동작을 다시 계산한다 */
+  }, [vpcId, refresh, scope, stackId, includeProbes, routingFor]) /* ALB 상태에서 이 값들이 바뀔 때 동작을 다시 계산한다 */
 
   return vpcId && state?.scope === scope ? state.result : {} /* ALB 상태의 조건 충족 여부를 반환한다 */
 } /* useAlbTraffic의 처리 범위를 닫는다 */

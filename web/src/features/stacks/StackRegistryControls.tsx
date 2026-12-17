@@ -1,6 +1,8 @@
+import './vpcConnection.css'
+import { LoadingRows } from '../../components/PanelLoading'
 import { StackRemovalDialog } from './StackRemovalDialog'
 import { Dialog } from '../../components/Dialog' /* 스택 설정에 필요한 Dialog 모듈을 불러온다 */
-import { Plus, Trash2, X } from 'lucide-react' /* 스택 설정에 쓸 아이콘을 선택한다 */
+import { Plus, RefreshCw, Trash2, X } from 'lucide-react' /* 스택 설정에 쓸 아이콘을 선택한다 */
 import { useEffect, useId, useRef, useState } from 'react' /* 스택 설정에 필요한 React 기능을 불러온다 */
 import type { FormEvent, ReactNode } from 'react' /* react에서 타입 정보만 가져온다 */
 import type { AwsInventory } from '../../observations/awsInventory' /* awsInventory에서 타입 정보만 가져온다 */
@@ -210,9 +212,11 @@ function StackRegistryDialog({ task, canHide, onClose, onSaved }: { /* 스택 �
   } /* changeVisibility의 처리 범위를 닫는다 */
 
   const title = task.kind === 'hidden' ? '숨긴 스택' : discovering ? '기존 VPC 연결' : registering ? '스택 추가' : '스택 설정' /* 제목 값을 결정할 조건을 비교한다 */
+  const showVpcChoices = discovering && (Boolean(region) || (!regions.values && !regions.error))
   const catalogError = regions.error || templates.error /* 카탈로그 오류 값을 결정할 조건을 비교한다 */
 
-  return <Dialog className="console-source-dialog console-stack-dialog" ref={dialog} aria-labelledby={id + '-title'} /* 스택 설정에서 Dialog을 렌더링한다 */
+  return <Dialog className={discovering ? 'console-source-dialog console-vpc-dialog' : 'console-source-dialog console-stack-dialog'}
+    ref={dialog} aria-labelledby={id + '-title'} /* 스택 설정에서 Dialog을 렌더링한다 */
     dismissBlocked={saving} onCancel={(event) => { event.preventDefault(); close() }}>{/* dismissBlocked를 하위 컴포넌트에 전달한다 */}
     <header className="console-source-header">{/* 스택 설정 머리글을 배치한다 */}
       <div><h2 id={id + '-title'}>{title}</h2>{/* 스택 설정 영역을 배치한다 */}
@@ -249,25 +253,33 @@ function StackRegistryDialog({ task, canHide, onClose, onSaved }: { /* 스택 �
           </label>}{/* 스택 설정 입력 안내를 닫는다 */}
         </div>{/* 스택 설정 영역을 닫는다 */}
         {name && !validName && <p className="subtle" role="status">표시 이름은 80자까지 입력하세요.</p>}{/* 표시 조건에 맞는 스택 설정 내용만 렌더링한다 */}
-        {discovering && region && <fieldset className="console-vpc-choices">{/* 표시 조건에 맞는 스택 설정 내용만 렌더링한다 */}
-          <legend>연결할 VPC</legend>{/* ‘연결할 VPC’ legend를 표시한다 */}
-          {discovery.error ? <p role="alert">{discovery.error}</p> /* 표시 조건에 맞는 스택 설정 내용만 렌더링한다 */
-            : !discovery.values ? <p role="status">이 리전의 VPC를 불러오는 중입니다.</p> /* 스택 설정 조건이 거짓일 때 사용할 값을 정한다 */
-              : !discovery.values.length ? <p className="subtle">이 리전에 조회된 VPC가 없습니다.</p> /* 스택 설정 조건이 거짓일 때 사용할 값을 정한다 */
-                : <div className="console-vpc-results">{discovery.values.map((vpc) => <label key={vpc.vpc_id} /* 스택 설정 조건이 거짓일 때 사용할 값을 정한다 */
-                  className="console-vpc-option">{/* 스택 설정에서 현재 상태에 맞는 CSS 클래스를 정한다 */}
-                  <input type="radio" name={id + '-vpc'} value={vpc.vpc_id} checked={vpcId === vpc.vpc_id} /* 스택 설정 입력란을 배치한다 */
-                    disabled={vpc.already_registered} onChange={() => { setVpcId(vpc.vpc_id); setError('') }} />{/* 스택 설정에서 조작을 막을 조건을 지정한다 */}
-                  <span><strong>{vpc.name || vpc.vpc_id}</strong>{/* vpc.name를 문구에 표시한다 */}
-                    {(vpc.name || vpc.cidr_block) && <small className="mono">{/* 표시 조건에 맞는 스택 설정 내용만 렌더링한다 */}
-                      {[vpc.name && vpc.vpc_id, vpc.cidr_block].filter(Boolean).join(' · ')}{/* 표시 조건에 맞는 스택 설정 내용만 렌더링한다 */}
-                    </small>}</span>{/* 스택 설정 보조 설명을 닫는다 */}
-                  {vpc.already_registered && <small>연결됨</small>}{/* 표시 조건에 맞는 스택 설정 내용만 렌더링한다 */}
-                </label>)}</div>}{/* 스택 설정 입력 안내를 닫는다 */}
-          {(discovery.values || discovery.error) && <button className="btn btn-text ops-button" type="button" onClick={() => { /* 표시 조건에 맞는 스택 설정 내용만 렌더링한다 */
-            resetDiscovery(); setDiscoveryRetry((previous) => previous + 1) /* 스택 설정에서 resetDiscovery를 호출한다 */
-          }}>VPC 다시 조회</button>}{/* StackRegistryDialog의 처리 단계를 마친다 */}
-        </fieldset>}{/* 스택 설정 fieldset을 닫는다 */}
+        {showVpcChoices && <div className="console-vpc-choices">
+          <div className="console-vpc-heading">
+            <span id={id + '-vpc-title'}>연결할 VPC</span>
+            <button className="btn btn-text ops-button" type="button" aria-label="VPC 다시 조회"
+              disabled={!discovery.values && !discovery.error} onClick={() => {
+                resetDiscovery(); setDiscoveryRetry((previous) => previous + 1)
+              }}>
+              <RefreshCw size={16} aria-hidden="true" />다시 조회
+            </button>
+          </div>
+          {discovery.error ? <p role="alert">{discovery.error}</p>
+            : !discovery.values ? <LoadingRows count={5} label={region ? '이 리전의 VPC를 불러오는 중입니다.' : '리전을 불러오는 중입니다.'} />
+              : !discovery.values.length ? <p className="subtle">이 리전에 조회된 VPC가 없습니다.</p>
+                : <div className="console-vpc-results" role="radiogroup" aria-labelledby={id + '-vpc-title'}>
+                  {discovery.values.map((vpc) => <label key={vpc.vpc_id} className="console-vpc-option">
+                    <input type="radio" name={id + '-vpc'} value={vpc.vpc_id} checked={vpcId === vpc.vpc_id}
+                      disabled={vpc.already_registered} onChange={() => { setVpcId(vpc.vpc_id); setError('') }} />
+                    <strong>{vpc.name || vpc.vpc_id}</strong>
+                    {/* 이름이 없는 VPC는 위에 ID를 한 번만 표시한다. ID와 CIDR은 각각 한 덩어리로 줄을 바꾼다. */}
+                    {(vpc.name || vpc.cidr_block) && <small className="console-vpc-meta mono">
+                      {vpc.name && <span>{vpc.vpc_id}</span>}
+                      {vpc.cidr_block && <span>{vpc.cidr_block}</span>}
+                    </small>}
+                    {vpc.already_registered && <small className="console-vpc-linked">연결됨</small>}
+                  </label>)}
+                </div>}
+        </div>}
         {task.kind === 'register' && <p className="subtle">Terraform 폴더는 스택을 만든 뒤 인프라 구성에서 선택하세요.</p>}{/* 다음 단계 안내 */}
         {canAttach && <>{/* 기존 관측 전용 스택의 설정을 보존한다 */}
           <label className="console-stack-field">Terraform 구성 연결{/* 관측 전용 VPC에 호환 구성을 연결한다 */}

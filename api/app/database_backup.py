@@ -8,6 +8,7 @@ from botocore.config import Config  # botocore.config에서 Config을 가져온�
 from botocore.exceptions import BotoCoreError, ClientError  # botocore.exceptions에서 BotoCoreError, ClientError을 가져온다
 from pydantic import AwareDatetime, BaseModel, Field  # pydantic에서 AwareDatetime 등 3개 이름을 가져온다
 
+from .backup_timer import configured_calendar
 from .database_settings import database_dsn  # database_settings에서 database_dsn을 가져온다
 from .db_cutover import CutoverError, RecoveryConfig  # db_cutover에서 CutoverError, RecoveryConfig을 가져온다
 from .db_recovery import latest_backup  # db_recovery에서 latest_backup을 가져온다
@@ -49,10 +50,12 @@ class DatabaseBackup(BaseModel):  # DB 백업 요청이나 응답에서 Database
     vpc_id: str | None = None  # VPC ID 값이 아직 없음을 나타낸다
     destination: BackupDestination | None = None  # destination 값이 아직 없음을 나타낸다
     latest_backup: ObservedBackup | None = None  # 최근 백업 값이 아직 없음을 나타낸다
+    configured_on_calendar: str | None = None  # 타이머 관측이 없을 때만 사용하는 Ansible 설정
     schedule: BackupSchedule | None = None  # 일정 값이 아직 없음을 나타낸다
 
 
-def read_backup_schedule(stack: StackConfig, backup: RecoveryConfig) -> BackupSchedule | None:  # DB 백업에서 백업 일정을 읽는다
+def read_backup_schedule(stack: StackConfig, backup: RecoveryConfig,
+                         enrolled_sources: set[str] | None = None) -> BackupSchedule | None:  # DB 백업에서 백업 일정을 읽는다
     if stack.database_backup_schedule_file is None:  # stack.database_backup_schedule_file 값이 있는지 확인한다
         return None  # DB 백업 결과가 없음을 반환한다
     try:  # DB 백업 작업 중 발생할 예외를 이 범위에서 처리한다
@@ -60,7 +63,7 @@ def read_backup_schedule(stack: StackConfig, backup: RecoveryConfig) -> BackupSc
             observed = BackupScheduleObservation.model_validate_json(record.read(4096))  # model_validate_json 호출 결과를 관측 값으로 사용한다
     except (OSError, ValueError):  # DB 백업에서 OSError, ValueError을 받아 처리한다
         return None  # DB 백업 결과가 없음을 반환한다
-    if observed.vpc_id != backup.vpc_id or observed.source_instance_id != backup.primary_id:  # DB 백업의 VPC 식별자 조건을 검사한다
+    if observed.vpc_id != backup.vpc_id or observed.source_instance_id not in (enrolled_sources or {backup.primary_id}):  # DB 백업의 VPC 식별자 조건을 검사한다
         return None  # DB 백업 결과가 없음을 반환한다
     return BackupSchedule.model_validate(observed.model_dump(exclude={"vpc_id", "source_instance_id"}))  # model_validate 호출 결과를 반환한다
 
@@ -107,14 +110,18 @@ def read_database_backup(stack: StackConfig) -> DatabaseBackup:  # DB 백업에�
     result.vpc_id = backup.vpc_id  # DB 백업의 result.vpc_id를 정한다
     result.destination = BackupDestination(bucket_name=backup.backup_bucket, region=backup.backup_region,  # BackupDestination 호출 결과를 result.destination 값으로 사용한다
                                            configured_source_instance_id=backup.primary_id)  # DB 백업의 설정 여부 원본 인스턴스 ID를 정한다
-    result.schedule = read_backup_schedule(stack, backup)  # read_backup_schedule 호출 결과를 result.schedule 값으로 사용한다
     instances = state.get("outputs", {}).get("instances", {}).get("value") or {}  # 출력값 항목을 읽어 인스턴스 목록 값으로 사용한다
     enrolled_sources = {backup.primary_id}  # DB 백업의 enrolled_sources을 정한다
     for instance in instances.values():  # DB 백업에서 인스턴스를 하나씩 처리한다
         if instance.get("role") == "db_standby" and ("aws_instance", instance.get("id")) in managed_ids:  # 역할 값이 비교 기준과 일치하는지 확인한다
             enrolled_sources.add(instance["id"])  # enrolled_sources에 항목을 추가한다
 
-    try:  # DB 백업 작업 중 발생할 예외를 이 범위에서 처리한다
+    # 승격된 Standby의 타이머도 같은 VPC와 검증된 DB 인스턴스에 한해 인정한다.
+    result.schedule = read_backup_schedule(stack, backup, enrolled_sources)
+    if result.schedule is None:
+        result.configured_on_calendar = configured_calendar(stack, backup.vpc_id)
+
+    try:
         s3 = boto3.client("s3", region_name=backup.backup_region, config=Config(  # client 호출 결과를 S3 값으로 사용한다
             connect_timeout=3, read_timeout=5, retries={"mode": "standard", "total_max_attempts": 2},  # DB 백업의 connect_timeout을 정한다
         ))  # read_database_backup의 인수 구성을 마친다
