@@ -1,3 +1,4 @@
 {
-  "vpc_modes": ["new"]
+  "vpc_modes": ["new"],
+  "persistent": "database-backup"
 }

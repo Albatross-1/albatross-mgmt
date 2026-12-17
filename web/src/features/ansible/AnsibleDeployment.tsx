@@ -167,7 +167,9 @@ export function AnsibleDeployment({ stackId, vpcId, subtitle, refresh, active, p
         setRuns(deployments.runs) /* 실행 목록을 새 상태로 갱신한다 */
         setLifecycle(deployments.lifecycle) /* Lifecycle를 새 상태로 갱신한다 */
         setLoadError(undefined) /* LoadError을 새 상태로 갱신한다 */
-        return activeRun.current ? activePollMs : idleRefreshMs /* 예시 서비스 처리 결과를 호출부에 반환한다 */
+        if (activeRun.current) return activePollMs
+        if (deployments.lifecycle.code === 'worker_registering') return 3_000
+        return idleRefreshMs /* 예시 서비스 처리 결과를 호출부에 반환한다 */
       } catch (error) { /* 예시 서비스에서 처리 중 발생한 오류를 받아 처리한다 */
         if (obsolete()) return idleRefreshMs /* obsolete 조건에 해당하면 여기서 결과를 반환한다 */
         if (current && error instanceof ApiError && error.status === 404) { /* 현재 값이 비교 기준과 일치하는지 확인한다 */
@@ -254,16 +256,17 @@ export function AnsibleDeployment({ stackId, vpcId, subtitle, refresh, active, p
   const state = working ? (run?.action === 'stop' ? 'stopping' : 'starting') : currentLifecycle?.state /* 상태 값을 결정할 조건을 비교한다 */
   const reason = !working && currentLifecycle && stageDetails[currentLifecycle.code] /* 사유 값을 결정할 조건을 비교한다 */
   const anotherWork = !working && currentLifecycle?.code === 'state_busy' /* anotherWork 값을 결정할 조건을 비교한다 */
+  const registering = !loadError && !working && currentLifecycle?.code === 'worker_registering'
   const unknown = Boolean(loadError || state === 'unknown' && reason) /* 미확인 값을 결정할 조건을 비교한다 */
   const pendingStatus = enabledScope && !currentLifecycle && !unknown /* 대기 중인 상태 값을 결정할 조건을 비교한다 */
   const stateLabel = prerequisite ? '실행 대상 미확인' : anotherWork ? '다른 작업 진행 중' /* 조건에 맞춰 상태 라벨을 선택한다 */
-    : unknown ? '배포 대상 확인 불가' : lifecycleLabels[state ?? 'unknown'] /* 예시 서비스 조건이 거짓일 때 사용할 값을 정한다 */
-  const tone: Tone = prerequisite ? 'muted' : anotherWork || pendingStatus ? 'blue' : unknown || state === 'partial' ? 'bad' /* 상태 색상 값을 결정할 조건을 비교한다 */
+    : registering ? '서비스 가동 준비 중' : unknown ? '배포 대상 확인 불가' : lifecycleLabels[state ?? 'unknown'] /* 예시 서비스 조건이 거짓일 때 사용할 값을 정한다 */
+  const tone: Tone = prerequisite ? 'muted' : anotherWork || pendingStatus || registering ? 'blue' : unknown || state === 'partial' ? 'bad' /* 상태 색상 값을 결정할 조건을 비교한다 */
     : state === 'starting' || state === 'stopping' || state === 'updating' ? 'blue' : state === 'running' ? 'good' : 'muted' /* 예시 서비스 조건이 거짓일 때 사용할 값을 정한다 */
   const shownVpc = vpcId ?? currentLifecycle?.vpc_id /* 예시 서비스의 shownVpc를 정한다 */
   const seenAt = currentLifecycle?.observed_at /* 예시 서비스의 seenAt을 정한다 */
   const canShowDelivery = enabledScope && stackId && vpcId && delivery?.vpc_id === vpcId /* canShowDelivery 값을 결정할 조건을 비교한다 */
-  const deliveryPending = Boolean(enabledScope && !lifecycle && !loadError) /* deliveryPending 값을 결정할 조건을 비교한다 */
+  const deliveryPending = Boolean(registering || enabledScope && !lifecycle && !loadError) /* deliveryPending 값을 결정할 조건을 비교한다 */
   const deliveryMessage = loadError ? loadError.reason : observationOnly ? '관측 전용 VPC의 배포 설정은 변경할 수 없습니다.' /* 조건에 맞춰 deliveryMessage를 선택한다 */
     : prerequisite ? prerequisite.reason : !vpcId ? 'VPC가 준비되면 배포 설정을 확인할 수 있습니다.' : '이 VPC의 배포 설정을 확인할 수 없습니다.' /* 예시 서비스 조건이 거짓일 때 사용할 값을 정한다 */
   return <section className="card panel ansible-deployment" aria-labelledby={title}>{/* 예시 서비스 구역을 배치한다 */}

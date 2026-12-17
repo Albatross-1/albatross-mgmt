@@ -17,6 +17,7 @@ mock_provider "http" {}
 mock_provider "tls" {}
 
 variables {
+  ssh_public_key      = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFixtureFixtureFixtureFixtureFixtureFixtu fixture"
   target_architecture = null
 }
 

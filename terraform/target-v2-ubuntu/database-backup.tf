@@ -36,14 +36,14 @@ variable "enable_db_backups" {
 }
 
 variable "force_destroy_db_backup_bucket" {
-  description = "켜면 실습 인프라 삭제 시 DB 백업 버킷과 안의 모든 백업 버전을 영구 삭제합니다."
+  description = "이 루트가 직접 생성한 버킷의 삭제 옵션입니다. 웹의 별도 백업 state에는 적용되지 않습니다."
   type        = bool
   default     = false
   nullable    = false
 }
 
 variable "albatross_retained_db_backup_bucket" {
-  description = "웹 실행기가 이 스택의 삭제 이력에서 확인한 기존 DB 백업 S3 버킷 이름입니다."
+  description = "웹 실행기가 별도 Terraform 계획이나 이전 보존 기록에서 확인한 DB 백업 버킷 이름입니다."
   type        = string
   default     = null
 

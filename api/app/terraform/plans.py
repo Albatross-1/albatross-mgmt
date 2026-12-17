@@ -29,6 +29,7 @@ from ..terraform_configurations import (  # terraform_configurations 모듈에�
 from ..terraform_runs import TerraformRunStore  # terraform_runs에서 TerraformRunStore를 가져온다
 from ..terraform_source_policy import hcl_blocks  # terraform_source_policy에서 hcl_blocks을 가져온다
 from ..terraform_variables import PlannedResourceChange, StateFingerprint  # terraform_variables에서 PlannedResourceChange, StateFingerprint을 가져온다
+from .persistent_plan import backups_enabled, plan_backup, uses_backup_profile
 from .contracts import (  # contracts 모듈에서 구성 계획에 필요한 이름을 가져온다
     BACKUP_REUSE_PLAN_ERRORS,  # BACKUP_REUSE_PLAN_ERRORS을 관련 항목에 포함한다
     plan_address,  # 계획 주소를 관련 항목에 포함한다
@@ -151,23 +152,43 @@ class ConfigurationPlans:  # 구성 계획 관련 데이터와 동작을 Configu
                 self.check_configuration_state(stored, self.verified_state())  # 구성 계획에서 check_configuration_state를 호출한다
                 if not self.target.terraform_only:  # self.target.terraform_only 조건이 성립하지 않는 경우를 처리한다
                     stored.retained_backup_bucket = self.find_retained_backup(configuration or self.root, store)  # stored.retained_backup_bucket 값을 결정할 조건을 비교한다
+                backup_changes = []
+                backup_profile = uses_backup_profile(self, configuration)
+                if backup_profile and backups_enabled(configuration):
+                    backup_changes = plan_backup(self, lock, configuration, stored, console)
                 if console and stored.retained_backup_bucket:  # console 조건에 따라 구성 계획 처리를 나눈다
                     console.append("log", stream="stdout",  # console에 항목을 추가한다
-                                   text=f"DB 백업 S3 재사용 예정 · {stored.retained_backup_bucket}")  # 문자열을 현재 값에 맞춰 구성한다
+                                   text=f"DB 백업 S3 · {stored.retained_backup_bucket}")  # 문자열을 현재 값에 맞춰 구성한다
                 plan = self.plan(lock, self.configuration_plan, console, values=values,  # plan 호출 결과를 계획 값으로 사용한다
                                  retained_backup_bucket=stored.retained_backup_bucket,  # 구성 계획의 retained_backup_bucket을 정한다
                                  **self.configuration_options(configuration))  # self을 prepare_configuration_plan 처리에 사용한다
+                # 개인 변수나 원본 변경으로 전용 버킷이 VPC 쪽에 새로 잡히면 승인을 막는다.
+                if backup_profile and any(
+                    change.get("type") == "aws_s3_bucket" and change.get("name") == "database"
+                    and "create" in change["change"]["actions"] for change in plan.get("resource_changes", [])
+                ):
+                    raise ExecutionError("persistent_scope")
+                if stored.persistent_digest:
+                    if plan.get("variables", {}).get("enable_db_backups", {}).get("value") is False:
+                        stored.persistent_digest = stored.persistent_kind = stored.persistent_account = None
+                        stored.retained_backup_bucket = None
+                        backup_changes = []
+                    elif (plan.get("planned_values", {}).get("outputs", {})
+                          .get("retained_database_backup_bucket", {}).get("value") != stored.retained_backup_bucket
+                          or any(c.get("type") == "aws_s3_bucket" and c["name"] == "database"
+                                 for c in plan.get("resource_changes", []))):
+                        raise ExecutionError("persistent_scope")
                 self.inspect_plan(plan)  # 구성 계획에서 inspect_plan을 호출한다
                 self.check_configuration_state(stored, self.verified_state())  # 구성 계획에서 check_configuration_state를 호출한다
-                if plan.get("applyable") is False:  # applyable 조건에 따라 구성 계획 처리를 나눈다
+                if plan.get("applyable") is False and not backup_changes:  # applyable 조건에 따라 구성 계획 처리를 나눈다
                     if any(item["change"]["actions"] != ["no-op"] for item in plan.get("resource_changes", ())):  # 구성 계획에서 항목 중 하나라도 조건을 만족하는지 확인한다
                         raise ExecutionError("plan_unsupported")  # 구성 계획 처리를 중단하고 plan_unsupported 오류를 알린다
                     stored.preview = ConfigurationPlan(plan_id=plan_id, configuration_id=name, status="no_changes")  # ConfigurationPlan 호출 결과를 stored.preview 값으로 사용한다
                     if console:  # console 조건에 따라 구성 계획 처리를 나눈다
                         console.append("log", stream="stdout", text="변경 없음 · 추가 0 · 변경 0 · 삭제 0")  # console에 항목을 추가한다
-                elif plan.get("applyable") is True:  # applyable 조건에 따라 구성 계획 처리를 나눈다
+                elif plan.get("applyable") is True or backup_changes:  # applyable 조건에 따라 구성 계획 처리를 나눈다
                     self.configuration_plan.chmod(0o600)  # 구성 계획에서 chmod를 호출한다
-                    changes = [PlannedResourceChange(  # 구성 계획의 변경 목록을 정한다
+                    changes = backup_changes + [PlannedResourceChange(  # 구성 계획의 변경 목록을 정한다
                         address=plan_address(item["address"]),  # plan_address 호출 결과를 주소 값으로 사용한다
                         actions=item["change"]["actions"],  # 구성 계획의 작업 목록을 정한다
                     ) for item in plan.get("resource_changes", ()) if item["change"]["actions"] != ["no-op"]]  # 구성 계획 값과 기대값을 비교한다
@@ -181,6 +202,8 @@ class ConfigurationPlans:  # 구성 계획 관련 데이터와 동작을 Configu
                     ) if self.target.terraform_only else 0  # self을 prepare_configuration_plan 처리에 사용한다
                     stored.preview = ConfigurationPlan(plan_id=plan_id, configuration_id=name, status="ready",  # ConfigurationPlan 호출 결과를 stored.preview 값으로 사용한다
                                                        output_change_count=output_count,  # 구성 계획의 출력 변경 개수를 정한다
+                                                       persistent_bucket=stored.retained_backup_bucket if stored.persistent_digest else None,
+                                                       persistent_import=stored.persistent_kind == "import",
                                                        telegram_sync=stored.telegram_generation is not None,  # telegram_sync 값을 결정할 조건을 비교한다
                                                        changes=changes, expires_at=self.plan_expires_at())  # 구성 계획의 변경 목록을 정한다
                     keep_snapshot = True  # keep_snapshot을 참으로 설정한다

@@ -14,6 +14,7 @@ from ..terraform_configurations import (  # terraform_configurations 모듈에�
 )  # 계획 적용의 인수 구성을 마친다
 from ..terraform_runs import TerraformRunDetail, TerraformRunStore  # terraform_runs에서 TerraformRunDetail, TerraformRunStore를 가져온다
 from ..terraform_variables import APPROVED_PLAN_EVIDENCE, AppliedVariables, StateFingerprint  # terraform_variables에서 APPROVED_PLAN_EVIDENCE 등 3개 이름을 가져온다
+from .persistent_plan import apply_backup
 from .contracts import ExecutionError, write_runtime_json  # contracts에서 ExecutionError, write_runtime_json을 가져온다
 
 
@@ -90,6 +91,8 @@ class ApplyService:  # 계획 적용 관련 데이터와 동작을 ApplyService 
             write_runtime_json(self.configuration_apply_path, attempt.model_dump(mode="json"))  # 계획 적용에서 write_runtime_json을 호출한다
             self.configuration_preview.unlink(missing_ok=True)  # 처리에 사용한 구성 미리보기 파일을 삭제한다
         try:  # 계획 적용 작업 중 발생할 예외를 이 범위에서 처리한다
+            if approval == CONFIGURATION_APPROVAL:
+                apply_backup(self, lock, stored, console)
             self.command(lock, "apply", "-input=false", "-lock-timeout=0s", "-no-color",  # 계획 적용에서 command를 호출한다
                          *self.state_option(configuration), str(path), failure="apply_failed", timeout=None,  # self을 apply_plan 처리에 사용한다
                          console=console, **self.configuration_options(configuration))  # 계획 적용의 console를 정한다

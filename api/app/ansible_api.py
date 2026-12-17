@@ -1,3 +1,4 @@
+from datetime import UTC, datetime, timedelta
 import sqlite3  # 서비스 배포 요청에 필요한 sqlite3 모듈을 불러온다
 from pathlib import Path  # pathlib에서 Path을 가져온다
 from typing import Annotated, Literal  # typing에서 Annotated, Literal을 가져온다
@@ -9,6 +10,8 @@ from fastapi.exceptions import RequestValidationError  # fastapi.exceptions에�
 from fastapi.routing import APIRoute  # fastapi.routing에서 APIRoute를 가져온다
 from pydantic import BaseModel, ConfigDict  # pydantic에서 BaseModel, ConfigDict을 가져온다
 
+from .database_settings import database_dsn
+from .terraform.repository import TerraformRunStore
 from .ansible_workflow import WorkflowError, checkout_source, digest  # ansible_workflow에서 WorkflowError 등 3개 이름을 가져온다
 from .deployments.releases import release_view, running_state, set_policy  # deployments.releases에서 release_view 등 3개 이름을 가져온다
 from .failover_demo_state import demo_active  # failover_demo_state에서 demo_active를 가져온다
@@ -44,6 +47,7 @@ READINESS_MESSAGES = {  # 서비스 배포 요청의 READINESS_MESSAGES을 정�
     "worker_index_missing": "Ansible 워커가 아직 배포 대상 목록을 보내지 않았습니다.",  # 워커 순번 누락된 항목에 대응하는 값을 지정한다
     "worker_index_invalid": "관리 VM에서 Ansible 워커의 배포 대상 목록을 읽을 수 없습니다.",  # 워커 순번 유효하지 않은 값에 표시할 문구를 연결한다
     "worker_stale": "Ansible 워커의 마지막 대상 확인 후 60초가 지났습니다.",  # 워커 오래된 항목에 대응하는 값을 지정한다
+    "worker_registering": "인프라 구성 후 Ansible이 배포 대상을 확인하고 있습니다. 잠시 후 자동으로 갱신됩니다.",
     "worker_unregistered": "Ansible 워커의 배포 대상 목록에 이 스택이 없습니다.",  # worker_unregistered 항목에 대응하는 값을 지정한다
     "worker_scope_changed": "선택한 VPC 또는 Terraform 상태와 워커의 배포 대상이 다릅니다.",  # 워커 범위 변경된 값에 표시할 문구를 연결한다
     "service_state_unavailable": "관리 VM에서 Ansible 작업 기록을 읽을 수 없습니다.",  # service_state_unavailable 값에 표시할 문구를 연결한다
@@ -106,10 +110,33 @@ def same_origin(request: Request):  # 요청을 받아 서비스 배포 요청�
         raise failure("origin_denied")  # 서비스 배포 요청 처리를 중단하고 origin_denied 오류를 알린다
 
 
+def registration_pending(stack: StackConfig | None, reason: str) -> bool:
+    """최근 웹 Apply에만 워커의 등록 주기를 허용한다. 오래된 워커 오류는 그대로 표시한다."""
+    if (not stack or stack.vpc_mode != "new" or not stack.terraform_lineage
+            or reason not in {"worker_unregistered", "worker_index_missing"}):
+        return False
+    try:
+        store = TerraformRunStore(database_dsn())
+        recent = store.list(stack.stack_id, 1)
+        if not recent or recent[0].source != "dashboard":
+            return False
+        run = store.detail(stack.stack_id, recent[0].run_id)
+        if not run or not run.events or run.events[0].step != "apply":
+            return False
+        if run.status in {"queued", "running"}:
+            return True
+        return bool(run.status == "succeeded" and run.finished_at
+                    and timedelta() <= datetime.now(UTC) - run.finished_at < timedelta(minutes=2))
+    except (OSError, ValueError, psycopg.Error, RuntimeError):
+        return False
+
+
 def workflow(stack: StackConfig | None):  # 스택을 받아 서비스 배포 요청의 workflow 작업을 처리한다
     try:  # 서비스 배포 요청 작업 중 발생할 예외를 이 범위에서 처리한다
         return deployment_context(stack)  # deployment_context 호출 결과를 반환한다
     except DeploymentUnavailable as exc:  # 서비스 배포 요청에서 DeploymentUnavailable를 받아 처리한다
+        if registration_pending(stack, exc.reason):
+            raise failure("workflow_disabled", reason_code="worker_registering") from None
         raise failure("workflow_disabled", reason_code=exc.reason) from None  # 서비스 배포 요청 처리를 중단하고 workflow_disabled 오류를 알린다
 
 
@@ -209,7 +236,20 @@ def update_release(stack_id: str, body: ReleasePolicy):  # 서비스 배포 요�
 @router.get("/deployments")  # 서비스 배포 요청의 GET 요청을 아래 함수에 연결한다
 def deployments(stack_id: str, latest_only: bool = False):  # 서비스 배포 요청에서 deployments 경로의 GET 요청을 처리한다
     stack = selected_stack(stack_id)  # selected_stack 호출 결과를 스택 값으로 사용한다
-    context = workflow(stack)  # workflow 호출 결과를 문맥 값으로 사용한다
+    try:
+        context = workflow(stack)
+    except HTTPException as exc:
+        if not isinstance(exc.detail, dict) or exc.detail.get("reason_code") != "worker_registering":
+            raise
+        return {
+            "stack_id": stack_id, "source_revision": "", "runs": [],
+            **({"previous_count": 0} if latest_only else {}),
+            "lifecycle": {
+                "state": "unknown", "code": "worker_registering", "observed_at": None, "vpc_id": None,
+                "can_start": False, "can_stop": False,
+                "start_block_code": "worker_registering", "stop_block_code": "worker_registering",
+            },
+        }
     store, source = context.store, context.source  # 저장소, 원본을 결과에서 나누어 받는다
     try:  # 서비스 배포 요청 작업 중 발생할 예외를 이 범위에서 처리한다
         revision, _ = current_source(source.directory, source.revision)  # 리비전, _를 결과에서 나누어 받는다

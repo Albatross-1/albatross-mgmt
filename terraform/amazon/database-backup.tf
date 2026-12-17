@@ -31,22 +31,46 @@ variable "enable_db_backups" {
 }
 
 variable "force_destroy_db_backup_bucket" {
-  description = "켜면 실습 인프라 삭제 시 DB 백업 버킷과 안의 모든 백업 버전을 영구 삭제합니다."
+  description = "이 루트가 직접 생성한 버킷의 삭제 옵션입니다. 웹의 별도 백업 state에는 적용되지 않습니다."
   type        = bool
   default     = false
   nullable    = false
 }
 
+variable "albatross_retained_db_backup_bucket" {
+  description = "웹 실행기가 별도 Terraform 계획이나 이전 보존 기록에서 확인한 DB 백업 버킷 이름입니다."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.albatross_retained_db_backup_bucket == null || can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", var.albatross_retained_db_backup_bucket))
+    error_message = "Use a valid S3 bucket name."
+  }
+}
+
+# 웹에서 관리하는 S3는 VPC의 별도 상태로 유지하고, 직접 실행과 기존 state는 지원한다.
+locals {
+  create_db_backup_bucket = var.enable_db_backups && var.albatross_retained_db_backup_bucket == null
+  db_backup_bucket_name   = local.create_db_backup_bucket ? aws_s3_bucket.database[0].id : var.albatross_retained_db_backup_bucket
+  db_backup_bucket_arn = local.create_db_backup_bucket ? aws_s3_bucket.database[0].arn : (
+    var.enable_db_backups ? "arn:${data.aws_partition.database_backup[0].partition}:s3:::${local.db_backup_bucket_name}" : null
+  )
+}
+
+data "aws_partition" "database_backup" {
+  count = var.enable_db_backups && !local.create_db_backup_bucket ? 1 : 0
+}
+
 resource "aws_s3_bucket" "database" {
   # 실습용 true를 apply로 상태에 먼저 기록해야 삭제 때 객체 버전까지 비워진다.
-  count         = var.enable_db_backups ? 1 : 0
+  count         = local.create_db_backup_bucket ? 1 : 0
   bucket_prefix = "${var.project}-db-"
   force_destroy = var.force_destroy_db_backup_bucket
   tags          = { Name = "${var.project}-database-backups" }
 }
 
 resource "aws_s3_bucket_public_access_block" "database" {
-  count                   = var.enable_db_backups ? 1 : 0
+  count                   = local.create_db_backup_bucket ? 1 : 0
   bucket                  = aws_s3_bucket.database[0].id
   block_public_acls       = true
   ignore_public_acls      = true
@@ -55,7 +79,7 @@ resource "aws_s3_bucket_public_access_block" "database" {
 }
 
 resource "aws_s3_bucket_versioning" "database" {
-  count  = var.enable_db_backups ? 1 : 0
+  count  = local.create_db_backup_bucket ? 1 : 0
   bucket = aws_s3_bucket.database[0].id
 
   versioning_configuration {
@@ -64,7 +88,7 @@ resource "aws_s3_bucket_versioning" "database" {
 }
 
 resource "aws_s3_bucket_server_side_encryption_configuration" "database" {
-  count  = var.enable_db_backups ? 1 : 0
+  count  = local.create_db_backup_bucket ? 1 : 0
   bucket = aws_s3_bucket.database[0].id
 
   rule {
@@ -75,7 +99,7 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "database" {
 }
 
 resource "aws_s3_bucket_policy" "database" {
-  count  = var.enable_db_backups ? 1 : 0
+  count  = local.create_db_backup_bucket ? 1 : 0
   bucket = aws_s3_bucket.database[0].id
   policy = jsonencode({
     Version = "2012-10-17"
@@ -131,18 +155,18 @@ resource "aws_iam_role_policy" "database" {
       {
         Effect   = "Allow"
         Action   = ["s3:PutObject", "s3:AbortMultipartUpload"]
-        Resource = "${aws_s3_bucket.database[0].arn}/backups/*"
+        Resource = "${local.db_backup_bucket_arn}/backups/*"
       }
       ] : [
       {
         Effect   = "Allow"
         Action   = ["s3:GetObject"]
-        Resource = "${aws_s3_bucket.database[0].arn}/backups/*"
+        Resource = "${local.db_backup_bucket_arn}/backups/*"
       },
       {
         Effect   = "Allow"
         Action   = ["s3:PutObject"]
-        Resource = "${aws_s3_bucket.database[0].arn}/receipts/*"
+        Resource = "${local.db_backup_bucket_arn}/receipts/*"
       }
     ]
   })

@@ -50,6 +50,8 @@ class ConfigurationPlan(BaseModel):  # Terraform 구성 목록 요청이나 응�
     changes: list[PlannedResourceChange] = Field(default_factory=list)  # 변경 목록 필드의 허용값과 기본 동작을 지정한다
     blocked_changes: list[BlockedResourceChange] = Field(default_factory=list)  # blocked_changes 필드의 허용값과 기본 동작을 지정한다
     output_change_count: int = Field(default=0, ge=0)  # 출력 변경 개수 필드의 허용값과 기본 동작을 지정한다
+    persistent_bucket: str | None = None
+    persistent_import: bool = False
     telegram_sync: bool = False  # telegram_sync를 거짓으로 설정한다
     expires_at: AwareDatetime | None = None  # 만료 시각 값이 아직 없음을 나타낸다
     error: str | None = None  # 오류 값이 아직 없음을 나타낸다
@@ -62,6 +64,9 @@ class AppliedConfiguration(BaseModel):  # Terraform 구성 목록 요청이나 �
 
 
 class SavedConfigurationPlan(BaseModel):  # Terraform 구성 목록 요청이나 응답에서 SavedConfigurationPlan을 검증할 기준을 정한다
+    persistent_account: str | None = None
+    persistent_kind: Literal["create", "import"] | None = None
+    persistent_digest: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     initial_mode: Literal["new", "terraform"] | None = None  # 첫 승인 때 Plan을 만든 실행 유형을 다시 대조한다
     preview: ConfigurationPlan  # 미리보기 필드의 자료형을 지정한다
     state: StateFingerprint  # 상태 필드의 자료형을 지정한다

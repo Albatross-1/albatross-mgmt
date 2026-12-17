@@ -2,7 +2,7 @@
 # terraform_test/test02_basic/example/main.tf 참고. 여기서는 파일 대신 구조화된 출력을 제공한다.
 locals {
   db_backup_destination = var.enable_db_backups ? {
-    backup_bucket  = aws_s3_bucket.database[0].id
+    backup_bucket  = local.db_backup_bucket_name
     backup_region  = var.aws_region
     backup_project = var.project
   } : {}
@@ -129,4 +129,9 @@ output "client_vpn_id" {
 output "public_url" {
   description = "public_hostname을 설정했을 때 사용자가 접속하는 HTTPS 주소입니다. 설정하지 않으면 null입니다."
   value       = local.public_dns_enabled ? "https://${var.public_hostname}" : null
+}
+
+output "retained_database_backup_bucket" {
+  description = "인프라 삭제 후에도 별도 상태에서 관리할 백업 버킷"
+  value       = var.enable_db_backups ? var.albatross_retained_db_backup_bucket : null
 }

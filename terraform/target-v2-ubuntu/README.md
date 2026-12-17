@@ -39,7 +39,9 @@ Terraform은 네트워크와 서버만 만듭니다. Nginx, API 앱, PostgreSQL,
 - **ALB 접속 허용 IP:** 관리 VM의 개인 입력 파일에 `edge_ipv4_cidrs`로 적습니다. 비워 두면 ALB 접속이 모두 닫힙니다.
 - **Telegram 알림(선택)** · [VM의 두 환경변수](../../docs/operations/team-install.md#telegram-알림-설정)를 설정하면 새 모니터링 서버를 만들 때 관리 API가 SSM에 저장합니다. Amazon과 같은 계정·리전에서 기본 경로 `/albatross-amazon/telegram`을 공유합니다. 이미 SSM에 등록했다면 두 변수를 비워 둡니다. 기존 서버는 첫 부팅 이후 새 값을 자동으로 읽지 않습니다.
 
-새 DB 백업 버킷 이름은 `team.auto.tfvars`의 `albatross-db` 접두사로 시작합니다. 웹에서 VPC를 지워도 버킷은 남습니다. 같은 스택을 다시 구성하면 그 버킷을 이어 씁니다. 서비스를 가동하면 최신 백업도 [자동으로 복원](../../ansible/docs/db-operations.md#재구성한-patroni의-자동-복원)합니다. [DB 백업 운영 가이드](../../ansible/docs/db-operations.md#patroni의-s3-백업)
+새 DB 백업 버킷 이름은 `team.auto.tfvars`의 `albatross-db` 접두사로 시작합니다. 같은 스택을 다시 구성하면 그 버킷을 이어 씁니다. 서비스를 가동하면 최신 백업도 [자동으로 복원](../../ansible/docs/db-operations.md#재구성한-patroni의-자동-복원)합니다. [DB 백업 운영 가이드](../../ansible/docs/db-operations.md#patroni의-s3-백업)
+
+웹에서 새 VPC를 만들 때 DB 백업을 켜면 버킷과 설정은 [별도 Terraform 상태](../README.md#db-백업의-보존-기간)에 저장합니다. **인프라 삭제** 후에도 백업을 다시 쓸 수 있습니다. **스택 삭제**에서 영구 삭제를 승인하면 모든 버전과 버킷이 사라집니다.
 
 ### Terraform CLI에서 실행
 
@@ -108,7 +110,7 @@ terraform validate
 terraform test
 ```
 
-`tests/database_backup.tftest.hcl`은 Amazon 구성과 같은 백업 버킷 테스트입니다. 이 테스트는 SSH 공개 키 파일(`/opt/albatross/team-terraform.pub`)이나 개인 입력이 있는 환경에서 통과합니다. 키가 없는 곳에서는 `terraform test -var 'ssh_public_key=ssh-ed25519 AAAA... test'`처럼 테스트용 공개 키를 넘깁니다. `tests/ubuntu_boot.tftest.hcl`은 Ubuntu 전용 부팅 설정(user data 크기, APT HTTPS, `ubuntu` 사용자, Telegram 경로)을 확인합니다. `tests/ssm_ready.tftest.hcl`은 서비스·etcd EC2의 user data에 `ssm-ready.sh`와 runcmd 줄이 들어가는지 확인합니다. `tests/monitoring_az_b.tftest.hcl`은 모니터링이 AZ B에 한 대만 있는지, 그 서브넷이 기존 서브넷과 겹치지 않는지, 모든 서비스 EC2가 이 서버로 로그를 보내는지 확인합니다. `tests/telegram_resource.tftest.hcl`은 CPU·메모리 Telegram 규칙 2개의 기준(65 초과, `for: 10s`)과, 서버(`name`)마다 묶는 resource 알림 길을 확인합니다.
+`tests/database_backup.tftest.hcl`은 Amazon 구성과 같은 백업 버킷 테스트입니다. 모의 계획은 파일에 포함된 테스트용 공개 키를 씁니다. `tests/ubuntu_boot.tftest.hcl`은 Ubuntu 전용 부팅 설정(user data 크기, APT HTTPS, `ubuntu` 사용자, Telegram 경로)을 확인합니다. `tests/ssm_ready.tftest.hcl`은 서비스·etcd EC2의 user data에 `ssm-ready.sh`와 runcmd 줄이 들어가는지 확인합니다. `tests/monitoring_az_b.tftest.hcl`은 모니터링이 AZ B에 한 대만 있는지, 그 서브넷이 기존 서브넷과 겹치지 않는지, 모든 서비스 EC2가 이 서버로 로그를 보내는지 확인합니다. `tests/telegram_resource.tftest.hcl`은 CPU·메모리 Telegram 규칙 2개의 기준(65 초과, `for: 10s`)과, 서버(`name`)마다 묶는 resource 알림 길을 확인합니다.
 
 ## 7. 파일
 

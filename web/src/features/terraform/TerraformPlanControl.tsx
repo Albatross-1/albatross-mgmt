@@ -326,6 +326,10 @@ export function TerraformPlanControl({ root, stack, active, block, variableEditi
         <p>{configurationChangeCounts(plan.changes)}</p>{/* 계획 승인 문단을 배치한다 */}
       </div>}{/* 계획 승인 영역을 닫는다 */}
       {plan?.status === 'ready' && <div className="console-destroy-result">{/* 표시 조건에 맞는 계획 승인 내용만 렌더링한다 */}
+        {'configuration_id' in plan && plan.persistent_bucket && <p>
+          전용 백업 S3 <code>{plan.persistent_bucket}</code> · {plan.persistent_import ? '기존 버킷 가져오기' : '별도 Terraform 상태로 관리'}.
+          인프라 삭제 후에도 보존됩니다.
+        </p>}
         {'configuration_id' in plan && plan.telegram_sync === true && /* 표시 조건에 맞는 계획 승인 내용만 렌더링한다 */
           <p>승인하면 이 계정과 리전의 SSM에 Telegram 설정을 저장합니다. 기존 값이 다르면 갱신하며 같은 경로를 쓰는 스택이 이 설정을 공유합니다.</p>}{/* 계획 승인 문단을 배치한다 */}
         {hasPlanChanges(plan) ? <ul className="console-plan-changes" aria-label="예정된 리소스 변경" tabIndex={0}>{/* 표시 조건에 맞는 계획 승인 내용만 렌더링한다 */}

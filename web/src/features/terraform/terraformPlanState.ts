@@ -15,6 +15,8 @@ export type TerraformConfigurationPlan = Omit<TerraformPlan, 'status'> & { /* �
   configuration_id: string /* 구성 ID 항목에 대응하는 값을 지정한다 */
   status: TerraformPlan['status'] | 'no_changes' /* 상태 항목에 대응하는 값을 지정한다 */
   output_change_count?: number /* 출력 변경 개수 항목에 대응하는 값을 지정한다 */
+  persistent_bucket?: string | null
+  persistent_import?: boolean
   telegram_sync?: boolean /* telegram_sync 항목에 대응하는 값을 지정한다 */
   blocked_changes?: { address: string; action: string }[] /* blocked_changes 항목에 대응하는 값을 지정한다 */
 } /* TerraformConfigurationPlan의 처리 범위를 닫는다 */

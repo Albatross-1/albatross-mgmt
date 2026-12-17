@@ -52,6 +52,7 @@ from .stack_registration import (  # stack_registration 모듈에서 관리 API�
     StackCreate, StackUpdate, StackVisibility, current_stacks, hidden_stack_ids, link_existing_states, register_stack,  # StackCreate를 관련 항목에 포함한다
     set_stack_hidden, update_stack, vpc_registered,  # set_stack_hidden을 관련 항목에 포함한다
 )  # 관리 API의 인수 구성을 마친다
+from .stack_removal import ConfirmRemoval, ReviewRemoval, preview_or_remove
 from .stacks import (  # stacks 모듈에서 관리 API에 필요한 이름을 가져온다
     StackConfig, StackConfigError, StackId, StackList, StackSelection, StackSummary, legacy_stack,  # 스택 설정을 관련 항목에 포함한다
     load_stack_registry, selected_stack, web_registry_path,  # load_stack_registry를 관련 항목에 포함한다
@@ -389,6 +390,23 @@ def patch_stack(stack_id: StackId, body: StackUpdate) -> StackSummary:  # 관리
 def patch_stack_visibility(stack_id: StackId, body: StackVisibility) -> StackVisibility:  # 관리 API에서 stack_visibility를 수정한다
     set_stack_hidden(stack_id, body.hidden)  # 관리 API에서 set_stack_hidden을 호출한다
     return body  # 본문을 호출부에 반환한다
+
+
+@app.get("/api/stacks/{stack_id}/deletion", dependencies=[Depends(require_stack_registration)])
+def preview_stack_removal(stack_id: StackId):
+    return preview_or_remove(stack_id)
+
+
+@app.post("/api/stacks/{stack_id}/deletion/plan",
+          dependencies=[Depends(require_stack_registration), Depends(require_same_origin)])
+def plan_stack_removal(stack_id: StackId, body: ReviewRemoval):
+    return preview_or_remove(stack_id, review=body)
+
+
+@app.post("/api/stacks/{stack_id}/deletion",
+          dependencies=[Depends(require_stack_registration), Depends(require_same_origin)])
+def remove_stack(stack_id: StackId, body: ConfirmRemoval):
+    return preview_or_remove(stack_id, body)
 
 
 @app.get("/api/stacks/{stack_id}/database-backup", response_model=DatabaseBackup)  # 관리 API의 GET 요청을 아래 함수에 연결한다
