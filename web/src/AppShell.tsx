@@ -1,4 +1,4 @@
-import { Activity, CircleDollarSign, FileText, House, Network, ShieldCheck } from 'lucide-react'
+import { Activity, FileText, House, Network, ShieldCheck } from 'lucide-react'
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import { ConsoleFooter } from './components/ConsoleFooter'
@@ -9,7 +9,6 @@ const pages = [
   { id: 'incidents', label: '장애 타임라인', icon: Activity },
   { id: 'audit', label: 'CCE 점검', icon: ShieldCheck },
   { id: 'reports', label: '보고서', icon: FileText },
-  { id: 'costs', label: 'AWS 비용', icon: CircleDollarSign },
 ] as const
 
 type Page = typeof pages[number]['id']
@@ -60,7 +59,7 @@ export function AppShell({ page, environment, children, account }: { page: Page;
             <img src="/albatross.svg" alt="" width="32" height="32" />
             <strong>Albatross</strong>
           </a>
-          <nav aria-label="관리 메뉴" className={`nav navigation${dev ? '' : ' navigation-prod'}`}>
+          <nav aria-label="관리 메뉴" className="nav navigation">
             {pages.filter(({ id }) => !dev || id !== 'home').map(({ id, label, icon: Icon }) => (
               <a className="nav-link" key={id} href={`#${id}`} aria-current={id === page ? 'page' : undefined}>
                 <Icon size={18} aria-hidden="true" />

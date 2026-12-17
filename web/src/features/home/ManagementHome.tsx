@@ -36,7 +36,7 @@ export function ManagementHome({ stacks, directoryLoading, directoryError, onSel
 }) {
   const health = usePublicHealth()
 
-  return <div className="page management-home">
+  return <div id="home" className="page management-home">
     <section className="home-lead" aria-labelledby="home-title">
       <img src={silkPoster} alt="" className="home-silk" width="940" height="600" />
       <div className="home-intro">
@@ -44,7 +44,7 @@ export function ManagementHome({ stacks, directoryLoading, directoryError, onSel
         <p>내 AWS 리소스와 이번 달 무료 한도, 서울 리전 요금표를 확인하세요.</p>
         <div className="home-intro-actions">
           <a className="btn btn-solid ops-button home-primary" href="#overview">운영 현황 열기 <ArrowRight size={16} aria-hidden="true" /></a>
-          <a className="btn btn-outline ops-button" href="#costs">AWS 요금 보기</a>
+          <a className="btn btn-outline ops-button" href="#home-prices">AWS 요금 보기</a>
         </div>
       </div>
       <section className="home-environments" aria-labelledby="home-environments">

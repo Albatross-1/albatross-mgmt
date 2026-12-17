@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { AppShell, navigate, useRoute } from './AppShell'
 import { Audit } from './features/demo/Audit'
-import { Costs } from './features/demo/Costs'
 import { Overview } from './features/demo/Overview'
 import { Reports } from './features/demo/Reports'
 import { COLLECTION_MS, initialReport, JOB_STEPS, makeReport, RESTORE_STEPS, saveDemoReport } from './features/demo/demo'
@@ -180,7 +179,6 @@ function DemoConsole({ data }: { data: DemoEnvironment }) {
         onApplyWeb16={startWeb16}
         onOpenAudit={() => navigate('audit')}
       />}
-      {page === 'costs' && <Costs costData={data.costs} />}
     </AppShell>
   )
 }

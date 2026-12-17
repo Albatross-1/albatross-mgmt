@@ -3,7 +3,6 @@ import { useEffect, useState } from 'react'
 import { fetchPublicPrices, priceOffers } from './awsPublicData'
 import type { PriceOffer, PublicPrices } from './awsPublicData'
 import { HomeLoading } from './HomeAwsSummary'
-import '../../managementHome.css'
 
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 6 })
 const publishedDate = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeZone: 'Asia/Seoul' })
@@ -32,7 +31,7 @@ export function AwsPricingPanel() {
   return <section className="card panel home-public-card" aria-labelledby="home-prices">
     <header className="home-public-heading">
       <div>
-        <h2 id="home-prices"><Coins size={19} aria-hidden="true" /> AWS 요금표</h2>
+        <h2 id="home-prices" tabIndex={-1}><Coins size={19} aria-hidden="true" /> AWS 요금표</h2>
         <p>서울 리전 · 온디맨드 정가 · USD</p>
       </div>
       <div className="home-usage-action">

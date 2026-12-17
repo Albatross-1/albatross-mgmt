@@ -31,7 +31,6 @@
   outline-offset: 2px;
 }
 
-.ansible-deploy-button { display: inline-flex; align-items: center; gap: 5px; }
 .ansible-deployment { container: service-runs / inline-size; }
 .deployment-summary {
   display: grid;

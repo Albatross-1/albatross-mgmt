@@ -130,7 +130,7 @@ erDiagram
 
 | fixture_key | `payload`의 구조 |
 | --- | --- |
-| `environment` | AWS·VMware 구성, VPN, 노드·실행 서비스, CCE 대상·가이드·예시 리비전, WEB-16 시연, 비용 데이터 |
+| `environment` | AWS·VMware 구성, VPN, 노드·실행 서비스, CCE 대상·가이드·예시 리비전, WEB-16 시연 |
 | `metrics` | 데모 노드 ID를 키로 쓰는 메트릭 스냅샷 객체 |
 
 FastAPI는 환경 문서와 선택한 노드의 지표를 요청마다 조회합니다. Compose에서 시드를 재실행하면 기존 문서를 보존합니다. [데모 시드 SQL](../../db/sql/11_demo_seed.sql) · [프런트 데이터 로더](../../web/src/features/demo/demoData.ts)

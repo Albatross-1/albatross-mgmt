@@ -26,7 +26,7 @@ def read_documents(command: list[str]) -> dict:
         raise ValueError("environment와 metrics 데모 fixture가 모두 필요합니다.")
 
     environment = documents["environment"]
-    required_environment = {"cloud", "local", "vpn", "initialNodeId", "nodes", "audit", "costs"}
+    required_environment = {"cloud", "local", "vpn", "initialNodeId", "nodes", "audit"}
     if not isinstance(environment, dict) or required_environment - environment.keys():
         raise ValueError("environment의 필수 속성이 누락되었습니다.")
 

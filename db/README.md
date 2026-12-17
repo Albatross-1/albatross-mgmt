@@ -7,7 +7,7 @@
 | `sql/00_audit_schema.sql` | 신규 관리 DB의 테이블, 점검 상태 제약, 노드별 부분 고유 인덱스 |
 | `sql/01_incident_schema.sql` | 사고, 목표 RTO/RPO, 복구 구간 시각, 단계별 이벤트 |
 | `sql/10_demo_schema.sql` | 데모 데이터용 `albatross_demo.fixture_document` |
-| `sql/11_demo_seed.sql` | 인벤토리, 서비스, CCE 가이드, 비용, 8대 노드의 가상 메트릭 |
+| `sql/11_demo_seed.sql` | 인벤토리, 서비스, CCE 가이드, 8대 노드의 가상 메트릭 |
 | `sql/12_export_demo.sql` | 두 문서를 같은 PostgreSQL 스냅샷에서 조회 |
 | `sql/13_demo_incidents.sql` | dev 사고 타임라인과 복구 노드의 최신 CCE 결과 시드 |
 | `sql/14_demo_web16.sql` | dev Nginx 변경 계획과 재점검 시연 데이터 |

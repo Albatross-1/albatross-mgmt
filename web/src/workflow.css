@@ -121,23 +121,7 @@
 .job-message + button { margin-top: 12px; }
 
 .report-select { display: inline-flex; min-width: 0; }
-.report-body { padding: 16px; }
-.report-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
-.report-heading h3 { font-size: 1.25rem; font-weight: 600; }
-.report-heading p { margin-top: 4px; font-size: .8125rem; color: var(--muted); line-height: 1.5; }
-.report-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-block: 16px 8px; }
-.report-meter.progress {
-  --bs-progress-height: 6px;
-  --bs-progress-bg: var(--raised);
-  --bs-progress-box-shadow: none;
-  --bs-progress-bar-bg: var(--good);
-  --bs-progress-bar-transition: none;
-  margin-bottom: 16px;
-}
-.report-meter .report-meter-failed { --bs-progress-bar-bg: var(--bad); }
 .data-grid { width: 100%; min-width: 0; }
-.data-grid .numeric-header .ag-header-cell-label { justify-content: flex-end; }
-.data-grid .numeric-cell { text-align: right; }
 .data-grid .ag-cell .badge { vertical-align: middle; }
 
 dialog {
@@ -154,19 +138,10 @@ dialog h2 { font-size: 1.2rem; font-weight: 600; }
 dialog p { margin-block: 8px 16px; font-size: .9375rem; line-height: 1.6; color: var(--muted); }
 dialog .button-group { justify-content: flex-end; }
 
-.cost-chart { padding: 16px 12px 8px; }
-.cost-values { margin-inline: 16px; border-bottom: 0; }
-.cost-values dl { display: grid; gap: 4px; margin-bottom: 12px; font-size: .8125rem; }
-.cost-values dl > div { display: flex; justify-content: space-between; gap: 8px; }
-.cost-values dt { color: var(--muted); font-weight: 500; }
-.cost-values dd { margin: 0; }
-.cost-table { padding: 8px; }
-
 @media (max-width: 500px) {
   .target-row { grid-template-columns: auto 1fr; }
   .target-row .tag-list { grid-column: 2; }
   .targets-toolbar, .targets-list, .run-controls { padding-inline: 12px; }
-  .report-body, .cost-chart { padding: 12px; }
 }
 .audit-branch-control { display: grid; flex: 1 1 12rem; min-width: 0; gap: 4px; }
 .audit-branch-control .select-wrap { width: 100%; }

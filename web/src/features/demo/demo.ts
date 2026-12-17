@@ -49,7 +49,6 @@ export type DemoEnvironment = {
     guides?: Record<string, { code: string; label: string; guide: FindingGuide }>
     web16?: DemoWeb16
   }
-  costs: { project: string; services: string[]; days: { date: string; cents: number[] }[] }
 }
 
 const scopeNames = {

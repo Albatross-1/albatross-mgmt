@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 from .failover_demo_policy import DB_ROLES, DOCUMENTS, PROXY_DOCUMENT, DemoUnavailable
 from .failover_demo_state import DemoNode, DemoResponse, DemoRun
-from .inventory import AwsInventory, Instance
+from .inventory import Instance
 from .stacks import StackConfig, VpcId
 from .traffic import Edge, GroupHealth, Probe, Target, forward_groups, observe_traffic, target_health
 

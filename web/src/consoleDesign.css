@@ -37,10 +37,8 @@ body {
 .report-cover { background: linear-gradient(110deg, #edf4ff, var(--surface-soft) 65%); }
 .report-sections a[aria-current='page'], .report-sheets button[aria-pressed='true'] { background: var(--blue-bg); }
 .incident-progress .panel-heading, .targets-list .target-row { border-color: var(--line); }
-.cost-chart { min-height: 180px; }
 
-.console-audit-grid, .console-cost-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
-.console-cost-grid { grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); }
+.console-audit-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
 .console-audit-page .panel-heading { background: var(--surface-soft); border-radius: 15px 15px 0 0; }
 .console-audit-steps { display: grid; gap: 4px; margin-top: 6px; font-size: .76rem; }
 .console-audit-steps li { display: flex; align-items: center; gap: 6px; padding: 3px 5px; border-radius: 5px; }
@@ -52,7 +50,7 @@ body {
 .console-incident-route code { overflow-wrap: anywhere; font-size: .76rem; }
 .console-incident-route > svg { color: var(--blue-dark); }
 @media (max-width: 850px) {
-  .console-audit-grid, .console-cost-grid { grid-template-columns: minmax(0, 1fr); }
+  .console-audit-grid { grid-template-columns: minmax(0, 1fr); }
 }
 html:has(.console-overview) { scrollbar-gutter: stable; }
 .console-overview { gap: 16px; }
@@ -376,8 +374,6 @@ html:has(.console-overview) { scrollbar-gutter: stable; }
 .infrastructure-console-clear { display: inline-flex; align-items: center; gap: 4px; }
 .infrastructure-console-follow { display: inline-grid; place-items: center; min-inline-size: 44px; --bs-btn-padding-x: 0; }
 .infrastructure-console-footer button[aria-disabled='true'] { opacity: .55; cursor: default; }
-.console-related { padding: 12px 14px; }
-.console-related summary { color: var(--blue-dark); font-weight: 650; cursor: pointer; }
 
 .console-terraform { overflow: hidden; }
 .console-terraform > header { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; padding: 15px clamp(13px, 2.2vw, 26px); background: linear-gradient(110deg,#edf4ff,var(--surface-soft)); border-bottom: 1px solid var(--line); }

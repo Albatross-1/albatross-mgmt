@@ -3,7 +3,6 @@ import { LoadingPanel, LoadingRows } from './components/PanelLoading'
 import type { ReactNode } from 'react'
 import { AppShell, navigate, useRoute } from './AppShell'
 import { AwsLoginNotice, useAwsConnection } from './features/auth/AwsLoginNotice'
-import { AwsPricingPanel } from './features/home/AwsPricingPanel'
 import type { AuditScope } from './features/audit/auditApi'
 import type { AwsInventory } from './observations/awsInventory'
 import { LiveAudit } from './features/audit/LiveAudit'
@@ -41,7 +40,7 @@ export default function ProdApp({ account }: { account: ReactNode }) {
     : !aws.available ? operationGuidance(aws.status === 'checking' ? 'loading'
       : aws.status === 'unavailable' ? 'aws_check_failed' : 'aws_login_required') : undefined
   const ready = !directory.loading && !directory.error
-  const managementVisible = page === 'overview' || (ready && page !== 'home' && page !== 'costs')
+  const managementVisible = page === 'overview' || (ready && page !== 'home')
   const views = <ManagementViews visible={managementVisible} stack={directory.active} renderSelector={renderSelector} operationPrerequisite={operationPrerequisite}
     awsAvailable={aws.available && (Boolean(directory.active) || !directory.registryAvailable && !directory.loading && !directory.error)}
     awsVersion={aws.version}
@@ -51,11 +50,6 @@ export default function ProdApp({ account }: { account: ReactNode }) {
     {page === 'home' ? <ManagementHome stacks={directory.stacks} directoryLoading={directory.loading} directoryError={directory.error}
       awsNotice={awsNotice} awsAvailable={aws.available} awsChecking={aws.status === 'checking'} awsVersion={aws.version}
       onSelectStack={(id) => { directory.select(id); navigate('overview') }} />
-      : page === 'costs' ? <div className="page">
-        <header className="page-heading"><h1 tabIndex={-1}>AWS 비용</h1></header>
-        {awsNotice}
-        <AwsPricingPanel />
-      </div>
       : !managementVisible && (directory.loading ? <div className="page">
           <header className="page-heading"><h1 tabIndex={-1}>{page === 'audit' ? 'CCE 점검'
             : page === 'incidents' ? '장애 타임라인' : incidentReport ? '통합 사고 보고서' : '점검 보고서'}</h1></header>
