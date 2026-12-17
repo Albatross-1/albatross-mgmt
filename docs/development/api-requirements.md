@@ -21,7 +21,7 @@ Ansible 배포 목록은 요청마다 한 번 읽는다. 실행 직전에는 스
 | `GET /api/aws/resources/summary` | 등록 리전별로 관리 계정의 VPC·서브넷·EC2·NAT·ELBv2 개수를 반환한다. |
 | `GET /api/aws/free-tier-usage`, `POST /api/aws/free-tier-usage/refresh` | 현재 청구월의 무료 한도 사용량과 선택적 Free Tier 크레딧 잔액을 읽고 운영자의 명시적 요청으로만 갱신한다. |
 | `GET /api/stacks/{stack_id}/console/stream` | 운영 배포 화면 하단의 읽기 전용 콘솔에 기존 실행의 시작·종료와 공개 가능한 콘솔 출력을 SSE로 제공한다. |
-| `GET /api/stacks/{stack_id}/expected-topology` | 공개용 Terraform 기대 구성과 논리 키·AWS ID 매핑을 반환한다. |
+| `GET /api/stacks/{stack_id}/expected-topology` | 공개용 Terraform 기대 구성과 논리 키·AWS ID 매핑을 반환한다. 검증한 state에서 공개 HTTPS 주소를 연결할 수 있으면 `nginx_access`에 EC2 ID별 `url`과 해당하는 `edge_arn`, `group_arn`, `vpc_id`를 담는다. 민감 출력과 정적 기대 구성의 주소는 제외한다. |
 | `GET /api/stacks/{stack_id}/database-backup` | 검증한 Terraform 상태로 스택 VPC와 백업 대상 버킷을 확인한다. S3 매니페스트의 원본 EC2·프로젝트·백업 ID와 실제 덤프 크기가 일치하면 최신 백업 시각과 원본 EC2를 제공한다. 등록된 타이머 관측이 같은 VPC와 운영 DB EC2에 속하면 `schedule`도 제공한다. 미구성·백업 없음·조회 불가를 구분한다. |
 | `GET /api/stacks/{stack_id}/terraform/runs`, `GET /api/stacks/{stack_id}/terraform/runs/{run_id}` | 관리 DB에 적재한 Terraform 실행과 순서가 보존된 이벤트를 조회한다. |
 | `GET`, `PUT /api/stacks/{stack_id}/terraform/source` | 같은 구성 목록의 VM 작업 트리에서 Terraform 원문을 조회하고 생성 또는 저장한다. |

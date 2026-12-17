@@ -9,7 +9,12 @@ export function OverviewWorkbench({ map, selection, children, onClose, detailTit
   const detail = useRef<HTMLElement>(null)
   const title = detailTitle ?? (selection?.kind === 'alb' ? 'ALB 상세' : '서비스 상세')
   useEffect(() => {
-    if (selection && (selection.kind === 'alb' || window.matchMedia('(max-width: 870px)').matches)) detail.current?.focus()
+    if (!selection || !detail.current) return
+    if (window.matchMedia('(max-width: 870px)').matches) {
+      // A tall inspector centers on focus, leaving the selected service and its actions above the viewport.
+      detail.current.focus({ preventScroll: true })
+      detail.current.scrollIntoView({ block: 'start', inline: 'nearest' })
+    } else if (selection.kind === 'alb') detail.current.focus()
   }, [selection])
   return <div className="console-map-workbench" data-detail-open={Boolean(selection)}
     onKeyDown={(event) => { if (event.key === 'Escape' && selection) { event.stopPropagation(); onClose() } }}>

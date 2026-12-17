@@ -9,6 +9,20 @@
 
 스택을 만들 때마다 별도 state를 준비합니다. 폴더에 있던 state는 가져오지 않습니다. 관리 중인 리소스를 변경할 때는 처음 만든 스택에서 다시 Plan을 확인하세요. 같은 코드를 여러 스택에 쓰면 AWS 리소스 이름이 겹칠 수 있습니다.
 
+### Nginx 접속 버튼
+
+`target-v2-amazon`과 `target-v2-ubuntu`는 [도메인과 HTTPS](DOMAIN-HTTPS.md)를 설정하면 기존 `public_url` 출력을 씁니다. 운영 현황에서 Nginx 서버를 선택하고 **접속**을 누르면 공개 ALB가 요청을 분배합니다.
+
+일반 Terraform 예제에서 EC2가 한 대이고 로드 밸런서가 없으면 `public_url`에 서비스의 HTTPS 주소를 출력하세요. 같은 폴더에서 여러 대를 관리하거나 서버를 직접 지정하려면 [nginx-https.tf.example](nginx-https.tf.example)을 해당 폴더에 `nginx-https.tf`로 복사하세요.
+
+1. 예제의 EC2 이름이 `aws_instance.my_ec2`라면 그대로 쓰세요. 다른 이름이면 파일 안의 리소스 참조를 바꾸세요.
+2. 개인 `terraform.tfvars`에 `nginx_https_urls = ["https://web.example.com"]`을 넣고 실제 서비스 주소로 바꾸세요. `count`를 쓴 경우 인스턴스 순서대로 입력하고 버튼을 생략할 자리는 `""`로 두세요.
+3. 기존 스택에서 Plan을 검토하세요. 적용 후 콘솔이 출력값의 EC2 ID를 해당 스택의 state와 대조합니다. 주소는 공개 출력이어야 하며 경로와 쿼리 문자열은 넣지 마세요.
+
+이 파일은 주소만 연결합니다. DNS와 인증서는 별도로 준비하세요. HTTP만 열려 있는 서버에는 HTTPS를 먼저 설정하세요.
+
+`cloudinfra_terraform` 예제를 옮길 때는 로컬 Ansible 실행 단계를 확인하세요. `test01_https`의 `local_file.ansible_inventory`와 `local_file.ansible_cfg`는 웹 실행기에서 쓸 수 없는 경로에 파일을 만듭니다. `test02_basic/example`과 `example2`에서는 인벤토리와 설정 파일 생성 외에 `terraform_data.wait_for_instance`와 `terraform_data.ansible_run`의 `local-exec`도 분리해야 합니다. 일반 스택은 플레이북을 실행하지 않으므로 Nginx 설치와 인증서 설정은 별도로 진행하세요.
+
 ### 실행 범위
 
 - 일반 폴더에는 `albatross-stack.json`, `project`, `aws_region`이 필요 없습니다. AWS를 사용하는 구성은 홈에서 해당 계정에 로그인하세요. 공급자의 리전은 스택에 선택한 리전과 맞추세요.

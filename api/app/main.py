@@ -458,7 +458,8 @@ def expected_topology(stack_id: str, response: Response) -> ExpectedTopology | N
         return None
     except (OSError, ValueError):
         raise error(503, "EXPECTED_TOPOLOGY_UNAVAILABLE", "스택의 Terraform 기대 구성 파일을 확인하세요.") from None
-    return topology
+    # Static expectations describe planned resources, not verified HTTPS destinations.
+    return topology.model_copy(update={"nginx_access": {}})
 
 
 @app.get("/api/stacks/{stack_id}/database-backup", response_model=DatabaseBackup)

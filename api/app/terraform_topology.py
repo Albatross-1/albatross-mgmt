@@ -2,6 +2,7 @@ import hashlib
 import json
 import re
 
+from .nginx_access import nginx_access
 from .stacks import ExpectedLink, ExpectedResource, ExpectedTopology, StackConfig
 from .terraform_execution import ExecutionError, load_runner
 
@@ -16,10 +17,11 @@ OBSERVABLE_IDS = {
 }
 
 
-def topology_from_state(stack_id: str, revision: str, state: dict) -> ExpectedTopology:
+def topology_from_state(stack_id: str, revision: str, state: dict, *, terraform_only: bool = False) -> ExpectedTopology:
     resources: dict[str, ExpectedResource] = {}
     associations = set()
     registrations = set()
+    routing = {"aws_route53_record": [], "aws_lb": [], "aws_lb_listener": []}
     for resource in state["resources"]:
         if resource["mode"] != "managed":
             continue
@@ -28,6 +30,8 @@ def topology_from_state(stack_id: str, revision: str, state: dict) -> ExpectedTo
             if instance.get("deposed"):
                 continue
             attributes = instance["attributes"]
+            if kind in routing:
+                routing[kind].append(attributes)
             if kind == "aws_route_table_association":
                 if attributes.get("subnet_id") and attributes.get("route_table_id"):
                     associations.add((attributes["subnet_id"], attributes["route_table_id"]))
@@ -51,14 +55,21 @@ def topology_from_state(stack_id: str, revision: str, state: dict) -> ExpectedTo
         for subnet, table in sorted(associations)
         if subnet in resources and table in resources
     ]
-    links.extend(
-        ExpectedLink(from_key=group, to_key=target, kind="alb_target_registration")
-        for group, target in sorted(registrations)
+    alb_registrations = [
+        (group, target) for group, target in sorted(registrations)
         if group in resources and resources[group].kind == "aws_lb_target_group"
         and target in resources and resources[target].kind == "aws_instance"
-    )
+    ]
+    links.extend(ExpectedLink(from_key=group, to_key=target, kind="alb_target_registration")
+                 for group, target in alb_registrations)
+    nodes = {key for key, item in resources.items() if item.kind == "aws_instance"}
+    try:
+        access = nginx_access(state.get("outputs"), nodes, alb_registrations, routing, terraform_only=terraform_only)
+    except (AttributeError, ValueError, KeyError, TypeError):
+        # A malformed optional link must not take down the infrastructure progress display.
+        access = {}
     return ExpectedTopology(source="terraform-state", stack_id=stack_id, revision=revision,
-                            resources=list(resources.values()), links=links)
+                            resources=list(resources.values()), links=links, nginx_access=access)
 
 
 def verified_dashboard_state(stack: StackConfig) -> tuple[str, dict] | None:
@@ -79,6 +90,6 @@ def dashboard_topology(stack: StackConfig) -> ExpectedTopology | None:
         return None
     revision, state = verified
     try:
-        return topology_from_state(stack.stack_id, revision, state)
+        return topology_from_state(stack.stack_id, revision, state, terraform_only=stack.vpc_mode == "terraform")
     except (AttributeError, ValueError, KeyError, TypeError):
         return None

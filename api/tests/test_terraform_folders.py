@@ -70,6 +70,31 @@ class FolderStackTests(TestCase):
         self.assertEqual(response.status_code, 201, response.text)
         return response.json()["stack_id"]
 
+    def test_nginx_links_are_scoped_to_the_registered_state(self):
+        first, second = self.register(), self.register()
+        state_path = self.workspace / first / "terraform.tfstate"
+        state = json.loads(state_path.read_text())
+        state["resources"] = [{"mode": "managed", "type": "aws_instance", "instances": [
+            {"attributes": {"id": "i-11111111"}}, {"attributes": {"id": "i-22222222"}},
+        ]}]
+        state["outputs"] = {"nginx_https_urls": {"value": {
+            "i-11111111": "https://one.example.test", "i-22222222": "https://two.example.test",
+            "i-33333333": "https://removed.example.test",
+        }}}
+        state_path.write_text(json.dumps(state))
+
+        def links(stack):
+            response = self.client.get(f"/api/stacks/{stack}/expected-topology")
+            self.assertEqual(response.status_code, 200, response.text)
+            return {k: v["url"] for k, v in response.json()["nginx_access"].items()}
+
+        self.assertEqual(links(first), {"i-11111111": "https://one.example.test",
+                                        "i-22222222": "https://two.example.test"})
+        self.assertEqual(links(second), {})
+        state["resources"] = []
+        state_path.write_text(json.dumps(state))
+        self.assertEqual(links(first), {})
+
     def test_unmarked_roots_only_and_isolated_stack_state(self):
         regions = self.client.get("/api/stacks/vpc-regions?terraform_only=true").json()
         self.assertIn(REGION, regions["regions"])

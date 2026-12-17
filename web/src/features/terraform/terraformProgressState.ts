@@ -40,6 +40,7 @@ export type ExpectedTopology = {
   source?: 'terraform-state' | 'terraform-expected'
   resources: { key?: string; kind: string; enabled: boolean; aws_id?: string | null }[]
   links?: { from_key: string; to_key: string; kind: string }[]
+  nginx_access?: Record<string, { url: string; edge_arn?: string | null; group_arn?: string | null; vpc_id?: string | null }>
 }
 
 export type PhaseState = 'ready' | 'checking' | 'failed' | 'waiting' | 'skipped'

@@ -59,6 +59,8 @@ Terraform 통합 테스트는 Linux에서 Terraform과 Bubblewrap이 PATH에 있
 
 ## 운영 현황과 관측 API
 
+`GET /api/stacks/{stack_id}/expected-topology`의 `nginx_access`에는 스택의 EC2 ID별 HTTPS 주소가 들어갑니다. 공개 ALB를 쓰면 DNS 별칭과 인증서가 연결된 443 리스너, Web 대상 그룹과 EC2 등록을 대조합니다. 일반 스택에서 [서버별 주소](../terraform/README.md#nginx-접속-버튼)를 지정할 때는 `nginx_https_urls` 출력을 씁니다. API가 이 주소로 직접 요청을 보내지는 않습니다.
+
 `GET /api/stacks/{stack_id}/ansible/deployments?latest_only=true`는 서비스 상태와 최근 실행 한 건을 반환합니다. `previous_count`는 펼쳐 볼 수 있는 이전 실행 건수입니다. 전체 이력이 필요하면 `latest_only`를 빼세요. 최근 실행을 포함해 최대 20건을 받습니다.
 
 운영 현황의 지표와 로그 조회는 `app/observations/`에서 처리합니다. 단일 Prometheus와 기존 ALB 설정은 `app/compatibility/standalone.py`에서 읽습니다. `app/core/origin.py`는 관리 화면 주소를 확인하고, `app/deployments/context.py`는 Ansible 워커가 갱신한 스택별 배포 대상을 읽습니다.

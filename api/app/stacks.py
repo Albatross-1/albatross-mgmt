@@ -145,6 +145,14 @@ class ExpectedLink(BaseModel):
     kind: str
 
 
+class NginxAccess(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    url: str
+    edge_arn: str | None = None
+    group_arn: str | None = None
+    vpc_id: VpcId | None = None
+
+
 class ExpectedTopology(BaseModel):
     model_config = ConfigDict(extra="forbid")
     source: Literal["terraform-expected", "terraform-state"] = "terraform-expected"
@@ -152,6 +160,7 @@ class ExpectedTopology(BaseModel):
     revision: str = Field(min_length=1)
     resources: list[ExpectedResource]
     links: list[ExpectedLink]
+    nginx_access: dict[str, NginxAccess] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def validate_links(self):

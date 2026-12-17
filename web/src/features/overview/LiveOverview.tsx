@@ -20,7 +20,7 @@ import type { ResourceSelection } from './ArchitectureMap'
 import { OverviewWorkbench } from './OverviewWorkbench'
 import { ServerMetrics } from '../monitoring/ServerMetrics'
 import { TerraformProgress, terraformProgressStatus, useExpectedTopology, useTerraformRun, useTerraformVerificationDeadline } from '../terraform/TerraformProgress'
-import { applyProgress, terraformFinishedAt, terraformRunActive, terraformVerificationWindow } from '../terraform/terraformProgressState'
+import { applyProgress, terraformFinishedAt, terraformOperation, terraformRunActive, terraformVerificationWindow } from '../terraform/terraformProgressState'
 import type { TerraformRun } from '../terraform/terraformProgressState'
 import { navigate } from '../../AppShell'
 import { useOperationToasts } from '../../shared/operationToasts'
@@ -55,9 +55,10 @@ import { formatDateTimeWithSeconds, formatTime } from '../../utils/time'
 import { useNginxRecovery } from '../incidents/nginxRecovery'
 import type { NginxNode } from '../incidents/nginxRecovery'
 import { useAlbTraffic } from '../../observations/trafficData'
-import type { AlbTarget, TrafficSnapshot } from '../../observations/trafficData'
+import type { AlbTarget } from '../../observations/trafficData'
 import { ResourceMark, WorkloadMark } from '../../components/visuals'
 import type { ResourceStatus, Tone } from '../../components/visuals'
+import { folderNginxAccess, nginxAccess } from './nginxAccess'
 import { runningServiceNames, serviceNames } from './workloadIdentity'
 
 const serviceStates = {
@@ -108,20 +109,12 @@ const recoveryNodeStates: Record<RecoveryPhase, { label: string; tone: Tone }> =
   dns_failed: { label: '전환 확인 필요', tone: 'bad' },
 }
 
-function nginxAccess(traffic: TrafficSnapshot | undefined, stackId: string | undefined, nodeId: string) {
-  if (!traffic?.example_origin || !/^https?:\/\//.test(traffic.example_origin)) return undefined
-  const probe = traffic.probes.find(({ path, outcome, status_code }) => path === '/healthz' && outcome === 'observed' && status_code === 200)
-  const groups = new Set(traffic.edges.find(({ arn }) => arn === probe?.edge_arn)?.groups.map(({ arn }) => arn))
-  if (!traffic.health.some(({ group_arn, targets }) => groups.has(group_arn) && targets.some(({ node_id }) => node_id === nodeId))) return undefined
-  if (stackId && /^[a-z0-9-]+$/.test(stackId) && ['127.0.0.1', 'localhost'].includes(window.location.hostname)) {
-    const url = new URL('/', window.location.origin)
-    url.hostname = stackId + '.albatross.localhost'
-    return { origin: traffic.example_origin, href: url.href }
-  }
-  return { origin: traffic.example_origin, href: traffic.example_origin }
+function NginxConnect({ url }: { url: string }) {
+  return <button type="button" className="btn btn-solid ops-button console-nginx-connect"
+    onClick={() => window.open(url, '_blank', 'noopener,noreferrer')}>접속<ExternalLink size={15} aria-hidden="true" /></button>
 }
 
-function InstanceDetails({ instance, subnet, statuses, requests, children, workloads, services, targets, example, databaseEndpoint, databaseConnected, databaseCheck, recoveryPhase, healthError, nginx, audit, onAudit }: {
+function InstanceDetails({ instance, subnet, statuses, requests, children, workloads, services, targets, nginxUrl, databaseEndpoint, databaseConnected, databaseCheck, recoveryPhase, healthError, nginx, audit, onAudit }: {
   instance?: AwsInstance
   subnet?: AwsSubnet
   statuses?: NodeStatuses
@@ -130,7 +123,7 @@ function InstanceDetails({ instance, subnet, statuses, requests, children, workl
   workloads: readonly string[]
   services: ServiceObservation[]
   targets: AlbTarget[]
-  example?: ReturnType<typeof nginxAccess>
+  nginxUrl?: string
   databaseEndpoint?: AwsInventory['database_endpoint']
   databaseConnected: boolean
   databaseCheck?: DatabaseCheck
@@ -176,13 +169,10 @@ function InstanceDetails({ instance, subnet, statuses, requests, children, workl
       {instance && <div className="console-selected-service">
         <WorkloadMark names={workloads} /><div><h3>{workloads.join(' · ') || 'EC2'}</h3><p>{instance.name ?? instance.id}</p></div>
         {workloads.length > 0 && <span className="flow-compute-label">EC2</span>}
+        {nginxUrl && <NginxConnect url={nginxUrl} />}
       </div>}
       {instance ? (
         <div className="live-instance-details console-live-detail">
-          {example && <div className="console-service-access">
-            <div><span>ALB 접속 주소</span><code>{example.origin}</code></div>
-            <a className="btn btn-solid ops-button" href={example.href} target="_blank" rel="noreferrer noopener">접속하기<ExternalLink size={14} aria-hidden="true" /></a>
-          </div>}
           {statuses && <NodeStatusList detail compute="EC2" statuses={statuses} requests={requests} />}
           {children}
           {!witness && <>
@@ -333,17 +323,19 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
     && Date.now() < terraformFinishedAt(ownedRun) + terraformVerificationWindow
   const readInfrastructure = !terraformOnly && (active || verifyInBackground)
   // Resolve the inventory and first run summary before reading the same topology twice.
-  const knownScope = Boolean(state.inventory || state.error) && terraform.loaded
-  const expected = useExpectedTopology(stackId, readInfrastructure && awsAvailable && terraformAvailable && knownScope,
-    terraform.run, refreshRequest, vpcId)
   const terraformActive = terraformRunActive(terraform.run)
+  const folderReady = terraformOnly && active && terraform.loaded && !terraform.error && !terraformActive && !applyPending
+    && (!terraform.run || (terraform.run.status === 'succeeded' && terraformOperation(terraform.run) === 'apply'))
+  const knownScope = Boolean(state.inventory || state.error) && terraform.loaded
+  const expected = useExpectedTopology(stackId, folderReady || (readInfrastructure && awsAvailable && terraformAvailable && knownScope),
+    terraform.run, refreshRequest, vpcId)
+  const folderLinks = folderReady ? folderNginxAccess(stackId, expected.topology) : []
   useTerraformVerificationDeadline(terraformOnly ? undefined : terraform.run)
   const supportsAlbProbes = stack?.alb_probes_configured !== false
   const traffic = useAlbTraffic(active && (supportsAlbProbes || !terraformAvailable) ? vpcId : undefined, refreshRequest,
     { stackId, includeProbes: supportsAlbProbes })
   const albStructure = useAlbTraffic(readInfrastructure && terraformAvailable ? vpcId : undefined, refreshRequest, { stackId, includeProbes: false })
   const mapTraffic = albStructure.snapshot ?? traffic.snapshot
-  const trafficSnapshot = traffic.snapshot
   const progress = applyProgress({ stackId, terraformOnly, inventory: state.inventory, traffic: albStructure.snapshot,
     run: terraform.run, expected: expected.topology, topologyError: expected.error, inventoryError: Boolean(state.error), trafficError: Boolean(albStructure.error),
     disconnected: terraform.error, requesting: applyPending })
@@ -523,8 +515,11 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
     key={stackId + ':' + vpcId + ':' + instance.id + ':' + demoWorkload} stackId={stackId} vpcId={vpcId}
     nodeId={instance.id} workload={demoWorkload} healthKey={demoHealth} serverMode={serverMode} onObservation={setDemo}
     onPrimary={setPrimary} busy={actionsBusy || drillBusy} serviceButton={serviceButton} />
-  const example = instance && inventory?.vpc && trafficSnapshot?.vpc_id === inventory.vpc.id && workloads.includes('NGINX')
-    ? nginxAccess(trafficSnapshot, stackId, instance.id) : undefined
+  const nginxUrl = instance && vpcId && workloads.includes('NGINX') && !error && !terraformActive && !applyPending
+    && !terraform.error && !(terraform.run?.status === 'succeeded' && terraformOperation(terraform.run) === 'destroy')
+    ? nginxAccess(stackId, vpcId, instance.id, expected.topology,
+      !albStructure.error && expected.topology?.nginx_access?.[instance.id] ? mapTraffic : traffic.snapshot)
+    : undefined
 
   const healthFailure: MonitoringObservation | undefined = serviceHealth.error ? { status: 'unavailable' } : undefined
   const computeFor = (node: AwsInstance): NodeStatus => error && inventory?.instances.includes(node)
@@ -573,6 +568,13 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
           prerequisite={operationPrerequisite ?? (terraformAvailable ? undefined : operationGuidance('stack_observation_only'))}
           onRun={acceptTerraform} onApplyPending={setApplyPending} onPlanningChange={setPlanPending} onBusyChange={onTerraformBusy}
           onViewConsole={viewTerraformConsole} />} />
+      {folderLinks.length > 0 && <section className="card panel console-folder-nginx" aria-label="Nginx">
+        {folderLinks.map(({ id, url }) => <div key={id} className="console-selected-service">
+          <WorkloadMark names={['NGINX']} />
+          <div><h3>NGINX</h3><p>{id}</p></div>
+          <NginxConnect url={url} />
+        </div>)}
+      </section>}
       {!terraformOnly && <>
       {awsAvailable && <StackMonitoring infrastructure={infrastructure} zones={zones}
         hasVpc={Boolean(inventory?.vpc)} failed={Boolean(serviceHealth.error)} />}
@@ -590,7 +592,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
           selection={selection} onSelect={setSelection} nodeStatus={statusFor} nodeRequests={requestsFor} />}>
           {selection?.kind === 'node' ? <>
             <InstanceDetails instance={instance} subnet={selectedSubnet} statuses={instance && statusFor(instance)} requests={instance ? requestsFor(instance) : undefined}
-              workloads={workloads} example={example} databaseEndpoint={inventory?.database_endpoint}
+              workloads={workloads} nginxUrl={nginxUrl} databaseEndpoint={inventory?.database_endpoint}
               services={nodeServices}
               nginx={instance?.role === 'web' ? nginxRecovery.nodes[instance.id] : undefined}
               targets={targetsByNode.get(instance?.id ?? '') ?? []}
