@@ -50,7 +50,7 @@ test('the detail shows only the opened node and folds other DB nodes into a comp
   assert.equal(scope.peers[0].node.reason, 'log_statement가 기준과 달라 취약입니다.')
   assert.equal(scope.pending, false)
   assert.equal(nodeHeading(scope.node), 'db-2 · streaming · EC2 ID 없음')
-  assert.equal(nodeHeading({ name: 'db-3' }), 'db-3 · 역할 미확인 · EC2 ID 없음')
+  assert.equal(nodeHeading({ name: 'db-3' }), 'db-3 · EC2 ID 없음')
 })
 
 test('a single DB node has no comparison line', () => {
@@ -106,7 +106,26 @@ test('peers that failed to load are listed as not loaded', () => {
     { id: 'r4', node_id: 'n4', node_name: 'web-1', audit_scope: 'nginx' },
     { id: 'r5', node_id: 'n5', node_name: 'db-c', audit_scope: 'postgresql' },
   ]
-  assert.deepEqual(failedDbPeers(runs, [{ id: 'r5' }]), [{ id: 'n1', name: 'db-a' }, { id: 'n2', name: 'auto-1' }, { id: 'n3', name: 'old-1' }])
+  const failed = failedDbPeers(runs, [{ id: 'r5' }])
+  const db = observationScope(writer, 'D-26', 'PostgreSQL', [], failed)
+  assert.equal(db.comparisonTitle, '다른 DB 노드 비교')
+  assert.deepEqual(db.peers.map(({ name }) => name), ['auto-1', 'db-a', 'old-1'])
+})
+
+test('UNIX shows shell guidance without a role and compares Linux and automatic scans', () => {
+  const snippet = { language: 'shell', title: '파일 권한 설정', lines: ['chmod 0644 -- /etc/passwd   # 현재: 666'] }
+  const item = finding({ code: 'U-16', scope: 'Linux', verdict_reason: '권한 초과', fix_snippet: snippet,
+    observations: [{ target: '/etc/passwd', current: '666', expected: '0644', ok: false, decisive: true }] })
+  const server = { id: 'a', name: 'web-a', findings: [item] }
+  const runs = ['linux', 'auto', 'postgresql', 'nginx'].map((audit_scope) =>
+    ({ id: audit_scope, node_id: audit_scope, node_name: audit_scope, audit_scope }))
+  const scope = observationScope(server, 'U-16', 'Linux', [writer, { ...server, id: 'b', name: 'web-b' }], failedDbPeers(runs, []))
+  assert.equal(scope.comparisonTitle, '다른 서버 비교')
+  assert.equal(nodeHeading(scope.node), 'web-a · EC2 ID 없음')
+  assert.equal(scope.node.reason, item.verdict_reason)
+  assert.equal(scope.node.rows[0].mark, '❌')
+  assert.deepEqual(scope.node.snippet, snippet)
+  assert.deepEqual(scope.peers.map((peer) => peer.kind === 'failed' ? peer.name : peer.node.name), ['auto', 'linux', 'web-b'])
 })
 
 test('the particle follows the last sound of the node name', () => {

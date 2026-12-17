@@ -1,7 +1,7 @@
 import type { AuditDetail, AuditRun, CheckObservation, DbmsRole, Finding, FixSnippet, Verdict } from '../audit/auditApi'
 import { fixSnippet, sameSnippet } from './fixSnippet.ts'
 
-// CCE-DBMS 결과의 verdict_reason·observations·fix_snippet을 상세 화면의 "현재 상태"로 바꾼다.
+// CCE-DBMS·CCE-UNIX 결과의 verdict_reason·observations·fix_snippet을 상세 화면의 "현재 상태"로 바꾼다.
 // API가 이미 비밀값을 가려서 보내지만, 화면은 정해진 여섯 필드만 꺼내 쓰고 그 밖의 키는 버린다.
 
 export type ObservationRow = {
@@ -65,7 +65,7 @@ export function observationRows(items: readonly CheckObservation[] | null | unde
   })
 }
 
-export type PeerFailure = { id: string; name: string }
+export type PeerFailure = { id: string; name: string; auditScope?: AuditRun['audit_scope'] }
 
 // 비교하는 세 부분. 판정 이유 문장은 노드 이름 등이 섞일 수 있어 비교하지 않는다.
 export type DiffPart = 'status' | 'observations' | 'snippet'
@@ -75,8 +75,9 @@ export type PeerComparison =
   | { kind: 'loaded'; node: ObservationNode; same: boolean; diffs: DiffPart[] }
   | { kind: 'failed'; id: string; name: string }
 
-// 상세 화면은 지금 연 보고서의 노드(node)만 펼쳐 보여 주고, 같은 항목을 점검한 다른 DB 노드는 peers로 접어 둔다.
+// 상세 화면은 지금 연 보고서의 노드(node)만 펼쳐 보여 주고, 같은 항목을 점검한 다른 서버는 peers로 접어 둔다.
 export type NodeScope = {
+  comparisonTitle: string
   node: ObservationNode
   peers: PeerComparison[]
   /** 다른 노드의 보고서를 아직 불러오는 중이다. */
@@ -103,7 +104,7 @@ function toNode(report: NodeReport, item: Finding, isSelected: boolean): Observa
   }
 }
 
-// 같은 항목(범위·코드)을 점검한 다른 노드를 이름순으로 비교한다. 그 항목이 없는 노드는 DB 노드가 아니므로 넣지 않는다.
+// 같은 항목(범위·코드)을 점검한 다른 노드를 이름순으로 비교한다. 그 항목이 없는 서버는 제외한다.
 // 지금 노드에 새 필드가 없으면 보고서 단위로 문장만 보여 주도록 undefined를 돌려준다.
 export function observationScope(selected: NodeReport, code: string, scope: string, peers: readonly NodeReport[] = [],
   failed: readonly PeerFailure[] = [], pending = false): NodeScope | undefined {
@@ -119,12 +120,15 @@ export function observationScope(selected: NodeReport, code: string, scope: stri
     const diffs = compareNodes(node, other)
     return [{ kind: 'loaded', node: other, same: !diffs.length, diffs }]
   })
-  const missing = failed.filter(({ id }) => id !== selected.id && !unique.has(id))
+  const itemScope = scope.toLowerCase()
+  const missing = failed.filter(({ id, auditScope }) => id !== selected.id && !unique.has(id)
+    && (!auditScope || auditScope === 'auto' || auditScope === itemScope))
     .map(({ id, name }): PeerComparison => ({ kind: 'failed', id, name }))
   const name = (item: PeerComparison) => item.kind === 'loaded' ? item.node.name : item.name
   const id = (item: PeerComparison) => item.kind === 'loaded' ? item.node.id : item.id
   const sorted = [...loaded, ...missing].sort((a, b) => name(a).localeCompare(name(b), 'ko') || id(a).localeCompare(id(b)))
-  return { node, peers: sorted, pending }
+  const comparisonTitle = itemScope === 'postgresql' ? '다른 DB 노드 비교' : '다른 서버 비교'
+  return { node, peers: sorted, pending, comparisonTitle }
 }
 
 // 한글 받침이나 받침으로 읽는 숫자(0·1·3·6·7·8)로 끝나면 '과', 그 밖에는 '와'를 붙인다.
@@ -160,7 +164,7 @@ export function peerResultLabel(item: PeerComparison) {
 }
 
 export function nodeHeading(node: Pick<ObservationNode, 'name' | 'role' | 'instanceId'>) {
-  return [node.name, node.role ? roleLabels[node.role] : '역할 미확인', node.instanceId ?? 'EC2 ID 없음'].join(' · ')
+  return [node.name, node.role && roleLabels[node.role], node.instanceId ?? 'EC2 ID 없음'].filter(Boolean).join(' · ')
 }
 
 export function nodeReport(detail: AuditDetail, instanceId?: string | null): NodeReport | undefined {
@@ -169,11 +173,10 @@ export function nodeReport(detail: AuditDetail, instanceId?: string | null): Nod
     findings: detail.report.findings }
 }
 
-// 보고서를 불러오지 못한 서버 중 DB 노드일 수 있는 서버(범위가 postgresql이거나 자동 감지)만 비교 줄에 남긴다.
-// 범위가 linux·nginx처럼 정해진 서버는 이 항목을 점검하지 않으므로 뺀다.
+// 한 보고서에 여러 범위가 섞일 수 있어 실제 비교 대상은 항목을 열 때 observationScope에서 고른다.
 export function failedDbPeers(runs: readonly Pick<AuditRun, 'id' | 'node_id' | 'node_name' | 'audit_scope'>[],
   loaded: readonly Pick<AuditRun, 'id'>[]): PeerFailure[] {
   const ok = new Set(loaded.map(({ id }) => id))
-  return runs.filter(({ id, audit_scope }) => !ok.has(id) && (!audit_scope || audit_scope === 'auto' || audit_scope === 'postgresql'))
-    .map(({ node_id, node_name }) => ({ id: node_id, name: node_name }))
+  return runs.filter(({ id }) => !ok.has(id))
+    .map(({ node_id, node_name, audit_scope }) => ({ id: node_id, name: node_name, auditScope: audit_scope }))
 }
