@@ -43,8 +43,7 @@ import type { DestroyConsoleUpdate } from '../../InfrastructureConsole'
 import { AnsibleDeployment } from '../ansible/AnsibleDeployment'
 import { operationGuidance } from '../../operationGuidance'
 import type { OperationGuidance } from '../../operationGuidance'
-import { NodeLogsPanel, ServiceLogsPanel } from '../monitoring/ServiceLogsPanel'
-import { nodeLogServices } from '../monitoring/serviceLogs'
+import { NodeLogsPanel, ProxyLogsPanel } from '../monitoring/ServiceLogsPanel'
 import { ProvisioningPanel } from '../terraform/ProvisioningPanel'
 import { needsProvisioningWatch, provisioningPollInterval } from '../terraform/provisioningTimeline'
 import { RecoveryPanel } from '../incidents/RecoveryPanel'
@@ -57,7 +56,6 @@ import { useNginxRecovery } from '../incidents/nginxRecovery'
 import type { NginxNode } from '../incidents/nginxRecovery'
 import { useAlbTraffic } from '../../observations/trafficData'
 import type { AlbTarget, TrafficSnapshot } from '../../observations/trafficData'
-import type { useVmwareInventory } from '../../observations/vmwareInventory'
 import { ResourceMark, WorkloadMark } from '../../components/visuals'
 import type { ResourceStatus, Tone } from '../../components/visuals'
 import { runningServiceNames, serviceNames } from './workloadIdentity'
@@ -123,10 +121,9 @@ function nginxAccess(traffic: TrafficSnapshot | undefined, stackId: string | und
   return { origin: traffic.example_origin, href: traffic.example_origin }
 }
 
-function InstanceDetails({ instance, subnet, local, statuses, requests, children, workloads, services, targets, example, databaseEndpoint, databaseConnected, databaseCheck, recoveryPhase, healthError, nginx, audit, onAudit }: {
+function InstanceDetails({ instance, subnet, statuses, requests, children, workloads, services, targets, example, databaseEndpoint, databaseConnected, databaseCheck, recoveryPhase, healthError, nginx, audit, onAudit }: {
   instance?: AwsInstance
   subnet?: AwsSubnet
-  local: boolean
   statuses?: NodeStatuses
   requests?: NodeRequestActivity
   children?: ReactNode
@@ -144,7 +141,7 @@ function InstanceDetails({ instance, subnet, local, statuses, requests, children
   onAudit: (id: string, scope?: AuditScope) => void
 }) {
   const witness = instance && isMonitoringWitness(instance)
-  const monitoringNode = !local && instance?.role === 'monitoring'
+  const monitoringNode = instance?.role === 'monitoring'
   const monitoringChecks = monitoringNode ? services.filter(({ kind }) => kind === 'service') : []
   const checks = instance?.aws_status_checks
   const enrolled = audit.catalog?.targets.some(({ id }) => id === instance?.id) ?? false
@@ -155,10 +152,7 @@ function InstanceDetails({ instance, subnet, local, statuses, requests, children
   else if (!audit.catalog.ready) auditHint = audit.catalog.repositories?.some(({ source }) => source)
     ? '실행할 점검 항목이 없습니다.' : 'Git 스크립트 동기화 필요'
   const nginxScope = enrolled && workloads.includes('NGINX') ? audit.catalog?.scopes?.find(({ id }) => id === 'nginx') : undefined
-  const facts = instance ? local ? [
-    { label: '노드 ID', value: instance.id },
-    { label: '관리 주소', value: instance.private_ip },
-  ] : [
+  const facts = instance ? [
     ...(checks?.status === 'observed' ? [
       { label: 'AWS 시스템 검사', value: checks.system },
       { label: 'AWS 인스턴스 검사', value: checks.instance },
@@ -177,12 +171,11 @@ function InstanceDetails({ instance, subnet, local, statuses, requests, children
     { label: '프라이빗 IP', value: instance.private_ip },
   ] : []
 
-  const compute = local ? 'VMware' : 'EC2'
   return (
     <div className="console-inspector-body">
       {instance && <div className="console-selected-service">
-        <WorkloadMark names={workloads} /><div><h3>{workloads.join(' · ') || compute}</h3><p>{instance.name ?? instance.id}</p></div>
-        {workloads.length > 0 && <span className="flow-compute-label">{compute}</span>}
+        <WorkloadMark names={workloads} /><div><h3>{workloads.join(' · ') || 'EC2'}</h3><p>{instance.name ?? instance.id}</p></div>
+        {workloads.length > 0 && <span className="flow-compute-label">EC2</span>}
       </div>}
       {instance ? (
         <div className="live-instance-details console-live-detail">
@@ -190,7 +183,7 @@ function InstanceDetails({ instance, subnet, local, statuses, requests, children
             <div><span>ALB 접속 주소</span><code>{example.origin}</code></div>
             <a className="btn btn-solid ops-button" href={example.href} target="_blank" rel="noreferrer noopener">접속하기<ExternalLink size={14} aria-hidden="true" /></a>
           </div>}
-          {statuses && <NodeStatusList detail compute={compute} statuses={statuses} requests={requests} />}
+          {statuses && <NodeStatusList detail compute="EC2" statuses={statuses} requests={requests} />}
           {children}
           {!witness && <>
           {monitoringNode ? <section className="live-services" aria-labelledby="monitoring-service-checks-title">
@@ -209,7 +202,7 @@ function InstanceDetails({ instance, subnet, local, statuses, requests, children
           </div></>}
           <details className="detail-disclosure">
             <summary>{witness ? 'EC2·네트워크 정보' : '서비스·네트워크 정보'} <ChevronDown size={16} aria-hidden="true" /></summary>
-            {!local && instance.name === null && <p className="subtle">Name 태그 없음</p>}
+            {instance.name === null && <p className="subtle">Name 태그 없음</p>}
             {!witness && !monitoringNode && <section className="live-services" aria-labelledby="service-checks-title">
               <header>
                 <h3 id="service-checks-title">헬스체크 대상</h3>
@@ -255,13 +248,12 @@ function InstanceDetails({ instance, subnet, local, statuses, requests, children
 type InventoryState = { inventory?: AwsInventory; loading: boolean; error?: string }
 type OverviewHeaderState = { stackId?: string; awsVersion: number; inventory?: AwsInventory; loading: boolean }
 type LiveOverviewProps = {
-  vmware: ReturnType<typeof useVmwareInventory>
   active: boolean; stack?: ManagedStack; renderStackSelector: (inventory?: AwsInventory, refresh?: ReactNode) => ReactNode
   onAudit: (id: string, scope?: AuditScope) => void
   awsAvailable: boolean; awsVersion: number; awsNotice: ReactNode; operationPrerequisite?: OperationGuidance
 }
 
-export function LiveOverview({ vmware, active, stack, renderStackSelector, onAudit, awsAvailable, awsVersion, awsNotice, operationPrerequisite }: LiveOverviewProps) {
+export function LiveOverview({ active, stack, renderStackSelector, onAudit, awsAvailable, awsVersion, awsNotice, operationPrerequisite }: LiveOverviewProps) {
   const stackId = stack?.stack_id
   const [refreshRequest, setRefreshRequest] = useState(0)
   const [header, setHeader] = useState<OverviewHeaderState>()
@@ -294,7 +286,7 @@ export function LiveOverview({ vmware, active, stack, renderStackSelector, onAud
       </header>
       {renderStackSelector(inventory, refresh)}
       {awsNotice}
-      <LiveOverviewContent key={stackId ?? ''} vmware={vmware} active={active} stack={stack} onAudit={onAudit} awsAvailable={awsAvailable} awsVersion={awsVersion}
+      <LiveOverviewContent key={stackId ?? ''} active={active} stack={stack} onAudit={onAudit} awsAvailable={awsAvailable} awsVersion={awsVersion}
         operationPrerequisite={operationPrerequisite} refreshRequest={refreshRequest} onHeaderChange={setHeader} />
     </div>
   )
@@ -302,7 +294,7 @@ export function LiveOverview({ vmware, active, stack, renderStackSelector, onAud
 
 const emptyInventory: InventoryState = { loading: true }
 
-function LiveOverviewContent({ vmware, active, stack, onAudit, awsAvailable, awsVersion, operationPrerequisite, refreshRequest, onHeaderChange }: Omit<LiveOverviewProps, 'renderStackSelector' | 'awsNotice'> & {
+function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion, operationPrerequisite, refreshRequest, onHeaderChange }: Omit<LiveOverviewProps, 'renderStackSelector' | 'awsNotice'> & {
   refreshRequest: number; onHeaderChange: (state: OverviewHeaderState) => void
 }) {
   const stackId = stack?.stack_id
@@ -458,8 +450,7 @@ function LiveOverviewContent({ vmware, active, stack, onAudit, awsAvailable, aws
     onHeaderChange({ stackId, awsVersion, inventory, loading })
   }, [stackId, awsVersion, inventory, loading, onHeaderChange])
 
-  const queriedHealth = useServiceHealth(active && (
-    (awsAvailable && Boolean(stackId || inventory?.instances.length)) || Boolean(vmware.nodes.length)), stackId, awsVersion)
+  const queriedHealth = useServiceHealth(active && awsAvailable && Boolean(stackId || inventory?.instances.length), stackId, awsVersion)
   const serviceHealth = healthForVpc(queriedHealth, vpcId)
   const loadNodeOverview = useCallback((nodeId: string, signal: AbortSignal) =>
     fetchNodeOverview(nodeId, signal, stackId), [stackId])
@@ -478,9 +469,9 @@ function LiveOverviewContent({ vmware, active, stack, onAudit, awsAvailable, aws
     }
     return result
   }, [inventory, lifecycle, nodeMonitoring, serviceHealth.servicesByNode])
-  const serviceNamesByNode = useMemo(() => new Map([...(inventory?.instances ?? []), ...vmware.nodes].map((node) =>
+  const serviceNamesByNode = useMemo(() => new Map((inventory?.instances ?? []).map((node) =>
     [node.id, runningServiceNames(node, observedServices.get(node.id))] as const)),
-  [inventory?.instances, vmware.nodes, observedServices])
+  [inventory?.instances, observedServices])
   const recoveryVpc = active && inventory?.instances.some(({ role }) => role === 'db_restore') ? vpcId : undefined
   const operationRuns = useOperationRuns(recoveryVpc)
   const recoveryQuery = useRecoveryStatus(recoveryVpc)
@@ -507,14 +498,13 @@ function LiveOverviewContent({ vmware, active, stack, onAudit, awsAvailable, aws
     return nodes
   }, [mapTraffic?.health])
   const selectedId = selection?.kind === 'node' ? selection.id : undefined
-  const vm = vmware.nodes.find(({ id }) => id === selectedId)
-  const instance = vm ?? inventory?.instances.find(({ id }) => id === selectedId)
+  const instance = inventory?.instances.find(({ id }) => id === selectedId)
   const recoveryAction = instance && recoveryActionForDetails(instance.role, instance.state)
   const witness = instance && isMonitoringWitness(instance)
   const role = instance?.role
   const demoWorkload: Workload | undefined = role === 'web' || role === 'api' || role === 'db' ? role
     : role === 'db_standby' ? 'db' : undefined
-  const nginxRecovery = useNginxRecovery(active && !vm && role === 'web' ? stackId : undefined, vpcId)
+  const nginxRecovery = useNginxRecovery(active && role === 'web' ? stackId : undefined, vpcId)
   const audit = useAuditCatalog(active && Boolean(instance) && !witness, false, JSON.stringify([vpcId, selectedId, refreshRequest]))
   const selectedSubnet = inventory?.subnets.find(({ id }) => id === instance?.subnet_id)
   const nodeServices = observedServices.get(instance?.id ?? '') ?? []
@@ -526,15 +516,11 @@ function LiveOverviewContent({ vmware, active, stack, onAudit, awsAvailable, aws
   const otherWork = terraformActive || applyPending || planPending || serviceBusy
   const actionsBusy = terraformBusy || otherWork
   const onlyDemo = demoLock && !otherWork
-  const demoControl = (serviceButton?: ReactNode, drillBusy = false, serverMode?: string) => active && stackId && vpcId && instance && !vm && demoWorkload && <FailoverDemo
+  const demoControl = (serviceButton?: ReactNode, drillBusy = false, serverMode?: string) => active && stackId && vpcId && instance && demoWorkload && <FailoverDemo
     key={stackId + ':' + vpcId + ':' + instance.id + ':' + demoWorkload} stackId={stackId} vpcId={vpcId}
     nodeId={instance.id} workload={demoWorkload} healthKey={demoHealth} serverMode={serverMode} onObservation={setDemo}
     onPrimary={setPrimary} busy={actionsBusy || drillBusy} serviceButton={serviceButton} />
-  const matchingNames = instance?.name
-    ? [...(inventory?.instances ?? []), ...vmware.nodes].filter(({ name }) => name === instance.name)
-    : []
-  const logNodeName = matchingNames.length === 1 ? instance?.name : undefined
-  const example = instance && !vm && inventory?.vpc && trafficSnapshot?.vpc_id === inventory.vpc.id && workloads.includes('NGINX')
+  const example = instance && inventory?.vpc && trafficSnapshot?.vpc_id === inventory.vpc.id && workloads.includes('NGINX')
     ? nginxAccess(trafficSnapshot, stackId, instance.id) : undefined
 
   const healthFailure: MonitoringObservation | undefined = serviceHealth.error ? { status: 'unavailable' } : undefined
@@ -542,9 +528,9 @@ function LiveOverviewContent({ vmware, active, stack, onAudit, awsAvailable, aws
     ? { label: 'EC2 상태 조회 지연', tone: 'muted' } : computeStatus(node)
   function statusFor(node: AwsInstance): NodeStatuses {
     const observed = demo && active && node.id && demo.stack_id === stackId && demo.vpc_id === vpcId
-      && demo.target.id === selectedId && demo.workload === demoWorkload && !vm && !otherWork && (!terraformBusy || onlyDemo)
+      && demo.target.id === selectedId && demo.workload === demoWorkload && !otherWork && (!terraformBusy || onlyDemo)
       ? nodeObservation(demo, node.id) : undefined
-    const leader = active && !error && !vm && demoWorkload === 'db' && primary?.vpc === vpcId
+    const leader = active && !error && demoWorkload === 'db' && primary?.vpc === vpcId
       && primary?.selected === selectedId && primary?.id === node.id && node.state === 'running'
       && (node.role === 'db' || node.role === 'db_standby')
     return { compute: computeFor(node), observed, primary: leader, service: serviceStatus(node, observedServices.get(node.id) ?? [],
@@ -587,20 +573,19 @@ function LiveOverviewContent({ vmware, active, stack, onAudit, awsAvailable, aws
       {awsAvailable && <StackMonitoring infrastructure={infrastructure} zones={zones}
         hasVpc={Boolean(inventory?.vpc)} failed={Boolean(serviceHealth.error)} />}
       {(inventory?.vpc && !provisioning || awsAvailable && stack?.vpc_id && !inventory?.vpc) && <InventorySummary
-        localCount={vmware.nodes.length} observed={Boolean(inventory?.vpc)} loading={awaitingInventory}
+        observed={Boolean(inventory?.vpc)} loading={awaitingInventory}
         health={(inventory?.instances ?? []).map(computeFor)}
         services={(inventory?.instances ?? []).flatMap((node) => {
           const { service } = statusFor(node)
           return service ? [service] : []
         })}
       />}
-      {vmware.error && <p className="panel-body subtle" role="alert">{vmware.error}</p>}
-      {(inventory?.vpc || vmware.nodes.length > 0) ? (
+      {inventory?.vpc ? (
         <OverviewWorkbench selection={selection} detailTitle={witness ? 'EC2 상세' : undefined} onClose={closeDetails} map={<ArchitectureMap inventory={inventory} traffic={mapTraffic} backup={backup}
-          local={vmware.nodes} serviceNamesByNode={serviceNamesByNode} databaseLinks={databaseLinks}
+          serviceNamesByNode={serviceNamesByNode} databaseLinks={databaseLinks}
           selection={selection} onSelect={setSelection} nodeStatus={statusFor} nodeRequests={requestsFor} />}>
           {selection?.kind === 'node' ? <>
-            <InstanceDetails instance={instance} subnet={selectedSubnet} local={Boolean(vm)} statuses={instance && statusFor(instance)} requests={instance && !vm ? requestsFor(instance) : undefined}
+            <InstanceDetails instance={instance} subnet={selectedSubnet} statuses={instance && statusFor(instance)} requests={instance ? requestsFor(instance) : undefined}
               workloads={workloads} example={example} databaseEndpoint={inventory?.database_endpoint}
               services={nodeServices}
               nginx={instance?.role === 'web' ? nginxRecovery.nodes[instance.id] : undefined}
@@ -608,7 +593,7 @@ function LiveOverviewContent({ vmware, active, stack, onAudit, awsAvailable, aws
               databaseCheck={databaseChecks.get(instance?.id ?? '')}
               databaseConnected={connectedDatabases.has(instance?.id ?? '')} healthError={serviceHealth.error} audit={audit} onAudit={onAudit}
               recoveryPhase={recovery && recovery.target_id === instance?.id ? recovery.phase : undefined}>
-              {active && stackId && vpcId && instance && !vm && recoveryAction &&
+              {active && stackId && vpcId && instance && recoveryAction &&
                 <ManualRecoveryControl key={stackId + ':' + vpcId + ':' + instance.id}
                   stackId={stackId} vpc={vpcId} instanceId={instance.id} name={instance.name ?? instance.id}
                   blocked={actionsBusy} demoOnly={onlyDemo} fallbackAction={recoveryAction} servicePolicy={role === 'web' || role === 'api' || role === 'db' || role === 'db_standby' ? role : undefined}
@@ -617,15 +602,13 @@ function LiveOverviewContent({ vmware, active, stack, onAudit, awsAvailable, aws
             </InstanceDetails>
             {active && instance && !witness && <Fragment key={instance.id}>
               <ServerMetrics nodeId={instance.id} load={loadNodeOverview} refreshMs={healthPollInterval}
-                availabilityZone={!vm ? instance.availability_zone : undefined} monitoringNode={!vm && instance.role === 'monitoring'} />
-              {stackId && (vm
-                ? <ServiceLogsPanel stackId={stackId} node={{ id: instance.id, name: logNodeName }} kinds={nodeLogServices(workloads)} />
-                : <NodeLogsPanel stackId={stackId}
-                  node={{ id: instance.id, name: instance.name }} availabilityZone={instance.availability_zone} />)}
+                availabilityZone={instance.availability_zone} monitoringNode={instance.role === 'monitoring'} />
+              {stackId && <NodeLogsPanel stackId={stackId}
+                node={{ id: instance.id, name: instance.name }} availabilityZone={instance.availability_zone} />}
             </Fragment>}
           </> : selection && <>
             <NetworkInspector selection={selection} inventory={inventory} traffic={mapTraffic} backup={backup} onSelect={setSelection} />
-            {active && stackId && selection.kind === 'alb' && <ServiceLogsPanel key={selection.id} stackId={stackId} kinds={['proxy']} />}
+            {active && stackId && selection.kind === 'alb' && <ProxyLogsPanel key={selection.id} stackId={stackId} />}
           </>}
         </OverviewWorkbench>
       ) : awsAvailable && stack && <section className="card panel console-map-placeholder" aria-labelledby="overview-map-placeholder-title" aria-busy={awaitingInventory}>
@@ -668,8 +651,8 @@ function StackMonitoring({ infrastructure, zones, hasVpc, failed }: {
   </section>
 }
 
-function InventorySummary({ localCount, health, services, observed, loading }: {
-  localCount: number; health: NodeStatus[]; services: NodeStatus[]; observed: boolean; loading: boolean
+function InventorySummary({ health, services, observed, loading }: {
+  health: NodeStatus[]; services: NodeStatus[]; observed: boolean; loading: boolean
 }) {
   const total = health.length
   const awaiting: ResourceStatus | undefined = observed ? undefined : loading
@@ -678,11 +661,11 @@ function InventorySummary({ localCount, health, services, observed, loading }: {
   return (
     <section className="summary-strip overview-summary console-live-summary" aria-label="운영 요약" aria-busy={loading}>
       <section className="stat">
-        <h2><Server size={16} aria-hidden="true" />등록된 서버</h2>
-        <div className="console-summary-reading"><strong>{observed ? `${total + localCount}대` : '—'}</strong><small>AWS {observed ? total : '—'} · VMware {localCount}</small></div>
+        <h2><Server size={16} aria-hidden="true" />AWS 인스턴스</h2>
+        <div className="console-summary-reading"><strong>{observed ? `${total}대` : '—'}</strong></div>
       </section>
       <SummaryCheck title="AWS EC2 검사" icon={<Server size={16} aria-hidden="true" />} checks={health} awaiting={awaiting} />
-      <SummaryCheck title="AWS 서비스 응답" icon={<Activity size={16} aria-hidden="true" />} checks={services} awaiting={awaiting} />
+      <SummaryCheck title="서비스 응답" icon={<Activity size={16} aria-hidden="true" />} checks={services} awaiting={awaiting} />
     </section>
   )
 }

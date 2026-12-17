@@ -566,7 +566,7 @@ class RecoveryApiTests(TestCase):
         self.assertEqual(self.store.claim_drill("fixture")["run_id"], job["run_id"])
         self.assertIsNone(self.store.claim_drill("fixture"))
         at = datetime.now(UTC).isoformat()
-        self.store.drill_result(job["run_id"], "service_down", "waiting", incident=at)
+        self.store.drill_result(job["run_id"], "service_down", "waiting", sample={"at": at, "service": False}, incident=at)
         self.assertTrue(self.store.recovery_busy("fixture", waiting_vpc=VPC))
         self.assertFalse(self.store.recovery_busy("fixture"))
         self.service_failure("api", "unhealthy")
@@ -575,6 +575,9 @@ class RecoveryApiTests(TestCase):
         self.assertEqual(result["evidence"]["origin"], "simulation")
         self.assertEqual(result["evidence"]["incident_at"], at)
         self.assertEqual(result["evidence"]["drill_id"], job["run_id"])
+        self.assertEqual(result["evidence"]["drill_requested_at"], job["created_at"])
+        self.assertIs(result["evidence"]["service_stop_confirmed"], True)
+        self.assertNotIn("samples", result["evidence"])
         self.store.claim_recovery("fixture")
         for _ in range(2):
             self.store.record_recovery(result["run_id"], "service_recovered", "succeeded")
@@ -597,6 +600,7 @@ class RecoveryApiTests(TestCase):
         run = self.store.claim_recovery("fixture")
         self.assertEqual(run["trigger_kind"], "automatic")
         self.assertEqual(json.loads(run["evidence"])["drill_id"], job["run_id"])
+        self.assertIs(json.loads(run["evidence"])["service_stop_confirmed"], False)
         self.store.record_recovery(run["run_id"], "service_recovered", "succeeded")
         self.assertEqual(self.store.restart_counts("fixture", VPC, INSTANCE)["automatic"], 1)
 

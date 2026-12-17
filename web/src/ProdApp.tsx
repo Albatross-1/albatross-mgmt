@@ -5,7 +5,6 @@ import { AppShell, navigate, useRoute } from './AppShell'
 import { AwsLoginNotice, useAwsConnection } from './features/auth/AwsLoginNotice'
 import { AwsPricingPanel } from './features/home/AwsPricingPanel'
 import type { AuditScope } from './features/audit/auditApi'
-import { useVmwareInventory } from './observations/vmwareInventory'
 import type { AwsInventory } from './observations/awsInventory'
 import { LiveAudit } from './features/audit/LiveAudit'
 import { AuditRunsProvider } from './features/audit/AuditRunsProvider'
@@ -79,8 +78,6 @@ function ManagementViews({ visible, stack, renderSelector, awsAvailable, awsVers
   awsAvailable: boolean; awsVersion: number; awsNotice: ReactNode; operationPrerequisite?: OperationGuidance
 }) {
   const { page, incidentReport, incidentId } = useRoute('home')
-  // The host list is shared across VPCs. Only the operation trackers belong to the selected stack.
-  const vmware = useVmwareInventory(visible && page === 'overview')
   const stackId = stack?.stack_id
   const scope = JSON.stringify([stackId, stack?.vpc_id])
   const [selection, setSelection] = useState<{ stackId?: string; audit?: { nodeId: string; scope: AuditScope }; reportNodeId?: string }>({ stackId })
@@ -105,7 +102,7 @@ function ManagementViews({ visible, stack, renderSelector, awsAvailable, awsVers
     <OperationToastProvider key={scope}>
       <AuditRunsProvider active={visible && (page === 'audit' || page === 'reports' && !incidentReport)}>
         <div hidden={!visible || page !== 'overview'}>
-          <LiveOverview vmware={vmware} active={visible && page === 'overview'} stack={stack} renderStackSelector={renderSelector} onAudit={openAudit}
+          <LiveOverview active={visible && page === 'overview'} stack={stack} renderStackSelector={renderSelector} onAudit={openAudit}
             awsAvailable={awsAvailable} awsVersion={awsVersion} operationPrerequisite={operationPrerequisite}
             awsNotice={page === 'overview' ? awsNotice : null} />
         </div>

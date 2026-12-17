@@ -46,7 +46,7 @@ async function exportSheet(item: ObservedRecord) {
 }
 
 export function ObservedRow({ item, report }: { item: ObservedRecord; report: boolean }) {
-  const { title, state, usage, suspected } = describe(item)
+  const { title, state, usage, suspected, cause } = describe(item)
   const recovered = item.phase === 'recovered'
   const tone = recovered ? 'good' : item.category === 'incident' ? 'bad' : 'blue'
   const Icon = recovered ? Check : item.category === 'planned' ? Activity : CircleAlert
@@ -66,8 +66,9 @@ export function ObservedRow({ item, report }: { item: ObservedRecord; report: bo
           <time dateTime={event.at} className="mono">{time(event.at)}</time>
           <span>{reason(event)} · {event.source}</span>
         </div>)}
+        {cause && <small>{cause}</small>}
         {item.category === 'incident' && <small>직전 90초 · {usage || '사용률 자료 없음'}</small>}
-        {suspected && <small>90% 이상 3회 연속 관측 · 장애 원인은 추가 확인이 필요합니다.</small>}
+        {suspected && <small>90% 이상 3회 연속 관측{!cause && ' · 장애 원인은 추가 확인이 필요합니다.'}</small>}
         {report && <div><DownloadButtons onHtml={() => exportHtml(item)} onXlsx={() => exportSheet(item)} /></div>}
       </div>
     </details>

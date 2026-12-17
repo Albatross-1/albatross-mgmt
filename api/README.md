@@ -77,6 +77,8 @@ DB를 선택하면 `workloads.db.primary`에 Writer의 `/primary` 상태 검사�
 
 ## 서비스 복구 API
 
+서비스 복구 시연을 복구 작업과 연결할 때 워커의 중지 확인 결과와 시연 요청 시각을 함께 저장합니다. `GET /api/stacks/{stack_id}/recovery/runs`의 `evidence`에서 `service_stop_confirmed`와 `drill_requested_at`을 확인하세요. 이전 기록에는 두 필드가 없을 수 있습니다.
+
 로그인한 사용자는 `/api/stacks/{stack_id}/recovery`에서 대상과 이력을 조회합니다. 설정 변경과 실행 요청에는 동일 출처 검사를 적용합니다. 자동 감지는 운영 환경의 관리 API가 맡고 호스트 워커가 대상 한 대를 다시 검증한 뒤 작업을 실행합니다. [요청 경로와 복구 조건](../docs/operations/service-recovery.md)
 
 ## 예시 앱 배포

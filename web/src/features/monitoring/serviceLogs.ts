@@ -12,24 +12,8 @@ export type ServiceLogNode = { id: string; name?: string | null }
 export type ServiceLogRow = ServiceLogLine & { key: string; position: number; node: string; stream: string }
 export type ServiceLogHistory = { rows: ServiceLogRow[]; snapshotKeys: ReadonlySet<string> }
 
-const nameKinds = new Map<string, ServiceLogKind>([['nginx', 'web'], ['fastapi', 'api'], ['postgresql', 'db'], ['haproxy', 'proxy']])
 const historyLimit = 2400
 const nodeLogStatuses: readonly NodeLogStatus[] = ['observed', 'preparing', 'unavailable', 'permission_denied', 'not_monitored']
-
-export function nodeLogServices(confirmedNames: readonly string[]) {
-  const kinds = new Set<ServiceLogKind>()
-  for (const name of confirmedNames) {
-    const kind = nameKinds.get(name.trim().toLowerCase())
-    if (kind) kinds.add(kind)
-  }
-  return [...kinds]
-}
-
-export function sourcesForNode(sources: ServiceLogSource[], node?: ServiceLogNode) {
-  if (!node) return sources
-  return sources.filter((source) => source.node_id ? source.node_id === node.id
-    : source.node === node.id || source.node === node.name)
-}
 
 export function mergeServiceLogHistory(history: ServiceLogHistory, sources: ServiceLogSource[]): ServiceLogHistory {
   const known = new Set(history.snapshotKeys)

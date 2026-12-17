@@ -15,6 +15,9 @@ export type RecoveryRun = {
     origin?: 'simulation' | 'maintenance'
     incident_at?: string
     drill_id?: string
+    drill_requested_at?: string
+    service_stop_confirmed?: boolean
+    ec2_state?: string
     server_name?: string
     observed_at?: string
     first_observed_at?: string
@@ -78,6 +81,7 @@ const runMessages: Record<string, string> = {
   patroni_check: 'Patroni 실행과 대기 DB의 스트리밍 복제 확인 중',
   db_not_ready: 'DB 리더, 복제 및 etcd 상태를 확인하세요.',
   service_down: '서비스 중지 확인 · 복구 대기',
+  external_recovery: '서비스 정상 응답 확인 · 복구 방법 미확인',
   incident: '서비스 중지 또는 이상 확인',
   queued: '접수됨',
   credentials_missing: '대상 서버의 SSH 키를 확인하세요.',
@@ -133,6 +137,7 @@ export function recoveryRunLabel(run: RecoveryRun) {
   const origin = run.evidence?.origin
   const prefix = origin === 'simulation' ? '모의 장애 · ' : origin === 'maintenance' ? '점검 중 장애 · ' : ''
   if (run.code === 'service_down') return prefix + '복구 대기'
+  if (run.code === 'external_recovery') return prefix + '응답 정상화'
   return prefix + (run.trigger_kind === 'automatic' ? `자동 · ${action}` : `수동 · ${action}`)
 }
 

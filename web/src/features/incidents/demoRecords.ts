@@ -118,7 +118,8 @@ export function demoReport(run: DemoRecovery, stackName: string) {
   const first = events[0]
   const name = run.evidence.server_name
   const workload = first.workload ?? 'web'
-  const task = categoryNames[run.category] + ' · ' + ({ web: 'Nginx', api: 'FastAPI', db: 'PostgreSQL' })[workload]
+  const service = ({ web: 'Nginx', api: 'FastAPI', db: 'PostgreSQL' })[workload]
+  const task = categoryNames[run.category] + ' · ' + service
   const find = (...kinds: DemoEvent['kind'][]) => events.find(event => kinds.includes(event.kind))
   const requested = find('requested')
   const end = events.find(final)
@@ -141,10 +142,17 @@ export function demoReport(run: DemoRecovery, stackName: string) {
     ['요청 시각 (KST)', atKst(requested?.observed_at)], ['종료 시각 (KST)', atKst(end?.observed_at)],
     [restoredLabel, restored ? notes(restored) : '미확인'], [peerLabel, peer ? notes(peer) : '미확인'], ['작업 ID', first.run_id],
   ]
+  const cause = run.category === 'demoService' && down?.kind === 'service_down'
+    ? '모의 장애 시연 중 ' + service + ' 서비스 중지를 확인했습니다.' : undefined
+  const restart = find('systemd_restart')
+  const recovery = cause && down && restart && seconds(down.observed_at, restart.observed_at) !== null
+    ? '프로세스 중지 관측 → ' + span(down, restart) + ' 후 systemd 재시작 확인' : undefined
+  if (cause) details.push(['중단 원인', cause])
+  if (recovery) details.push(['복구 근거', recovery])
   const headers = ['단계', '시각 (KST)', '간격 (초)', '관측 기록']
   const rows = events.map((event, i) => [titles[event.kind], atKst(event.observed_at),
     i ? seconds(events[i - 1].observed_at, event.observed_at) ?? '—' : '—', notes(event)])
   const note = '모의 사고의 요청과 결과, 중지와 복구를 각각 관측한 시각을 기준으로 합니다. 기록이 부족한 구간은 —로 표시합니다.'
-  return { name, task, detail, headers, details, rows, duration, elapsed, note, observedLabel: '중지 관측',
+  return { name, task, detail, cause, recovery, headers, details, rows, duration, elapsed, note, observedLabel: '중지 관측',
     restoredLabel, peerLabel, peer, restored, filename: 'demo-' + first.run_id }
 }

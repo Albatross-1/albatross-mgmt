@@ -25,14 +25,44 @@ export const phases: Record<string, string> = {
   service_failed: '서비스 응답 실패',
 }
 
-export function pendingFaults(items: Drill[], vpc: string): RecoveryRun[] {
-  return items.filter(d => d.kind === 'fault' && d.vpc === vpc && d.status === 'waiting'
-    && d.incident_at && !d.recovery_id).map(d => ({
+function faultEvidence(d: Drill) {
+  return {
+    drill_requested_at: d.created_at,
+    service_stop_confirmed: Array.isArray(d.samples) && d.samples.some(s => s.at === d.incident_at && s.service === false),
+  }
+}
+
+function unlinkedFault(d: Drill): RecoveryRun {
+  const recovered = d.status === 'external'
+  return {
     run_id: d.run_id, created_at: d.incident_at!, updated_at: d.updated_at, vpc: d.vpc,
-    role: d.role, instance_id: d.instance_id, status: 'running', code: 'service_down',
+    role: d.role, instance_id: d.instance_id, status: recovered ? 'succeeded' : 'running',
+    code: recovered ? 'external_recovery' : 'service_down',
     action: d.role === 'web' ? 'restart_nginx' : d.role === 'api' ? 'restart_fastapi' : 'start_patroni',
-    evidence: { server_name: d.name, incident_at: d.incident_at, origin: 'simulation', drill_id: d.run_id },
-  }))
+    evidence: { server_name: d.name, incident_at: d.incident_at, origin: 'simulation', drill_id: d.run_id, ...faultEvidence(d) },
+  }
+}
+
+export function recoveryHistoryRuns(runs: RecoveryRun[], items: Drill[], vpc: string): RecoveryRun[] {
+  const faults = items.filter(d => d.kind === 'fault' && d.vpc === vpc && d.incident_at)
+  const linked = new Set<string>()
+  const history = runs.filter(r => r.vpc === vpc).map(run => {
+    const evidence = run.evidence
+    if (run.action === 'start_ec2' || evidence?.origin !== 'simulation' || !evidence.drill_id) return run
+    const d = faults.find(item => item.run_id === evidence.drill_id && item.role === run.role
+      && item.instance_id === run.instance_id && item.incident_at === evidence.incident_at
+      && (!item.recovery_id || item.recovery_id === run.run_id))
+    if (!d) return run
+    linked.add(d.run_id)
+    // Older runners did not save the request and stop sample with the recovery.
+    return { ...run, evidence: { ...faultEvidence(d), ...evidence } }
+  })
+  for (const d of faults) {
+    if (!d.recovery_id && !linked.has(d.run_id) && (d.status === 'waiting' || d.status === 'external')) {
+      history.push(unlinkedFault(d))
+    }
+  }
+  return history.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
 }
 
 export function loadReport(d: Drill, stack: string) {

@@ -165,8 +165,7 @@ export function Overview(props: OverviewProps) {
       project: inventory.project, region: inventory.region, vpc_id: inventory.vpc?.id ?? null }]} active="demo-aws" onSelect={() => {}} />
     {(!deployed || revealing) && <TerraformProgress inventory={inventory} demoStage={deployment} onDemoStart={() => { close(); setRevealing(true); setDeployment(0) }} />}
     {deployed && <section className="summary-strip overview-summary" aria-label="운영 요약">
-      <section className="stat"><h2>등록된 서버</h2><div className="stat-value">{data.nodes.length}<span>대</span></div>
-        <p>AWS {inventory.instances.length} · VMware {local.length}</p></section>
+      <section className="stat"><h2>AWS 인스턴스</h2><div className="stat-value">{inventory.instances.length}<span>대</span></div></section>
       <section className="stat fleet-stat"><h2>서비스 헬스체크</h2><div className="stat-value">{active}<span> / {states.length}</span></div>
         <FleetStatusBar segments={[{ tone: 'good', count: active }, { tone: 'muted', count: standby }, { tone: 'bad', count: unavailable }]} /></section>
       <button className="stat stat-link" type="button" title={formatDateTime(props.latestReport.createdAt)} onClick={props.onViewReport}>

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { ReportSections } from '../../AppShell'
 import { MaintenanceHistory } from '../recovery/DrillPanel'
-import { pendingFaults, type DrillHistory } from '../recovery/drills'
+import { recoveryHistoryRuns, type DrillHistory } from '../recovery/drills'
 import { RecoveryTimeline } from '../recovery/RecoveryTimeline'
 import { useRecoveryQuery } from '../recovery/ManualRecoveryControl'
 import { recoveryPath, type RecoveryRun } from '../recovery/manualRecovery'
@@ -223,18 +223,17 @@ export function Incidents({ id, report, stackSelector, stack }: { id?: string; r
   const vpcId = stack?.vpc_id
   const acceptsRecovery = useCallback((data: History) => Array.isArray(data?.runs) && (!vpcId || vpcId === data.vpc), [vpcId])
   const recovery = useRecoveryQuery<History>(managed ? recoveryPath(stack.stack_id) + '/runs' : undefined, scope, acceptsRecovery)
-  const drills = useRecoveryQuery<DrillHistory>(managed ? recoveryPath(stack.stack_id) + '/drills' : undefined, scope)
+  const acceptsDrills = useCallback((data: DrillHistory) => Array.isArray(data?.items) && (!vpcId || vpcId === data.vpc), [vpcId])
+  const drills = useRecoveryQuery<DrillHistory>(managed ? recoveryPath(stack.stack_id) + '/drills' : undefined, scope, acceptsDrills)
   const history = recovery.data
   const currentVpc = vpcId || history?.vpc
   const resolvedStack = stack && currentVpc ? { ...stack, vpc_id: currentVpc } : stack
   const currentDrills = drills.data && drills.data.vpc === currentVpc ? drills.data : undefined
   const recoveryError = recovery.error
   const recoveryPending = Boolean(managed && !history && !recoveryError)
-  const protectedHistory = history && { ...history, runs: [
-    ...pendingFaults(currentDrills?.items ?? [], history.vpc)
-      .filter(d => !history.runs.some(r => r.evidence?.drill_id === d.run_id)),
-    ...history.runs.filter((run) => run.vpc === history.vpc),
-  ].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)) }
+  const protectedHistory = history && {
+    ...history, runs: recoveryHistoryRuns(history.runs, currentDrills?.items ?? [], history.vpc),
+  }
   const [revision, setRevision] = useState(0)
   const [allVpcs, setAllVpcs] = useState('')
   const includeHistory = scope === allVpcs
@@ -262,7 +261,11 @@ export function Incidents({ id, report, stackSelector, stack }: { id?: string; r
   const showRecovery = !isObservation && category !== 'database' && category !== 'nginx'
   const includeDemos = category === 'all' || category === 'demoService' || category === 'demoServer'
   const waiting = (showRecovery && recoveryPending) || (includeDemos && Boolean(demos.loading))
-  const historyError = [showRecovery && recoveryError, includeDemos && demos.error && '모의 사고 기록을 갱신하지 못했습니다.'].filter(Boolean).join(' ')
+  const historyError = [
+    showRecovery && recoveryError,
+    includeDemos && demos.error && '모의 사고 기록을 갱신하지 못했습니다.',
+    (category === 'all' || category === 'demoService') && drills.error && '서비스 시연 기록을 갱신하지 못했습니다.',
+  ].filter(Boolean).join(' ')
   const hasOtherRecords = observed.records.length > 0 || records.length > 0 || previous.length > 0 || nginx.events.length > 0
   const historyVisible = !report || category !== 'all' || records.length > 0 || waiting || Boolean(historyError)
     || (!observed.records.length && !nginx.events.length && !list?.length)

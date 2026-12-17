@@ -53,17 +53,20 @@ export function describe(item: ObservedRecord) {
   const suspected = high ? high + (['stopped', 'terminated', 'missing'].includes(first.code)
     ? ' 고부하 관측' : ' 과부하 의심') : ''
   const usage = loads.map(load => load.label + ' 최고 ' + load.peak + '% (' + load.samples + '회)').join(' · ')
-  return { title, state, target, suspected, usage }
+  const cause = item.category === 'incident' && first.code === 'down'
+    ? '원인 미확정 · 서비스 응답 실패만으로는 프로세스 종료 여부를 알 수 없습니다.' : undefined
+  return { title, state, target, suspected, usage, cause }
 }
 
 export function observedRows(item: ObservedRecord) {
-  const { target, state, suspected, usage } = describe(item)
+  const { target, state, suspected, usage, cause } = describe(item)
   const rows = [
     ['유형', observedNames[item.category]], ['서버', item.name + ' · ' + item.instance_id],
     ['위치', [item.region, item.az, item.vpc_id].filter(Boolean).join(' · ')],
     ['대상', target], ['결과', state], ['최초 관측', time(item.detected_at)],
   ]
   if (item.category === 'incident') {
+    if (cause) rows.push(['중단 원인', cause])
     rows.push(['직전 90초', usage || '사용률 자료 없음'])
     if (suspected) rows.push(['부하 근거', suspected + ' · 90% 이상 3회 연속 관측, 원인 미확정'])
   }

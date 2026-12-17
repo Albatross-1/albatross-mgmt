@@ -867,6 +867,13 @@ class DeploymentStore:
                 if drill:
                     evidence = dict(evidence, drill_id=drill["run_id"], incident_at=drill["incident_at"],
                                     origin="simulation" if drill["kind"] == "fault" else "maintenance")
+                    if drill["kind"] == "fault":
+                        # Preserve the stop evidence after the drill leaves the recent history window.
+                        evidence["drill_requested_at"] = drill["created_at"]
+                        evidence["service_stop_confirmed"] = any(
+                            sample.get("at") == drill["incident_at"] and sample.get("service") is False
+                            for sample in json.loads(drill["samples"]) if isinstance(sample, dict)
+                        )
                     connection.execute("UPDATE recovery_drills SET recovery_id=? WHERE run_id=?",
                                        (run_id, drill["run_id"]))
             connection.execute("""INSERT INTO recovery_runs (run_id, stack, request, account, vpc, instance_id,

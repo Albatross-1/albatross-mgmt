@@ -4,11 +4,10 @@ import { Dialog } from '../../components/Dialog'
 import { ArrowDownToLine, Maximize2, RefreshCw, X } from 'lucide-react'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { ResourceMark } from '../../components/visuals'
-import { mergeServiceLogHistory, parseNodeLogs, parseServiceLogs, serviceLogExpiry, sourcesForNode, withoutSuccessfulHealthChecks } from './serviceLogs'
-import type { LogSnapshot, NodeLogStatus, ServiceLogHistory, ServiceLogKind, ServiceLogNode, ServiceLogRow } from './serviceLogs'
+import { mergeServiceLogHistory, parseNodeLogs, parseServiceLogs, serviceLogExpiry, withoutSuccessfulHealthChecks } from './serviceLogs'
+import type { LogSnapshot, NodeLogStatus, ServiceLogHistory, ServiceLogNode, ServiceLogRow } from './serviceLogs'
 import { formatTime } from '../../utils/time'
 
-const labels: Record<ServiceLogKind, string> = { web: 'NGINX', api: 'FastAPI', db: 'PostgreSQL', proxy: 'HAProxy' }
 const lokiMessages = {
   preparing: 'Loki 연결 준비 중',
   unavailable: 'Loki 로그 조회 불가',
@@ -16,21 +15,9 @@ const lokiMessages = {
   not_monitored: '로그 수집 대상이 아닙니다.',
 }
 
-export function ServiceLogsPanel({ stackId, node, kinds }: { stackId: string; node?: ServiceLogNode; kinds: ServiceLogKind[] }) {
-  const [selected, setSelected] = useState<ServiceLogKind>()
-  const service = selected && kinds.includes(selected) ? selected : kinds[0]
-
+export function ProxyLogsPanel({ stackId }: { stackId: string }) {
   return <section className="console-service-logs" aria-label="서비스 로그">
-    {!service && <div className="console-service-log-heading">
-      <h3>로그</h3>
-      <ResourceMark status={{ label: '로그를 연결할 서비스 확인 중', tone: 'blue' }} />
-    </div>}
-    {kinds.length > 1 && <div className="inventory-actions console-service-log-choices" role="group" aria-label="서비스 로그 선택">
-      {kinds.map((kind) => <button key={kind} type="button" aria-pressed={service === kind}
-        className={`btn ${service === kind ? 'btn-solid' : 'btn-outline'} ops-button`}
-        onClick={() => setSelected(kind)}>{labels[kind]}</button>)}
-    </div>}
-    {service && <ServiceLogViewer key={JSON.stringify([stackId, node?.id, node?.name, service])} stackId={stackId} node={node} service={service} />}
+    <ServiceLogViewer key={stackId} stackId={stackId} service="proxy" />
   </section>
 }
 
@@ -59,8 +46,8 @@ type LogView = {
 }
 const emptyLogView: LogView = { history: { rows: [], snapshotKeys: new Set() } }
 
-function LogContent({ label, snapshot, rows, boundary, warning, selectedNode, loki, lokiStatus, includeHealth }: {
-  label: string; snapshot?: LogSnapshot; rows: ServiceLogRow[]; boundary?: LogBoundary; warning: boolean; selectedNode: boolean
+function LogContent({ label, snapshot, rows, boundary, warning, loki, lokiStatus, includeHealth }: {
+  label: string; snapshot?: LogSnapshot; rows: ServiceLogRow[]; boundary?: LogBoundary; warning: boolean
   loki: boolean; lokiStatus?: Exclude<NodeLogStatus, 'observed'>; includeHealth: boolean
 }) {
   const output = useRef<HTMLDivElement>(null)
@@ -92,7 +79,7 @@ function LogContent({ label, snapshot, rows, boundary, warning, selectedNode, lo
     {warning && !lokiStatus && <p role="status">{snapshot ? '로그 갱신이 끊겼습니다. 마지막 로그를 표시합니다.' : '로그를 불러오지 못했습니다. 자동으로 다시 확인합니다.'}</p>}
     {collectedAt && <p className="subtle">{!loki || current ? '최근 수집' : '마지막 수집'} <time dateTime={collectedAt}>{formatTime(Date.parse(collectedAt))} KST</time></p>}
     {snapshot && (snapshot.sources.length === 0 ? allowEmptyNotice && <p className="subtle">
-      {loki ? recentEmpty : selectedNode ? '이 노드에서 확인된 로그가 없습니다.' : '표시할 로그가 없습니다.'}
+      {loki ? recentEmpty : '표시할 로그가 없습니다.'}
     </p>
       : loki ? hasUnavailableSource && <p className="subtle">일부 로그 스트림을 조회하지 못했습니다.</p>
         : snapshot.sources.filter(({ status }) => status === 'unavailable').map(({ node: sourceNode, stream }, index) =>
@@ -114,7 +101,7 @@ function LogContent({ label, snapshot, rows, boundary, warning, selectedNode, lo
 }
 
 type LogViewerProps = { stackId: string } & (
-  { node?: ServiceLogNode; service: ServiceLogKind; availabilityZone?: never }
+  { node?: never; service: 'proxy'; availabilityZone?: never }
   | { node: ServiceLogNode; service?: never; availabilityZone: string | null }
 )
 
@@ -130,7 +117,6 @@ function ServiceLogViewer({ stackId, node, service, availabilityZone }: LogViewe
   const timer = useRef<number | undefined>(undefined)
   const request = useRef<{ controller: AbortController; refresh: boolean } | undefined>(undefined)
   const nodeId = node?.id
-  const nodeName = node?.name
   const loki = !service
   const filter = loki && !includeHealth ? 'withoutHealth' : 'all'
   const { snapshot, lokiStatus, history, failed, boundary } = views[filter] ?? emptyLogView
@@ -162,8 +148,7 @@ function ServiceLogViewer({ stackId, node, service, availabilityZone }: LogViewe
         if ('status' in result && result.status !== 'observed') {
           return { ...previous, lokiStatus: result.status, failed: false }
         }
-        const nodeSources = service ? sourcesForNode(result.sources, nodeId ? { id: nodeId, name: nodeName } : undefined) : result.sources
-        const sources = filter === 'withoutHealth' ? withoutSuccessfulHealthChecks(nodeSources) : nodeSources
+        const sources = filter === 'withoutHealth' ? withoutSuccessfulHealthChecks(result.sources) : result.sources
         const available = service ? sources : sources.filter(({ status }) => status === 'ok')
         return { ...previous, lokiStatus: undefined, failed: false,
           history: mergeServiceLogHistory(previous.history, available),
@@ -180,7 +165,7 @@ function ServiceLogViewer({ stackId, node, service, availabilityZone }: LogViewe
         }
       }
     }
-  }, [availabilityZone, filter, includeHealth, nodeId, nodeName, service, stackId, updateView])
+  }, [availabilityZone, filter, includeHealth, nodeId, service, stackId, updateView])
 
   const visible = usePageVisible()
   useEffect(() => () => {
@@ -224,10 +209,10 @@ function ServiceLogViewer({ stackId, node, service, availabilityZone }: LogViewe
     setExpanded(true)
   }
 
-  const label = service ? labels[service] : 'Loki'
+  const label = service ? 'HAProxy' : 'Loki'
   const monitored = lokiStatus !== 'not_monitored'
   const content = { label, snapshot: monitored ? snapshot : undefined, rows: monitored ? history.rows : [], boundary,
-    selectedNode: Boolean(node), loki, lokiStatus, includeHealth,
+    loki, lokiStatus, includeHealth,
     warning: failed || Boolean(collectedAt && collectedAt === staleTimestamp) }
   const actions = <>
     {loki && <label className="form-check form-switch console-log-health-switch">

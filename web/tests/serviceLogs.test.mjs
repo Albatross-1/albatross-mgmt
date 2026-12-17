@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mergeServiceLogHistory, nodeLogServices, parseNodeLogs, parseServiceLogs, serviceLogExpiry, sourcesForNode, withoutSuccessfulHealthChecks } from '../src/features/monitoring/serviceLogs.ts'
+import { mergeServiceLogHistory, parseNodeLogs, parseServiceLogs, serviceLogExpiry, withoutSuccessfulHealthChecks } from '../src/features/monitoring/serviceLogs.ts'
 
 const logs = {
   stack_id: 'amazon', service: 'api', collected_at: '2026-11-29T03:00:00Z',
@@ -21,21 +21,11 @@ test('marks a snapshot stale 45 seconds after collection', () => {
   assert.equal(serviceLogExpiry(logs.collected_at), Date.parse('2026-11-29T03:00:45Z'))
 })
 
-test('uses the source node ID when present and falls back to exact legacy names only', () => {
-  const source = logs.sources[0]
-  const identified = { ...source, node: 'new-display-name', node_id: 'i-api-a' }
-  const legacy = { ...source, stream: 'stderr' }
-  const other = { ...source, node_id: 'i-api-c' }
-  const sources = [identified, other, legacy, logs.sources[1]]
-  assert.deepEqual(sourcesForNode(sources, { id: 'i-api-a', name: 'api-a' }), [identified, legacy])
-  assert.deepEqual(sourcesForNode(sources, { id: 'i-api-a' }), [identified])
-  assert.deepEqual(sourcesForNode(sources), sources)
-})
-
-test('maps only confirmed service names to log sources', () => {
-  assert.deepEqual(nodeLogServices([]), [])
-  assert.deepEqual(nodeLogServices(['PostgreSQL', 'FastAPI', 'fastapi']), ['db', 'api'])
-  assert.deepEqual(nodeLogServices(['HAProxy', 'Telegraf']), ['proxy'])
+test('EC2 logs never use a legacy VMware name to infer the selected instance', () => {
+  const response = { ...logs, source: 'loki', node_id: 'i-web', availability_zone: 'ap-northeast-2a',
+    status: 'observed', reason: null, sources: [{ ...logs.sources[0], node: 'i-web',
+      lines: [{ id: 'a', timestamp: null, message: 'sample' }] }] }
+  assert.equal(parseNodeLogs(response, 'amazon', 'i-web', 'ap-northeast-2a'), undefined)
 })
 
 test('keeps older rows after rotation and uses log IDs to distinguish identical messages', () => {

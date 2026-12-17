@@ -143,7 +143,6 @@ html:has(.console-overview) { scrollbar-gutter: stable; }
 .console-live-summary .stat h2 svg { flex: none; color: var(--blue-dark); }
 .console-summary-reading { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; }
 .console-summary-reading > strong { font-size: 1.75rem; line-height: 1.15; font-variant-numeric: tabular-nums; }
-.console-summary-reading > small { color: var(--muted); font-size: .75rem; }
 .console-stack-icon, .console-setup-icon {
   display: inline-grid;
   place-items: center;

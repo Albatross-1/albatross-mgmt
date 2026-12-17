@@ -9,7 +9,7 @@ import { DemoObservation, type DemoHistory } from './FailoverHistory'
 import { incidentHref, incidentState } from './incidentData'
 import type { Incident } from './incidentData'
 import { recoveryRunLabel, type RecoveryRun } from '../recovery/manualRecovery'
-import { statusText } from '../recovery/recoveryReport'
+import { serviceCause, statusText } from '../recovery/recoveryReport'
 import { demoKey } from './demoRecords'
 import type { NginxRecoveryEvent } from './nginxRecovery'
 import type { ManagedStack } from '../stacks/stackScope'
@@ -69,7 +69,7 @@ function ServiceActivity({ run, select }: { run: RecoveryRun; select: (id: strin
         }}>{recoveryRunLabel(run)}</button>
         <span className="availability-event-target">{run.evidence?.server_name || run.instance_id}</span>
       </div>
-      <small>{statusText[run.status]} · Albatross · {run.instance_id}</small>
+      <small>{run.code === 'service_down' ? '중지 확인' : statusText[run.status]} · {serviceCause(run) ?? 'Albatross'} · {run.instance_id}</small>
     </div>
     <time className="mono" dateTime={run.created_at}>{formatDateTimeWithSeconds(Date.parse(run.created_at))}</time>
   </li>
