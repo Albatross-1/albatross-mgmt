@@ -11,7 +11,7 @@ from .stack_state import REFERENCE
 
 StackId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")]
 VpcId = Annotated[str, StringConstraints(pattern=r"^vpc-[0-9a-f]{8}(?:[0-9a-f]{9})?$")]
-VpcMode = Literal["new", "existing"]
+VpcMode = Literal["new", "existing", "terraform"]
 
 
 class DatabaseEndpoint(BaseModel):
@@ -109,7 +109,7 @@ class WebStackRegistry(BaseModel):
         for item in self.stacks:
             if (not item.vpc_mode or not item.terraform_lineage
                     or (item.vpc_mode == "existing" and not item.vpc_id)
-                    or (item.vpc_mode == "new" and (item.vpc_id or not item.configuration_id))
+                    or (item.vpc_mode in ("new", "terraform") and (item.vpc_id or not item.configuration_id))
                     or (item.state_source and (item.vpc_mode != "existing" or not item.vpc_owner
                                                or item.configuration_id != "worktree"))):
                 raise ValueError("Incomplete web stack registration")

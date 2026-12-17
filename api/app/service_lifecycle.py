@@ -38,6 +38,9 @@ def current_observation(store: DeploymentStore, stack_id: str, state_digest: str
 
 def guard_terraform(runner: TerraformExecutor, *, destroy: bool = False):
     """Call under execution.lock, including immediately before a destroy."""
+    if runner.target.terraform_only:
+        # The per-stack Terraform lock and state checks are still mandatory.
+        return
     stack_id = runner.target.stack_id
     store = service_store(stack_id, web_managed=runner.target.web_managed)
     try:

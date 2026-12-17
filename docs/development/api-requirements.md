@@ -25,7 +25,7 @@ Ansible 배포 목록은 요청마다 한 번 읽는다. 실행 직전에는 스
 | `GET /api/stacks/{stack_id}/database-backup` | 검증한 Terraform 상태로 스택 VPC와 백업 대상 버킷을 확인한다. S3 매니페스트의 원본 EC2·프로젝트·백업 ID와 실제 덤프 크기가 일치하면 최신 백업 시각과 원본 EC2를 제공한다. 등록된 타이머 관측이 같은 VPC와 운영 DB EC2에 속하면 `schedule`도 제공한다. 미구성·백업 없음·조회 불가를 구분한다. |
 | `GET /api/stacks/{stack_id}/terraform/runs`, `GET /api/stacks/{stack_id}/terraform/runs/{run_id}` | 관리 DB에 적재한 Terraform 실행과 순서가 보존된 이벤트를 조회한다. |
 | `GET`, `PUT /api/stacks/{stack_id}/terraform/source` | 같은 구성 목록의 VM 작업 트리에서 Terraform 원문을 조회하고 생성 또는 저장한다. |
-| `POST /api/stacks/{stack_id}/terraform/destroy` | 등록 DB 백업 S3를 보존하며 별도 계획·승인 없이 나머지 관리 리소스의 삭제를 예약한다. Patroni 스택은 삭제 직전에 DB를 S3에 백업한다. DB가 모두 꺼져 있으면 중지 시점 백업을 확인해 사용하고, 확인된 백업이 없으면 삭제하지 않는다. |
+| `POST /api/stacks/{stack_id}/terraform/destroy` | 일반 Terraform은 마지막 적용본으로 해당 state의 리소스를 삭제한다. Albatross 구성은 등록 DB 백업 S3를 보존하며 별도 계획·승인 없이 나머지 관리 리소스의 삭제를 예약한다. Patroni 스택은 삭제 직전에 DB를 S3에 백업한다. DB가 모두 꺼져 있으면 중지 시점 백업을 확인해 사용하고, 확인된 백업이 없으면 삭제하지 않는다. |
 | `GET /api/stacks/{stack_id}/terraform/variables`, `POST .../plans`, `GET .../plans/{plan_id}`, `POST .../plans/{plan_id}/confirm` | 허용 변수 값을 편집하고 서버가 저장한 계획을 검토·승인한다. |
 | `GET /api/stacks/{stack_id}/service-logs?service=web\|api\|db\|proxy` | 인증된 운영자가 등록 스택의 서비스별 로그 스냅샷을 조회한다. |
 | `GET /api/stacks/{stack_id}/request-activity` | 선택한 VPC에서 Web·FastAPI 노드별로 최근 5분 요청 건수와 마지막 응답 상태를 조회한다. |
@@ -55,6 +55,7 @@ Ansible 배포 목록은 요청마다 한 번 읽는다. 실행 직전에는 스
 - AWS에 연결한 운영 세션은 `GET /api/stacks/vpc-regions`, `GET /api/stacks/vpcs?region=…`, `GET /api/stacks/templates`를 호출한다. VPC 후보는 ID, 이름, CIDR, 등록 여부를 포함한다. 조회 오류와 정상 빈 목록을 구분한다.
 - 동일 출처 `POST /api/stacks`는 `display_name`, `region`, `vpc_mode` 및 모드에 따른 `configuration_id`·`vpc_id`를 받아 등록하고 201로 요약을 반환한다. `PATCH /api/stacks/{stack_id}`는 `display_name` 또는 관측 전용 VPC의 호환 `configuration_id`를 받는다. 요약에 `vpc_mode`, `configuration_id`, `terraform_available`을 제공한다. 이미 연결된 VPC나 호환되지 않는 구성은 409다.
 - VPC 카드에서 설정을 저장할 때는 해당 카드의 `stack_id`로 요청한다. 표시 이름과 허용된 구성 연결을 한 요청으로 저장할 수 있다. 이름만 바꾸면 카드의 `display_name`만 갱신한다. Terraform state, AWS Project·VPC ID, Ansible 대상 및 S3 백업 연결은 같은 식별자를 사용한다. 저장 응답은 해당 스택을 가리키며 프런트는 목록을 다시 읽고 열어 둔 VPC 선택을 유지한다.
+- 일반 Terraform 스택은 `vpc_mode=terraform`과 등록한 폴더 ID를 사용한다. `vpc_id` 없이 등록하고 `GET /api/stacks/vpc-regions?terraform_only=true`는 SDK의 로컬 리전 목록을 반환한다. 일반 구성에는 VPC 태그와 Albatross 입력을 강제하지 않는다. 다른 폴더와 state를 공유하지 않으며 승인한 Plan과 스택 잠금, 격리 실행기는 VPC 스택과 동일하게 사용한다. 적용 직후와 부분 실패 시 저장한 구성으로 삭제한다.
 - 기존 VPC의 관측용 연결은 AWS 조회만 한다. 호환 구성에는 운영자가 `albatross-stack.json`의 `vpc_modes`에 `existing`을 표시한다. 웹 등록 스택은 별도 state를 사용한다. 구성은 `project`와 `aws_region`을 받고 기존 VPC 구성은 `existing_vpc_id`를 추가로 받는다. 기존 VPC와 주요 기본 리소스의 관리·삭제는 차단한다.
 - 기존 VPC 등록과 웹 스택 목록 조회에서 AWS의 VPC ID·소유 계정·리전·Project와 작업 폴더의 state를 대조한다. 일치하는 승인 경로가 하나이고 이전 웹 state가 비어 있을 때 원본 lineage를 같은 스택 ID에 연결한다. `configuration_id=worktree`의 계획·파일 조회는 연결한 원본 폴더를 사용하고, 계획과 승인 실행 시 스코프를 다시 검사한다. 후보가 중복되면 자동 연결하지 않으며 이 경로에서 웹 전체 삭제 권한을 부여하지 않는다.
 - 홈 리소스 요약은 등록 리전에서 계정 단위로 EC2·ELBv2 Describe만 사용한다. 리전별 응답은 60초 동안 재사용하고, 조회 실패를 0건으로 표시하지 않는다.

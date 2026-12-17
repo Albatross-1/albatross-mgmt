@@ -49,6 +49,7 @@ class ConfigurationPlan(BaseModel):
     status: Literal["planning", "ready", "no_changes", "failed"]
     changes: list[PlannedResourceChange] = Field(default_factory=list)
     blocked_changes: list[BlockedResourceChange] = Field(default_factory=list)
+    output_change_count: int = Field(default=0, ge=0)
     telegram_sync: bool = False
     expires_at: AwareDatetime | None = None
     error: str | None = None
@@ -104,7 +105,8 @@ def configuration_modes(root: Path) -> list[str]:
     try:
         modes = json.loads(descriptor.read_bytes())["vpc_modes"]
     except FileNotFoundError:
-        return ["new"]
+        # A plain root module does not promise a VPC, service roles or Albatross inputs.
+        return ["terraform"]
     except (OSError, ValueError, TypeError, KeyError):
         return []
     if not isinstance(modes, list) or any(mode not in ("new", "existing") for mode in modes):
@@ -120,6 +122,10 @@ def without_legacy_account_guard(content: bytes) -> bytes:
     return b"".join(line for line in content.splitlines(keepends=True) if line.rstrip(b"\r\n") != LEGACY_ACCOUNT_GUARD)
 
 
+class ExternalBackend(ValueError):
+    pass
+
+
 def validate_backend(name: str, content: bytes):
     if not name.endswith(ROOT_FILES):
         return
@@ -128,22 +134,22 @@ def validate_backend(name: str, content: bytes):
         blocks = parsed.get("terraform", [])
         for block in blocks if isinstance(blocks, list) else [blocks]:
             if "backend" in block or "cloud" in block:
-                raise ValueError("The stack uses its registered local state")
+                raise ExternalBackend("The stack uses its registered local state")
     except (LarkError, UnicodeError, RecursionError, AttributeError, TypeError) as exc:
         raise ValueError("Invalid Terraform source") from exc
 
 
-def validate_sandbox_root(root: Path, *, protect_vpc: bool = False):
+def validate_sandbox_root(root: Path, *, protect_vpc: bool = False, terraform_only: bool = False):
     for directory, folders, names in os.walk(root, followlinks=False):
         current = Path(directory)
         folders[:] = [folder for folder in folders if folder not in GENERATED_DIRS]
         for name in names:
             if name.endswith(ROOT_FILES):
                 content = (current / name).read_bytes()
-                if current == root and name == "variables.tf":
+                if not terraform_only and current == root and name == "variables.tf":
                     content = without_legacy_account_guard(content)
                 parsed = parse_configuration(content, json_format=name.endswith(".json"))
-                validate_execution_source(parsed, current, root, protect_vpc=protect_vpc)
+                validate_execution_source(parsed, current, root, protect_vpc=protect_vpc, terraform_only=terraform_only)
 
 
 def snapshot_source(source: Path, destination: Path, *, worktree: bool = False):

@@ -243,10 +243,12 @@ export function TerraformActions({ stack, refresh, active, prerequisite, run, se
       titleId={destroyDialogId} title="인프라를 삭제할까요?" descriptionId={destroyDialogId + '-description'}
       confirmLabel="삭제 실행" disabled={Boolean(deleteBlock)} onConfirm={() => void destroy()}>
       <div id={destroyDialogId + '-description'}>
-        <p><strong>{stack.display_name}</strong> · {stack.project} · {stack.region}
+        <p><strong>{stack.display_name}</strong> · {stack.vpc_mode === 'terraform' ? stack.configuration_id : stack.project} · {stack.region}
           {stack.vpc_id && <> · {stack.vpc_id}</>}
         </p>
-        <p>선택한 스택에서 Terraform이 관리하는 AWS 리소스를 삭제합니다.</p>
+        {stack.vpc_mode === 'terraform'
+          ? <p>이 스택의 마지막 적용본으로 Terraform이 관리하는 리소스를 삭제합니다. 일반 스택에는 DB 백업이나 S3 보존이 적용되지 않습니다.</p>
+          : <p>선택한 스택에서 Terraform이 관리하는 AWS 리소스를 삭제합니다.</p>}
         {execution?.preserves_database_backup === true && <p>등록된 DB 백업 S3와 저장된 객체 버전은 보존합니다.</p>}
         {execution?.backs_up_database === true && <>
           <p>서비스가 켜져 있으면 삭제 직전에 백업합니다. 중지되어 있으면 서비스를 중지할 때 만든 백업을 사용합니다.</p>
@@ -261,7 +263,7 @@ export function TerraformActions({ stack, refresh, active, prerequisite, run, se
       confirmLabel="백업 없이 삭제" disabled={Boolean(deleteBlock) || !skipRequest}
       onConfirm={() => void destroy(skipDialog, skipRequest)}>
       <div id={skipDialogId + '-description'}>
-        <p><strong>{stack.display_name}</strong> · {stack.project} · {stack.region}
+        <p><strong>{stack.display_name}</strong> · {stack.vpc_mode === 'terraform' ? stack.configuration_id : stack.project} · {stack.region}
           {stack.vpc_id && <> · {stack.vpc_id}</>}
         </p>
         {backupFailure && <p>{backupFailure.reason}</p>}

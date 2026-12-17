@@ -1,7 +1,7 @@
 import { requestJson } from '../../api/client.ts'
 import type { ManagedStack } from './stackScope'
 
-export type VpcMode = 'new' | 'existing'
+export type VpcMode = 'new' | 'existing' | 'terraform'
 export type VpcTemplate = { id: string; label: string; vpc_modes: VpcMode[] }
 export type DiscoveredVpc = { vpc_id: string; name: string | null; cidr_block: string | null; already_registered: boolean }
 
@@ -19,9 +19,9 @@ async function request<T>(path: string, signal: AbortSignal, fallback: string, o
   return requestJson<T>(root + path, fallback, { ...options, signal, networkError: fallback, invalidResponse: fallback })
 }
 
-export async function readVpcRegions(signal: AbortSignal) {
+export async function readVpcRegions(signal: AbortSignal, terraformOnly = false) {
   const fallback = 'AWS 리전 목록을 불러오지 못했습니다.'
-  const { regions } = await request<{ regions: string[] }>('/vpc-regions', signal, fallback)
+  const { regions } = await request<{ regions: string[] }>(terraformOnly ? '/vpc-regions?terraform_only=true' : '/vpc-regions', signal, fallback)
   if (!Array.isArray(regions) || regions.some((region) => typeof region !== 'string' || !region)) throw new Error(fallback)
   return regions
 }
@@ -50,15 +50,15 @@ function jsonMutation(method: 'POST' | 'PATCH', body: StackRegistration | StackS
 }
 
 export function registerStack(input: StackRegistration, signal: AbortSignal) {
-  return request<ManagedStack>('', signal, 'VPC를 등록하지 못했습니다.', jsonMutation('POST', input))
+  return request<ManagedStack>('', signal, '스택을 등록하지 못했습니다.', jsonMutation('POST', input))
 }
 
 export function updateStack(stackId: string, input: StackSettings, signal: AbortSignal) {
-  return request<ManagedStack>('/' + encodeURIComponent(stackId), signal, 'VPC 설정을 저장하지 못했습니다.', jsonMutation('PATCH', input))
+  return request<ManagedStack>('/' + encodeURIComponent(stackId), signal, '스택 설정을 저장하지 못했습니다.', jsonMutation('PATCH', input))
 }
 
 export async function setStackHidden(stackId: string, hidden: boolean, signal: AbortSignal) {
-  const fallback = hidden ? 'VPC를 숨기지 못했습니다.' : 'VPC를 다시 표시하지 못했습니다.'
+  const fallback = hidden ? '스택을 숨기지 못했습니다.' : '스택을 다시 표시하지 못했습니다.'
   const saved = await request<{ hidden: boolean }>('/' + encodeURIComponent(stackId) + '/visibility', signal, fallback,
     jsonMutation('PATCH', { hidden }))
   if (saved.hidden !== hidden) throw new Error(fallback)

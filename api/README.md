@@ -51,6 +51,12 @@ V2 모니터링 서버를 새로 만들 때 승인한 계획에 `telegram_sync`�
 
 Terraform 통합 테스트는 Linux에서 Terraform과 Bubblewrap이 PATH에 있으면 임시 디렉터리에 격리 실행기를 띄웁니다. PostgreSQL이 필요한 테스트를 함께 실행하려면 운영과 분리된 DB의 DSN을 `ALBATROSS_TERRAFORM_TEST_DSN`으로 지정하세요.
 
+## 일반 Terraform 스택
+
+`GET /api/stacks/templates`는 `terraform/` 바로 아래에서 루트 모듈을 찾습니다. 별도 설정 파일이 없는 폴더는 `vpc_modes: ["terraform"]`으로 반환합니다. `POST /api/stacks`에 `vpc_mode: "terraform"`, `configuration_id`, `display_name`, `region`을 보내면 해당 폴더만 사용하는 스택과 빈 state를 만듭니다.
+
+일반 스택도 기존 `configuration-plans`와 `confirm`을 사용합니다. 승인할 때 Plan 만료와 state 변경 여부를 다시 확인합니다. `destroy`는 저장된 적용본을 사용합니다. [입력 파일과 실행 범위](../terraform/README.md#일반-terraform-폴더-실행)를 확인하세요.
+
 ## 운영 현황과 관측 API
 
 `GET /api/stacks/{stack_id}/ansible/deployments?latest_only=true`는 서비스 상태와 최근 실행 한 건을 반환합니다. `previous_count`는 펼쳐 볼 수 있는 이전 실행 건수입니다. 전체 이력이 필요하면 `latest_only`를 빼세요. 최근 실행을 포함해 최대 20건을 받습니다.

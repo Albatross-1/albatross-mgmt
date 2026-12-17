@@ -5,7 +5,7 @@ const busy: OperationGuidance = { reason: '이 VPC에서 다른 작업이 진행
 const serviceBusy: OperationGuidance = { ...busy, reason: '이 VPC에서 서비스 가동 또는 중지가 진행 중입니다.' }
 const unavailable: OperationGuidance = { reason: '실행 상태를 불러오지 못했습니다.', next: '관리 화면의 연결을 확인하고 잠시 뒤 다시 시도하세요.' }
 const login: OperationGuidance = { reason: 'AWS 연결이 끊겨 요청을 진행할 수 없습니다.', next: '화면 위쪽의 AWS 로그인에서 연결한 뒤 다시 시도하세요.' }
-const register: OperationGuidance = { reason: '선택한 VPC가 없습니다.', next: '위에서 VPC를 선택하거나 VPC 추가로 등록하세요.' }
+const register: OperationGuidance = { reason: '선택한 스택이 없습니다.', next: '위에서 스택을 선택하거나 스택 추가로 등록하세요.' }
 
 const guidance: Record<string, OperationGuidance> = {
   loading: wait,
@@ -35,9 +35,12 @@ const guidance: Record<string, OperationGuidance> = {
   runner_disabled: { reason: 'Terraform 실행기가 설정되지 않았습니다.', next: '관리 VM의 Terraform 실행기 설정을 확인하세요.' },
   runner_error: { reason: 'Terraform 실행기에 연결하지 못했습니다.', next: '관리 VM에서 Terraform 실행기와 관리 DB 상태를 확인하세요.' },
   sandbox_unavailable: { reason: 'Terraform 실행기가 작업 환경을 준비하지 못했습니다.', next: '관리 VM의 Terraform 실행기 설정을 확인하세요.' },
-  sandbox_aws_unavailable: login,
+  sandbox_aws_unavailable: { reason: login.reason, next: '홈에서 AWS 계정을 연결한 뒤 다시 시도하세요.' },
   aws_credentials: login,
   configuration_changed: { reason: '등록된 Terraform 구성과 현재 파일이 일치하지 않습니다.', next: '인프라 구성에서 선택한 구성과 관리 VM의 파일을 확인하세요.' },
+  external_backend_unsupported: { reason: '이 폴더에는 별도 Terraform backend 설정이 있습니다.', next: '일반 스택은 자체 state를 사용합니다. 기존 원격 state를 쓰는 구성은 원래 환경에서 관리하세요.' },
+  folder_region_mismatch: { reason: '계획의 리전이 스택과 다릅니다.', next: 'AWS 공급자의 region과 스택에 선택한 리전을 확인하세요.' },
+  folder_source_unsupported: { reason: '웹 격리 실행기에서 지원하지 않는 Terraform 설정이 있습니다.', next: '공급자, 모듈 경로와 파일 출력 경로를 확인하세요. 외부 명령과 원격 모듈은 실행할 수 없습니다.' },
   configuration_unavailable: { reason: 'Terraform 구성이나 상태 파일을 읽지 못했습니다.', next: '관리 VM의 구성 폴더와 Terraform 상태 설정을 확인하세요.' },
   configuration_scope: { reason: '등록한 프로젝트 또는 리전이 실제 VPC와 일치하지 않습니다.', next: 'VPC 설정과 Terraform의 프로젝트 태그 및 리전을 확인하세요.' },
   service_stop_required: { reason: '서비스 중지를 먼저 확인해야 합니다.', next: '예시 서비스에서 서비스를 중지한 뒤 인프라 삭제를 다시 요청하세요.' },

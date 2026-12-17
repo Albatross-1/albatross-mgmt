@@ -8,7 +8,7 @@ export type ManagedStack = {
   project: string
   region: string
   vpc_id: string | null
-  vpc_mode?: 'new' | 'existing' | null
+  vpc_mode?: 'new' | 'existing' | 'terraform' | null
   terraform_available?: boolean | null
   configuration_id?: string | null
   alb_probes_configured?: boolean | null

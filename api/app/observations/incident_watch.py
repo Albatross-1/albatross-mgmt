@@ -228,7 +228,8 @@ async def observe_incidents():
                         except Exception as exc:
                             logger.warning("Incident poll unavailable for %s (%s)", stack.stack_id, type(exc).__name__)
 
-                await asyncio.gather(*(observe(s) for s in registry.stacks if s.stack_id not in hidden))
+                await asyncio.gather(*(observe(s) for s in registry.stacks
+                                       if s.vpc_mode != "terraform" and s.stack_id not in hidden))
         except Exception as exc:
             logger.warning("Incident observer unavailable (%s)", type(exc).__name__)
         await asyncio.sleep(POLL_SECONDS)

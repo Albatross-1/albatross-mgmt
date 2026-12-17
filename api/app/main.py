@@ -15,6 +15,7 @@ from typing import Any
 from uuid import UUID
 
 import psycopg
+from botocore.session import get_session
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 
@@ -254,7 +255,7 @@ def stack_summary(stack: StackConfig, *, observe: bool) -> StackSummary:
         terraform_available=bool(stack.configuration_id) if stack.vpc_mode else None,
         alb_probes_configured=bool(stack.alb_probe) if not stack.legacy else None,
     )
-    if observe:
+    if observe and stack.vpc_mode != "terraform":
         try:
             with aws_read_errors("관리 백엔드의 IAM 역할에 VPC 조회 권한이 필요합니다.", "스택 VPC"):
                 observed = stack_vpc(stack.region, stack.project, int(monotonic() // 15), stack.vpc_id)
@@ -318,9 +319,22 @@ def vpc_regions() -> tuple[str, ...]:
                                  int(monotonic() // 60))
 
 
+@lru_cache(maxsize=4)
+def terraform_regions(preferred: str) -> tuple[str, ...]:
+    # The SDK region list is local. A standalone module may have no AWS provider.
+    names = get_session().get_available_regions("ec2")
+    return tuple(sorted(names, key=lambda name: (name != preferred, name)))
+
+
+def registration_regions(terraform_only: bool):
+    if terraform_only:
+        return terraform_regions(os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION") or "ap-northeast-2")
+    return vpc_regions()
+
+
 @app.get("/api/stacks/vpc-regions", dependencies=[Depends(require_stack_registration)])
-def stack_regions():
-    return {"regions": vpc_regions()}
+def stack_regions(terraform_only: bool = False):
+    return {"regions": registration_regions(terraform_only)}
 
 
 @app.get("/api/stacks/vpcs", dependencies=[Depends(require_stack_registration)])
@@ -350,7 +364,7 @@ def stack_templates():
 @app.post("/api/stacks", status_code=201, response_model=StackSummary,
           dependencies=[Depends(require_stack_registration), Depends(require_same_origin)])
 def create_stack(body: StackCreate) -> StackSummary:
-    if body.region not in vpc_regions():
+    if body.region not in registration_regions(body.vpc_mode == "terraform"):
         raise error(422, "REGION_UNAVAILABLE", "이 계정에서 사용할 수 있는 리전을 선택하세요.")
     project, resource = None, None
     if body.vpc_id:
@@ -360,7 +374,8 @@ def create_stack(body: StackCreate) -> StackSummary:
             raise error(404, "VPC_NOT_FOUND", "선택한 리전에 연결할 수 있는 VPC가 없습니다.")
         project = tag(resource, "Project")
     summary = stack_summary(register_stack(body, project, resource), observe=False)
-    summary.vpc_status = "observed" if body.vpc_id else "not_created"
+    if body.vpc_mode != "terraform":
+        summary.vpc_status = "observed" if body.vpc_id else "not_created"
     return summary
 
 

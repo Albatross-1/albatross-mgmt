@@ -203,7 +203,8 @@ def execution_status(stack_id: str):
                 active is None or active.configuration_id == DEFAULT
             )
             pending_work = runner.has_pending_work(store)
-            backs_up_database = patroni_state(json.loads((runner.root / "terraform.tfstate").read_bytes()))
+            if not runner.target.terraform_only:
+                backs_up_database = patroni_state(json.loads((runner.root / "terraform.tfstate").read_bytes()))
             with runner.reserve():
                 if pending_work:
                     runner.reconcile(store)
@@ -228,7 +229,7 @@ def execution_status(stack_id: str):
             "variable_editing_enabled": variable_editing_enabled,
             "destroy_allowed": destroy_code is None, "destroy_code": destroy_code,
             "destroy_message": ERROR_MESSAGES[destroy_code] if destroy_code else None,
-            "preserves_database_backup": True, "backs_up_database": backs_up_database}
+            "preserves_database_backup": not runner.target.terraform_only, "backs_up_database": backs_up_database}
 
 
 @router.post("/apply", status_code=202, response_model=TerraformRunDetail,
@@ -236,7 +237,8 @@ def execution_status(stack_id: str):
 def apply(stack_id: str, body: ApplyRequest, background: BackgroundTasks):
     runner, store = runner_and_store(stack_id)
     active = runner.applied_configuration()
-    if runner.target.variable_editing_enabled or (active and active.configuration_id != DEFAULT) or catalog_source():
+    if (runner.target.terraform_only or runner.target.variable_editing_enabled
+            or (active and active.configuration_id != DEFAULT) or catalog_source()):
         raise error("plan_approval_required")
     return schedule_run(runner, store, body.request_id, "apply", background)
 
@@ -377,6 +379,8 @@ def confirm_configuration_plan(stack_id: str, plan_id: UUID, _body: EmptyRequest
 def destroy(stack_id: str, background: BackgroundTasks, body: DestroyRequest | None = None):
     runner, store = runner_and_store(stack_id)
     skip = body.skip_backup if body else None
+    if skip and runner.target.terraform_only:
+        raise error("backup_skip_unavailable")
     if skip and skip.stack_name != selected_stack(stack_id).display_name:
         raise error("backup_skip_name_mismatch")
     return schedule_run(runner, store, uuid4(), "destroy", background,

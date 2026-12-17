@@ -14,6 +14,7 @@ export type TerraformConfigurations = { configurations: Configuration[]; active_
 export type TerraformConfigurationPlan = Omit<TerraformPlan, 'status'> & {
   configuration_id: string
   status: TerraformPlan['status'] | 'no_changes'
+  output_change_count?: number
   telegram_sync?: boolean
   blocked_changes?: { address: string; action: string }[]
 }
@@ -48,11 +49,15 @@ export function canApprovePlan(plan: ReviewedPlan | undefined, now: number) {
   return Boolean(plan && plan.status === 'ready' && planDeadline(plan) > now)
 }
 
-export function activeConfiguration(catalog: TerraformConfigurations) {
+export function activeConfiguration(catalog: TerraformConfigurations, boundId?: string | null) {
   if (!Array.isArray(catalog.configurations) || !catalog.configurations.every((option) =>
     typeof option?.id === 'string' && option.id && typeof option.label === 'string' && option.label)
     || new Set(catalog.configurations.map(({ id }) => id)).size !== catalog.configurations.length
     || catalog.configurations.length === 0) return undefined
+  if (boundId !== undefined) {
+    return boundId && catalog.active_configuration_id === boundId && catalog.configurations.length === 1
+      && catalog.configurations[0].id === boundId ? boundId : undefined
+  }
   return catalog.configurations.find(({ id }) => id === catalog.active_configuration_id)?.id
     ?? catalog.configurations.find(({ id }) => id === 'default')?.id
     ?? catalog.configurations[0].id
