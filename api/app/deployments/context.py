@@ -59,7 +59,7 @@ def _configured(stack_id: str) -> bool:  # 배포 대상에서 _configured 조�
 
 
 def resolve_source(stack: StackConfig | None) -> DeploymentSource:  # 배포 대상에서 원본을 확인한다
-    if not stack or stack.legacy or stack.vpc_mode == "terraform" or os.getenv("MGMT_ENV") != "prod":  # 스택 값이 비교 기준과 일치하는지 확인한다
+    if not stack or stack.legacy or stack.vpc_mode in ("pending", "terraform") or os.getenv("MGMT_ENV") != "prod":  # 서비스 배포는 VPC 구성에 연결된 스택에서만 준비한다
         raise DeploymentUnavailable("workflow_disabled")  # 배포 대상 처리를 중단하고 workflow_disabled 오류를 알린다
     directory = os.getenv("MGMT_ANSIBLE_WEB_STATE_DIR")  # 디렉터리를 MGMT_ANSIBLE_WEB_STATE_DIR에서 읽는다
     if not directory:  # 디렉터리 조건이 성립하지 않는 경우를 처리한다

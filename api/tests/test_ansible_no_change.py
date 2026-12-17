@@ -235,6 +235,36 @@ class AnsibleNoChangeTest(TestCase):
                 worker.exec_playbook.assert_called_once_with(*args[:3], "prepare-hosts.yml", tag="timezone")
                 self.assertEqual(calls.mock_calls[0][0], "playbook")
 
+    def test_installed_patroni_configures_activity_before_regular_start(self):
+        module = load_worker()
+        worker = module.Worker.__new__(module.Worker)
+        calls = []
+        worker.exec_playbook = Mock(side_effect=lambda *args, **kw: calls.append(args[3]) or 0)
+        worker.verify_services = Mock(side_effect=lambda *a, **kw: calls.append("start"))
+        targets = {"first": ("node", "db"), "second": ("other", "db_standby")}
+        with TemporaryDirectory() as root:
+            source = Path(root) / "source"
+            source.mkdir()
+            (source / "prepare-postgres-activity.yml").touch()
+            worker.start({}, "stack", Path(root), targets, "first", Mock(), installed=True)
+        self.assertEqual(calls, ["prepare-hosts.yml", "prepare-postgres-activity.yml", "start"])
+
+    def test_failed_optional_observer_warns_but_does_not_block_existing_service(self):
+        module = load_worker()
+        worker = module.Worker.__new__(module.Worker)
+        worker.exec_playbook = Mock(side_effect=[0, 2])
+        worker.verify_services = Mock()
+        publish = Mock()
+        targets = {"first": ("node", "db"), "second": ("other", "db_standby")}
+        with TemporaryDirectory() as root:
+            source = Path(root) / "source"
+            source.mkdir()
+            (source / "prepare-postgres-activity.yml").touch()
+            worker.start({"publish_console": publish}, "stack", Path(root), targets, "first", Mock(), installed=True)
+        worker.verify_services.assert_called_once()
+        publish.assert_called_once()
+        self.assertIn("수집", publish.call_args.args[1])
+
     def test_starting_existing_services_keeps_each_start_before_its_verification(self):
         module = load_worker()
         worker = module.Worker.__new__(module.Worker)

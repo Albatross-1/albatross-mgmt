@@ -16,8 +16,8 @@
     journal_units_by_role:
       web: [nginx.service]
       api: [fastapi.service]
-      db: [patroni.service, postgresql.service]
-      db_standby: [patroni.service]
+      db: [patroni.service, postgresql.service, albatross-postgres-logs.service]
+      db_standby: [patroni.service, albatross-postgres-logs.service]
       db_restore: [postgresql.service]
     telegraf_log_units: "{{ group_names | intersect(journal_units_by_role.keys() | list) | map('extract', journal_units_by_role) | flatten | unique | sort }}"
     role_checks:

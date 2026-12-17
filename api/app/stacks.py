@@ -11,7 +11,7 @@ from .stack_state import REFERENCE  # stack_state에서 REFERENCE를 가져온�
 
 StackId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")]  # 스택 설정의 스택 ID를 정한다
 VpcId = Annotated[str, StringConstraints(pattern=r"^vpc-[0-9a-f]{8}(?:[0-9a-f]{9})?$")]  # 스택 설정의 VPC ID를 정한다
-VpcMode = Literal["new", "existing", "terraform"]  # 지정한 위치에서 VPC 실행 모드를 읽는다
+VpcMode = Literal["pending", "new", "existing", "terraform"]  # pending은 첫 계획을 승인하기 전의 스택이다
 
 
 class DatabaseEndpoint(BaseModel):  # 스택 설정 요청이나 응답에서 DatabaseEndpoint을 검증할 기준을 정한다
@@ -108,6 +108,7 @@ class WebStackRegistry(BaseModel):  # 스택 설정 요청이나 응답에서 We
         claims = set()  # 신청 목록 항목을 모을 빈 공간을 준비한다
         for item in self.stacks:  # 스택 설정에서 항목을 하나씩 처리한다
             if (not item.vpc_mode or not item.terraform_lineage  # item.vpc_mode 조건이 성립하지 않는 경우를 처리한다
+                    or (item.vpc_mode == "pending" and (item.configuration_id is not None or item.vpc_id is not None))  # 미구성 스택은 아직 폴더나 VPC에 연결되지 않았다
                     or (item.vpc_mode == "existing" and not item.vpc_id)  # 앞 조건이 거짓이면 이 조건도 검사한다
                     or (item.vpc_mode in ("new", "terraform") and (item.vpc_id or not item.configuration_id))  # 앞 조건이 거짓이면 이 조건도 검사한다
                     or (item.state_source and (item.vpc_mode != "existing" or not item.vpc_owner  # 앞 조건이 거짓이면 이 조건도 검사한다

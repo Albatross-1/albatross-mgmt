@@ -1,0 +1,9 @@
+.db-log-status { display: grid; gap: 4px; font-size: .8125rem; font-variant-numeric: tabular-nums; }
+.db-log-status > div { display: flex; align-items: baseline; gap: 3px 12px; flex-wrap: wrap; }
+.db-log-status strong { color: var(--blue-dark); }
+.db-log-status time { margin-left: auto; color: var(--muted); }
+.db-wal { color: var(--muted); }
+.db-wal code { color: var(--ink); }
+.console-service-log-rows .db-log-line { display: flex; align-items: baseline; gap: 10px; min-width: max-content; }
+.db-log-line time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.db-log-line[data-error=true] { color: var(--bad); }

@@ -17,6 +17,7 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "httpx" },
+    { name = "pglast" },
 ]
 ops = [
     { name = "ansible-core" },
@@ -32,7 +33,10 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
-dev = [{ name = "httpx", specifier = ">=0.28,<1" }]
+dev = [
+    { name = "httpx", specifier = ">=0.28,<1" },
+    { name = "pglast", specifier = "==6.17" },
+]
 ops = [{ name = "ansible-core", specifier = ">=2.19,<2.20" }]
 
 [[package]]
@@ -505,6 +509,31 @@ wheels = [
 ]
 
 [[package]]
+name = "pglast"
+version = "6.17"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "setuptools" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/b0/25/3d78f078ea8f70c2aea80179340f76b14a7065caf90df08a126128600fe6/pglast-6.17.tar.gz", hash = "sha256:37d2fa080f22a73fb575c2655b6e28f1e3a084cf0466f96b15d227b4cfffc45e", size = 3217842, upload-time = "2026-10-20T15:39:29.25Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ba/17/33fab3881e7e6a971bbcca75262ac4ff7499872160705c58f0132222226c/pglast-6.17-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:72abb1b18a19947d75fcc23ed1be2ab034147534b99d3544700a48feac5b0c15", size = 1024215, upload-time = "2026-10-20T16:55:36.846Z" },
+    { url = "https://files.pythonhosted.org/packages/d1/9b/883df3a7f32dcaf5766f837967510c18dfaf816025b1bd2121aa4e90c90d/pglast-6.17-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:cdecdfe655ab2b27e2b30b4f65c11f54ad459fd26b0ee854f81fe95ca6c55f50", size = 5300794, upload-time = "2026-10-20T16:55:38.908Z" },
+    { url = "https://files.pythonhosted.org/packages/14/90/95e0a4370d0edea3e2c79d7101eb176d130dd86b6e2ddb9cecc073a72b00/pglast-6.17-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:7e3f88039be5c40b29a386c8c58b409e6081b1c31590aaba9762217ac8a76a8c", size = 5420336, upload-time = "2026-10-20T16:55:40.241Z" },
+    { url = "https://files.pythonhosted.org/packages/37/5c/783e6e51d10f4b2c99f7ca84e10f12f850b902e90506f2131fa980f87460/pglast-6.17-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:4684d0a4d3807e407828be6ce18d13face44662cc5fce9e34f91d6c8b2524966", size = 5151771, upload-time = "2026-10-20T16:55:41.617Z" },
+    { url = "https://files.pythonhosted.org/packages/e9/24/5e04f306cf1073d3a1da46e89e739493b84c57ac7e9be211132b52a68021/pglast-6.17-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:35e74387b4e494bc1f77452b7bc94f70dc0690239b771cbcf7d7340327e87205", size = 5257617, upload-time = "2026-10-20T16:55:43.733Z" },
+    { url = "https://files.pythonhosted.org/packages/0e/ba/e879bfbf6252c4f73d6d2df202a53a2eda06ccae84582391a3ac2c8074c4/pglast-6.17-cp312-cp312-win32.whl", hash = "sha256:d48918323dd89d33bd68b036e1fb8742d92f91f66a192cbdb5003c2d88b10d62", size = 972052, upload-time = "2026-10-20T16:55:45.096Z" },
+    { url = "https://files.pythonhosted.org/packages/29/63/aa95730613d9f00cc2bebd5a3f97bb883eb9a3e0fe6e9b1793388904ac46/pglast-6.17-cp312-cp312-win_amd64.whl", hash = "sha256:208a457dcd67adc16c66f7c614cf4e981fe86c482011cd810eda100454b4305c", size = 1041498, upload-time = "2026-10-20T16:55:46.698Z" },
+    { url = "https://files.pythonhosted.org/packages/f1/8a/f0bed186a58430b37a497bac0f943d5360baecf9f5673d9f407e4bff099f/pglast-6.17-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:2ecc0f4d14acb4744c744e48fbe0b939d883b5254fc9ed7e51743216dc256fce", size = 1020975, upload-time = "2026-10-20T16:55:48.065Z" },
+    { url = "https://files.pythonhosted.org/packages/c7/78/a5d38def82627eaa58f569bfbfb92939fb04a4d18a58aacba22e4f45b042/pglast-6.17-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:13ff6d66bf8dd9adfde2c3b47a95a796b2f843e731e51496e994f8fa47c62284", size = 5303393, upload-time = "2026-10-20T16:55:49.407Z" },
+    { url = "https://files.pythonhosted.org/packages/b4/c6/130123e552f30c8a0cdc5875cc066cefd49d3b9a02a66ff0886a669c0799/pglast-6.17-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:f329a983d99446f55d75a25a49c9a2d0ba560ba0d71702783f30942ef0bffe85", size = 5421840, upload-time = "2026-10-20T16:55:51.168Z" },
+    { url = "https://files.pythonhosted.org/packages/31/85/1be47a85fded25a64ab0c11be63fefdfe0e882e339a67040fcb4a678e7a7/pglast-6.17-cp313-cp313-musllinux_1_2_aarch64.whl", hash = "sha256:2a050cc21c8b4c704e8ce890d2343270036291ae3d9b0ad744d3270eca437341", size = 5155611, upload-time = "2026-10-20T16:55:53.058Z" },
+    { url = "https://files.pythonhosted.org/packages/30/4c/45da9be16b7b6993e979b87a8bd5524b884dc159420b7f0713d6ec8c07c7/pglast-6.17-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:4d6f02be684fc3baac6afef9deed4a9eb4a523317a6ee3ad3aab4e7375d2e7e2", size = 5262364, upload-time = "2026-10-20T16:55:54.666Z" },
+    { url = "https://files.pythonhosted.org/packages/24/a4/14ea3e8567dacb17e231eb0533cc4c87f656373ef9423325e3d5b6111a7c/pglast-6.17-cp313-cp313-win32.whl", hash = "sha256:ba01b785f209a7f34a8d832d12f8f29fb38c2068c032829a187f575b525e6aae", size = 971046, upload-time = "2026-10-20T16:55:56.075Z" },
+    { url = "https://files.pythonhosted.org/packages/20/a3/8a30e2a5568f0336908bc53c5b3590a0dcacf48078f71c58d7eba87a67ae/pglast-6.17-cp313-cp313-win_amd64.whl", hash = "sha256:4dc9fbe009463cbdcc878612d601b4241bee5b6601472e25bf033ff95d509508", size = 1040370, upload-time = "2026-10-20T16:55:57.624Z" },
+]
+
+[[package]]
 name = "psycopg"
 version = "3.3.9"
 source = { registry = "https://pypi.org/simple" }
@@ -918,6 +947,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/49/c5/0a5ce655109cb96b8dfad36908a4e108d15f5dc2eff8fbc3146c4312e704/s3transfer-0.19.3.tar.gz", hash = "sha256:8326acc3d056d7f7b8a37110c7d2aea41f67e83f6ae79cd3b5fbcca34c726406", size = 166087, upload-time = "2026-10-19T19:19:49.751Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/e2/a4/88f9e10498759121060b8050a1554753dfc04df39bbbcc7aad9ecc8d9440/s3transfer-0.19.3-py3-none-any.whl", hash = "sha256:24eb7535804306355e31c952a90022bf5b2f9d760f9a11062c7493a217c08553", size = 90252, upload-time = "2026-10-19T19:19:48.309Z" },
+]
+
+[[package]]
+name = "setuptools"
+version = "84.2.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/70/b3/c19426f783614d625699a4b247faf628ea9ab1db228674491767b417f9e1/setuptools-84.2.1.tar.gz", hash = "sha256:3ff8b3b5492a0aa66960f4419365a86b84e013070d4313e4d4a6894f5d64d6bc", size = 1230289, upload-time = "2026-10-20T19:01:37.742Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ef/55/6dc6d6bb953bdfc52519a0059592c52b6e3b8ad51cf8256dffceb55b0610/setuptools-84.2.1-py3-none-any.whl", hash = "sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2", size = 876263, upload-time = "2026-10-20T19:01:35.678Z" },
 ]
 
 [[package]]

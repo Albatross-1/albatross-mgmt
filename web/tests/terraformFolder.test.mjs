@@ -29,3 +29,12 @@ test('standalone apply finishes from its own state result without VPC topology',
     assert.equal(applyProgress({ ...base, run: { ...run, ...change } }).completed, false)
   }
 })
+
+test('새 스택은 직접 폴더를 선택할 때까지 계획 입력이 비어 있다', () => { // 연결 상태와 카탈로그의 불일치도 검증한다
+  const folders = [{ id: 'team', label: 'team' }, { id: 'lab', label: 'lab' }] // 관리 구성과 일반 폴더를 함께 표시한다
+  const unbound = { configurations: folders, active_configuration_id: null } // 첫 승인 전에는 활성 폴더가 없다
+  assert.equal(activeConfiguration(unbound, undefined, true), '') // 목록 순서에 의존하지 않는다
+  assert.equal(activeConfiguration({ ...unbound, active_configuration_id: 'team' }, undefined, true), undefined) // 이미 연결된 응답을 거절한다
+  assert.equal(activeConfiguration({ ...unbound, configurations: [] }, undefined, true), undefined) // 빈 목록의 계획은 막는다
+  assert.equal(activeConfiguration({ ...unbound, configurations: [folders[0], folders[0]] }, undefined, true), undefined) // 중복 ID를 거절한다
+}) // 새 스택 검증을 마친다

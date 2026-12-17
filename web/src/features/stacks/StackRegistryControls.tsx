@@ -6,9 +6,9 @@ import type { AwsInventory } from '../../observations/awsInventory' /* awsInvent
 import type { ManagedStack } from './stackScope' /* stackScope에서 타입 정보만 가져온다 */
 import { StackSelector } from './StackSelector' /* 스택 설정에 필요한 StackSelector 모듈을 불러온다 */
 import { discoverVpcs, readVpcRegions, readVpcTemplates, registerStack, setStackHidden, updateStack } from './stackRegistryApi' /* 스택 설정에 필요한 stackRegistryApi 모듈을 불러온다 */
-import type { DiscoveredVpc, VpcMode, VpcTemplate } from './stackRegistryApi' /* stackRegistryApi에서 타입 정보만 가져온다 */
+import type { DiscoveredVpc, VpcTemplate } from './stackRegistryApi' /* stackRegistryApi에서 타입 정보만 가져온다 */
 
-type Task = { kind: 'register' } | { kind: 'settings'; stack: ManagedStack } | { kind: 'hidden'; stacks: ManagedStack[] } /* 스택 설정에서 사용할 Task 타입을 정의한다 */
+type Task = { kind: 'register' } | { kind: 'connect' } | { kind: 'settings'; stack: ManagedStack } | { kind: 'hidden'; stacks: ManagedStack[] } /* 스택 설정에서 사용할 Task 타입을 정의한다 */
 type Lookup<T> = { values?: T[]; error?: string } /* 스택 설정에서 사용할 Lookup 타입을 정의한다 */
 
 export function StackRegistryControls({ stacks, hiddenStacks, canHide, active, inventory, empty, refresh, onSelect, onSaved }: { /* 스택 설정의 StackRegistryControls을 화면에 구성한다 */
@@ -28,12 +28,16 @@ export function StackRegistryControls({ stacks, hiddenStacks, canHide, active, i
   return <>{/* 스택 설정에 표시할 요소를 반환한다 */}
     <div className="console-stack-tools">{/* 스택 설정 영역을 배치한다 */}
       {empty && (hiddenStacks.length ? <p><strong>표시 중인 스택이 없습니다.</strong></p> /* 표시 조건에 맞는 스택 설정 내용만 렌더링한다 */
-        : <p><strong>등록된 스택이 없습니다.</strong> VPC를 연결하거나 Terraform 폴더를 선택하세요.</p>)}{/* 스택 설정 조건이 거짓일 때 사용할 값을 정한다 */}
+        : <p><strong>등록된 스택이 없습니다.</strong> 스택을 추가하거나 기존 VPC를 연결하세요.</p>)}{/* 스택 설정 조건이 거짓일 때 사용할 값을 정한다 */}
       <div className="console-stack-actions" role="group" aria-label="스택 도구">{/* 스택 설정 영역을 배치한다 */}
         {canHide && hiddenStacks.length > 0 && <button className="btn btn-outline ops-button" type="button" /* 표시 조건에 맞는 스택 설정 내용만 렌더링한다 */
           aria-haspopup="dialog" onClick={(event) => open(event.currentTarget, { kind: 'hidden', stacks: hiddenStacks })}>{/* 스택 설정에서 접근성 상태를 보조 기기에 전달한다 */}
           숨긴 스택 ({hiddenStacks.length})
         </button>}{/* 1행 스택 설정에 원문을 유지해 문자열을 연결한다 · 스택 설정 버튼을 닫는다 */}
+        <button className="btn btn-outline ops-button" type="button" /* 기존 VPC 연결은 새 스택 등록과 구분한다 */
+          aria-haspopup="dialog" onClick={(event) => open(event.currentTarget, { kind: 'connect' })}>{/* 연결할 VPC를 조회한다 */}
+          기존 VPC 연결{/* 기존 AWS 리소스를 조회하는 경로를 유지한다 */}
+        </button>{/* 기존 VPC 전용 진입점 */}
         <button ref={addButton} className="btn btn-solid ops-button" type="button" /* 스택 설정 작업 버튼을 화면에 배치한다 */
           aria-haspopup="dialog" onClick={(event) => open(event.currentTarget, { kind: 'register' })}>{/* 스택 설정에서 접근성 상태를 보조 기기에 전달한다 */}
           <Plus size={16} aria-hidden="true" />스택 추가
@@ -63,7 +67,6 @@ function StackRegistryDialog({ task, canHide, onClose, onSaved }: { /* 스택 �
   const request = useRef<AbortController | null>(null) /* 렌더링 사이에 요청을 보관할 참조를 만든다 */
   const id = useId() /* 스택 설정에서 ID를 관리할 훅을 호출한다 */
   const [displayName, setDisplayName] = useState(task.kind === 'settings' ? task.stack.display_name : '') /* 표시 이름을 화면 상태로 두고 갱신 함수를 받는다 */
-  const [mode, setMode] = useState<VpcMode>(task.kind === 'settings' ? 'existing' : 'new') /* 실행 모드를 화면 상태로 두고 갱신 함수를 받는다 */
   const [region, setRegion] = useState('') /* 리전을 화면 상태로 두고 갱신 함수를 받는다 */
   const [template, setTemplate] = useState('') /* 템플릿을 화면 상태로 두고 갱신 함수를 받는다 */
   const [vpcId, setVpcId] = useState('') /* VPC ID를 화면 상태로 두고 갱신 함수를 받는다 */
@@ -74,12 +77,10 @@ function StackRegistryDialog({ task, canHide, onClose, onSaved }: { /* 스택 �
   const [discoveryRetry, setDiscoveryRetry] = useState(0) /* discoveryRetry를 화면 상태로 두고 갱신 함수를 받는다 */
   const [saving, setSaving] = useState(false) /* saving을 화면 상태로 두고 갱신 함수를 받는다 */
   const [error, setError] = useState('') /* 오류를 화면 상태로 두고 갱신 함수를 받는다 */
-  const registering = task.kind === 'register' /* registering 값을 결정할 조건을 비교한다 */
+  const discovering = task.kind === 'connect' /* AWS에서 기존 VPC를 조회할 때만 사용한다 */
+  const registering = task.kind === 'register' || discovering /* 두 등록 화면에서 이름과 리전을 받는다 */
   const stack = task.kind === 'settings' ? task.stack : undefined /* 스택 값을 결정할 조건을 비교한다 */
   const canAttach = stack?.vpc_mode === 'existing' && stack.terraform_available === false && !stack.configuration_id /* canAttach 값을 결정할 조건을 비교한다 */
-  const showTemplate = registering || canAttach /* showTemplate 값을 결정할 조건을 비교한다 */
-  const terraformOnly = mode === 'terraform' /* terraformOnly 값을 결정할 조건을 비교한다 */
-  const discovering = registering && mode === 'existing' /* discovering 값을 결정할 조건을 비교한다 */
   const discovery = discoveryResult.region === region ? discoveryResult : {} /* discovery 값을 결정할 조건을 비교한다 */
 
   useEffect(() => { /* 스택 설정 상태와 외부 동작을 동기화한다 */
@@ -88,29 +89,27 @@ function StackRegistryDialog({ task, canHide, onClose, onSaved }: { /* 스택 �
   }, []) /* 스택 설정에서 같은 작업을 매번 다시 만들지 않는다 */
 
   useEffect(() => { /* 스택 설정 상태와 외부 동작을 동기화한다 */
-    if (!showTemplate) return /* showTemplate 조건이 성립하지 않는 경우를 처리한다 */
-    const controller = new AbortController() /* 스택 설정 요청을 취소할 제어 객체를 만든다 */
-    const { signal } = controller /* 스택 설정의 신호를 정한다 */
-    if (registering) { /* registering 조건에 따라 스택 설정 처리를 나눈다 */
-      setRegions({}) /* 리전 목록을 새 상태로 갱신한다 */
-      void readVpcRegions(signal, terraformOnly).then((values) => { /* 스택 설정 작업의 결과를 기다리지 않고 다음 처리를 계속한다 */
-        if (signal.aborted) return /* 취소된 요청의 응답이 현재 화면을 바꾸지 않도록 확인한다 */
-        setRegions({ values }) /* 리전 목록을 새 상태로 갱신한다 */
-        setRegion((current) => values.includes(current) ? current : values[0] ?? '') /* 리전을 새 상태로 갱신한다 */
-      }).catch((error: Error) => { if (!signal.aborted) setRegions({ error: error.message }) }) /* 스택 설정 비동기 요청이 실패한 경우를 처리한다 */
-    } /* StackRegistryDialog의 처리 범위를 닫는다 */
-    return () => controller.abort() /* 이전 스택 설정 요청을 중단한다 */
-  }, [catalogRetry, registering, showTemplate, terraformOnly]) /* 스택 설정에서 이 값들이 바뀔 때 동작을 다시 계산한다 */
+    if (!registering) return /* 설정 변경은 스택의 기존 리전을 유지한다 */
+    const controller = new AbortController() /* 대화상자를 닫으면 조회를 중단한다 */
+    const { signal } = controller /* 이전 조회가 현재 선택을 덮어쓰지 않게 한다 */
+    setRegions({}) /* 다시 조회하는 동안 저장을 막는다 */
+    void readVpcRegions(signal, !discovering).then((values) => { /* 새 스택은 AWS 로그인 없이도 리전을 선택한다 */
+      if (signal.aborted) return /* 닫힌 대화상자 응답은 버린다 */
+      setRegions({ values }) /* 서버에서 검증 가능한 리전만 보여준다 */
+      setRegion((current) => values.includes(current) ? current : values[0] ?? '') /* 기존 선택 또는 관리 VM 기본 리전을 사용한다 */
+    }).catch((error: Error) => { if (!signal.aborted) setRegions({ error: error.message }) }) /* 리전 조회 실패를 알린다 */
+    return () => controller.abort() /* 다음 요청 전에 이전 요청을 취소한다 */
+  }, [catalogRetry, registering, discovering]) /* 연결 방식과 재시도에 따라 갱신한다 */
 
-  useEffect(() => { /* 스택 설정 상태와 외부 동작을 동기화한다 */
-    if (!showTemplate) return /* showTemplate 조건이 성립하지 않는 경우를 처리한다 */
-    const controller = new AbortController() /* 스택 설정 요청을 취소할 제어 객체를 만든다 */
-    const { signal } = controller /* 스택 설정의 신호를 정한다 */
+  useEffect(() => { /* 관측 전용 VPC에 연결할 수 있는 구성만 별도로 조회한다 */
+    if (!canAttach) return /* 새 스택의 폴더는 인프라 구성에서 조회한다 */
+    const controller = new AbortController() /* 기존 VPC 설정 화면의 요청을 관리한다 */
+    const { signal } = controller /* 대화상자를 닫으면 취소한다 */
     void readVpcTemplates(signal).then((values) => { /* 스택 설정 작업의 결과를 기다리지 않고 다음 처리를 계속한다 */
       if (!signal.aborted) setTemplates({ values }) /* 취소되지 않은 요청만 후속 처리를 진행한다 */
     }).catch((error: Error) => { if (!signal.aborted) setTemplates({ error: error.message }) }) /* 스택 설정 비동기 요청이 실패한 경우를 처리한다 */
     return () => controller.abort() /* 이전 스택 설정 요청을 중단한다 */
-  }, [catalogRetry, showTemplate]) /* 스택 설정에서 이 값들이 바뀔 때 동작을 다시 계산한다 */
+  }, [catalogRetry, canAttach]) /* 스택 설정에서 이 값들이 바뀔 때 동작을 다시 계산한다 */
 
   useEffect(() => { /* 스택 설정 상태와 외부 동작을 동기화한다 */
     if (!discovering || !region) return /* discovering 조건이 성립하지 않는 경우를 처리한다 */
@@ -128,7 +127,7 @@ function StackRegistryDialog({ task, canHide, onClose, onSaved }: { /* 스택 �
     setError('') /* 오류를 새 상태로 갱신한다 */
   } /* resetDiscovery의 처리 범위를 닫는다 */
 
-  const compatible = templates.values?.filter(({ vpc_modes }) => vpc_modes.includes(mode)) ?? [] /* compatible 조건에 맞는 항목만 남긴다 */
+  const compatible = templates.values?.filter(({ vpc_modes }) => vpc_modes.includes('existing')) ?? [] /* compatible 조건에 맞는 항목만 남긴다 */
   const chosenTemplate = compatible.find(({ id: templateId }) => templateId === template) /* chosenTemplate 조건을 만족하는 항목을 찾는다 */
   const chosenVpc = discovery.values?.find((vpc) => vpc.vpc_id === vpcId && !vpc.already_registered) /* chosenVpc 조건을 만족하는 항목을 찾는다 */
   const name = displayName.trim() /* trim 호출 결과를 이름 값으로 사용한다 */
@@ -136,7 +135,7 @@ function StackRegistryDialog({ task, canHide, onClose, onSaved }: { /* 스택 �
   const nameChanged = stack && name !== stack.display_name /* 이름 변경된 값을 결정할 조건을 비교한다 */
   const templateValid = !template || Boolean(chosenTemplate) /* 템플릿 유효한 값을 결정할 조건을 비교한다 */
   const canSave = validName && templateValid && (stack ? Boolean(nameChanged || chosenTemplate) /* canSave 값을 결정할 조건을 비교한다 */
-    : Boolean(regions.values?.includes(region) && (discovering ? chosenVpc : chosenTemplate))) /* 스택 설정 조건이 거짓일 때 사용할 값을 정한다 */
+    : Boolean(regions.values?.includes(region) && (!discovering || chosenVpc))) /* 스택 설정 조건이 거짓일 때 사용할 값을 정한다 */
 
   function close() { /* 스택 설정에서 close 작업을 처리한다 */
     dialog.current?.close() /* 대화상자를 close 처리에 사용한다 */
@@ -168,15 +167,20 @@ function StackRegistryDialog({ task, canHide, onClose, onSaved }: { /* 스택 �
 
   function submit(event: FormEvent<HTMLFormElement>) { /* 이벤트를 받아 스택 설정의 submit 작업을 처리한다 */
     event.preventDefault() /* 스택 설정에서 preventDefault을 호출한다 */
-    if (!canSave || task.kind === 'hidden') return /* canSave 값이 비교 기준과 일치하는지 확인한다 */
-    void save(async (signal) => { /* 스택 설정 작업의 결과를 기다리지 않고 다음 처리를 계속한다 */
-      const saved = task.kind === 'register' ? await registerStack({ /* 비동기 작업을 마친 뒤 저장된을 받는다 */
-        display_name: name, region, vpc_mode: mode, /* 표시 이름 항목에 대응하는 값을 지정한다 */
-        configuration_id: chosenTemplate?.id, vpc_id: discovering ? chosenVpc?.vpc_id : undefined, /* 구성 ID 항목에 대응하는 값을 지정한다 */
-      }, signal) : await updateStack(task.stack.stack_id, { /* 스택 설정 콜백 실행 시점과 전달 인수를 정한다 */
-        display_name: nameChanged ? name : undefined, /* 표시 이름 항목에 대응하는 값을 지정한다 */
-        configuration_id: chosenTemplate?.id, /* 구성 ID 항목에 대응하는 값을 지정한다 */
-      }, signal) /* submit의 처리 단계를 마친다 */
+    if (!canSave || task.kind === 'hidden') return /* 유효한 스택 설정만 저장한다 */
+    void save(async (signal) => { /* 중복 제출 방지와 오류 표시를 공유한다 */
+      let saved: ManagedStack /* 등록 또는 수정한 스택의 응답을 검증한다 */
+      if (task.kind === 'settings') { /* 이미 등록한 스택의 리전과 ID를 그대로 둔다 */
+        saved = await updateStack(task.stack.stack_id, { /* 변경한 설정만 전송한다 */
+          display_name: nameChanged ? name : undefined, /* 표시 이름만 바꿔도 연결한 폴더는 유지된다 */
+          configuration_id: chosenTemplate?.id, /* 관측 전용 VPC에 호환 구성을 연결하는 경우다 */
+        }, signal) /* 설정 저장 요청은 대화상자와 함께 취소한다 */
+      } else if (task.kind === 'connect') { /* 기존 VPC를 직접 고른 경우만 연결한다 */
+        if (!chosenVpc) throw new Error('연결할 VPC를 선택하세요.') /* 조회 결과가 바뀌면 연결을 중단한다 */
+        saved = await registerStack({ display_name: name, region, vpc_mode: 'existing', vpc_id: chosenVpc.vpc_id }, signal) /* 선택한 VPC로 범위를 한정한다 */
+      } else { /* 새 스택의 ID와 상태는 서버가 준비한다 */
+        saved = await registerStack({ display_name: name, region }, signal) /* Terraform 폴더는 인프라 구성에서 고른다 */
+      } /* 등록 결과는 같은 방식으로 처리한다 */
       if (!saved?.stack_id || (task.kind === 'settings' && saved.stack_id !== task.stack.stack_id)) { /* 스택 설정의 스택 식별자 조건을 검사한다 */
         throw new Error('저장한 스택을 확인하지 못했습니다. AWS 환경 목록을 다시 확인하세요.') /* 스택 설정 오류를 호출한 곳에 전달한다 */
       } /* submit의 처리 범위를 닫는다 */
@@ -191,7 +195,7 @@ function StackRegistryDialog({ task, canHide, onClose, onSaved }: { /* 스택 �
     }, hidden ? '스택을 숨기지 못했습니다.' : '스택을 다시 표시하지 못했습니다.', true) /* changeVisibility의 처리 단계를 마친다 */
   } /* changeVisibility의 처리 범위를 닫는다 */
 
-  const title = task.kind === 'hidden' ? '숨긴 스택' : registering ? '스택 추가' : '스택 설정' /* 제목 값을 결정할 조건을 비교한다 */
+  const title = task.kind === 'hidden' ? '숨긴 스택' : discovering ? '기존 VPC 연결' : registering ? '스택 추가' : '스택 설정' /* 제목 값을 결정할 조건을 비교한다 */
   const catalogError = regions.error || templates.error /* 카탈로그 오류 값을 결정할 조건을 비교한다 */
 
   return <Dialog className="console-source-dialog console-stack-dialog" ref={dialog} aria-labelledby={id + '-title'} /* 스택 설정에서 Dialog을 렌더링한다 */
@@ -216,18 +220,9 @@ function StackRegistryDialog({ task, canHide, onClose, onSaved }: { /* 스택 �
       {error && <p className="console-destroy-state is-error" role="alert">{error}</p>}{/* 표시 조건에 맞는 스택 설정 내용만 렌더링한다 */}
     </div> : <form className="console-source-body" onSubmit={submit}>{/* 스택 설정 영역을 닫는다 */}
       <fieldset className="console-stack-fields" disabled={saving}>{/* 스택 설정 fieldset을 배치한다 */}
-        {registering && <fieldset className="console-vpc-choices">{/* 표시 조건에 맞는 스택 설정 내용만 렌더링한다 */}
-          <legend>연결 방식</legend>{/* ‘연결 방식’ legend를 표시한다 */}
-          <div className="console-vpc-modes">{(['new', 'existing', 'terraform'] as const).map((value) => <label key={value} className="console-vpc-option">{/* 스택 설정 영역을 배치한다 */}
-            <input type="radio" name={id + '-mode'} checked={mode === value} onChange={() => { /* 스택 설정 입력란을 배치한다 */
-              setMode(value); setTemplate(''); resetDiscovery() /* 실행 모드를 새 상태로 갱신한다 */
-            }} />{/* StackRegistryDialog의 처리 범위를 닫는다 */}
-            <strong>{value === 'terraform' ? '일반 Terraform' : value === 'new' ? '새 VPC' : '기존 VPC'}</strong>{/* 값을 강조 문구에 표시한다 */}
-          </label>)}</div>{/* 스택 설정 입력 안내를 닫는다 */}
-        </fieldset>}{/* 스택 설정 fieldset을 닫는다 */}
         <div className="console-stack-fields-identity">{/* 스택 설정 영역을 배치한다 */}
           <label className="console-stack-field">표시 이름
-            <input value={displayName} placeholder={registering ? '예: 개발 환경' : undefined} autoFocus={!registering} /* 1행 스택 설정 입력 안내를 배치한다 · 스택 설정 입력란을 배치한다 */
+            <input value={displayName} placeholder={registering ? '예: 개발 환경' : undefined} autoFocus /* 1행 스택 설정 입력 안내를 배치한다 · 스택 설정 입력란을 배치한다 */
               required onChange={(event) => { setDisplayName(event.currentTarget.value); setError('') }} />{/* 스택 설정에서 사용할 콜백의 입력과 동작을 지정한다 */}
           </label>{/* 스택 설정 입력 안내를 닫는다 */}
           {registering && <label className="console-stack-field">AWS 리전
@@ -259,23 +254,19 @@ function StackRegistryDialog({ task, canHide, onClose, onSaved }: { /* 스택 �
             resetDiscovery(); setDiscoveryRetry((previous) => previous + 1) /* 스택 설정에서 resetDiscovery를 호출한다 */
           }}>VPC 다시 조회</button>}{/* StackRegistryDialog의 처리 단계를 마친다 */}
         </fieldset>}{/* 스택 설정 fieldset을 닫는다 */}
-        {showTemplate && <>{/* 표시 조건에 맞는 스택 설정 내용만 렌더링한다 */}
-          <label className="console-stack-field">{canAttach ? 'Terraform 구성 연결' : 'Terraform 구성'}{/* 스택 설정 입력 안내를 배치한다 */}
+        {task.kind === 'register' && <p className="subtle">Terraform 폴더는 스택을 만든 뒤 인프라 구성에서 선택하세요.</p>}{/* 다음 단계 안내 */}
+        {canAttach && <>{/* 기존 관측 전용 스택의 설정을 보존한다 */}
+          <label className="console-stack-field">Terraform 구성 연결{/* 관측 전용 VPC에 호환 구성을 연결한다 */}
             <select value={template} disabled={!compatible.length} onChange={(event) => { /* 스택 설정 선택 목록을 배치한다 */
               setTemplate(event.currentTarget.value); setError('') /* 템플릿을 새 상태로 갱신한다 */
             }}>{/* StackRegistryDialog의 처리 범위를 닫는다 */}
-              <option value="">{discovering ? '관측 전용' : canAttach && compatible.length ? '관측 전용 유지' /* 스택 설정 선택지를 배치한다 */
-                : compatible.length ? '구성 선택' : templates.error ? '구성 조회 실패' /* 스택 설정 조건이 거짓일 때 사용할 값을 정한다 */
+              <option value="">{compatible.length ? '관측 전용 유지' /* 스택 설정 선택지를 배치한다 */
+                : templates.error ? '구성 조회 실패' /* 스택 설정 조건이 거짓일 때 사용할 값을 정한다 */
                   : templates.values ? '호환 구성 없음' : '구성 불러오는 중'}</option>{/* 스택 설정 조건이 거짓일 때 사용할 값을 정한다 */}
               {compatible.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}{/* compatible를 순서대로 화면에 표시한다 */}
             </select>{/* 스택 설정 선택 목록을 닫는다 */}
           </label>{/* 스택 설정 입력 안내를 닫는다 */}
-          {(discovering || canAttach) && !template /* 표시 조건에 맞는 스택 설정 내용만 렌더링한다 */
-            ? <p className="subtle">관측 전용에서는 기존 AWS 리소스를 조회합니다.</p> /* 스택 설정 조건이 참일 때 사용할 값을 정한다 */
-            : mode === 'terraform' ? <p className="subtle">{compatible.length || !templates.values /* 스택 설정 조건이 거짓일 때 사용할 값을 정한다 */
-              ? '선택한 폴더를 이 스택에 연결합니다. 인프라 구성을 누르면 적용할 변경 사항을 먼저 보여줍니다.' /* 스택 설정 조건이 참일 때 사용할 값을 정한다 */
-              : '관리 VM의 terraform/ 아래에 폴더를 만들고 .tf 또는 .tf.json 파일을 넣은 뒤 이 창을 다시 여세요.'}</p> /* 스택 설정 조건이 거짓일 때 사용할 값을 정한다 */
-            : <p className="subtle">구성 등록 후 인프라 구성에서 운영 Plan을 검토하고 승인합니다.</p>}{/* 스택 설정 조건이 거짓일 때 사용할 값을 정한다 */}
+          {!template && <p className="subtle">관측 전용에서는 기존 AWS 리소스를 조회합니다.</p>}{/* 기존 연결을 유지하는 경우를 설명한다 */}
         </>}{/* 스택 설정에서 여러 요소를 추가 태그 없이 묶는다 */}
       </fieldset>{/* 스택 설정 fieldset을 닫는다 */}
       {catalogError && <div>{/* 표시 조건에 맞는 스택 설정 내용만 렌더링한다 */}
@@ -292,7 +283,7 @@ function StackRegistryDialog({ task, canHide, onClose, onSaved }: { /* 스택 �
           disabled={saving} onClick={() => changeVisibility(stack.stack_id, true)}>목록에서 숨기기</button>}{/* 스택 설정에서 조작을 막을 조건을 지정한다 */}
         <button className="btn btn-outline ops-button" type="button" disabled={saving} onClick={close}>취소</button>{/* ‘취소’ 버튼을 표시한다 */}
         <button className="btn btn-solid ops-button" type="submit" disabled={!canSave || saving} aria-busy={saving}>{/* 스택 설정 작업 버튼을 화면에 배치한다 */}
-          {saving ? '저장 중' : registering ? mode === 'terraform' ? '스택 생성' : discovering ? 'VPC 연결' : 'VPC 등록' : '저장'}{/* 표시 조건에 맞는 스택 설정 내용만 렌더링한다 */}
+          {saving ? '저장 중' : discovering ? 'VPC 연결' : registering ? '스택 생성' : '저장'}{/* 수행할 작업에 맞춰 표시한다 */}
         </button>{/* 스택 설정 버튼을 닫는다 */}
       </footer>{/* 스택 설정 바닥글을 닫는다 */}
     </form>}{/* 스택 설정 입력 양식을 닫는다 */}

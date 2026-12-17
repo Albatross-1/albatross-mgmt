@@ -155,7 +155,7 @@ def sweep_task_definitions(runner: TerraformExecutor):  # 실행기를 받아 EC
 def sweep_registered_stacks():  # ECS 작업 정의 정리에서 sweep_registered_stacks 작업을 처리한다
     if registry := load_stack_registry():  # 등록 정보 조건에 따라 ECS 작업 정의 정리 처리를 나눈다
         for stack in registry.stacks:  # ECS 작업 정의 정리에서 스택을 하나씩 처리한다
-            if stack.vpc_mode == "terraform":  # stack.vpc_mode 값이 비교 기준과 일치하는지 확인한다
+            if stack.vpc_mode in ("pending", "terraform"):  # 팀 VPC를 구성하지 않은 스택의 ECS 리소스는 정리 대상에서 제외한다
                 continue  # 현재 항목을 건너뛰고 다음 항목을 검사한다
             try:  # ECS 작업 정의 정리 작업 중 발생할 예외를 이 범위에서 처리한다
                 sweep_task_definitions(load_runner(stack))  # ECS 작업 정의 정리에서 sweep_task_definitions을 호출한다

@@ -90,3 +90,26 @@ test('hides successful formatted GET and HEAD health probes while preserving fai
   assert.deepEqual(filtered[1], failure)
   assert.equal(source.lines.length, probes.length + remaining.length)
 })
+
+test('Telegraf가 감싼 요청도 정상 헬스체크만 숨기고 실패와 업무 로그 원문은 보존한다', () => {
+  const web = '127.0.0.1 - - [17/Dec/2026:19:48:30 +0900]'
+  const api = '10.0.0.1:5000 - - [2026-12-17 19:48:30.123+09:00]'
+  const messages = [
+    web + ' \\"GET /healthz HTTP/1.1\\" 200 3 \\"-\\" \\"ELB-HealthChecker/2.0\\"',
+    web + ' \\"HEAD /nginx_status?poll=1 HTTP/2\\" 204 0',
+    api + ' \\"GET /api/v1/utils/health-check/ HTTP/1.1\\" 200 OK',
+    'INFO:     127.0.0.1:47126 - \\"GET /api/v1/utils/db-readiness HTTP/1.1\\" 200 OK',
+    web + ' \\"GET /healthz HTTP/1.1\\" 302 Found',
+    api + ' \\"GET /api/v1/utils/health-check/ HTTP/1.1\\" 401 Unauthorized',
+    web + ' \\"GET /nginx_status HTTP/1.1\\" 503 unavailable',
+    api + ' \\"HEAD /api/v1/utils/db-readiness HTTP/1.1\\" 500',
+    web + ' \\"POST /healthz HTTP/1.1\\" 200 OK',
+    web + ' \\"GET /healthz-more HTTP/1.1\\" 200 OK',
+    web + ' \\"GET /?next=/healthz HTTP/1.1\\" 200 OK',
+    'retry \\"GET /healthz HTTP/1.1\\" 200 OK',
+  ]
+  const lines = messages.map((message, index) => ({ id: String(index), message, timestamp: logs.collected_at }))
+  const [visible] = withoutSuccessfulHealthChecks([{ ...logs.sources[0], lines }])
+  assert.deepEqual(visible.lines, lines.slice(4))
+  assert.deepEqual(lines.map(line => line.message), messages)
+})

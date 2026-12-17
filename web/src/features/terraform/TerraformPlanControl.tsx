@@ -41,6 +41,7 @@ export function TerraformPlanControl({ root, stack, active, block, variableEditi
   const dialog = useRef<HTMLDialogElement>(null) /* 렌더링 사이에 대화상자를 보관할 참조를 만든다 */
   const request = useRef<AbortController | null>(null) /* 렌더링 사이에 요청을 보관할 참조를 만든다 */
   const planVersion = useRef(0) /* 렌더링 사이에 계획 버전을 보관할 참조를 만든다 */
+  const firstChoice = stack.vpc_mode === 'pending' /* 첫 적용을 승인할 때까지는 선택을 바꿀 수 있다 */
   const boundFolder = stack.vpc_mode === 'terraform' ? stack.configuration_id ?? null : undefined /* boundFolder 값을 결정할 조건을 비교한다 */
   const planOnOpen = useRef(false) /* 렌더링 사이에 planOnOpen을 보관할 참조를 만든다 */
   const [open, setOpen] = useState(false) /* 열림 여부를 화면 상태로 두고 갱신 함수를 받는다 */
@@ -92,12 +93,16 @@ export function TerraformPlanControl({ root, stack, active, block, variableEditi
         if (useCatalog) { /* useCatalog 조건에 따라 계획 승인 처리를 나눈다 */
           const result = await readTerraform<TerraformConfigurations>(root + '/configurations', { signal }) /* 비동기 작업을 마친 뒤 결과를 받는다 */
           if (controller.signal.aborted) return /* 취소된 요청의 응답이 현재 화면을 바꾸지 않도록 확인한다 */
-          const current = activeConfiguration(result, boundFolder) /* activeConfiguration 호출 결과를 현재 값으로 사용한다 */
+          if (firstChoice && result.configurations?.length === 0) { /* 폴더가 없는 경우와 목록 조회 오류를 구분한다 */
+            setLoadError('선택할 폴더가 없습니다. 관리 VM의 terraform/ 아래에 구성 폴더를 추가하세요.') /* 준비 방법을 안내한다 */
+            return /* 잘못된 폴더로 계획하지 않는다 */
+          } /* 미등록 폴더 안내를 마친다 */
+          const current = activeConfiguration(result, boundFolder, firstChoice) /* 연결된 스택만 기존 구성을 불러온다 */
           if (!current && boundFolder !== undefined) { /* 현재 값이 있는지 확인한다 */
             setLoadError('연결한 Terraform 폴더를 찾을 수 없습니다. 폴더 이름과 구성 파일을 확인하세요.') /* LoadError을 새 상태로 갱신한다 */
             return /* 계획 승인 처리를 여기서 끝낸다 */
           } /* load의 처리 범위를 닫는다 */
-          if (!current) throw new Error('Invalid configuration list') /* 현재 조건이 성립하지 않는 경우를 처리한다 */
+          if (current === undefined) throw new Error('Invalid configuration list') /* 현재 조건이 성립하지 않는 경우를 처리한다 */
           setCatalog(result) /* 카탈로그를 새 상태로 갱신한다 */
           setSelected(current) /* 선택한을 새 상태로 갱신한다 */
         } else { /* 계획 승인에서 앞 조건에 해당하지 않는 경우를 처리한다 */
@@ -117,7 +122,7 @@ export function TerraformPlanControl({ root, stack, active, block, variableEditi
     } /* load의 처리 범위를 닫는다 */
     void load() /* 계획 승인 작업의 결과를 기다리지 않고 다음 처리를 계속한다 */
     return () => controller.abort() /* 이전 계획 승인 요청을 중단한다 */
-  }, [active, attempt, open, root, useCatalog, variableEditing, boundFolder]) /* 계획 승인에서 이 값들이 바뀔 때 동작을 다시 계산한다 */
+  }, [active, attempt, open, root, useCatalog, variableEditing, boundFolder, firstChoice]) /* 계획 승인에서 이 값들이 바뀔 때 동작을 다시 계산한다 */
 
   useEffect(() => { /* 계획 승인 상태와 외부 동작을 동기화한다 */
     if (!visible || !open || !active || !pendingPlan) return /* 표시 여부 조건이 성립하지 않는 경우를 처리한다 */
@@ -278,7 +283,7 @@ export function TerraformPlanControl({ root, stack, active, block, variableEditi
       onClose={() => { planOnOpen.current = false; onReviewChange(false); setOpen(false); discard() }}>{/* onClose를 하위 컴포넌트에 전달한다 */}
       <h3 id="terraform-plan-title">인프라 구성 계획</h3>{/* ‘인프라 구성 계획’ 항목 제목을 표시한다 */}
       <p><strong>{stack.display_name}</strong> · {boundFolder ?? stack.project} · {stack.region}</p>{/* stack.display_name를 문단에 표시한다 */}
-      {useCatalog && !boundFolder && catalog && <TerraformConfigurationSelect configurations={catalog.configurations} value={selected} /* 표시 조건에 맞는 계획 승인 내용만 렌더링한다 */
+      {useCatalog && !boundFolder && catalog && <TerraformConfigurationSelect requireSelection={firstChoice} configurations={catalog.configurations} value={selected} /* 표시 조건에 맞는 계획 승인 내용만 렌더링한다 */
         disabled={busy} onChange={(id) => { /* 계획 승인에서 조작을 막을 조건을 지정한다 */
           discard() /* 계획 승인에서 discard를 호출한다 */
           setSelected(id) /* 선택한을 새 상태로 갱신한다 */
@@ -329,7 +334,7 @@ export function TerraformPlanControl({ root, stack, active, block, variableEditi
           </li>)}{/* 계획 승인 목록 항목을 닫는다 */}
         </ul> : !useCatalog && <p role="status">변경할 AWS 리소스가 없습니다. 승인한 변수 값은 적용이 성공한 뒤 저장됩니다.</p>}{/* 계획 승인 목록을 닫는다 */}
         <p className="console-destroy-state">{configurationChangeCounts(plan.changes)}</p>{/* 계획 승인 문단을 배치한다 */}
-        {boundFolder && 'output_change_count' in plan && Boolean(plan.output_change_count) && /* 표시 조건에 맞는 계획 승인 내용만 렌더링한다 */
+        {(boundFolder || firstChoice) && 'output_change_count' in plan && Boolean(plan.output_change_count) && /* 표시 조건에 맞는 계획 승인 내용만 렌더링한다 */
           <p>Terraform 출력 변경 {plan.output_change_count}개</p>}{/* 계획 승인 문단을 배치한다 */}
         {expired ? <p className="console-destroy-state is-error" role="alert">계획이 만료됐습니다. 계획을 다시 확인하세요.</p> /* 표시 조건에 맞는 계획 승인 내용만 렌더링한다 */
           : Number.isFinite(deadline) ? <p className="console-destroy-state"><Clock3 size={16} aria-hidden="true" />{/* 계획 승인 조건이 거짓일 때 사용할 값을 정한다 */}

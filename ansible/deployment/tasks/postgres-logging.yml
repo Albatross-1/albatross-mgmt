@@ -1,0 +1,30 @@
+---
+# 관리형 구버전에는 log_timezone이 없다. 기존 설정은 그대로 두고 누락된 키만 보충한다.
+- name: 구버전 관리 노드에 한국 시간대 추가
+  ansible.builtin.lineinfile:
+    path: /etc/albatross/db-ha/patroni.yml
+    insertafter: '^    unix_socket_directories: /var/run/postgresql$'
+    line: '    log_timezone: Asia/Seoul'
+  when: (activity_patroni_file.content | b64decode | from_yaml).postgresql.parameters.log_timezone is not defined
+  no_log: true
+
+# log_statement는 CCE가 정한 감사 정책을 유지한다. DB 재시작은 여기서 수행하지 않는다.
+- name: PostgreSQL 실행문과 오류를 바인드 값 없이 비공개 JSON으로 수집
+  ansible.builtin.blockinfile:
+    path: /etc/albatross/db-ha/patroni.yml
+    marker: '    # {mark} ALBATROSS POSTGRES ACTIVITY'
+    insertafter: '^    unix_socket_directories: /var/run/postgresql$'
+    block: |2
+          logging_collector: 'on'
+          log_destination: jsonlog
+          log_directory: /var/log/albatrosspg
+          log_file_mode: '0600'
+          log_filename: 'activity-%M.log'
+          log_rotation_age: 1min
+          log_rotation_size: 0
+          log_truncate_on_rotation: 'on'
+          lc_messages: C
+          log_min_duration_statement: 0
+          log_parameter_max_length: 0
+          log_parameter_max_length_on_error: 0
+  no_log: true

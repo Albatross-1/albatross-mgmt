@@ -47,15 +47,15 @@ AWS 로그인 기본 리전은 `us-east-1`입니다. 인프라 리전은 VPC를 
 
 ### 4. 같은 웹에서 AWS 인프라 구성
 
-1. 새 VM에서는 **운영 현황 → 스택 추가**를 누릅니다. 일반 Terraform은 [폴더 등록 안내](../../terraform/README.md#일반-terraform-폴더-실행)를 참고하세요. 새 VPC라면 표시 이름·리전·Terraform 구성을 선택합니다. 기존 VM은 등록된 스택을 이어서 사용할 수 있습니다.
-2. **인프라 구성 → 계획 확인**을 눌러 선택한 스택과 리전, 생성될 리소스를 검토합니다. **승인하고 적용**을 누르면 백엔드가 연결 계정에서 Terraform을 실행합니다. 설치를 마친 뒤 이 과정은 관리 웹에서 진행합니다.
+1. **운영 현황 → 스택 추가**에서 표시 이름과 AWS 리전을 입력하고 **스택 생성**을 누릅니다. 기존 스택은 다시 등록할 필요 없이 목록에서 선택합니다.
+2. **인프라 구성**에서 팀 구성이나 [일반 Terraform 폴더](../../terraform/README.md#일반-terraform-폴더-실행)를 고릅니다. **계획 확인**을 눌러 스택과 리전, 생성될 리소스를 검토합니다. **승인하고 적용**을 누르면 백엔드가 연결 계정에서 Terraform을 실행합니다. 설치를 마친 뒤 이 과정은 관리 웹에서 진행합니다.
 3. **인프라 구성 완료**가 표시되면 같은 화면의 **실행 기록**과 **AWS 구성도**에서 결과를 확인합니다.
 
 Amazon v2를 쓰려면 **인프라 구성**에서 `target-v2-amazon`을 선택합니다. 관리 Ansible 설치기는 VM 사용자 홈의 `~/.ssh/albatross-amazon.pub`를 우선 사용합니다. 공개키 파일이 없으면 같은 이름의 기존 개인키에서 공개키를 추출하고, 두 파일이 모두 없으면 설치기가 준비한 VM의 기존 워크로드 공개키를 사용합니다. 공개키 사본과 Terraform 입력은 같은 체크아웃의 `terraform/target-v2-amazon` 아래 Git에서 제외된 경로에 준비합니다. 개인키는 원래 위치에 둡니다. 기존 입력에 직접 지정한 SSH 키가 있으면 그 값을 사용합니다.
 
 스택당 EC2 5대와 NAT 게이트웨이, ALB 등을 사용하므로 AWS 요금이 발생합니다. 허용할 ALB 클라이언트 IP가 있으면 첫 AWS 연결 전에 `.env`에 `MGMT_TEAM_EDGE_IPV4_CIDRS`를 쉼표로 구분하여 지정합니다. 기본값은 문서 예제 주소만 허용합니다.
 
-AWS에 이미 VPC가 있으면 **기존 VPC 연결**에서 실제 VPC를 고릅니다. 관측용으로 먼저 연결할 수 있습니다. Terraform 구성을 추가하려면 호환 구성을 선택합니다. 예시 `existing-vpc-security-group`은 기존 VPC에 보안 그룹 하나를 둡니다. 기존 Terraform state 등록과 **서비스 가동·중지** 워커 설정은 [실습 스택 등록](lifecycle.md)을 참고합니다.
+AWS에 이미 VPC가 있으면 **기존 VPC 연결**에서 실제 VPC를 고릅니다. 관측용 VPC에 Terraform 구성을 연결하려면 스택 카드의 연필을 누르고 호환 구성을 선택합니다. 예시 `existing-vpc-security-group`은 기존 VPC에 보안 그룹 하나를 둡니다. 기존 Terraform state 등록과 **서비스 가동·중지** 워커 설정은 [실습 스택 등록](lifecycle.md)을 참고합니다.
 
 웹 등록 목록과 이름은 운영 디렉터리의 `terraform/web-stacks.json`에, 새 스택 상태는 같은 디렉터리 아래 스택별 폴더에 보관합니다. 기존 설치의 `inventory/stacks.json`도 백업에 포함합니다.
 
@@ -85,7 +85,7 @@ MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update
 
 공통 릴리스의 Compose와 이미지를 별도 경로에 준비해 기존 프로젝트에 적용합니다. 설치된 호스트 Ansible 워커도 같은 릴리스의 실행기와 이미지로 갱신합니다. 현재 작업 브랜치와 Terraform·Ansible 소스 마운트, 기존 DB 볼륨과 AWS 연결 및 Terraform 상태를 계속 사용합니다. 단일 Compose로 처음 전환하는 VM은 [기존 설치 전환](team-deploy.md#기존-설치-전환)을 먼저 진행합니다.
 
-이전 업데이트 스크립트를 쓰는 브랜치는 이 설치 도구를 포함한 버전을 한 번 반영합니다. 그 뒤 공통 릴리스 전환에는 사전 `git pull`이 필요 없습니다. 이전 `update`가 `/run/albatross-terraform` 마운트에서 멈추면 아래 명령으로 격리 실행기를 설치한 뒤 `update`를 다시 실행하세요.
+이전 업데이트 스크립트를 쓰는 브랜치는 이 설치 도구를 포함한 버전을 한 번 반영합니다. 그 뒤 공통 릴리스 전환에는 사전 `git pull`이 필요 없습니다. 이전 `update`가 `/run/albatross-terraform` 마운트에서 멈추면 아래 명령으로 호스트 실행기를 설치한 뒤 `update`를 다시 실행하세요.
 
 ```sh
 ansible-playbook -i localhost, -K deploy/ansible/configure-terraform-sandbox.yml
@@ -95,7 +95,7 @@ ansible-playbook -i localhost, -K deploy/ansible/configure-terraform-sandbox.yml
 
 이미 AWS에서 가동 중인 Patroni 스택에 초기 S3 백업과 오전 3시 일정을 추가하려면 [DB 운영 가이드](../../ansible/docs/db-operations.md#patroni의-s3-백업)를 따릅니다. 새 서비스 가동은 VM이 등록한 Ansible 작업 트리나 고정 배포 버전을 사용합니다. 호스트 워커의 최초 등록과 CCE 점검 소스는 [호스트 워커](lifecycle.md#호스트-워커와-ssm-연결)와 [CCE 준비](cce-audit.md)를 참고합니다.
 
-기존 적용본에 외부 모듈이나 지원 목록 밖의 공급자가 있으면 웹 삭제의 호환성을 확인한 뒤 전환하세요. 새 실행기는 해당 구성을 거부하고 마지막 적용 스냅샷과 state를 보존합니다. 해당 구성의 정리는 등록된 state와 마지막 적용본을 확인한 운영자가 VM의 기존 Terraform 작업 절차에서 진행합니다.
+일반 Terraform 폴더는 [호스트 실행기](../../deploy/README.md#terraform-호스트-실행기)에서 공급자와 `local-exec`를 사용합니다. `target-v2-amazon`과 `target-v2-ubuntu`에는 기존 공급자 검사를 유지합니다. 원격 모듈 등 지원하지 않는 구성이 있으면 등록된 state와 마지막 적용본을 보존하고 실행을 중단합니다.
 
 이전 팀 설치에서 실행 대상을 준비한 뒤 **인프라 구성**이 계속 비활성화돼 있으면 [AWS 연결 화면](http://127.0.0.1:8080/setup/aws/)에서 **Terraform 실행 대상 준비**를 누르고 운영 현황을 다시 엽니다.
 

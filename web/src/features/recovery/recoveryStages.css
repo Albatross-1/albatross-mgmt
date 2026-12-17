@@ -1,0 +1,51 @@
+/* 세로축은 직전 관측 이후 경과 시간, 가로축은 표와 같은 순번이다. */
+.sr-chart { margin: 0 18px 10px; container-type: inline-size; font-size: .8125rem; font-variant-numeric: tabular-nums; }
+.sr-chart figcaption { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.sr-chart figcaption span { color: var(--muted); overflow-wrap: anywhere; }
+/* 점은 같은 간격으로 그려 같은 초의 두 이벤트도 각각 선택할 수 있다. */
+.sr-linegraph {
+  --plot-height: 96px; --curve: #cf174c; display: grid; grid-template-columns: auto minmax(0, 1fr);
+  font-size: .75rem; line-height: 1; color: var(--muted);
+}
+.sr-scale { display: flex; flex-direction: column; justify-content: space-between; text-align: end; margin-top: 26px; height: var(--plot-height); }
+.sr-scale span { line-height: 0; }
+.sr-x-scroll { overflow-x: auto; padding: 26px 30px 34px 32px; }
+.sr-plot { position: relative; height: var(--plot-height); }
+.sr-plot svg { position: absolute; width: 100%; height: 100%; inset: 0; overflow: visible; }
+.sr-plot line { stroke: var(--line); stroke-width: 1px; }
+.sr-plot path { stroke: var(--curve); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.sr-point { position: absolute; top: 0; height: 100%; }
+.sr-point button {
+  position: absolute; transform: translate(-50%, -50%); display: grid; place-items: center;
+  inline-size: 29px; block-size: 32px; background: transparent; border: 0; padding: 0; cursor: pointer; color: inherit;
+}
+.sr-point button::before {
+  content: ""; inline-size: 9px; block-size: 9px; border-radius: 50%;
+  background: var(--paper); border: 2px solid var(--curve);
+}
+.sr-point button:is(:hover,:focus-visible,[aria-pressed=true])::before {
+  background: var(--curve); box-shadow: 0 0 0 4px color-mix(in srgb, var(--curve) 15%, transparent);
+}
+.sr-point button[data-unknown]::before { border-style: dashed; border-color: var(--muted); }
+.sr-point button:focus-visible { outline: 2px solid var(--blue); outline-offset: -3px; border-radius: 50%; }
+.sr-point b { position: absolute; bottom: calc(50% + 8px); color: var(--ink); font-size: .75rem; line-height: 1.15; white-space: nowrap; background: var(--paper); padding: 1px 3px; border-radius: 4px; }
+.sr-tick { position: absolute; top: calc(100% + 15px); left: 0; transform: translateX(-50%); }
+.sr-index { display: inline-block; margin-right: 7px; font-variant-numeric: tabular-nums; color: var(--muted); font-size: .75rem; }
+.sr-record .sr-scroll { max-block-size: 13.25rem; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.sr-scroll .incident-table { min-width: 0; border-collapse: separate; border-spacing: 0; }
+.sr-scroll .incident-table :is(th,td) { padding: 7px 10px; }
+.sr-scroll th { position: sticky; top: 0; z-index: 1; box-shadow: inset 0 -1px var(--line); }
+.sr-scroll tr[data-active] { background-color: var(--blue-bg); }
+@container (max-width: 740px) {
+  .sr-chart figcaption { display: grid; min-height: 3em; align-content: start; }
+  .sr-chart figcaption span { font-size: .75rem; }
+}
+@media (max-width: 760px) {
+  .sr-chart { margin-inline: 12px; }
+  .sr-scroll .incident-table td { padding: 0; }
+  .sr-scroll .incident-table tr { padding: 8px 12px; }
+  .sr-record .sr-scroll { max-block-size: 14rem; }
+}
+@media print {
+  .sr-record .sr-scroll { overflow: visible; max-block-size: none; }
+}

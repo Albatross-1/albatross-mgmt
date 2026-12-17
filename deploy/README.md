@@ -2,6 +2,10 @@
 
 [처음 설치하기](../docs/operations/team-install.md) · [릴리스 선택하기](releases/README.md) · [환경변수 예시](.env.example)
 
+## Terraform 호스트 실행기
+
+웹에서 선택한 [Terraform 폴더](../terraform/README.md#일반-terraform-폴더-실행)는 관리 VM에서 실행합니다. 팀 설치와 업데이트는 기존 `albatross-terraform-sandbox.service`와 소켓 이름을 그대로 씁니다. 실행기는 Bubblewrap 없이 설치 계정으로 Terraform을 시작합니다. 웹에서 바꾼 코드도 이 계정의 파일과 도구에 접근합니다.
+
 ## 예시 서비스 시간대
 
 서비스 가동 시 Ansible이 Web·API·DB 서버의 시간대를 한국 시간으로 맞춥니다. 설치된 서비스를 다시 켤 때는 [서버 준비 플레이북](../ansible/deployment/prepare-hosts.yml)에서 시간대 설정만 먼저 실행합니다. 관리 VM의 시간대는 바꾸지 않습니다.

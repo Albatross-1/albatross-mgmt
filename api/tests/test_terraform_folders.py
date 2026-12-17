@@ -10,11 +10,13 @@ from unittest import TestCase, skipUnless
 from unittest.mock import patch
 from uuid import uuid4
 
+from fastapi import BackgroundTasks, HTTPException  # 승인 직후 예약 목록과 요청 거절 사유를 검사한다
 from fastapi.testclient import TestClient
 
 from app.main import app
 from app.stack_state import web_rows
 from app.stacks import selected_stack
+from app.terraform_api import CONFIGURATION_APPROVAL, schedule_run  # 실행기를 시작하지 않고 승인 접수만 검증한다
 from app.terraform_configurations import configuration_modes, validate_sandbox_root
 from app.terraform_execution import ExecutionError, TerraformExecutor, load_runner
 from app.terraform_source_policy import UnsupportedSource
@@ -70,6 +72,125 @@ class FolderStackTests(TestCase):
         self.assertEqual(response.status_code, 201, response.text)
         return response.json()["stack_id"]
 
+    def new_stack(self):  # 새 UI가 보내는 두 필드만으로 등록한다
+        response = self.client.post("/api/stacks", json={"display_name": "개발", "region": "us-west-2"})  # 기본 리전과 다르게 지정한다
+        self.assertEqual(response.status_code, 201, response.text)  # 별도 폴더나 AWS 연결 없이 등록한다
+        item = response.json()  # 자동 생성한 ID와 미구성 상태를 확인한다
+        self.assertEqual((item["vpc_mode"], item["configuration_id"], item["region"]), ("pending", None, "us-west-2"))  # 구성은 나중에 정한다
+        self.assertTrue(item["terraform_available"])  # 첫 계획을 열 수 있어야 한다
+        return item["stack_id"]  # 이후 요청은 같은 ID를 사용한다
+
+    @skipUnless(sys.platform == "linux" and shutil.which("terraform"), "Linux and Terraform required")  # 운영과 같은 상태 잠금을 사용한다
+    def test_pending_registration_and_safety(self):  # 새 등록이 이전 스택의 구성이나 상태를 바꾸지 않는지 확인한다
+        old = self.register()  # 기존 방식으로 폴더를 지정한 스택이다
+        previous = self.workspace / old / "terraform.tfstate"  # 이전 상태의 원본을 저장한다
+        original = previous.read_bytes()  # 직렬화 차이까지 비교한다
+        stack = self.new_stack()  # 같은 환경에 미구성 스택을 추가한다
+        route = f"/api/stacks/{stack}/terraform/"  # 새 스택 전용 요청 경로다
+        for extra in ({"configuration_id": self.folder.name}, {"vpc_id": "vpc-01234567"}):  # 미구성 요청에 연결 정보를 섞지 않는다
+            body = {"display_name": "오류", "region": REGION, **extra}  # 명시적으로 연결 방식을 지정한 이전 API와 구분한다
+            self.assertEqual(self.client.post("/api/stacks", json=body).status_code, 422)  # 잘못된 요청을 거절한다
+        status = self.client.get(route + "execution").json()  # 구성 버튼은 사용할 수 있다
+        self.assertTrue(status["enabled"])  # 새 스택에서 계획 조회를 허용한다
+        self.assertFalse(status["destroy_allowed"])  # 첫 승인 전에는 삭제할 구성이 없다
+        choices = self.client.get(route + "configurations").json()  # 인프라 구성에서 폴더를 조회한다
+        self.assertIsNone(choices["active_configuration_id"])  # 첫 폴더가 임의 선택되지 않는다
+        self.assertEqual({c["id"] for c in choices["configurations"]}, {"example-folder", "other", "team"})  # 기존 VPC 전용 폴더를 뺀다
+        with patch.object(TerraformExecutor, "command", side_effect=AssertionError("실행 금지")):  # CLI에 도달하는 요청은 실패로 본다
+            for action, data in (("destroy", {}), ("apply", {"request_id": str(uuid4())})):  # 승인을 우회하는 요청을 확인한다
+                result = self.client.post(route + action, json=data)  # 임시 저장소에서 차단 여부만 검사한다
+                self.assertEqual(result.status_code, 409, result.text)  # 직접 실행을 차단한다
+            for folder in ("vpc", "default", "worktree", "missing"):  # 목록 밖의 폴더와 내부 별칭은 금지한다
+                result = self.client.post(route + "configuration-plans", json={"configuration_id": folder})  # 임의 입력을 검증한다
+                self.assertEqual(result.status_code, 404, result.text)  # 승인 전에는 올바른 폴더만 고를 수 있다
+        self.assertEqual(previous.read_bytes(), original)  # 기존 스택의 상태는 그대로다
+        self.assertEqual(selected_stack(old).configuration_id, self.folder.name)  # 기존 폴더도 유지된다
+        self.assertNotEqual(selected_stack(old).terraform_lineage, selected_stack(stack).terraform_lineage)  # 상태 계보가 겹치지 않는다
+        current = self.workspace / stack / "terraform.tfstate"  # 미구성 스택의 빈 상태다
+        current.write_text(json.dumps(json.loads(current.read_bytes()) | {"serial": 1}))  # 외부 상태 변경을 재현한다
+        self.assertFalse(self.client.get(route + "execution").json()["enabled"])  # 빈 상태가 아니면 연결을 중단한다
+
+    @skipUnless(sys.platform == "linux" and shutil.which("terraform"), "Linux and Terraform required")  # 실제 Plan은 격리해서 검증한다
+    def test_choose_again_before_approval_and_pass_selected_region(self):  # 동일한 ID로 서로 다른 종류의 폴더를 계획한다
+        start_terraform_sandbox(self, self.root)  # 외부 AWS 자격 증명 없이 테스트 전용 소켓을 쓴다
+        self.enterContext(patch("app.service_lifecycle.service_store", return_value=None))  # 운영 배포 저장소에 접근하지 않는다
+        self.enterContext(patch("app.service_lifecycle.demo_active", return_value=False))  # 모의 장애 저장소도 격리한다
+        self.enterContext(patch.dict(os.environ, AWS_REGION=REGION, AWS_DEFAULT_REGION=REGION))  # VM 기본값은 서울로 둔다
+        stack = self.new_stack()  # 스택 리전은 미국 서부로 지정했다
+        path = self.workspace / stack / "terraform.tfstate"  # 첫 등록 상태를 보존한다
+        original = path.read_bytes()  # 계획 후 바이트 단위로 대조한다
+        plans = f"/api/stacks/{stack}/terraform/configuration-plans"  # 실제 웹의 계획 요청을 사용한다
+        (self.catalog / "team" / "main.tf.json").write_text(json.dumps({  # 관리형 폴더의 변수 전달을 검증한다
+            "variable": {"project": {}, "aws_region": {}},  # 관리 구성이 요구하는 스택별 변수다
+            "resource": {"terraform_data": {"sample": {"input": "${var.aws_region}"}}},  # 외부 공급자 없이 변경 한 건을 만든다
+        }))  # 임시 카탈로그 안에만 기록한다
+        original_command = TerraformExecutor.sandbox_command  # 실행 환경을 검사한 뒤 원래 명령을 그대로 사용한다
+        observed = []  # 실제 계획에 전달된 값만 검증한다
+
+        def capture(executor, context, lock, args, configuration):  # 시스템 호출 직전 전달값을 확인한다
+            self.assertIn(args[0], {"init", "plan", "show"})  # 적용이나 삭제는 실행할 수 없다
+            command, env, output = original_command(executor, context, lock, args, configuration)  # 표준 실행기를 호출한다
+            if args[0] == "plan":  # 계획에 적용한 리전과 변수 전달을 비교한다
+                observed.append((env["AWS_REGION"], env["AWS_DEFAULT_REGION"], env.get("TF_VAR_aws_region"),  # 일반 구성에는 AWS 환경변수만 넘긴다
+                                 "-var=aws_region=us-west-2" in args))  # 관리 구성에서만 명령줄 변수도 덮어쓴다
+            return command, env, output  # 명령을 변경하지 않는다
+
+        self.enterContext(patch.object(TerraformExecutor, "sandbox_command", capture))  # 운영 실행기 대신 테스트 소켓에서만 실행한다
+        for name in (self.folder.name, "team"):  # 일반 폴더를 검토한 뒤 관리형 폴더로 다시 계획한다
+            response = self.client.post(plans, json={"configuration_id": name})  # 계획 생성만 요청한다
+            self.assertEqual(response.status_code, 202, response.text)  # 계획 접수를 확인한다
+            preview = self.client.get(plans + "/" + response.json()["plan_id"]).json()  # 완료된 계획을 읽는다
+            self.assertEqual((preview["status"], preview["configuration_id"]), ("ready", name), preview)  # 선택한 폴더의 결과만 받는다
+            self.assertEqual(preview["changes"][0]["actions"], ["create"])  # 실제 생성 없이 예상 변경을 확인한다
+            self.assertEqual(path.read_bytes(), original)  # 계획으로 state가 바뀌면 안 된다
+            self.assertIsNone(selected_stack(stack).configuration_id)  # 계획 취소나 재선택이 가능해야 한다
+        region = "us-west-2"  # 스택에 저장한 리전이다
+        self.assertEqual(observed, [(region, region, None, False), (region, region, region, True)])  # 두 종류의 전달 차이를 확인한다
+        self.assertEqual(os.environ["AWS_REGION"], REGION)  # 관리 VM의 기본값은 유지한다
+
+    @skipUnless(sys.platform == "linux", "Requires a Linux state lock")  # 저장소 잠금을 임시 디렉터리에서 검증한다
+    def test_first_binding_requires_a_valid_snapshot_and_record(self):  # Terraform을 호출하지 않는 등록부 단위 테스트다
+        self.enterContext(patch("app.terraform_execution.shutil.which", return_value="/bin/false"))  # 실행 바이너리와 분리한다
+        self.enterContext(patch.object(TerraformExecutor, "command", side_effect=AssertionError("CLI 금지")))  # 외부 프로세스를 차단한다
+        self.enterContext(patch("app.service_lifecycle.service_store", return_value=None))  # 운영 저장소에 접근하지 않는다
+        self.enterContext(patch("app.service_lifecycle.demo_active", return_value=False))  # 진행 중인 작업이 없는 조건이다
+        for name, mode in ((self.folder.name, "terraform"), ("team", "new")):  # 두 종류 모두 확인한다
+            stack = self.new_stack()  # 선택 전 상태의 스택을 등록한다
+            runner = load_runner(selected_stack(stack), allow_pending=True)  # 첫 계획을 만드는 실행기다
+            candidate = runner.for_first_folder(name)  # 등록부를 쓰지 않고 검토 대상만 정한다
+            plan_id = uuid4()  # 독립적인 가짜 계획 ID를 발급한다
+            stored = candidate.open_configuration_draft(name, plan_id)  # 빈 상태의 지문을 얻는다
+            stored.preview.status = "ready"  # 격리 검증을 마친 계획을 가정한다
+            stored.preview.expires_at = candidate.plan_expires_at()  # 유효 기간 안에서만 예약을 허용한다
+            stored.isolated = True  # 임시 디렉터리만 사용한다
+            stored.initial_mode = "new" if mode == "terraform" else "terraform"  # 먼저 폴더 유형이 바뀐 사례를 만든다
+            candidate.configuration_plan.write_bytes(b"stub")  # 실제 적용 가능한 바이너리를 만들지 않는다
+            candidate.write_configuration_plan(stored)  # 메타데이터를 저장한다
+            tasks = BackgroundTasks()  # 예약만 관찰하고 실행하지 않는다
+
+            def enqueue():  # 테스트용 이력과 임시 경로에만 접근한다
+                return schedule_run(runner, self.history, plan_id, "apply", tasks, approval=CONFIGURATION_APPROVAL)  # 관리 API의 예약 로직을 검사한다
+
+            with self.assertRaises(HTTPException) as changed:  # 다른 모드로 만든 계획은 거절한다
+                enqueue()  # 잘못된 계획의 연결을 시도한다
+            self.assertEqual(changed.exception.detail["code"], "configuration_changed")  # 폴더 유형 검사를 확인한다
+            stored.initial_mode = mode  # 올바른 계획으로 다시 준비한다
+            candidate.write_configuration_plan(stored)  # 수정을 임시 저장소에 한정한다
+            with patch.object(self.history, "record", side_effect=ValueError), self.assertRaises(HTTPException):  # 접수 실패를 가정한다
+                enqueue()  # 등록부 변경이 남아 있으면 안 된다
+            self.assertIsNone(selected_stack(stack).configuration_id)  # 실패 후 폴더 재선택이 가능해야 한다
+            self.assertFalse(tasks.tasks)  # 앞선 두 실패는 작업을 예약하지 않는다
+            run = enqueue()  # 성공할 때 선택한 폴더를 연결한다
+            self.assertEqual(len(tasks.tasks), 1)  # 작업은 한 건만 예약한다
+            tasks.tasks[0].args[0].close()  # 작업을 실행하지 않고 넘겨받은 파일 잠금만 해제한다
+            registered = selected_stack(stack)  # 저장된 등록부를 새로 읽는다
+            self.assertEqual((registered.vpc_mode, registered.configuration_id), (mode, name))  # 선택한 폴더가 연결된다
+            self.assertEqual(load_runner(registered).verified_state(), stored.state)  # ID와 상태를 다시 만들지 않는다
+            self.assertEqual(enqueue().run_id, run.run_id)  # 동일 요청은 기존 접수를 반환한다
+            self.assertEqual(len(tasks.tasks), 1)  # 중복 작업은 생기지 않는다
+            with self.assertRaisesRegex(ExecutionError, "state_changed"):  # 다른 탭에 열린 미구성 상태를 거부한다
+                runner.reserve()  # 이전 실행기의 잠금 재취득을 차단한다
+
     def test_nginx_links_are_scoped_to_the_registered_state(self):
         # 웹 등록 경로는 실행기 설치 여부를 검사한다. 조회 테스트에는 별도 CLI 설치가 필요 없다.
         tools = self.root / "bin"
@@ -124,13 +245,13 @@ class FolderStackTests(TestCase):
         self.assertEqual(configuration_modes(self.folder), ["terraform"])
 
     @skipUnless(sys.platform == "linux" and shutil.which("terraform"), "Linux and Terraform required")
-    def test_unsupported_backend_and_provisioner_stop_before_init(self):
+    def test_backend_and_remote_exec_stop_before_init(self):
         stack = self.register()
         plans = "/api/stacks/" + stack + "/terraform/configuration-plans"
         self.enterContext(patch.object(TerraformExecutor, "command", side_effect=AssertionError))
         for content, error in (
             ('terraform { backend "s3" {} }', "external_backend_unsupported"),
-            ('resource "null_resource" "x" { provisioner "local-exec" { command = "false" } }',
+            ('resource "null_resource" "x" { provisioner "remote-exec" { inline = ["false"] } }',
              "folder_source_unsupported"),
         ):
             with self.subTest(error=error):
@@ -153,6 +274,47 @@ class FolderStackTests(TestCase):
         lock.write_text('provider "registry.terraform.io/hashicorp/aws" {\n  version = "6.0.0"\n}\n')
         self.assertTrue(runner.requires_aws(self.root))
 
+    def test_custom_providers_and_local_exec_only_in_generic_folders(self):
+        for text in (
+            'terraform { required_providers { edge = { source = "cloudflare/cloudflare" } } }',
+            'provider "tailscale" { api_key = var.api_key }',
+            'resource "cloudflare_record" "app" { provider = edge.example }',
+            'data "tailscale_device" "app" { name = "test" }',
+            'resource "terraform_data" "x" { provisioner "local-exec" { command = "true" } }',
+            'resource "null_resource" "x" { provisioner "local-exec" { when = destroy command = "true" } }',
+            'resource "local_file" "x" { filename = "${path.module}/inventory.yml" }',
+            'resource "local_file" "x" { filename = "inventory.ini" }',
+            'resource "local_file" "x" { filename = "ansible.cfg" }',
+        ):
+            with self.subTest(text=text):
+                (self.folder / "main.tf").write_text(text)
+                validate_sandbox_root(self.folder, terraform_only=True)
+                with self.assertRaises(UnsupportedSource):
+                    validate_sandbox_root(self.folder)
+
+    @skipUnless(sys.platform == "linux" and shutil.which("terraform"), "Linux and Terraform required")
+    def test_web_plan_never_runs_local_exec_or_changes_state(self):
+        start_terraform_sandbox(self, self.root)
+        stack = self.new_stack()
+        state = self.workspace / stack / "terraform.tfstate"
+        original = state.read_bytes()
+        marker = self.root / "must-not-exist"
+        (self.folder / "main.tf").write_text(
+            'variable "label" { type = string }\nresource "terraform_data" "item" {\n'
+            '  input = var.label\n  provisioner "local-exec" {\n'
+            f'    command = "touch {marker}"\n'
+            '  }\n  provisioner "local-exec" {\n    when = destroy\n    command = "false"\n  }\n}\n'
+        )
+        plans = f"/api/stacks/{stack}/terraform/configuration-plans"
+        response = self.client.post(plans, json={"configuration_id": self.folder.name})
+        self.assertEqual(response.status_code, 202, response.text)
+        preview = self.client.get(plans + "/" + response.json()["plan_id"]).json()
+        self.assertEqual(preview["status"], "ready", preview)
+        self.assertEqual(preview["changes"][0]["address"], "terraform_data.item")
+        self.assertFalse(marker.exists())
+        self.assertEqual(state.read_bytes(), original)
+        self.assertIsNone(selected_stack(stack).configuration_id)
+
     def test_folder_providers_and_script_boundary(self):
         source = self.folder / "main.tf"
         source.write_text('resource "random_id" "suffix" { byte_length = 4 }\n'
@@ -163,9 +325,9 @@ class FolderStackTests(TestCase):
             validate_sandbox_root(self.folder)
         for text in ('resource "local_file" "bad" { filename = "/state/terraform.tfstate" }',
                      'resource "local_file" "bad" { filename = "../bad.txt" }',
-                     'resource "null_resource" "x" { provisioner "local-exec" { command = "false" } }',
-                     'module "x" { source = "../other" }', 'data "external" "cmd" {}',
-                     'terraform { required_providers { aws = { source = "other/aws" } } }'):
+                     'resource "null_resource" "x" { provisioner "remote-exec" { inline = ["false"] } }',
+                     'module "x" { source = "../other" }',
+                     'resource "terraform_data" "x" { provisioner "file" { source = "a" } }'):
             source.write_text(text)
             with self.subTest(text=text), self.assertRaises(UnsupportedSource):
                 validate_sandbox_root(self.folder, terraform_only=True)
@@ -179,6 +341,9 @@ class FolderStackTests(TestCase):
         self.assertEqual(runner.scope_variables(), ())
         runner.inspect_plan({"resource_changes": [{"mode": "managed", "type": "aws_vpc",
                             "change": {"after": {}, "actions": ["create"]}}]})
+        runner.inspect_plan({"resource_changes": [{"mode": "managed", "type": "custom_zone",
+                            "provider_name": "registry.terraform.io/example/custom",
+                            "change": {"after": {"region": "global"}, "actions": ["create"]}}]})
         with self.assertRaisesRegex(ExecutionError, "folder_region_mismatch"):
             runner.inspect_plan({"resource_changes": [{"mode": "managed", "type": "aws_vpc",
                                 "change": {"after": {"region": "us-west-2"}, "actions": ["create"]}}]})

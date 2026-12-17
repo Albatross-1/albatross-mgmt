@@ -49,7 +49,7 @@ curl -fsS http://127.0.0.1:8001/api/health
 
 운영 설정과 점검·복구 명령은 [운영 가이드](../docs/operations/api.md)에 있습니다. 모의 장애는 운영 현황에서 고른 한 대에만 실행합니다. 중지 후에는 systemd, Patroni 또는 모니터링 서버의 복구 과정을 관측하고 기록합니다. API는 서비스 중지와 서버 중지의 준비 상태를 따로 확인하고, 시작 직전에 선택한 EC2와 복구 설정을 다시 대조합니다. Web·FastAPI·PostgreSQL 시연에 필요한 SSM 문서와 FIS 템플릿은 [실습 가이드](../docs/operations/failover-demo.md)를 참고하세요. API 계약은 [요구사항 문서](../docs/development/api-requirements.md)에 있습니다.
 
-운영 현황에서 VPC를 추가하고 각 카드의 연필 버튼에서 표시 이름이나 호환 Terraform 연결을 설정할 수 있습니다. 웹 등록의 저장 위치와 기존 VPC 연결 방법은 [팀 설치 가이드](../docs/operations/team-install.md#4-같은-웹에서-aws-인프라-구성)를 참고하세요.
+운영 현황에서 표시 이름과 리전으로 스택을 만듭니다. 기존 VPC는 **기존 VPC 연결**에서 등록합니다. 카드의 연필을 누르면 표시 이름을 바꾸거나 관측 전용 VPC에 호환 구성을 연결할 수 있습니다. 웹 등록의 저장 위치와 기존 VPC 연결 방법은 [팀 설치 가이드](../docs/operations/team-install.md#4-같은-웹에서-aws-인프라-구성)를 참고하세요.
 
 웹에서 인프라를 삭제하면 등록된 DB 백업 S3와 백업 버전은 보존합니다. 보존 버킷은 정리한 인프라의 VPC 구성도에서 빠지고, 삭제 실행 이력에는 백업 보존이 기록됩니다.
 
@@ -57,13 +57,15 @@ V2 Amazon·Ubuntu에서 같은 스택을 다시 구성하면 Plan이 삭제 이�
 
 V2 모니터링 서버를 새로 만들 때 승인한 계획에 `telegram_sync`가 표시되면 관리 API가 [VM의 Telegram 설정](../docs/operations/team-install.md#telegram-알림-설정)을 먼저 SSM에 저장합니다. Terraform에는 SSM 경로만 전달합니다.
 
-Terraform 통합 테스트는 Linux에서 Terraform과 Bubblewrap이 PATH에 있으면 임시 디렉터리에 격리 실행기를 띄웁니다. PostgreSQL이 필요한 테스트를 함께 실행하려면 운영과 분리된 DB의 DSN을 `ALBATROSS_TERRAFORM_TEST_DSN`으로 지정하세요.
+Terraform 통합 테스트는 Linux에서 PATH에 Terraform이 있으면 임시 디렉터리에서 호스트 실행기를 시작합니다. PostgreSQL이 필요한 테스트를 함께 실행하려면 운영과 분리된 DB의 DSN을 `ALBATROSS_TERRAFORM_TEST_DSN`으로 지정하세요.
 
 ## 일반 Terraform 스택
 
-`GET /api/stacks/templates`는 `terraform/` 바로 아래에서 루트 모듈을 찾습니다. 별도 설정 파일이 없는 폴더는 `vpc_modes: ["terraform"]`으로 반환합니다. `POST /api/stacks`에 `vpc_mode: "terraform"`, `configuration_id`, `display_name`, `region`을 보내면 해당 폴더만 사용하는 스택과 빈 state를 만듭니다.
+새 화면은 `POST /api/stacks`에 `display_name`과 `region`만 보냅니다. 서버는 스택 ID와 빈 state를 만들고 `vpc_mode`를 `pending`으로 저장합니다. **인프라 구성**을 열면 `GET /api/stacks/{stack_id}/terraform/configurations`에서 선택 가능한 폴더를 읽습니다. 계획을 다시 만들면 이전 계획은 만료됩니다. 첫 계획을 승인할 때 폴더를 연결하고 같은 state를 사용합니다.
 
-일반 스택도 기존 `configuration-plans`와 `confirm`을 사용합니다. 승인할 때 Plan 만료와 state 변경 여부를 다시 확인합니다. `destroy`는 저장된 적용본을 사용합니다. [입력 파일과 실행 범위](../terraform/README.md#일반-terraform-폴더-실행)를 확인하세요.
+`GET /api/stacks/templates`는 `terraform/` 바로 아래에서 루트 모듈을 찾습니다. 별도 설정 파일이 없는 폴더는 `vpc_modes: ["terraform"]`으로 반환합니다. 기존 클라이언트에서 `POST /api/stacks`에 `vpc_mode: "terraform"`, `configuration_id`, `display_name`, `region`을 보내면 해당 폴더만 사용하는 스택과 빈 state를 만듭니다.
+
+일반 스택의 공급자 선택은 Terraform에 맡깁니다. `local-exec`는 관리 VM의 실행기 계정으로 동작합니다. 일반 스택도 기존 `configuration-plans`와 `confirm`을 사용합니다. 승인할 때 Plan 만료와 state 변경 여부를 다시 확인합니다. `destroy`는 저장된 적용본을 사용합니다. [입력 파일과 실행 범위](../terraform/README.md#일반-terraform-폴더-실행)를 확인하세요.
 
 ## 운영 현황과 관측 API
 
@@ -78,6 +80,8 @@ Terraform 통합 테스트는 Linux에서 Terraform과 Bubblewrap이 PATH에 있
 운영 현황은 `GET /api/stacks/{stack_id}/request-activity`로 최근 5분 동안 각 서버에 들어온 요청을 확인합니다. Web은 페이지 요청, FastAPI는 로그인·회원 가입과 Items 요청을 셉니다. 헬스체크와 정적 파일은 제외합니다. 화면이 자동으로 다시 보낸 요청도 한 건으로 셉니다.
 
 노드 로그 조회에서 `include_health=false`를 지정하면 Loki가 정상 헬스체크를 먼저 걸러낸 뒤 최근 30분 중 최대 200줄을 반환합니다. 실패한 헬스체크는 남습니다. 이 옵션을 생략하면 기존처럼 전체 로그에서 최근 200줄을 읽습니다.
+
+Patroni 노드는 같은 응답의 `database`에 최근 45초 안에 확인한 역할과 WAL 수신·적용 위치를 담습니다. 표본이 오래됐거나 서버가 멈췄다면 현재 역할을 비워 둡니다. `include_health=false`로 요청하면 평상시 역할을 반복하는 문장을 숨깁니다. 상태 표본이나 숨길 문구가 최근 200줄에 포함돼 한도가 찼다면 같은 시간 범위에서 해당 문구를 먼저 제외하고 본문을 다시 읽습니다. 쿼리는 DB 서버에서 입력값을 가린 다음 Loki로 보냅니다. 수집기 테스트에 필요한 `pglast`는 개발 의존성에 포함돼 있습니다.
 
 팀 웹 로그인 프로필 `albatross-team`에서 설치 기본값인 AWS CLI를 쓰면, API가 만료 4분 전부터 임시 자격 증명 갱신을 시도합니다. 만료까지 90초가 남으면 갱신이 끝날 때까지 요청을 기다립니다. 다른 프로필과 직접 지정한 인증 도구에는 SDK 기본 설정을 적용합니다. 다시 로그인하면 새 세션으로 조회합니다.
 

@@ -1,0 +1,87 @@
+---
+# DB 데이터가 있는 디스크에 원문이 쌓이지 않도록 재부팅 때 비워지는 전용 공간만 사용한다.
+- name: 노드마다 다른 postgres 계정 번호 조회
+  ansible.builtin.getent:
+    database: passwd
+    key: postgres
+
+- name: 기존 로그 공간 확인
+  ansible.builtin.stat:
+    path: /var/log/albatrosspg
+    get_checksum: false
+    get_mime: false
+  register: activity_log_dir
+
+- name: 기존 마운트 지점의 연결 상태 확인
+  ansible.builtin.command:
+    argv: [findmnt, -bnr, -o, 'FSTYPE,SIZE', --mountpoint, /var/log/albatrosspg]
+  register: current_log_storage
+  changed_when: false
+  failed_when: current_log_storage.rc not in [0, 1]
+  when: activity_log_dir.stat.exists
+
+# 마운트가 해제돼도 관리 유닛과 비어 있는 전용 경로를 확인한 뒤에만 다시 연결한다.
+- name: 연결이 끊긴 기존 경로가 관리 대상인지 확인
+  when: activity_log_dir.stat.exists and current_log_storage.rc == 1
+  block:
+    - name: 등록된 SQL 로그 전용 유닛 조회
+      ansible.builtin.stat:
+        path: /etc/systemd/system/var-log-albatrosspg.mount
+      register: existing_log_unit
+
+    - name: 다른 파일이 들어 있는 디렉터리나 심볼릭 링크 제외
+      ansible.builtin.assert:
+        that:
+          - activity_log_dir.stat.isdir and not activity_log_dir.stat.islnk
+          - existing_log_unit.stat.isreg | default(false)
+          - existing_log_unit.stat.uid == 0
+        quiet: true
+
+    - name: 숨겨진 파일까지 포함해 비어 있는지 확인
+      ansible.builtin.find:
+        paths: /var/log/albatrosspg
+        file_type: any
+        hidden: true
+      register: existing_log_files
+      failed_when: existing_log_files.matched != 0 or existing_log_files.skipped_paths | length > 0
+
+- name: 재부팅 중에도 PostgreSQL이 접근할 수 있도록 하위 디렉터리 준비
+  ansible.builtin.file:
+    path: /var/log/albatrosspg
+    state: directory
+    owner: postgres
+    group: postgres
+    mode: '0700'
+  when: not activity_log_dir.stat.exists or current_log_storage.rc == 1
+
+- name: 이미 연결된 다른 파일 시스템을 인수하지 않도록 확인
+  ansible.builtin.assert:
+    that:
+      - current_log_storage.stdout.split() == ['tmpfs', '33554432']
+      - activity_log_dir.stat.isdir and not activity_log_dir.stat.islnk
+      - activity_log_dir.stat.pw_name == 'postgres' and activity_log_dir.stat.mode == '0700'
+    quiet: true
+  when: activity_log_dir.stat.exists and current_log_storage.rc == 0
+
+- name: SQL 원문을 최대 32 MiB까지 담는 전용 메모리 파일 시스템 등록
+  ansible.builtin.template:
+    src: templates/var-log-albatrosspg.mount.j2
+    dest: /etc/systemd/system/var-log-albatrosspg.mount
+    owner: root
+    group: root
+    mode: '0644'
+  register: activity_mount_unit
+
+- name: PostgreSQL 시작 전에 전용 공간을 준비하고 재부팅 시 다시 연결
+  ansible.builtin.systemd_service:
+    name: var-log-albatrosspg.mount
+    enabled: true
+    state: started
+    daemon_reload: "{{ activity_mount_unit.changed }}"
+
+- name: 용량 제한이 적용된 tmpfs인지 확인
+  ansible.builtin.command:
+    argv: [findmnt, -bnr, -o, 'FSTYPE,SIZE', --mountpoint, /var/log/albatrosspg]
+  register: activity_storage
+  changed_when: false
+  failed_when: activity_storage.rc != 0 or activity_storage.stdout.split() != ['tmpfs', '33554432']

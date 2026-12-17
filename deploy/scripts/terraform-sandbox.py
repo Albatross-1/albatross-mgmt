@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run a Terraform subprocess with an explicit view of the selected stack."""
+"""기존 Unix 소켓과 스택 잠금을 유지하면서 관리 VM에서 Terraform을 실행한다."""
 
 import argparse
 import array
@@ -9,9 +9,10 @@ from pathlib import Path
 import runpy
 import select
 import socket
-import stat
+import signal
 import struct
 import subprocess
+import tempfile
 import threading
 
 
@@ -19,7 +20,6 @@ ENVIRONMENT = {
     "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_REGION",
     "AWS_DEFAULT_REGION", "TF_VAR_project", "TF_VAR_aws_region", "TF_VAR_aws_account_id",
 }
-STATE_FILES = {"terraform.tfstate", "terraform.tfstate.backup", ".terraform.tfstate.lock.info"}
 COMMANDS = {"init", "plan", "show", "apply", "destroy"}
 FD_COUNT = 8
 
@@ -58,33 +58,74 @@ def mounted_path(container_path, descriptor, mounts):
     raise ValueError("Terraform path differs from its Compose bind mount")
 
 
-def sandbox(settings, args, descriptors, request):
-    mounts = mount_paths(settings)
-    locations = [mounted_path(path, descriptor, mounts)
-                 for path, descriptor in zip(request["paths"], descriptors[:4], strict=True)]
-    command = [
-        settings.bwrap, "--unshare-all", "--share-net", "--die-with-parent", "--new-session", "--cap-drop", "ALL",
-        "--dev", "/dev", "--tmpfs", "/tmp", "--dir", "/home/albatross",
-        "--ro-bind", settings.terraform, "/bin/terraform", "--ro-bind", settings.ca, "/etc/ssl/certs/ca-certificates.crt",
-        "--ro-bind", "/etc/resolv.conf", "/etc/resolv.conf",
-    ]
-    for source, destination in zip(locations, ("/work", "/state", "/exchange", "/cache"), strict=True):
-        command.extend(("--bind", source, destination))
-    state = descriptors[1]
-    for name in os.listdir(state):
-        mode = os.stat(name, dir_fd=state, follow_symlinks=False).st_mode
-        if name in STATE_FILES and stat.S_ISREG(mode):
+def reconnect_provider_cache(data_dir, cache):
+    """기존 스택의 /cache 링크만 현재 스택 전용 캐시로 연결한다."""
+    providers = data_dir / "providers"
+    if not providers.is_dir():
+        return
+    for link in providers.glob("*/*/*/*/*"):
+        if not link.is_symlink():
             continue
-        if stat.S_ISDIR(mode):
-            command.extend(("--tmpfs", f"/state/{name}"))
-        elif stat.S_ISREG(mode):
-            command.extend(("--ro-bind", "/dev/null", f"/state/{name}"))
-        else:
-            raise ValueError("Unexpected file in Terraform state directory")
-    if request["key"]:
-        path = "/opt/albatross/team-terraform.pub"
-        command.extend(("--ro-bind", mounted_path(path, descriptors[4], mounts), path))
-    return [*command, "--chdir", "/work", "--", "/bin/terraform", *args]
+        previous = link.readlink()
+        if not previous.is_relative_to("/cache"):
+            continue
+        relative = link.relative_to(providers)
+        if previous != Path("/cache") / relative:
+            raise ValueError("Unexpected provider link")
+        # 체크아웃의 상위 경로가 바뀌어도 링크를 유지하도록 상대 경로로 바꾼다.
+        with tempfile.TemporaryDirectory(dir=link.parent) as tmp:
+            replacement = Path(tmp) / "host"
+            replacement.symlink_to(os.path.relpath(cache / relative, link.parent))
+            replacement.replace(link)
+
+
+def host_command(settings, args, descriptors, request):
+    mounts = mount_paths(settings)
+    work, state, exchange, cache = (
+        Path(mounted_path(path, descriptor, mounts))
+        for path, descriptor in zip(request["paths"], descriptors[:4], strict=True)
+    )
+    # 이전 API도 같은 경로 토큰을 보낸다. 사용자 변수나 HCL 본문은 치환하지 않는다.
+    plan = str(exchange / "plan")
+    paths = {
+        "-state=/state/terraform.tfstate": f"-state={state / 'terraform.tfstate'}",
+        "-out=/exchange/plan": f"-out={plan}",
+        "/exchange/plan": plan,
+    }
+    command = [settings.terraform, *(paths.get(arg, arg) for arg in args)]
+    data_dir = work / ".albatross-terraform"
+    reconnect_provider_cache(data_dir, cache)
+    env = {key: value for key, value in request["env"].items() if key in ENVIRONMENT}
+    env.update(HOME=str(Path.home()), PATH=f"{os.defpath}:/usr/local/bin:{Path.home()}/.local/bin",
+               TF_DATA_DIR=str(data_dir), TF_CLI_CONFIG_FILE="/dev/null", TF_PLUGIN_CACHE_DIR=str(cache),
+               TF_WORKSPACE="default", TF_IN_AUTOMATION="1", TF_INPUT="0", AWS_EC2_METADATA_DISABLED="true")
+    if settings.ca:
+        env["SSL_CERT_FILE"] = settings.ca
+    if args[0] in {"init", "show"}:
+        for key in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"):
+            env.pop(key, None)
+    elif request["key"] and "TF_VAR_project" in env:
+        # 등록된 Albatross 구성만 팀 공개 키를 사용한다. 사용자 tfvars가 우선한다.
+        key = Path(mounted_path("/opt/albatross/team-terraform.pub", descriptors[4], mounts))
+        env["TF_VAR_ssh_public_key_file"] = str(key)
+        if (work / "team-defaults.tf").is_file():
+            env["TF_VAR_ssh_public_key"] = key.read_text().strip()
+    return command, work, env
+
+
+def stop_group(process):
+    # 웹 연결이 끊기면 Terraform이 시작한 로컬 자식 프로세스도 정리한다.
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+    except ProcessLookupError:
+        return
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
 
 
 def handle(connection, settings):
@@ -105,25 +146,14 @@ def handle(connection, settings):
             arguments = request["args"]
             if not arguments or arguments[0] not in COMMANDS:
                 raise ValueError
-            command = sandbox(settings, arguments, descriptors, request)
-            environment = {key: value for key, value in request["env"].items() if key in ENVIRONMENT}
-            environment.update(HOME="/home/albatross", PATH="/bin", TF_DATA_DIR="/work/.albatross-terraform",
-                               TF_CLI_CONFIG_FILE="/dev/null", TF_PLUGIN_CACHE_DIR="/cache", TF_WORKSPACE="default",
-                               TF_IN_AUTOMATION="1", TF_INPUT="0", AWS_EC2_METADATA_DISABLED="true")
-            if arguments[0] in {"init", "show"}:
-                for key in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"):
-                    environment.pop(key, None)
+            command, work, environment = host_command(settings, arguments, descriptors, request)
             with subprocess.Popen(
-                command, env=environment, stdin=subprocess.DEVNULL,
+                command, cwd=work, env=environment, stdin=subprocess.DEVNULL, start_new_session=True,
                 stdout=descriptors[6], stderr=descriptors[7],
             ) as process:
                 while process.poll() is None:
                     if select.select([connection], [], [], 0.1)[0]:
-                        process.terminate()
-                        try:
-                            process.wait(timeout=5)
-                        except subprocess.TimeoutExpired:
-                            process.kill()
+                        stop_group(process)
                         break
                 connection.sendall(str(process.wait()).encode())
         except (OSError, ValueError, TypeError, KeyError):
@@ -143,8 +173,7 @@ def main():
     locations.add_argument("--deploy", type=Path)
     locations.add_argument("--fixture-root", type=Path)
     parser.add_argument("--terraform", default="/usr/local/bin/terraform")
-    parser.add_argument("--bwrap", default="/usr/bin/bwrap")
-    parser.add_argument("--ca", default="/etc/ssl/certs/ca-certificates.crt")
+    parser.add_argument("--ca")
     args = parser.parse_args()
     with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as listener:
         args.socket.unlink(missing_ok=True)

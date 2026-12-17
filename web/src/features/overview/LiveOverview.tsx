@@ -31,7 +31,7 @@ import { fetchNodeOverview } from '../../observations/metricsData' /* 운영 현
 import { startPolling } from '../../observations/polling' /* 운영 현황에 필요한 polling 모듈을 불러온다 */
 import { nodeRequestActivity } from '../../observations/requestActivity' /* 운영 현황에 필요한 requestActivity 모듈을 불러온다 */
 import { useRequestActivity } from '../../observations/useRequestActivity' /* 운영 현황에 필요한 useRequestActivity 모듈을 불러온다 */
-import { compareAvailabilityZones, computeStatus, isMonitoringWitness, monitoringForNode, serviceObservationsForDisplay, serviceStatus } from '../monitoring/monitoringStatus' /* 운영 현황에 필요한 monitoringStatus 모듈을 불러온다 */
+import { collectorHealthStatus, compareAvailabilityZones, computeStatus, isMonitoringWitness, monitoringForNode, serviceObservationsForDisplay, serviceStatus } from '../monitoring/monitoringStatus' /* 운영 현황에 필요한 monitoringStatus 모듈을 불러온다 */
 import type { DeploymentObservation, MonitoringObservation, NodeStatus, NodeStatuses } from '../monitoring/monitoringStatus' /* monitoringStatus에서 타입 정보만 가져온다 */
 import { useOperationRuns } from '../ansible/OperationRunsPanel' /* 운영 현황에 필요한 OperationRunsPanel 모듈을 불러온다 */
 import { InfrastructureConsole } from '../../InfrastructureConsole' /* 운영 현황에 필요한 InfrastructureConsole 모듈을 불러온다 */
@@ -60,18 +60,19 @@ type InventoryState = { inventory?: AwsInventory; loading: boolean; error?: stri
 type OverviewHeaderState = { stackId?: string; awsVersion: number; inventory?: AwsInventory; loading: boolean } /* 운영 현황에서 사용할 OverviewHeaderState 타입을 정의한다 */
 type LiveOverviewProps = { /* 운영 현황에서 사용할 LiveOverviewProps 타입을 정의한다 */
   active: boolean; stack?: ManagedStack; renderStackSelector: (inventory?: AwsInventory, refresh?: ReactNode) => ReactNode /* 활성 항목에 대응하는 값을 지정한다 */
+  onStackConfigured: () => void /* 첫 적용을 접수한 뒤 스택의 종류를 갱신한다 */
   onAudit: (id: string, scope?: AuditScope) => void /* onAudit 호출에 필요한 인수를 정한다 */
   awsAvailable: boolean; awsVersion: number; awsNotice: ReactNode; operationPrerequisite?: OperationGuidance /* AWS 가용 항목에 대응하는 값을 지정한다 */
 } /* LiveOverviewProps의 처리 범위를 닫는다 */
 
-export function LiveOverview({ active, stack, renderStackSelector, onAudit, awsAvailable, awsVersion, awsNotice, operationPrerequisite }: LiveOverviewProps) { /* 운영 현황의 LiveOverview를 화면에 구성한다 */
+export function LiveOverview({ onStackConfigured, active, stack, renderStackSelector, onAudit, awsAvailable, awsVersion, awsNotice, operationPrerequisite }: LiveOverviewProps) { /* 운영 현황의 LiveOverview를 화면에 구성한다 */
   const stackId = stack?.stack_id /* 운영 현황의 스택 ID를 정한다 */
   const [refreshRequest, setRefreshRequest] = useState(0) /* refreshRequest을 화면 상태로 두고 갱신 함수를 받는다 */
   const [header, setHeader] = useState<OverviewHeaderState>() /* 헤더를 화면 상태로 두고 갱신 함수를 받는다 */
   const current = awsAvailable && header?.stackId === stackId && header?.awsVersion === awsVersion ? header : undefined /* 현재 값을 결정할 조건을 비교한다 */
   const inventory = current?.inventory /* 운영 현황의 인벤토리를 정한다 */
   const region = stack?.region || inventory?.region /* 리전 값을 결정할 조건을 비교한다 */
-  const terraformOnly = stack?.vpc_mode === 'terraform' /* terraformOnly 값을 결정할 조건을 비교한다 */
+  const terraformOnly = stack?.vpc_mode === 'terraform' || stack?.vpc_mode === 'pending' /* terraformOnly 값을 결정할 조건을 비교한다 */
   const loading = current?.loading ?? !terraformOnly /* 운영 현황의 로딩 여부를 정한다 */
   const refresh = awsAvailable && <button className="btn btn-outline ops-button inventory-refresh" type="button" /* refresh 값을 결정할 조건을 비교한다 */
     disabled={loading} aria-busy={loading} title={terraformOnly ? 'Terraform 실행 기록 새로고침' : 'AWS 구성 새로고침'} onClick={() => setRefreshRequest((previous) => previous + 1)}>{/* 운영 현황에서 조작을 막을 조건을 지정한다 */}
@@ -85,7 +86,8 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit, awsA
           <h1 tabIndex={-1}>운영 현황</h1>{/* ‘운영 현황’ 화면 제목을 표시한다 */}
           <p className="console-overview-meta">{/* 운영 현황 문단을 배치한다 */}
             {region && <span>{region === 'ap-northeast-2' && '서울 리전 · '}<code>{region}</code></span>}{/* 표시 조건에 맞는 운영 현황 내용만 렌더링한다 */}
-            {terraformOnly && <span>일반 Terraform · <code>{stack.configuration_id}</code></span>}{/* 표시 조건에 맞는 운영 현황 내용만 렌더링한다 */}
+            {stack?.vpc_mode === 'pending' && <span>Terraform 폴더 미선택</span>}{/* 첫 승인 전에는 연결된 폴더가 없다 */}
+            {stack?.vpc_mode === 'terraform' && <span>일반 Terraform · <code>{stack.configuration_id}</code></span>}{/* 연결된 일반 폴더만 표시한다 */}
             {awsAvailable && !terraformOnly && <>{/* 표시 조건에 맞는 운영 현황 내용만 렌더링한다 */}
               <span className="console-overview-interval">{/* 운영 현황 문구를 배치한다 */}
                 <span className="visually-hidden">자동 조회 주기 </span>{provisioningPollInterval / 1000}초
@@ -99,7 +101,7 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit, awsA
       </header>{/* 운영 현황 머리글을 닫는다 */}
       {renderStackSelector(inventory, refresh)}{/* renderStackSelector을 LiveOverview 처리에 사용한다 */}
       {awsNotice}{/* AWS 안내를 화면에 표시한다 */}
-      <LiveOverviewContent key={stackId ?? ''} active={active} stack={stack} onAudit={onAudit} awsAvailable={awsAvailable} awsVersion={awsVersion} /* 운영 현황에서 LiveOverviewContent을 렌더링한다 */
+      <LiveOverviewContent onStackConfigured={onStackConfigured} key={stackId ?? ''} active={active} stack={stack} onAudit={onAudit} awsAvailable={awsAvailable} awsVersion={awsVersion} /* 운영 현황에서 LiveOverviewContent을 렌더링한다 */
         operationPrerequisite={operationPrerequisite} refreshRequest={refreshRequest} onHeaderChange={setHeader} />{/* operationPrerequisite를 하위 컴포넌트에 전달한다 */}
     </div> /* 운영 현황 영역을 닫는다 */
   ) /* LiveOverview의 인수 구성을 마친다 */
@@ -107,11 +109,11 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit, awsA
 
 const emptyInventory: InventoryState = { loading: true } /* 운영 현황의 비어 있는 인벤토리를 정한다 */
 
-function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion, operationPrerequisite, refreshRequest, onHeaderChange }: Omit<LiveOverviewProps, 'renderStackSelector' | 'awsNotice'> & { /* 선택한 스택의 인벤토리와 관측값을 구성도에 연결한다 */
+function LiveOverviewContent({ onStackConfigured, active, stack, onAudit, awsAvailable, awsVersion, operationPrerequisite, refreshRequest, onHeaderChange }: Omit<LiveOverviewProps, 'renderStackSelector' | 'awsNotice'> & { /* 선택한 스택의 인벤토리와 관측값을 구성도에 연결한다 */
   refreshRequest: number; onHeaderChange: (state: OverviewHeaderState) => void /* refreshRequest 항목에 대응하는 값을 지정한다 */
 }) { /* LiveOverviewContent의 처리 단계를 마친다 */
   const stackId = stack?.stack_id /* 운영 현황의 스택 ID를 정한다 */
-  const terraformOnly = stack?.vpc_mode === 'terraform' /* terraformOnly 값을 결정할 조건을 비교한다 */
+  const terraformOnly = stack?.vpc_mode === 'terraform' || stack?.vpc_mode === 'pending' /* terraformOnly 값을 결정할 조건을 비교한다 */
   const [selectedResource, setSelection] = useState<ResourceSelection>() /* 선택한 리소스를 화면 상태로 두고 갱신 함수를 받는다 */
   const [cache, setCache] = useState<{ version: number; value: InventoryState }>() /* 캐시를 화면 상태로 두고 갱신 함수를 받는다 */
   const state = awsAvailable && cache?.version === awsVersion ? cache.value : emptyInventory /* 상태 값을 결정할 조건을 비교한다 */
@@ -145,7 +147,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
   const readInfrastructure = !terraformOnly && (active || verifyInBackground) /* readInfrastructure 값을 결정할 조건을 비교한다 */
   // Resolve the inventory and first run summary before reading the same topology twice.
   const terraformActive = terraformRunActive(terraform.run) /* terraformRunActive 호출 결과를 Terraform 활성 값으로 사용한다 */
-  const folderReady = terraformOnly && active && terraform.loaded && !terraform.error && !terraformActive && !applyPending /* 폴더 준비 여부 값을 결정할 조건을 비교한다 */
+  const folderReady = stack?.vpc_mode === 'terraform' && active && terraform.loaded && !terraform.error && !terraformActive && !applyPending /* 폴더 준비 여부 값을 결정할 조건을 비교한다 */
     && (!terraform.run || (terraform.run.status === 'succeeded' && terraformOperation(terraform.run) === 'apply')) /* terraform.run 조건도 함께 만족해야 한다 */
   const knownScope = Boolean(state.inventory || state.error) && terraform.loaded /* knownScope 값을 결정할 조건을 비교한다 */
   const expected = useExpectedTopology(stackId, folderReady || (readInfrastructure && awsAvailable && terraformAvailable && knownScope), /* 운영 현황에서 예상을 관리할 훅을 호출한다 */
@@ -186,6 +188,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
   const viewTerraformConsole = () => setConsoleRequest((previous) => previous + 1) /* 운영 현황에서 사용할 viewTerraformConsole 함수를 정의한다 */
 
   function acceptTerraform(run: TerraformRun, action: TerraformAction) { /* 실행, 작업을 받아 운영 현황의 acceptTerraform 작업을 처리한다 */
+    if (action === 'apply' && stack?.vpc_mode === 'pending') onStackConfigured() /* 첫 승인으로 연결된 폴더에 맞춰 운영 항목을 표시한다 */
     terraform.track(run) /* 운영 현황에서 track을 호출한다 */
     setOwnedTerraform({ id: run.run_id, action }) /* OwnedTerraform을 새 상태로 갱신한다 */
     notify({ id: 'terraform:' + run.run_id, title: terraformActionLabel[action] + ' 접수', /* 운영 현황에서 notify를 호출한다 */
@@ -384,7 +387,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
       <TerraformProgress inventory={inventory} run={terraform.run} progress={progress} status={terraformAvailable ? progressStatus : undefined} /* 운영 현황에서 TerraformProgress을 렌더링한다 */
         working={working} albObservationError={Boolean(albStructure.error)} /* working을 하위 컴포넌트에 전달한다 */
         showStages={!terraformOnly && awsAvailable && terraformAvailable && Boolean(stack || inventory && (!inventory.vpc || provisioning))} /* showStages을 하위 컴포넌트에 전달한다 */
-        controls={awsAvailable && terraformAvailable && stack && <TerraformSourceControl key={stack.stack_id} stack={stack} active={active} />} /* controls을 하위 컴포넌트에 전달한다 */
+        controls={awsAvailable && terraformAvailable && stack && stack.vpc_mode !== 'pending' && <TerraformSourceControl key={stack.stack_id} stack={stack} active={active} />} /* controls을 하위 컴포넌트에 전달한다 */
         actions={<TerraformActions key={stack?.stack_id} stack={stack} refresh={refreshRequest} active={active} run={terraform.run} serviceBusy={serviceBusy} /* 작업 목록을 하위 컴포넌트에 전달한다 */
           prerequisite={operationPrerequisite ?? (terraformAvailable ? undefined : operationGuidance('stack_observation_only'))} /* prerequisite를 하위 컴포넌트에 전달한다 */
           onRun={acceptTerraform} onApplyPending={setApplyPending} onPlanningChange={setPlanPending} onBusyChange={onTerraformBusy} /* onRun을 하위 컴포넌트에 전달한다 */
@@ -408,7 +411,12 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
         })} /* LiveOverviewContent의 처리 범위를 닫는다 */
       />}{/* LiveOverviewContent의 처리 범위를 닫는다 */}
       {inventory?.vpc ? ( /* 표시 조건에 맞는 운영 현황 내용만 렌더링한다 */
-        <OverviewWorkbench selection={selection} detailTitle={witness ? 'EC2 상세' : undefined} onClose={closeDetails} map={<ArchitectureMap inventory={inventory} traffic={mapTraffic} backup={backup} /* 운영 현황에서 OverviewWorkbench을 렌더링한다 */
+        <OverviewWorkbench selection={selection} detailTitle={witness ? 'EC2 상세' : undefined} /* 투표 전용 서버는 EC2 상세로 구분한다 */
+          selectedNode={instance && { /* 상세와 구성도에서 같은 서버를 가리킨다 */
+            name: instance.name || instance.id, /* 이름 태그가 없으면 인스턴스 ID를 쓴다 */
+            workloads: workloads.length || witness ? workloads : ['EC2'], /* 확인된 서비스가 없으면 EC2로 표시하고 투표 노드는 제목과 중복을 피한다 */
+          }} /* 선택한 서버가 사라지면 이전 이름도 지운다 */
+          onClose={closeDetails} map={<ArchitectureMap inventory={inventory} traffic={mapTraffic} backup={backup} /* 운영 현황에서 OverviewWorkbench을 렌더링한다 */
           serviceNamesByNode={serviceNamesByNode} databaseLinks={databaseLinks} /* serviceNamesByNode를 하위 컴포넌트에 전달한다 */
           selection={selection} onSelect={setSelection} nodeStatus={statusFor} nodeRequests={requestsFor} />}>{/* 선택 정보를 하위 컴포넌트에 전달한다 */}
           {selection?.kind === 'node' ? <>{/* 표시 조건에 맞는 운영 현황 내용만 렌더링한다 */}
@@ -429,9 +437,10 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
             </InstanceDetails>{/* 운영 현황 InstanceDetails을 닫는다 */}
             {active && instance && !witness && <Fragment key={instance.id}>{/* 표시 조건에 맞는 운영 현황 내용만 렌더링한다 */}
               <ServerMetrics nodeId={instance.id} load={loadNodeOverview} refreshMs={healthPollInterval} /* 운영 현황에서 ServerMetrics을 렌더링한다 */
+                collectorStatus={instance.role === 'monitoring' ? undefined : collectorHealthStatus(nodeServices)} /* 호스트 지표에는 별도의 수집기 판정을 붙이지 않는다 */
                 availabilityZone={instance.availability_zone} monitoringNode={instance.role === 'monitoring'} />{/* 가용 영역을 하위 컴포넌트에 전달한다 */}
               {stackId && <NodeLogsPanel stackId={stackId} /* 표시 조건에 맞는 운영 현황 내용만 렌더링한다 */
-                node={{ id: instance.id, name: instance.name }} availabilityZone={instance.availability_zone} />}{/* 노드를 하위 컴포넌트에 전달한다 */}
+                node={{ id: instance.id, name: instance.name, database: role === 'db' || role === 'db_standby' }} availabilityZone={instance.availability_zone} />}{/* 노드를 하위 컴포넌트에 전달한다 */}
             </Fragment>}{/* 운영 현황 Fragment을 닫는다 */}
           </> : selection && <>{/* 운영 현황에서 여러 요소를 추가 태그 없이 묶는다 */}
             <NetworkInspector selection={selection} inventory={inventory} traffic={mapTraffic} backup={backup} onSelect={setSelection} />{/* 운영 현황에서 NetworkInspector을 렌더링한다 */}

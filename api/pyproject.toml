@@ -12,7 +12,7 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["httpx>=0.28,<1"]
+dev = ["httpx>=0.28,<1", "pglast==6.17"]
 ops = [
     "ansible-core>=2.19,<2.20",
 ]

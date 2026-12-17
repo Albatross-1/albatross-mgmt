@@ -24,7 +24,8 @@ function formatProcessMetric({ latest, unit }: ProcessMetric) { /* 서버 지표
     ? formatMetric(Number((latest / 2 ** 20).toFixed(2)), 'MiB') : formatMetric(latest, unit) /* 서버 지표 조건이 참일 때 사용할 값을 정한다 */
 } /* formatProcessMetric의 처리 범위를 닫는다 */
 
-export function ServerMetrics({ nodeId, load, refreshMs, paused, availabilityZone, monitoringNode }: { /* 서버 지표의 ServerMetrics을 화면에 구성한다 */
+export function ServerMetrics({ nodeId, load, refreshMs, paused, availabilityZone, monitoringNode, collectorStatus }: { /* 서버 지표의 ServerMetrics을 화면에 구성한다 */
+  collectorStatus?: ResourceStatus /* 선택한 서버에서 실제로 확인한 수집기 상태만 받는다 */
   nodeId: string; load: MetricsLoader; refreshMs?: number; paused?: boolean; availabilityZone?: string | null; monitoringNode?: boolean /* 노드 ID 항목에 대응하는 값을 지정한다 */
 }) { /* ServerMetrics의 처리 단계를 마친다 */
   const [result, setResult] = useState<{ snapshot?: MetricsSnapshot; error?: string }>({}) /* 결과를 화면 상태로 두고 갱신 함수를 받는다 */
@@ -53,7 +54,10 @@ export function ServerMetrics({ nodeId, load, refreshMs, paused, availabilityZon
   const hostStatus = state === 'not_monitored' && snapshot?.monitoring?.reason === 'no_host_exporter' /* 호스트 상태 값을 결정할 조건을 비교한다 */
     ? { ...monitoringStatus.not_monitored, label: '호스트 지표 수집 대상 아님' } : state && monitoringStatus[state] /* 서버 지표 조건이 참일 때 사용할 값을 정한다 */
   return <section className="console-node-metrics" aria-label="선택한 서버 지표">{/* 서버 지표 구역을 배치한다 */}
-    <h3>{monitoringNode ? '호스트 지표' : '서버 지표'}{availabilityZone && <code className="console-metric-zone">{availabilityZone}</code>}</h3>{/* 서버 지표 항목 제목을 배치한다 */}
+    <header className="inspector-metric-heading">{/* 지표 제목과 수집기 상태를 한 줄에 배치한다 */}
+      <h3>{monitoringNode ? '호스트 지표' : '서버 지표'}{availabilityZone && <code className="console-metric-zone">{availabilityZone}</code>}</h3>{/* 지표가 수집된 가용 영역을 표시한다 */}
+      {collectorStatus && <span className="inspector-collector">지표 수집기<ResourceMark status={collectorStatus} /></span>}{/* 차트에 값이 남아 있어도 실제 응답 상태를 표시한다 */}
+    </header>{/* 차트가 로드되기 전에도 수집기 상태를 확인할 수 있다 */}
     {paused ? <p className="console-inline-empty">수집된 지표 없음</p> /* 표시 조건에 맞는 서버 지표 내용만 렌더링한다 */
       : regionFailure ? <MetricsStatus status={monitoringStatus.unavailable} detail={result.error} /> /* 서버 지표 조건이 거짓일 때 사용할 값을 정한다 */
       : chartAvailable ? <Suspense fallback={<MetricsLoading />}>{/* 서버 지표 조건이 거짓일 때 사용할 값을 정한다 */}

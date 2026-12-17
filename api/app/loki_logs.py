@@ -9,6 +9,10 @@ from urllib.parse import urlencode  # urllib.parse에서 urlencode를 가져온�
 from pydantic import BaseModel, Field  # pydantic에서 BaseModel, Field를 가져온다
 
 from .az_monitoring import AzMonitoring, QUERY_ERRORS, query_error  # az_monitoring에서 AzMonitoring 등 3개 이름을 가져온다
+from .observations.postgres_activity import (
+    DB_ROLES, IDLE_FILTER, SAMPLE_TTL, STATE_FILTER, UNIT, DatabaseActivity, activity_line,
+    patroni_idle, read_state,
+)
 from .inventory import Instance  # inventory에서 Instance를 가져온다
 from .prometheus_ssm import MonitoringStatus, UnixQuery  # prometheus_ssm에서 MonitoringStatus, UnixQuery를 가져온다
 from .service_logs import LogLine, LogSource  # service_logs에서 LogLine, LogSource를 가져온다
@@ -18,13 +22,14 @@ LOOKBACK_SECONDS = 30 * 60  # Loki 로그의 LOOKBACK_SECONDS을 정한다
 NANOSECONDS = 1_000_000_000  # Loki 로그의 NANOSECONDS을 정한다
 LogStatus = Literal["observed", "preparing", "unavailable", "permission_denied", "not_monitored"]  # 지정한 위치에서 로그 상태를 읽는다
 
-# Match the request field of Nginx combined and Uvicorn access logs, not referrers or tracebacks.
-# These expressions also run in Loki (RE2), before its line limit.
-ACCESS_PREFIX = r'^(message=")?(\S+ \S+ \S+ \[[^]]+\] |(INFO:\s+)?\S+ - )"'  # Loki 로그의 접속 접두사를 정한다
-SUCCESSFUL_CHECK = re.compile(  # SUCCESSFUL_CHECK 검사에 쓸 정규식을 미리 컴파일한다
-    ACCESS_PREFIX + r'(GET|HEAD) /(healthz|nginx_status|api/v1/utils/(health-check|db-readiness))/?'  # 접속 접두사를 Loki 로그 처리에 사용한다
-    r'(\?[^ "\s]*)? HTTP/[0-9.]+" 2[0-9]{2}(\s|$)'  # HTTP을 Loki 로그 처리에 사용한다
-)  # Loki 로그의 인수 구성을 마친다
+# Loki(RE2)와 API가 같은 요청 필드를 판별한다. 로그 본문은 그대로 둔다.
+ACCESS_QUOTE = r'\\?"'  # 원본의 큰따옴표와 Telegraf가 역슬래시를 붙인 큰따옴표를 모두 읽는다.
+ACCESS_PREFIX = r'^(message=")?(\S+ \S+ \S+ \[[^]]+\] |(INFO:\s+)?\S+ - )' + ACCESS_QUOTE  # Nginx와 Uvicorn의 요청 시작
+ACCESS_STATUS_PREFIX = r'(\?[^"\s]*)? HTTP/[0-9]+(\.[0-9]+)?' + ACCESS_QUOTE + ' '  # 쿼리와 HTTP 버전 뒤에 상태 코드가 온다.
+SUCCESSFUL_CHECK = re.compile(  # 최근 200줄을 고르기 전에 Loki에서 정상 응답만 제외한다.
+    ACCESS_PREFIX + r'(GET|HEAD) /(healthz|nginx_status|api/v1/utils/(health-check|db-readiness))/?'  # 점검 경로 네 개만 허용한다.
+    + ACCESS_STATUS_PREFIX + r'2[0-9]{2}(\s|$)'  # 리다이렉트와 실패 응답은 남긴다.
+)
 
 
 class NodeLogs(BaseModel):  # Loki 로그 요청이나 응답에서 NodeLogs을 검증할 기준을 정한다
@@ -35,6 +40,7 @@ class NodeLogs(BaseModel):  # Loki 로그 요청이나 응답에서 NodeLogs을 
     status: LogStatus  # 상태 필드의 자료형을 지정한다
     reason: str | None = None  # 사유 값이 아직 없음을 나타낸다
     collected_at: datetime  # 수집 시각 필드의 자료형을 지정한다
+    database: DatabaseActivity | None = None  # 선택한 DB의 최신 실측 역할과 복제 위치
     sources: list[LogSource] = Field(default_factory=list)  # sources 필드의 허용값과 기본 동작을 지정한다
 
 
@@ -106,20 +112,89 @@ def query_entries(endpoint: UnixQuery, nodes: list[Instance], project: str, end:
     return rows, received == limit  # Loki 로그의 조건 충족 여부를 반환한다
 
 
-def query_node_logs(endpoint: UnixQuery, node: Instance, project: str, end: datetime, *,  # 엔드포인트, 노드를 받아 Loki 로그의 query_node_logs 작업을 처리한다
-                    include_health: bool = True) -> list[LogSource]:  # include_health 값을 결정할 조건을 비교한다
-    hide = not include_health and node.role in {"web", "api"}  # hide 값을 결정할 조건을 비교한다
-    pipeline = " !~ " + json.dumps(SUCCESSFUL_CHECK.pattern) if hide else ""  # pipeline를 JSON 문자열로 직렬화한다
-    entries, _ = query_entries(endpoint, [node], project, end, pipeline=pipeline, seconds=LOOKBACK_SECONDS, limit=LOG_LIMIT)  # entries, _를 결과에서 나누어 받는다
-    grouped: dict[str, list[LogLine]] = {}  # grouped 항목을 모을 빈 공간을 준비한다
-    for entry in sorted(entries, key=lambda item: item.ns):  # Loki 로그에서 항목을 하나씩 처리한다
-        if hide and SUCCESSFUL_CHECK.match(entry.message):  # hide 조건에 따라 Loki 로그 처리를 나눈다
-            continue  # 현재 항목을 건너뛰고 다음 항목을 검사한다
-        grouped.setdefault(entry.stream, []).append(entry.log_line())  # Loki 로그에서 setdefault을 호출한다
-    return [  # Loki 로그 처리 결과를 호출부에 반환한다
-        LogSource(node=node.name or node.id, node_id=node.id, stream=stream, status="ok", lines=lines)  # Loki 로그에서 LogSource를 호출한다
-        for stream, lines in sorted(grouped.items())  # Loki 로그에서 stream, lines을 하나씩 처리한다
-    ]  # query_node_logs의 값 구성을 마친다
+def latest_database(entries: list[LokiEntry], end: datetime) -> DatabaseActivity | None:
+    # 구버전의 Patroni 문장은 역할만 보여준다. 새 수집기의 실패를 과거 리더 기록으로 덮지 않는다.
+    fallback = None
+    for entry in reversed(entries):
+        observed = datetime.fromtimestamp(entry.ns / NANOSECONDS, UTC)
+        if end - observed > SAMPLE_TTL:
+            break
+        if entry.stream == UNIT:
+            state = read_state(entry.message, observed)
+            if state:
+                return state
+        elif fallback is None and (role := patroni_idle(entry.stream, entry.message)):
+            fallback = DatabaseActivity(role=role, observed_at=observed)
+    return fallback
+
+
+def database_log_entries(endpoint: UnixQuery, node: Instance, project: str, end: datetime, *,
+                         include_health: bool) -> tuple[list[LokiEntry], DatabaseActivity | None]:
+    entries, full = query_entries(endpoint, [node], project, end, pipeline="", seconds=LOOKBACK_SECONDS, limit=LOG_LIMIT)
+    entries.sort(key=lambda item: item.ns)
+    database = latest_database(entries, end) if node.state == "running" else None
+    if not full:
+        return entries, database
+
+    if node.state == "running" and (database is None or database.sql_logging is None):
+        # SQL이 많아 상태 표본이 밀렸을 때만 같은 서버의 최신 상태를 따로 읽는다.
+        try:
+            states, _ = query_entries(endpoint, [node], project, end, pipeline=' |= "ALBPG_STATE "',
+                                      seconds=int(SAMPLE_TTL.total_seconds()), limit=8)
+            database = latest_database(sorted(states, key=lambda item: item.ns), end) or database
+        except QUERY_ERRORS:
+            pass  # 역할 조회가 실패해도 이미 읽은 SQL은 표시한다.
+
+    # 숨겨지는 표본이 200행을 차지했다면 같은 시간 범위에서 먼저 걸러낸 뒤 본문을 다시 읽는다.
+    def hidden(item: LokiEntry) -> bool:
+        if item.stream == UNIT:
+            return item.message.startswith("ALBPG_STATE ")
+        return not include_health and patroni_idle(item.stream, item.message) is not None
+
+    if any(map(hidden, entries)):
+        pipeline = " !~ " + json.dumps(STATE_FILTER)
+        if not include_health:
+            pipeline += " !~ " + json.dumps(IDLE_FILTER)
+        try:
+            rows, _ = query_entries(endpoint, [node], project, end, pipeline=pipeline,
+                                    seconds=LOOKBACK_SECONDS, limit=LOG_LIMIT)
+        except QUERY_ERRORS:
+            # 첫 응답에 실제 기록이 있다면 보존한다. 전부 숨김 대상일 때는 빈 조회로 오인하지 않는다.
+            if all(map(hidden, entries)):
+                raise
+        else:
+            entries = sorted(rows, key=lambda item: item.ns)
+    return entries, database
+
+
+def query_node_logs(endpoint: UnixQuery, node: Instance, project: str, end: datetime, *,
+                    include_health: bool = True) -> tuple[list[LogSource], DatabaseActivity | None]:
+    hide = not include_health and node.role in {"web", "api"}
+    is_db = node.role in DB_ROLES
+    database = None
+    if is_db:
+        entries, database = database_log_entries(endpoint, node, project, end, include_health=include_health)
+    else:
+        pipeline = " !~ " + json.dumps(SUCCESSFUL_CHECK.pattern) if hide else ""
+        entries, _ = query_entries(endpoint, [node], project, end, pipeline=pipeline, seconds=LOOKBACK_SECONDS, limit=LOG_LIMIT)
+        entries.sort(key=lambda item: item.ns)
+    grouped: dict[str, list[LogLine]] = {}
+    for entry in entries:
+        if hide and SUCCESSFUL_CHECK.match(entry.message):
+            continue
+        if is_db and not include_health and patroni_idle(entry.stream, entry.message):
+            continue
+        line = entry.log_line()
+        if is_db and entry.stream == UNIT:
+            line = activity_line(line, end, LOOKBACK_SECONDS)
+            if line is None:
+                continue
+        grouped.setdefault(entry.stream, []).append(line)
+    sources = [
+        LogSource(node=node.name or node.id, node_id=node.id, stream=stream, status="ok", lines=lines)
+        for stream, lines in sorted(grouped.items())
+    ]
+    return sources, database
 
 
 def loki_route(monitoring: AzMonitoring, az: str, nodes: list[Instance]) -> tuple[MonitoringStatus, UnixQuery | None]:  # Loki 로그의 loki_route 결과를 tuple[MonitoringStatus, UnixQuer 형식으로 반환한다
@@ -143,8 +218,8 @@ def read_node_logs(monitoring: AzMonitoring, node: Instance, nodes: list[Instanc
     if endpoint is None:  # 엔드포인트 값이 있는지 확인한다
         return NodeLogs(**fields, status=state.status, reason=state.reason)  # NodeLogs 호출 결과를 반환한다
     try:  # Loki 로그 작업 중 발생할 예외를 이 범위에서 처리한다
-        sources = query_node_logs(endpoint, node, monitoring.project, now, include_health=include_health)  # query_node_logs 호출 결과를 sources 값으로 사용한다
+        sources, database = query_node_logs(endpoint, node, monitoring.project, now, include_health=include_health)  # query_node_logs 호출 결과를 sources 값으로 사용한다
     except QUERY_ERRORS as exc:  # Loki 로그에서 처리 중 발생한 오류를 받아 처리한다
         error = query_error(exc)  # query_error 호출 결과를 오류 값으로 사용한다
         return NodeLogs(**fields, status=error.status, reason=error.reason)  # NodeLogs 호출 결과를 반환한다
-    return NodeLogs(**fields, status="observed", sources=sources)  # NodeLogs 호출 결과를 반환한다
+    return NodeLogs(**fields, status="observed", sources=sources, database=database)  # NodeLogs 호출 결과를 반환한다

@@ -1,0 +1,13 @@
+[Unit]
+Description=Albatross private PostgreSQL log buffer
+Before=patroni.service albatross-postgres-logs.service
+
+[Mount]
+What=tmpfs
+Where=/var/log/albatrosspg
+Type=tmpfs
+DirectoryMode=0700
+Options=nosuid,nodev,noexec,size=32M,mode=0700,uid={{ ansible_facts.getent_passwd.postgres[1] }},gid={{ ansible_facts.getent_passwd.postgres[2] }}
+
+[Install]
+WantedBy=local-fs.target patroni.service albatross-postgres-logs.service

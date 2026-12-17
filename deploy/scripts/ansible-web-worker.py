@@ -1111,26 +1111,46 @@ class Worker:
             self.backup_deployment(run, stack, root)
             record("initial_backup", "succeeded", "ansible_succeeded")
 
+    def prepare_postgres_activity(self, run, stack, root):
+        # 이전 배포본은 수집기가 없다. 지원하는 스냅샷에서만 DB 기동 전에 설정을 배치한다.
+        playbook = "prepare-postgres-activity.yml"
+        if not (root / "source" / playbook).is_file():
+            return False
+        # 수집 전용 플레이북의 실패만 경고한다. 서비스 가동과 실제 응답 검증은 계속 수행한다.
+        if self.exec_playbook(run, stack, root, playbook) != 0:
+            if publish := run.get("publish_console"):
+                publish("stderr", "PostgreSQL 로그 수집 준비 실패 · 서비스 가동과 검증은 계속합니다.")
+        return True
+
     def start(self, run, stack, root, targets, db, record, *, installed, rolling_update=False):
         patroni = any(role == "db_standby" for _, role in targets.values())
         if installed:
             if self.exec_playbook(run, stack, root, "prepare-hosts.yml", tag="timezone") != 0:
                 raise Blocked("playbook_failed", "prepare_hosts")
+            if patroni:
+                self.prepare_postgres_activity(run, stack, root)
             self.verify_services(run, stack, root, db, record, start=True, patroni=patroni)
             return
         if targets[db][1] != "db":
             raise Blocked("database_target_unavailable")
 
+        activity_prepared = False
         cold_start = patroni and not rolling_update and (root / "source" / WORKLOAD_PREPARATION).is_file()
         if patroni:
             if cold_start:
                 bootstrapped = self.prepare_first_start(run, stack, root, targets, record)
             else:
                 bootstrapped = self.bootstrap_patroni(run, stack, root, targets, record)
-            if not bootstrapped:
+            if bootstrapped:
+                # 새 클러스터는 Patroni를 처음 시작하기 전에 이미 수집기를 준비했다.
+                activity_prepared = True
+            else:
+                activity_prepared = self.prepare_postgres_activity(run, stack, root)
                 self.service(run, stack, root, "postgresql", "start", db, patroni=True)
 
         variables = {"albatross_rolling_update": True} if rolling_update else {}
+        if activity_prepared:
+            variables["albatross_activity_prepared"] = True
         if cold_start:
             variables["albatross_workloads_prepared"] = True
         inventory = json.loads((root / "deployment.json").read_bytes()) if cold_start else {}

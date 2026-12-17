@@ -125,7 +125,7 @@ def web_rows(ops: Path) -> list[dict]:  # 등록 스택 상태의 web_rows 결�
         if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):  # 등록 스택 상태에서 예상한 자료형과 다른지 확인한다
             raise ValueError("Invalid web stack list")  # 등록 스택 상태에서 ValueError을 호출부에 전달한다
         # Only VPC stacks belong in Ansible, monitoring and CCE discovery.
-        return [row for row in rows if row.get("vpc_mode") != "terraform"]  # 등록 스택 상태의 조건 충족 여부를 반환한다
+        return [row for row in rows if row.get("vpc_mode") not in ("pending", "terraform")]  # VPC와 서비스가 없는 스택은 Ansible 워커에 전달하지 않는다
     except FileNotFoundError:  # 등록 스택 상태에서 FileNotFoundError을 받아 처리한다
         return []  # 등록 스택 상태 처리 결과를 호출부에 반환한다
 

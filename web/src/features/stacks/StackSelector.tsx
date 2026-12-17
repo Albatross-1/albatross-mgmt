@@ -15,7 +15,7 @@ export function StackSelector({ stacks, active, inventory, onSelect, onSettings 
       return <div className="console-stack-card" key={stack.stack_id} data-selected={selected}>{/* 스택 선택 영역을 배치한다 */}
         <button className="console-stack-select" type="button" aria-pressed={selected} onClick={() => onSelect(stack.stack_id)}>{/* 스택 선택 작업 버튼을 화면에 배치한다 */}
           <span className="console-stack-icon"><Cloud size={18} aria-hidden="true" /></span>{/* 스택 선택의 장식 요소를 화면 읽기 순서에서 뺀다 */}
-          <span><strong>{stack.display_name}</strong><small>{stack.vpc_mode === 'terraform' ? 'Terraform · ' + stack.configuration_id : stack.project}</small>{/* stack.display_name를 문구에 표시한다 */}
+          <span><strong>{stack.display_name}</strong><small>{stack.vpc_mode === 'pending' ? '미구성' : stack.vpc_mode === 'terraform' ? 'Terraform · ' + stack.configuration_id : stack.project}</small>{/* stack.display_name를 문구에 표시한다 */}
             {stack.vpc_mode === 'existing' && stack.terraform_available === false && <small>관측 전용</small>}{/* 표시 조건에 맞는 스택 선택 내용만 렌더링한다 */}
           </span>{/* 스택 선택 문구를 닫는다 */}
           <span className="console-stack-scope">{/* 스택 선택 문구를 배치한다 */}

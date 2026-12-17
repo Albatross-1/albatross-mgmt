@@ -129,8 +129,9 @@ export function ManualRecoveryControl({ stackId, vpc, instanceId, name, fallback
   return ( /* 수동 복구 처리 결과를 호출부에 반환한다 */
     <section className={'sr-control' + (paused ? ' is-paused' : '')} aria-label="장애 복구">{/* 수동 복구 구역을 배치한다 */}
       <header><h3>장애 복구</h3>{/* ‘장애 복구’ 머리글을 표시한다 */}
-        {policy && <span className="sr-mode">{paused ? '점검 중' : !policy.auto_restart ? '서비스 수동 전용' /* 표시 조건에 맞는 수동 복구 내용만 렌더링한다 */
-          : !policy.automatic_available ? '워커 확인 필요' : '서비스 자동 복구 켜짐'}</span>}{/* 수동 복구 조건이 거짓일 때 사용할 값을 정한다 */}
+        {policy && (paused || !policy.auto_restart || !policy.automatic_available) && <span className="sr-mode">{/* 정상일 때는 아래 스위치로 상태를 한 번만 표시한다 */}
+          {paused ? '점검 중' : !policy.auto_restart ? '서비스 수동 전용' : '워커 확인 필요'}{/* 점검과 수동 복구, 워커 오류는 따로 알린다 */}
+        </span>}{/* 버튼을 누르기 전에 주의할 상태를 남긴다 */}
       </header>{/* 수동 복구 머리글을 닫는다 */}
       {policy && <>{/* 표시 조건에 맞는 수동 복구 내용만 렌더링한다 */}
         {paused && !locked && <p className="sr-hold"><Wrench size={16} />서비스 자동 복구를 보류합니다. 서버 설정은 유지됩니다.</p>}{/* 표시 조건에 맞는 수동 복구 내용만 렌더링한다 */}
