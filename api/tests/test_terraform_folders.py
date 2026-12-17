@@ -71,6 +71,13 @@ class FolderStackTests(TestCase):
         return response.json()["stack_id"]
 
     def test_nginx_links_are_scoped_to_the_registered_state(self):
+        # 웹 등록 경로는 실행기 설치 여부를 검사한다. 조회 테스트에는 별도 CLI 설치가 필요 없다.
+        tools = self.root / "bin"
+        tools.mkdir()
+        (tools / "terraform").touch(mode=0o700)
+        self.enterContext(patch.dict(os.environ, {"PATH": str(tools)}))
+        command = self.enterContext(patch.object(TerraformExecutor, "command",
+                                                 side_effect=AssertionError("상태 조회에서 Terraform 실행")))
         first, second = self.register(), self.register()
         state_path = self.workspace / first / "terraform.tfstate"
         state = json.loads(state_path.read_text())
@@ -94,6 +101,7 @@ class FolderStackTests(TestCase):
         state["resources"] = []
         state_path.write_text(json.dumps(state))
         self.assertEqual(links(first), {})
+        command.assert_not_called()
 
     def test_unmarked_roots_only_and_isolated_stack_state(self):
         regions = self.client.get("/api/stacks/vpc-regions?terraform_only=true").json()
