@@ -14,7 +14,7 @@ function NodeState({ node, summary }: { node: ObservationNode; summary?: ScopeSu
       <header className="check-node-head">
         <Server size={15} aria-hidden="true" />
         <strong>{node.name}</strong>
-        <span className={`check-role${node.role ? ' ' + node.role : ''}`}>{node.role ? roleLabels[node.role] : '역할 미확인'}</span>
+        {node.role && <span className={`check-role ${node.role}`}>{roleLabels[node.role]}</span>}
         <code>{node.instanceId ?? 'EC2 ID 없음'}</code>
         {node.checkedAt && <time dateTime={node.checkedAt}>점검 {formatDateTime(Date.parse(node.checkedAt))} KST</time>}
       </header>
@@ -26,7 +26,7 @@ function NodeState({ node, summary }: { node: ObservationNode; summary?: ScopeSu
         sharedCount={summary?.sharedCount} differsLabel={summary?.differsLabel} />}
       {node.missing
         ? <details className="check-details"><summary>자세히 보기</summary>
-          <p className="check-empty">이 노드의 결과에는 현재 상태 표가 없습니다. 위 현황·근거 문장을 확인하세요.</p>
+          <p className="check-empty">이 점검 결과에는 현재 상태 표가 없습니다. 위 현황·근거 문장을 확인하세요.</p>
         </details>
         : node.rows.length > 0 ? <details className="check-details"><summary>자세히 보기<small>현재 상태 {node.rows.length}행</small></summary>
           <div className="check-table-scroll" role="region" tabIndex={0} aria-label={node.name + ' 현재 상태 표'}>
@@ -58,21 +58,21 @@ function peerKey(item: PeerComparison) {
 
 // 접힌 줄에는 노드마다 이름·역할·점검 시각·비교 결과를 보여 주고, 펼치면 다른 노드의 카드를 보여 준다.
 function PeerComparisons({ scope, summary }: { scope: NodeScope; summary: ScopeSummary }) {
-  const { peers, pending } = scope
-  if (!peers.length) return pending ? <p className="check-peers-pending" role="status">다른 DB 노드 비교 · 비교 중…</p> : null
+  const { peers, pending, comparisonTitle } = scope
+  if (!peers.length) return pending ? <p className="check-peers-pending" role="status">{comparisonTitle} · 비교 중…</p> : null
   const loaded = peers.flatMap((item) => item.kind === 'loaded' ? [item] : [])
   return (
     <details className="check-peers">
       <summary>
         <span className="check-peers-title">
-          다른 DB 노드 비교<small>{peers.length}대</small>
+          {comparisonTitle}<small>{peers.length}대</small>
           {pending && <small role="status">비교 중…</small>}
           {summary.differsLabel && <strong className="check-differs">{summary.differsLabel}</strong>}
         </span>
         {peers.map((item) => item.kind === 'loaded'
           ? <span key={peerKey(item)} className="check-peer-row">
             <strong>{item.node.name}</strong>
-            <span className={`check-role${item.node.role ? ' ' + item.node.role : ''}`}>{item.node.role ? roleLabels[item.node.role] : '역할 미확인'}</span>
+            {item.node.role && <span className={`check-role ${item.node.role}`}>{roleLabels[item.node.role]}</span>}
             {item.node.checkedAt
               ? <time dateTime={item.node.checkedAt}>점검 {formatDateTime(Date.parse(item.node.checkedAt))} KST</time>
               : <span className="check-peer-time">점검 시각 없음</span>}
@@ -80,14 +80,13 @@ function PeerComparisons({ scope, summary }: { scope: NodeScope; summary: ScopeS
           </span>
           : <span key={peerKey(item)} className="check-peer-row">
             <strong>{item.name}</strong>
-            <span className="check-role">역할 미확인</span>
             <span className="check-peer-time">점검 시각 없음</span>
             <span className="check-peer-result failed">{peerResultLabel(item)}</span>
           </span>)}
       </summary>
       <div className="check-peer-cards">
         {loaded.map((item) => <NodeState key={item.node.id} node={item.node} />)}
-        {loaded.length < peers.length && <p className="check-empty">불러오지 못한 노드는 카드가 없습니다. 보고서 목록에서 그 서버를 다시 선택하세요.</p>}
+        {loaded.length < peers.length && <p className="check-empty">결과를 불러오지 못한 경우 보고서 목록에서 해당 서버를 다시 선택하세요.</p>}
       </div>
     </details>
   )
