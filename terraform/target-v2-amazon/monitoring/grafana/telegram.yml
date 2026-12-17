@@ -5,9 +5,11 @@ apiVersion: 1
 # 값이 없으면 이 파일은 켜지지 않습니다(/opt/albatross/telegram.yml 에 그대로 남음).
 #
 # 보내는 규칙
-#  - 알림 레이블 notify=telegram 인 것만 Telegram으로 갑니다(alert-rules.yml 의 albatross-notify 그룹: 서버 다운 4종 + 서버 복구).
+#  - 알림 레이블 notify=telegram 인 것만 Telegram으로 갑니다(alert-rules.yml 의 albatross-notify 그룹: 서버 다운 4종 + 서버 복구 + CPU·메모리 높음).
 #  - 나머지 알림은 전과 똑같이 복구 프로그램(recovery.py)으로만 갑니다. 서버를 다시 켜는 일은 이 파일과 무관합니다.
-#  - 해결됨(resolved) 메시지는 보내지 않습니다. 복구는 TelegramServerRecovered 알림이 이유와 함께 따로 알려 줍니다.
+#  - 서버 다운 알림(Telegram_Alert)은 해결됨(resolved) 메시지를 보내지 않습니다. 복구는 TelegramServerRecovered 알림이 이유와 함께 따로 알려 줍니다.
+#  - CPU·메모리 알림(alert_kind=resource)은 Telegram_Resource 로 가고, 기준 아래로 내려가면 "🟢 정상화"도 보냅니다.
+#  - 채팅 ID가 여러 개면 setup.sh 가 두 contact point 모두에 받는 사람(receiver)을 같은 수만큼 더합니다(uid 끝에 -2, -3 ...).
 contactPoints:
   - orgId: 1
     name: Telegram_Alert
@@ -19,6 +21,16 @@ contactPoints:
           bottoken: "$TELEGRAM_BOT_TOKEN"
           chatid: "$TELEGRAM_CHAT_ID"
           message: '{{ template "albatross_telegram" . }}'
+  - orgId: 1
+    name: Telegram_Resource
+    receivers:
+      - uid: albatross-telegram-resource
+        type: telegram
+        disableResolveMessage: false
+        settings:
+          bottoken: "$TELEGRAM_BOT_TOKEN"
+          chatid: "$TELEGRAM_CHAT_ID"
+          message: '{{ template "albatross_telegram_resource" . }}'
 
 # Telegram 문구: 제목(summary) + 이유(description). 내용은 alert-rules.yml 에서 정합니다.
 templates:
@@ -32,8 +44,23 @@ templates:
 
       {{ end -}}
       {{- end }}
+  # CPU·메모리 알림: 높음은 summary + description, 정상화는 규칙의 resolved 문구를 보냅니다.
+  - orgId: 1
+    name: albatross_telegram_resource
+    template: |
+      {{ define "albatross_telegram_resource" -}}
+      {{ range .Alerts.Firing -}}
+      {{ .Annotations.summary }}
+      {{ .Annotations.description }}
 
-# 알림 정책 전체(policies.yml 과 같은 기본 + Telegram 길 하나). 두 파일이 함께 켜지지 않도록 setup.sh 가 policies.yml 을 끕니다.
+      {{ end -}}
+      {{ range .Alerts.Resolved -}}
+      {{ .Annotations.resolved }}
+
+      {{ end -}}
+      {{- end }}
+
+# 알림 정책 전체(policies.yml 과 같은 기본 + Telegram 길 둘). 두 파일이 함께 켜지지 않도록 setup.sh 가 policies.yml 을 끕니다.
 policies:
   - orgId: 1
     receiver: albatross-recovery
@@ -43,6 +70,17 @@ policies:
     # 아직 해결되지 않으면 5분 뒤 다시 보내 재시도합니다.
     repeat_interval: 5m
     routes:
+      # CPU·메모리 알림 전용 길. 처음 맞는 길 하나만 쓰므로 아래 서버 다운 길보다 앞에 둡니다.
+      - receiver: Telegram_Resource
+        object_matchers:
+          - ['notify', '=', 'telegram']
+          - ['alert_kind', '=', 'resource']
+        # 서버(name)마다 따로 메시지를 보냅니다.
+        group_by: ['alertname', 'name']
+        group_wait: 5s
+        group_interval: 30s
+        # 계속 높으면 30분마다 다시 알립니다.
+        repeat_interval: 30m
       - receiver: Telegram_Alert
         object_matchers:
           - ['notify', '=', 'telegram']

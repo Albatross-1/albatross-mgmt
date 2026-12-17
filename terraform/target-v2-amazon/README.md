@@ -47,7 +47,7 @@
 | `auto-defaults.tf` | AMI, 접속 IP, SSH 키를 자동으로 채우는 파일 |
 | 플러그인 `tls` | 인증서 생성용. `.terraform.lock.hcl`에 버전이 고정되어 **이 파일도 Git에 올립니다**. `http` 플러그인은 코드에서 쓰지 않지만, 예전 인프라의 상태 기록 호환용으로 선언만 남겨 두었습니다(지우면 웹 콘솔이 계획을 못 만듭니다). |
 | 대시보드 제목 `모니터링 서버 B` | 지금 보는 화면이 어느 모니터링 서버인지 표시 |
-| **Telegram 알림 (선택)** | **서버가 다운됐을 때와 복구됐을 때만** Telegram으로 알리고, 메시지에 **다운 이유**와 **복구 이유**를 함께 적습니다. 시각은 **한국 시간(KST)** 입니다. 채팅 ID를 **쉼표로 여러 개** 넣으면 그 사람 모두에게 갑니다. 설정(봇 토큰·채팅 ID)을 넣지 않으면 알림 없이 만들어지고 자동 복구는 그대로 동작합니다. (3장 "Telegram 알림 켜기", 7-4장, 9-8장 시험 결과) |
+| **Telegram 알림 (선택)** | **서버가 다운됐을 때와 복구됐을 때** Telegram으로 알리고, 메시지에 **다운 이유**와 **복구 이유**를 함께 적습니다. **EC2의 CPU나 메모리 사용률이 65%를 넘을 때**도 서버마다 따로 알리고 다시 내려가면 `🟢 정상화`를 보냅니다. 시각은 **한국 시간(KST)** 입니다. 채팅 ID를 **쉼표로 여러 개** 넣으면 그 사람 모두에게 갑니다. 설정(봇 토큰·채팅 ID)을 넣지 않으면 알림 없이 만들어지고 자동 복구는 그대로 동작합니다. (3장 "Telegram 알림 켜기", 7-4장, 9-8장 시험 결과) |
 | 모니터링 서버 이름 | EC2 이름표(Name)는 `monitoring-b`입니다. (예전: `monitoring-a`, `monitoring-c`, 그 전에는 `albatross-amazon-monitoring-a`) 화면과 알림에도 이 이름이 나옵니다. |
 | 점검 도구 `mon.sh`의 시각 표시 | `bash ~/mon.sh test`의 각 줄에 한국 현재 시각이 붙어 Telegram 알림 시각과 바로 비교할 수 있습니다. (4-3장) |
 | 콘솔 알림 패치 (선택, 이 폴더 밖) | "인프라 구성·삭제" 버튼의 시작·완료·실패를 같은 Telegram 채팅으로 알립니다. 팀 확인이 필요한 별도 패치입니다. (7-5장) |
@@ -174,6 +174,23 @@ ALB에 접속할 PC의 공인 IPv4를 `edge_ipv4_cidrs`에 `/32`로 추가합니
 
 `for`를 `0s`, `group_wait`를 `5s`로 줄이면 약 40초 짧아지지만 아주 짧은 흔들림에도 알림이 올 수 있어 지금은 그대로 둡니다. 이 값을 바꾸면 모니터링 서버가 교체되므로 다시 만들 때 함께 적용합니다.
 
+**CPU·메모리 사용률 알림.** Telegraf가 지표를 보내는 EC2(Web·API·DB·etcd)마다 CPU(`100 - cpu_usage_idle`)나 메모리(`mem_used_percent`)가 65%를 넘은 상태가 10초 이어지면 알립니다. 모니터링 서버에는 Telegraf가 없어 대상이 아닙니다.
+
+```text
+🟠 CPU 사용률 높음: web-a 78.3%
+현재 값: 78.3% (기준: 65% 초과가 10초 이상)
+서버: i-0abc... / ap-northeast-2a (web)
+```
+
+| 항목 | 값 | 바꾸는 곳 |
+|---|---|---|
+| 기준과 지속 시간 | 65% 초과, `for: 10s` | `alert-rules.yml`의 자원 규칙 2개(바꿀 자리는 규칙 위 주석에 적어 둠) |
+| 메시지 묶음 | 서버(`name`)와 규칙마다 따로, `group_wait: 5s`, `group_interval: 30s` | `telegram.yml`의 resource 길 |
+| 계속 높을 때 다시 알림 | 30분마다 (`repeat_interval: 30m`) | `telegram.yml`의 resource 길 |
+| 65% 아래로 내려감 | `🟢 정상화` 메시지 (연락처 `Telegram_Resource`) | `alert-rules.yml`의 `resolved` 문구 |
+
+Telegraf 수집 주기(15초)가 `for: 10s`보다 길어서 사실상 한 번 수집한 값만 65%를 넘어도 알림이 갈 수 있습니다. 65% 근처를 오르내리면 "높음"과 "정상화"가 번갈아 올 수 있고 서버가 꺼져 값이 사라질 때도 "정상화"로 끝납니다. 서버 다운 알림은 지금처럼 해결됨 메시지를 보내지 않습니다.
+
 **관리 웹에서 설정하기** · [팀 설치 가이드](../../docs/operations/team-install.md#telegram-알림-설정)에 따라 관리 VM의 `deploy/.env`에 `TELEGRAM_BOT_TOKEN`과 `TELEGRAM_CHAT_ID`를 입력하고 `update`를 실행합니다. 여러 채팅 ID는 쉼표로 구분합니다. 새 모니터링 서버를 만드는 계획을 승인하면 관리 API가 Terraform 실행 전에 SSM 값을 준비합니다.
 
 두 값을 비워 두거나 Terraform CLI를 직접 실행할 때는 기존 SSM 설정을 읽습니다. 기본 경로는 프로젝트명과 무관하게 `/albatross-amazon/telegram`입니다. 해당 리전의 `bot-token`과 `chat-id`가 없으면 알림 없이 시작합니다.
@@ -206,7 +223,7 @@ ALB에 접속할 PC의 공인 IPv4를 `edge_ipv4_cidrs`에 `/32`로 추가합니
 |---|---|
 | 서비스 5개 (docker, albatross-recovery, prometheus, grafana, loki) | 모니터링 서버 B에서 모두 `active` |
 | Grafana 알림 클러스터 | 모니터링이 한 대라 쓰지 않습니다. `mon.sh`에 이 줄이 나와도 무시합니다. |
-| Grafana 알림 규칙 | 12개, 모두 정상 평가 |
+| Grafana 알림 규칙 | 14개, 모두 정상 평가 |
 | Telegram 알림 | 설정을 넣었으면 `켜짐`, 안 넣었으면 `꺼짐`(정상) |
 | Loki | `ready` (켜진 직후 약 1분은 503일 수 있음). 끝까지 동작하는지는 4-3장의 시험 로그로 확인합니다. |
 | `EC2 지표: 서버 N대` | 정상은 8대입니다. 방금 지운 서버가 `종료됨` 상태로 약 1시간 AWS에 남아 있으면 16대, 24대처럼 늘어 보이고, 시간이 지나면 8대로 돌아옵니다. |
@@ -360,14 +377,14 @@ docker exec albatross-mgmt-api-1 sh -c 'export TF_PLUGIN_CACHE_DIR=/srv/team-ter
 
 | 파일 | 하는 일 |
 |---|---|
-| `setup.sh.tftpl` | **첫 부팅 때 가장 먼저 실행되는 설치 스크립트.** Docker 설치, 전용 디스크 연결, (있으면) Telegram 설정 읽기(채팅 ID가 여러 개면 받는 곳을 하나씩 만듦), Prometheus·Grafana·Loki·복구 프로그램 시작을 순서대로 합니다. |
+| `setup.sh.tftpl` | **첫 부팅 때 가장 먼저 실행되는 설치 스크립트.** Docker 설치, 전용 디스크 연결, (있으면) Telegram 설정 읽기(채팅 ID가 여러 개면 두 연락처 `Telegram_Alert`·`Telegram_Resource`에 받는 곳을 하나씩 만듦), Prometheus·Grafana·Loki·복구 프로그램 시작을 순서대로 합니다. |
 | `prometheus.service.tftpl` | Prometheus를 컨테이너로 항상 실행하는 설정 (데이터 15일 보관) |
 | `prometheus.yml.tftpl` | 무엇을 수집할지 정한 목록: EC2 상태, 모니터링 서버 자신(Prometheus·Grafana·Loki), Web·API·DB·etcd의 지표 수집기(Telegraf) |
 | `grafana.service.tftpl` | Grafana를 컨테이너로 항상 실행하는 설정. 비밀번호는 서버 안의 별도 파일에서 읽습니다. |
 | `grafana.ini.tftpl` | Grafana 기본 설정 |
-| `grafana/alert-rules.yml` | **어떤 상태를 장애로 볼지** 정한 규칙 12개. 서버를 다시 켜는 규칙(서버 중지, 상태 검사 실패 등), **Telegram용 규칙 5개**(서버 다운 4종 + 서버 복구, 이유 문구 포함), 수집 대상 무응답 규칙 |
+| `grafana/alert-rules.yml` | **어떤 상태를 장애로 볼지** 정한 규칙 14개. 서버를 다시 켜는 규칙(서버 중지, 상태 검사 실패 등), **Telegram용 규칙 7개**(서버 다운 4종 + 서버 복구, 이유 문구 포함 / CPU·메모리 사용률 65% 초과 2종), 수집 대상 무응답 규칙 |
 | `grafana/contact-points.yml`, `grafana/policies.yml` | 알림이 울리면 **같은 서버의 복구 프로그램에 전달**하도록 정한 기본 설정 |
-| `grafana/telegram.yml` | **Telegram 알림 설정**(연락처, 메시지 틀, 알림 길). 서버가 처음 켜질 때 Parameter Store에 설정이 있으면 `policies.yml` 대신 켜집니다. 없으면 켜지지 않습니다. 첫 번째 채팅 ID는 이 파일이 쓰고, 나머지 채팅 ID는 `setup.sh`가 받는 곳(receiver)을 더해 줍니다. |
+| `grafana/telegram.yml` | **Telegram 알림 설정**(연락처 2개, 메시지 틀, 알림 길). 서버 다운·복구는 `Telegram_Alert`(해결됨 메시지 끔), CPU·메모리는 서버마다 묶는 resource 길과 `Telegram_Resource`(정상화 메시지 보냄)로 갑니다. 서버가 처음 켜질 때 Parameter Store에 설정이 있으면 `policies.yml` 대신 켜집니다. 없으면 켜지지 않습니다. 첫 번째 채팅 ID는 이 파일이 쓰고, 나머지 채팅 ID는 `setup.sh`가 받는 곳(receiver)을 더해 줍니다. |
 | `grafana/datasource.yml` | Grafana가 같은 서버의 Prometheus와 Loki를 읽도록 연결 |
 | `grafana/dashboards.yml`, `grafana/albatross-dashboard.json` | 서버 상태, 현재 알림, 로그를 한 화면에 보여 주는 기본 대시보드 (5초마다 갱신) |
 | `loki.service.tftpl`, `loki.yml.tftpl` | Loki 실행 설정과 저장·보관 기간 설정 |

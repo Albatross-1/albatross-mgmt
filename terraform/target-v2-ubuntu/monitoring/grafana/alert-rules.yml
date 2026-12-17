@@ -250,6 +250,70 @@ groups:
           - refId: C
             datasourceUid: __expr__
             model: { refId: C, type: threshold, expression: B, datasource: { type: __expr__, uid: __expr__ }, conditions: [ { type: query, evaluator: { type: gt, params: [0] }, operator: { type: and }, query: { params: [C] }, reducer: { type: last, params: [] } } ], intervalMs: 1000, maxDataPoints: 43200 }
+      # ── 자원 사용률 알림(CPU·메모리, alert_kind: resource) ──────────────────────────────
+      # Telegraf가 지표를 보내는 EC2(web·api·db·db_standby·etcd)마다 따로 알림이 갑니다. 모니터링 서버는 Telegraf가 없어 대상이 아닙니다.
+      # Telegram 경로는 telegram.yml 의 resource 전용 길(서버별로 묶음, 30분마다 다시 알림)과 Telegram_Resource(정상화 알림 보냄)입니다.
+      # 기준을 바꿀 때 고칠 곳(두 규칙 모두, 이 파일 안에만 있음):
+      #  - 기준 65%: threshold 의 params: [65], description 의 "65% 초과", resolved 의 "65% 아래로"
+      #  - 지속 10초: for: 10s, description 의 "10초 이상"
+      # 주의: Telegraf 수집 주기(15초)가 for(10초)와 그룹 검사 주기(10초)보다 길어, 수집한 값 하나가 검사 1~2회에 걸칩니다.
+      #  그래서 사실상 한 번만 65%를 넘어도 알림이 갈 수 있습니다(값 두 번 연속이면 반드시 감). 정확한 "10초 지속" 판단은 아닙니다.
+      #  65% 근처를 오르내리면 "높음"과 "정상화"가 번갈아 올 수 있습니다(서버·지표마다 30초에 한 번까지).
+      #  서버가 꺼지거나 목록에서 빠져 값이 사라져도 "정상화"로 끝납니다. 서버 다운은 위 다운 알림이 따로 알려 줍니다.
+      - uid: albatross-notify-high-cpu
+        title: TelegramHighCpu
+        condition: C
+        for: 10s
+        noDataState: OK
+        execErrState: OK
+        isPaused: false
+        labels: { severity: warning, notify: telegram, alert_kind: resource }
+        annotations:
+          summary: '🟠 CPU 사용률 높음: {{ .Labels.name }} {{ printf "%.1f" .Values.B.Value }}%'
+          description: |-
+            현재 값: {{ printf "%.1f" .Values.B.Value }}% (기준: 65% 초과가 10초 이상)
+            서버: {{ with .Labels.instance_id }}{{ . }} / {{ end }}{{ .Labels.az }} ({{ .Labels.role }})
+          resolved: |-
+            🟢 정상화: {{ .Labels.name }} CPU 사용률이 65% 아래로 내려감
+            서버: {{ with .Labels.instance_id }}{{ . }} / {{ end }}{{ .Labels.az }} ({{ .Labels.role }})
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, datasource: { type: prometheus, uid: prometheus }, editorMode: code, expr: '100 - cpu_usage_idle{cpu="cpu-total"}', instant: true, range: false, intervalMs: 1000, maxDataPoints: 43200 }
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last, settings: { mode: dropNN }, datasource: { type: __expr__, uid: __expr__ }, intervalMs: 1000, maxDataPoints: 43200 }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: B, datasource: { type: __expr__, uid: __expr__ }, conditions: [ { type: query, evaluator: { type: gt, params: [65] }, operator: { type: and }, query: { params: [C] }, reducer: { type: last, params: [] } } ], intervalMs: 1000, maxDataPoints: 43200 }
+      - uid: albatross-notify-high-memory
+        title: TelegramHighMemory
+        condition: C
+        for: 10s
+        noDataState: OK
+        execErrState: OK
+        isPaused: false
+        labels: { severity: warning, notify: telegram, alert_kind: resource }
+        annotations:
+          summary: '🟠 메모리 사용률 높음: {{ .Labels.name }} {{ printf "%.1f" .Values.B.Value }}%'
+          description: |-
+            현재 값: {{ printf "%.1f" .Values.B.Value }}% (기준: 65% 초과가 10초 이상)
+            서버: {{ with .Labels.instance_id }}{{ . }} / {{ end }}{{ .Labels.az }} ({{ .Labels.role }})
+          resolved: |-
+            🟢 정상화: {{ .Labels.name }} 메모리 사용률이 65% 아래로 내려감
+            서버: {{ with .Labels.instance_id }}{{ . }} / {{ end }}{{ .Labels.az }} ({{ .Labels.role }})
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model: { refId: A, datasource: { type: prometheus, uid: prometheus }, editorMode: code, expr: 'mem_used_percent', instant: true, range: false, intervalMs: 1000, maxDataPoints: 43200 }
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last, settings: { mode: dropNN }, datasource: { type: __expr__, uid: __expr__ }, intervalMs: 1000, maxDataPoints: 43200 }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: B, datasource: { type: __expr__, uid: __expr__ }, conditions: [ { type: query, evaluator: { type: gt, params: [65] }, operator: { type: and }, query: { params: [C] }, reducer: { type: last, params: [] } } ], intervalMs: 1000, maxDataPoints: 43200 }
   - orgId: 1
     name: albatross-monitoring
     folder: Albatross
