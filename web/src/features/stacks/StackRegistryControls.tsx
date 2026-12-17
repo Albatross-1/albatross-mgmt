@@ -27,16 +27,16 @@ export function StackRegistryControls({ stacks, hiddenStacks, canHide, active, i
 
   return <>
     <div className="console-stack-tools">
-      {empty && (hiddenStacks.length ? <p><strong>표시 중인 VPC가 없습니다.</strong></p>
-        : <p><strong>등록된 VPC가 없습니다.</strong> 새 VPC를 준비하거나 AWS에서 사용 중인 VPC를 연결하세요.</p>)}
-      <div className="console-stack-actions" role="group" aria-label="VPC 도구">
+      {empty && (hiddenStacks.length ? <p><strong>표시 중인 스택이 없습니다.</strong></p>
+        : <p><strong>등록된 스택이 없습니다.</strong> VPC를 연결하거나 Terraform 폴더를 선택하세요.</p>)}
+      <div className="console-stack-actions" role="group" aria-label="스택 도구">
         {canHide && hiddenStacks.length > 0 && <button className="btn btn-outline ops-button" type="button"
           aria-haspopup="dialog" onClick={(event) => open(event.currentTarget, { kind: 'hidden', stacks: hiddenStacks })}>
-          숨긴 VPC ({hiddenStacks.length})
+          숨긴 스택 ({hiddenStacks.length})
         </button>}
         <button ref={addButton} className="btn btn-solid ops-button" type="button"
           aria-haspopup="dialog" onClick={(event) => open(event.currentTarget, { kind: 'register' })}>
-          <Plus size={16} aria-hidden="true" />VPC 추가
+          <Plus size={16} aria-hidden="true" />스택 추가
         </button>
         {refresh}
       </div>
@@ -78,6 +78,7 @@ function StackRegistryDialog({ task, canHide, onClose, onSaved }: {
   const stack = task.kind === 'settings' ? task.stack : undefined
   const canAttach = stack?.vpc_mode === 'existing' && stack.terraform_available === false && !stack.configuration_id
   const showTemplate = registering || canAttach
+  const terraformOnly = mode === 'terraform'
   const discovering = registering && mode === 'existing'
   const discovery = discoveryResult.region === region ? discoveryResult : {}
 
@@ -91,17 +92,25 @@ function StackRegistryDialog({ task, canHide, onClose, onSaved }: {
     const controller = new AbortController()
     const { signal } = controller
     if (registering) {
-      void readVpcRegions(signal).then((values) => {
+      setRegions({})
+      void readVpcRegions(signal, terraformOnly).then((values) => {
         if (signal.aborted) return
         setRegions({ values })
         setRegion((current) => values.includes(current) ? current : values[0] ?? '')
       }).catch((error: Error) => { if (!signal.aborted) setRegions({ error: error.message }) })
     }
+    return () => controller.abort()
+  }, [catalogRetry, registering, showTemplate, terraformOnly])
+
+  useEffect(() => {
+    if (!showTemplate) return
+    const controller = new AbortController()
+    const { signal } = controller
     void readVpcTemplates(signal).then((values) => {
       if (!signal.aborted) setTemplates({ values })
     }).catch((error: Error) => { if (!signal.aborted) setTemplates({ error: error.message }) })
     return () => controller.abort()
-  }, [catalogRetry, registering, showTemplate])
+  }, [catalogRetry, showTemplate])
 
   useEffect(() => {
     if (!discovering || !region) return
@@ -163,26 +172,26 @@ function StackRegistryDialog({ task, canHide, onClose, onSaved }: {
     void save(async (signal) => {
       const saved = task.kind === 'register' ? await registerStack({
         display_name: name, region, vpc_mode: mode,
-        configuration_id: chosenTemplate?.id, vpc_id: chosenVpc?.vpc_id,
+        configuration_id: chosenTemplate?.id, vpc_id: discovering ? chosenVpc?.vpc_id : undefined,
       }, signal) : await updateStack(task.stack.stack_id, {
         display_name: nameChanged ? name : undefined,
         configuration_id: chosenTemplate?.id,
       }, signal)
       if (!saved?.stack_id || (task.kind === 'settings' && saved.stack_id !== task.stack.stack_id)) {
-        throw new Error('저장한 VPC를 확인하지 못했습니다. AWS 환경 목록을 다시 확인하세요.')
+        throw new Error('저장한 스택을 확인하지 못했습니다. AWS 환경 목록을 다시 확인하세요.')
       }
       return registering ? saved.stack_id : undefined
-    }, 'VPC 설정을 저장하지 못했습니다.')
+    }, '스택 설정을 저장하지 못했습니다.')
   }
 
   function changeVisibility(stackId: string, hidden: boolean) {
     void save(async (signal) => {
       await setStackHidden(stackId, hidden, signal)
       return undefined
-    }, hidden ? 'VPC를 숨기지 못했습니다.' : 'VPC를 다시 표시하지 못했습니다.', true)
+    }, hidden ? '스택을 숨기지 못했습니다.' : '스택을 다시 표시하지 못했습니다.', true)
   }
 
-  const title = task.kind === 'hidden' ? '숨긴 VPC' : registering ? 'VPC 추가' : 'VPC 설정'
+  const title = task.kind === 'hidden' ? '숨긴 스택' : registering ? '스택 추가' : '스택 설정'
   const catalogError = regions.error || templates.error
 
   return <Dialog className="console-source-dialog console-stack-dialog" ref={dialog} aria-labelledby={id + '-title'}
@@ -209,11 +218,11 @@ function StackRegistryDialog({ task, canHide, onClose, onSaved }: {
       <fieldset className="console-stack-fields" disabled={saving}>
         {registering && <fieldset className="console-vpc-choices">
           <legend>연결 방식</legend>
-          <div className="console-vpc-modes">{(['new', 'existing'] as const).map((value) => <label key={value} className="console-vpc-option">
+          <div className="console-vpc-modes">{(['new', 'existing', 'terraform'] as const).map((value) => <label key={value} className="console-vpc-option">
             <input type="radio" name={id + '-mode'} checked={mode === value} onChange={() => {
               setMode(value); setTemplate(''); resetDiscovery()
             }} />
-            <strong>{value === 'new' ? '새 VPC' : '기존 VPC'}</strong>
+            <strong>{value === 'terraform' ? '일반 Terraform' : value === 'new' ? '새 VPC' : '기존 VPC'}</strong>
           </label>)}</div>
         </fieldset>}
         <div className="console-stack-fields-identity">
@@ -263,6 +272,9 @@ function StackRegistryDialog({ task, canHide, onClose, onSaved }: {
           </label>
           {(discovering || canAttach) && !template
             ? <p className="subtle">관측 전용에서는 기존 AWS 리소스를 조회합니다.</p>
+            : mode === 'terraform' ? <p className="subtle">{compatible.length || !templates.values
+              ? '선택한 폴더를 이 스택에 연결합니다. 인프라 구성을 누르면 적용할 변경 사항을 먼저 보여줍니다.'
+              : '관리 VM의 terraform/ 아래에 폴더를 만들고 .tf 또는 .tf.json 파일을 넣은 뒤 이 창을 다시 여세요.'}</p>
             : <p className="subtle">구성 등록 후 인프라 구성에서 운영 Plan을 검토하고 승인합니다.</p>}
         </>}
       </fieldset>
@@ -280,7 +292,7 @@ function StackRegistryDialog({ task, canHide, onClose, onSaved }: {
           disabled={saving} onClick={() => changeVisibility(stack.stack_id, true)}>목록에서 숨기기</button>}
         <button className="btn btn-outline ops-button" type="button" disabled={saving} onClick={close}>취소</button>
         <button className="btn btn-solid ops-button" type="submit" disabled={!canSave || saving} aria-busy={saving}>
-          {saving ? '저장 중' : registering ? discovering ? 'VPC 연결' : 'VPC 등록' : '저장'}
+          {saving ? '저장 중' : registering ? mode === 'terraform' ? '스택 생성' : discovering ? 'VPC 연결' : 'VPC 등록' : '저장'}
         </button>
       </footer>
     </form>}

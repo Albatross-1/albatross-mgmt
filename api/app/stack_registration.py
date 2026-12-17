@@ -37,8 +37,8 @@ class StackCreate(StackFields):
 
     @model_validator(mode="after")
     def validate_choice(self):
-        if self.vpc_mode == "new" and (not self.configuration_id or self.vpc_id):
-            raise ValueError("Select a Terraform configuration for the new VPC")
+        if self.vpc_mode in ("new", "terraform") and (not self.configuration_id or self.vpc_id):
+            raise ValueError("Choose a configuration without an existing VPC")
         if self.vpc_mode == "existing" and not self.vpc_id:
             raise ValueError("Select the VPC to connect")
         return self
@@ -116,11 +116,11 @@ def set_stack_hidden(stack_id: str, hidden: bool) -> None:
 def check_configuration(configuration_id: str, mode: VpcMode):
     root = catalogue().get(configuration_id)
     if root is None or mode not in configuration_modes(root):
-        raise registration_error(409, "STACK_CONFIGURATION_UNSUPPORTED", "이 VPC에 맞는 Terraform 구성을 선택하세요.")
+        raise registration_error(409, "STACK_CONFIGURATION_UNSUPPORTED", "스택 유형에 맞는 Terraform 구성을 선택하세요.")
 
 
 def vpc_registered(stacks, region: str, vpc_id: str, project_tag: str | None) -> bool:
-    return any(stack.region == region and (
+    return any(stack.vpc_mode != "terraform" and stack.region == region and (
         stack.vpc_id == vpc_id or (stack.vpc_id is None and stack.project == project_tag)
     ) for stack in stacks)
 

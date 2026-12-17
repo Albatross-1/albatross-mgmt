@@ -108,6 +108,7 @@ html:has(.console-overview) { scrollbar-gutter: stable; }
 .console-stack-fields { gap: 16px; }
 .console-vpc-choices > legend { font-size: inherit; font-weight: 650; margin-block-end: 8px; }
 .console-vpc-modes, .console-stack-fields-identity { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.console-vpc-modes { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .console-stack-fields-identity > :only-child { grid-column: 1 / -1; }
 .console-stack-field { display: grid; gap: 6px; font-weight: 650; }
 .console-stack-field input, .console-stack-field select {
@@ -131,7 +132,7 @@ html:has(.console-overview) { scrollbar-gutter: stable; }
 }
 .console-hidden-vpcs small { display: block; color: var(--muted); }
 @container (max-width: 400px) {
-  .console-stack-fields-identity { grid-template-columns: minmax(0, 1fr); }
+  .console-vpc-modes, .console-stack-fields-identity { grid-template-columns: minmax(0, 1fr); }
 }
 .console-overview-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-block-size: 1.5em; }
 .console-overview-interval { padding-inline: 7px; border-radius: 6px; background: var(--surface-soft); color: var(--muted); font-size: .78rem; }

@@ -105,13 +105,19 @@ function coversPlan(resources: ExpectedTopology['resources'], ready: Set<string>
   return [...named].every((id) => ready.has(id)) && ready.size >= named.size + resources.filter(({ aws_id }) => !aws_id).length
 }
 
-export function applyProgress({ stackId, inventory, traffic, run, expected, inventoryError, trafficError, topologyError, disconnected, requesting,
+export function applyProgress({ stackId, terraformOnly, inventory, traffic, run, expected, inventoryError, trafficError, topologyError, disconnected, requesting,
   now = Date.now() }: {
-  stackId?: string; inventory?: AwsInventory; traffic?: TrafficSnapshot; run?: TerraformRun; expected?: ExpectedTopology
+  stackId?: string; terraformOnly?: boolean; inventory?: AwsInventory; traffic?: TrafficSnapshot; run?: TerraformRun; expected?: ExpectedTopology
   inventoryError?: boolean; trafficError?: boolean; topologyError?: boolean; disconnected?: boolean; requesting?: boolean; now?: number
 }) {
   const operation = terraformOperation(run)
   const awaitingInventory = !requesting && operation === 'apply' && run?.status === 'succeeded'
+  if (terraformOnly) {
+    // A standalone module may have no VPC. A different stack's run cannot confirm it.
+    const completed = Boolean(awaitingInventory && !disconnected && stackId && run?.stack_id === stackId && run.result_revision)
+    return { operation, phases: new Map<TerraformStage, PhaseState>(), completed, hasTopology: false,
+      awaitingInventory: false, verification: completed ? 'confirmed' : undefined } as const
+  }
   const finishedAt = terraformFinishedAt(run)
   const scope = stackId ?? run?.stack_id ?? inventory?.stack_id
   const inventoryObserved = Boolean(inventory && !inventoryError && (!scope || !inventory.stack_id || inventory.stack_id === scope))

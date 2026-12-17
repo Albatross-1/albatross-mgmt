@@ -155,6 +155,8 @@ def sweep_task_definitions(runner: TerraformExecutor):
 def sweep_registered_stacks():
     if registry := load_stack_registry():
         for stack in registry.stacks:
+            if stack.vpc_mode == "terraform":
+                continue
             try:
                 sweep_task_definitions(load_runner(stack))
             except ExecutionError as exc:

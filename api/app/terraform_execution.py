@@ -30,7 +30,7 @@ from .terraform_backup_retention import (
 )
 from .terraform_configurations import (
     APPROVAL as CONFIGURATION_APPROVAL, DEFAULT, WORKTREE, AppliedConfiguration, ConfigurationApplyAttempt,
-    BlockedAction, BlockedResourceChange, ConfigurationChoice, ConfigurationPlan,
+    BlockedAction, BlockedResourceChange, ConfigurationChoice, ConfigurationPlan, ExternalBackend,
     ROOT_FILES, TEAM_DEFAULTS_FILE, SavedConfigurationPlan, catalog_source, catalogue, configuration_modes,
     has_root_files, parse_configuration, snapshot_source, validate_backend, validate_sandbox_root, without_legacy_account_guard,
 )
@@ -112,6 +112,8 @@ class TerraformTarget(BaseModel):
     vpc_id: VpcId | None = None
     bound_vpc_id: VpcId | None = None
     web_managed: bool = False
+    terraform_only: bool = False
+
     @model_validator(mode="before")
     @classmethod
     def read_legacy_registry(cls, values):
@@ -155,6 +157,7 @@ def load_runner(stack: StackConfig) -> "TerraformExecutor":
                 else web_path.parent / stack.stack_id)
         target = TerraformTarget(stack_id=stack.stack_id, project=stack.project, region=stack.region,
                                  root=root, lineage=stack.terraform_lineage, web_managed=True,
+                                 terraform_only=stack.vpc_mode == "terraform",
                                  configuration_id=stack.configuration_id, vpc_id=None if stack.state_source else stack.vpc_id,
                                  bound_vpc_id=stack.vpc_id if stack.state_source else None,
                                  workload_aws_account_id=stack.vpc_owner if stack.state_source else None)
@@ -326,6 +329,16 @@ class TerraformExecutor:
                 source.replace(destination)
             return result
 
+    def requires_aws(self, configuration: Path) -> bool:
+        if not self.target.terraform_only:
+            return True
+        # init resolves providers for the root and local modules before Plan.
+        providers = configuration / ".terraform.lock.hcl"
+        if not providers.is_file():
+            return False
+        return re.search(rb'(?m)^[ \t]*provider\s+"registry\.terraform\.io/hashicorp/aws"\s*\{',
+                         providers.read_bytes()) is not None
+
     def sandbox_command(self, context: ExitStack, lock: IO[bytes], args: tuple[str, ...], configuration: Path):
         if not Path(sandbox_socket()).is_socket():
             raise ExecutionError("sandbox_unavailable")
@@ -341,13 +354,16 @@ class TerraformExecutor:
             arguments[-1] = "/exchange/plan"
         arguments = ["-state=/state/terraform.tfstate" if item.startswith("-state=") else item for item in arguments]
         environment = {"MGMT_TERRAFORM_SANDBOX_SOCKET": sandbox_socket(),
-                       "AWS_REGION": self.target.region, "AWS_DEFAULT_REGION": self.target.region,
-                       "TF_VAR_project": self.target.project, "TF_VAR_aws_region": self.target.region}
+                       "AWS_REGION": self.target.region, "AWS_DEFAULT_REGION": self.target.region}
+        if not self.target.terraform_only:
+            environment.update(TF_VAR_project=self.target.project, TF_VAR_aws_region=self.target.region)
         if self.target.workload_aws_account_id:
             environment["TF_VAR_aws_account_id"] = self.target.workload_aws_account_id
-        if args[0] in {"plan", "apply", "destroy"}:
+        if args[0] in {"plan", "apply", "destroy"} and self.requires_aws(configuration):
             try:
                 credentials = self.aws_session().get_credentials()
+                if self.target.terraform_only and credentials is None:
+                    raise ExecutionError("sandbox_aws_unavailable")
                 if credentials is not None:
                     resolved = credentials.get_frozen_credentials()
                     environment.update(AWS_ACCESS_KEY_ID=resolved.access_key, AWS_SECRET_ACCESS_KEY=resolved.secret_key)
@@ -423,7 +439,7 @@ class TerraformExecutor:
         return data
 
     def scope_variables(self) -> tuple[str, ...]:
-        if not self.target.configuration_id:
+        if self.target.terraform_only or not self.target.configuration_id:
             return ()
         arguments = (f"-var=project={self.target.project}", f"-var=aws_region={self.target.region}")
         return arguments + (f"-var=existing_vpc_id={self.target.vpc_id}",) if self.target.vpc_id else arguments
@@ -439,7 +455,7 @@ class TerraformExecutor:
             if self.target.configuration_id and item.get("mode") == "managed":
                 after = item["change"].get("after") or {}
                 if after.get("region") not in (None, self.target.region):
-                    raise ExecutionError("configuration_scope")
+                    raise ExecutionError("folder_region_mismatch" if self.target.terraform_only else "configuration_scope")
                 if self.target.bound_vpc_id and (
                     after.get("vpc_id") not in (None, self.target.bound_vpc_id)
                     or (item.get("type") == "aws_vpc" and
@@ -449,7 +465,7 @@ class TerraformExecutor:
                 if self.target.vpc_id and (item.get("type") in EXTERNAL_VPC_RESOURCES
                                            or after.get("vpc_id") not in (None, self.target.vpc_id)):
                     raise ExecutionError("external_vpc_protected")
-                if item.get("type") == "aws_vpc":
+                if not self.target.terraform_only and item.get("type") == "aws_vpc":
                     labels = after.get("tags_all") or after.get("tags") or {}
                     if labels.get("Project") != self.target.project:
                         raise ExecutionError("configuration_scope")
@@ -593,8 +609,23 @@ class TerraformExecutor:
     def configuration_catalog(self):
         if self.target.bound_vpc_id:
             return {}
+        catalog = catalogue()
+        if self.target.terraform_only:
+            name = self.target.configuration_id
+            root = catalog.get(name)
+            return {name: root} if root and "terraform" in configuration_modes(root) else {}
         mode = "existing" if self.target.vpc_id else "new"
-        return {name: root for name, root in catalogue().items() if mode in configuration_modes(root)}
+        choices = {}
+        for name, root in catalog.items():
+            modes = configuration_modes(root)
+            if mode in modes:
+                choices[name] = root
+            elif mode == "new" and "terraform" in modes and (
+                not self.target.web_managed or name == self.target.configuration_id
+            ):
+                # Preserve pre-existing custom registrations and legacy runner roots.
+                choices[name] = root
+        return choices
 
     def worktree_source(self) -> Path | None:
         if self.target.bound_vpc_id:
@@ -608,6 +639,8 @@ class TerraformExecutor:
         return None
 
     def resolve_configuration(self, name: str) -> Path | None:
+        if self.target.terraform_only and name != self.target.configuration_id:
+            raise ExecutionError("configuration_not_found")
         configurations = self.configuration_catalog()
         if name == DEFAULT and not (self.target.configuration_id or self.worktree_source() or configurations):
             return None
@@ -747,6 +780,9 @@ class TerraformExecutor:
                         snapshot_source(source, configuration, worktree=worktree)
                         if worktree:
                             self.checkout_inputs(configuration)
+                    except ExternalBackend:
+                        raise ExecutionError("external_backend_unsupported" if self.target.terraform_only
+                                             else "configuration_unavailable") from None
                     except (OSError, ValueError):
                         raise ExecutionError("configuration_unavailable") from None
                     self.prepare_isolated_root(lock, configuration, console=console)
@@ -754,7 +790,8 @@ class TerraformExecutor:
                 else:
                     self.validate_registered_root()
                 self.check_configuration_state(stored, self.verified_state())
-                stored.retained_backup_bucket = self.find_retained_backup(configuration or self.root, store)
+                if not self.target.terraform_only:
+                    stored.retained_backup_bucket = self.find_retained_backup(configuration or self.root, store)
                 if console and stored.retained_backup_bucket:
                     console.append("log", stream="stdout",
                                    text=f"DB 백업 S3 재사용 예정 · {stored.retained_backup_bucket}")
@@ -776,10 +813,15 @@ class TerraformExecutor:
                         actions=item["change"]["actions"],
                     ) for item in plan.get("resource_changes", ()) if item["change"]["actions"] != ["no-op"]]
                     try:
-                        stored.telegram_generation = terraform_telegram.planned_generation(name, plan)
+                        if not self.target.terraform_only:
+                            stored.telegram_generation = terraform_telegram.planned_generation(name, plan)
                     except terraform_telegram.TelegramError as exc:
                         raise ExecutionError(str(exc)) from None
+                    output_count = sum(
+                        change.get("actions") != ["no-op"] for change in plan.get("output_changes", {}).values()
+                    ) if self.target.terraform_only else 0
                     stored.preview = ConfigurationPlan(plan_id=plan_id, configuration_id=name, status="ready",
+                                                       output_change_count=output_count,
                                                        telegram_sync=stored.telegram_generation is not None,
                                                        changes=changes, expires_at=datetime.now(UTC) + PLAN_TTL)
                     keep_snapshot = True
@@ -805,6 +847,8 @@ class TerraformExecutor:
 
     def verify_configuration_plan(self, plan_id: UUID, state: StateFingerprint) -> SavedConfigurationPlan:
         stored = self.read_configuration_plan(plan_id)
+        if self.target.terraform_only and stored.preview.configuration_id != self.target.configuration_id:
+            raise ExecutionError("configuration_scope")
         if (stored.preview.status != "ready" or not stored.preview.expires_at
                 or (stored.preview.configuration_id != DEFAULT and not stored.isolated)
                 or self.configuration_plan.is_symlink() or not self.configuration_plan.is_file()):
@@ -813,11 +857,13 @@ class TerraformExecutor:
         return stored
 
     def prepare_isolated_root(self, lock: IO[bytes], configuration: Path, *, console: DashboardConsole | None = None):
-        self.remove_legacy_account_guard(configuration)
+        if not self.target.terraform_only:
+            self.remove_legacy_account_guard(configuration)
         try:
-            validate_sandbox_root(configuration, protect_vpc=bool(self.target.vpc_id))
+            validate_sandbox_root(configuration, protect_vpc=bool(self.target.vpc_id),
+                                  terraform_only=self.target.terraform_only)
         except (OSError, ValueError, AttributeError, TypeError, RecursionError, LarkError):
-            raise ExecutionError("configuration_unsafe") from None
+            raise ExecutionError("folder_source_unsupported" if self.target.terraform_only else "configuration_unsafe") from None
         self.plugin_cache.mkdir(mode=0o700, exist_ok=True)
         (configuration / ".terraform").mkdir(mode=0o700, exist_ok=True)
         if self.plugin_cache.is_symlink() or (configuration / ".terraform").is_symlink():
@@ -930,6 +976,26 @@ class TerraformExecutor:
         if self.target.vpc_id and any(resource["mode"] == "managed" and resource["type"] in EXTERNAL_VPC_RESOURCES
                                      for resource in resources):
             raise ExecutionError("external_vpc_protected")
+        if self.target.terraform_only:
+            # No VPC ownership, backup detachment or external cleanup for a plain root.
+            # Destroy with the applied snapshot, even if the source folder was removed.
+            active = self.applied_configuration()
+            if not resources and not state.get("outputs"):
+                self.invalidate_configuration_plan()
+                if console:
+                    console.append("log", stream="stdout", text="삭제 대상 없음")
+                return run
+            if not active or active.configuration_id != self.target.configuration_id:
+                raise ExecutionError("configuration_unavailable")
+            configuration = self.active_configuration_root(active)
+            if configuration is None:
+                raise ExecutionError("configuration_unavailable")
+            self.prepare_isolated_root(lock, configuration, console=console)
+            if terraform_state(self) != expected:
+                raise ExecutionError("state_changed")
+            self.invalidate_configuration_plan()
+            self.destroy_resources(lock, console, path, configuration, (), self.configuration_options(configuration))
+            return run
         retention = backup_retention(state, self.target.project, self.target.region)
         if retention.backup_addresses & retention.other_addresses:
             # A deposed instance can share an address with a different object.
@@ -991,6 +1057,14 @@ class TerraformExecutor:
             variables += (f"-var={RETAINED_BUCKET_VARIABLE}={active.retained_backup_bucket}",)
         if backup_checked:
             run = self.update(store, run, "destroy", "running", STARTED)
+        self.destroy_resources(lock, console, path, configuration, variables, command_options)
+        if console and cleanup_count:
+            console.append("log", stream="stdout",
+                           text=f"ECS cleanup: {cleanup_count} task definition revision(s) queued for separate cleanup.")
+        return run
+
+    def destroy_resources(self, lock: IO[bytes], console: DashboardConsole | None, path: Path,
+                          configuration: Path | None, variables: tuple[str, ...], command_options: dict):
         self.command(lock, "destroy", "-auto-approve", "-input=false", "-lock-timeout=0s", "-no-color",
                      *self.state_option(configuration), *variables, failure="destroy_failed", timeout=None,
                      console=console, **command_options)
@@ -998,10 +1072,6 @@ class TerraformExecutor:
         remaining = json.loads(path.read_bytes())["resources"]
         if any(resource["mode"] == "managed" and resource["instances"] for resource in remaining):
             raise ExecutionError("destroy_incomplete")
-        if console and cleanup_count:
-            console.append("log", stream="stdout",
-                           text=f"ECS cleanup: {cleanup_count} task definition revision(s) queued for separate cleanup.")
-        return run
 
     def execute(self, lock: IO[bytes], store: TerraformRunStore, run: TerraformRunDetail, operation: Operation,
                 approval: str | None = None):
@@ -1090,7 +1160,8 @@ class TerraformExecutor:
             self.invalidate_configuration_plan()
             run = self.update(store, run, "verify_plan", "running")
         else:
-            if self.target.variable_editing_enabled or self.active_configuration_root() is not None or catalog_source():
+            if (self.target.terraform_only or self.target.variable_editing_enabled
+                    or self.active_configuration_root() is not None or catalog_source()):
                 raise ExecutionError("plan_approval_required")
             self.validate_registered_root()
             self.invalidate_configuration_plan()

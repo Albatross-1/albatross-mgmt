@@ -260,9 +260,10 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit, awsA
   const current = awsAvailable && header?.stackId === stackId && header?.awsVersion === awsVersion ? header : undefined
   const inventory = current?.inventory
   const region = stack?.region || inventory?.region
-  const loading = current?.loading ?? true
+  const terraformOnly = stack?.vpc_mode === 'terraform'
+  const loading = current?.loading ?? !terraformOnly
   const refresh = awsAvailable && <button className="btn btn-outline ops-button inventory-refresh" type="button"
-    disabled={loading} aria-busy={loading} title="AWS 구성 새로고침" onClick={() => setRefreshRequest((previous) => previous + 1)}>
+    disabled={loading} aria-busy={loading} title={terraformOnly ? 'Terraform 실행 기록 새로고침' : 'AWS 구성 새로고침'} onClick={() => setRefreshRequest((previous) => previous + 1)}>
     <RefreshCw size={16} aria-hidden="true" />새로고침
   </button>
 
@@ -273,7 +274,8 @@ export function LiveOverview({ active, stack, renderStackSelector, onAudit, awsA
           <h1 tabIndex={-1}>운영 현황</h1>
           <p className="console-overview-meta">
             {region && <span>{region === 'ap-northeast-2' && '서울 리전 · '}<code>{region}</code></span>}
-            {awsAvailable && <>
+            {terraformOnly && <span>일반 Terraform · <code>{stack.configuration_id}</code></span>}
+            {awsAvailable && !terraformOnly && <>
               <span className="console-overview-interval">
                 <span className="visually-hidden">자동 조회 주기 </span>{provisioningPollInterval / 1000}초
               </span>
@@ -298,6 +300,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
   refreshRequest: number; onHeaderChange: (state: OverviewHeaderState) => void
 }) {
   const stackId = stack?.stack_id
+  const terraformOnly = stack?.vpc_mode === 'terraform'
   const [selectedResource, setSelection] = useState<ResourceSelection>()
   const [cache, setCache] = useState<{ version: number; value: InventoryState }>()
   const state = awsAvailable && cache?.version === awsVersion ? cache.value : emptyInventory
@@ -319,29 +322,29 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
   const [detailsRequest, setDetailsRequest] = useState<{ kind: 'terraform' | 'service'; runId: string }>()
   const notify = useOperationToasts()
   const vpcId = state.inventory?.vpc?.id
-  const requestActivity = useRequestActivity(active && awsAvailable, stackId, vpcId, awsVersion, refreshRequest)
+  const requestActivity = useRequestActivity(!terraformOnly && active && awsAvailable, stackId, vpcId, awsVersion, refreshRequest)
   const requestsFor = (node: AwsInstance) => nodeRequestActivity(requestActivity?.snapshot, node, requestActivity?.recentNodes, requestActivity?.failed)
 
   const terraformAvailable = stack?.terraform_available !== false
   const terraform = useTerraformRun(stackId, (active || Boolean(ownedTerraform)) && awsAvailable && terraformAvailable,
     refreshRequest, ownedTerraform?.id)
   const ownedRun = ownedTerraform && terraform.run?.run_id === ownedTerraform.id ? terraform.run : undefined
-  const verifyInBackground = ownedTerraform?.action === 'apply' && ownedRun?.status === 'succeeded'
+  const verifyInBackground = !terraformOnly && ownedTerraform?.action === 'apply' && ownedRun?.status === 'succeeded'
     && Date.now() < terraformFinishedAt(ownedRun) + terraformVerificationWindow
-  const readInfrastructure = active || verifyInBackground
+  const readInfrastructure = !terraformOnly && (active || verifyInBackground)
   // Resolve the inventory and first run summary before reading the same topology twice.
   const knownScope = Boolean(state.inventory || state.error) && terraform.loaded
   const expected = useExpectedTopology(stackId, readInfrastructure && awsAvailable && terraformAvailable && knownScope,
     terraform.run, refreshRequest, vpcId)
   const terraformActive = terraformRunActive(terraform.run)
-  useTerraformVerificationDeadline(terraform.run)
+  useTerraformVerificationDeadline(terraformOnly ? undefined : terraform.run)
   const supportsAlbProbes = stack?.alb_probes_configured !== false
   const traffic = useAlbTraffic(active && (supportsAlbProbes || !terraformAvailable) ? vpcId : undefined, refreshRequest,
     { stackId, includeProbes: supportsAlbProbes })
   const albStructure = useAlbTraffic(readInfrastructure && terraformAvailable ? vpcId : undefined, refreshRequest, { stackId, includeProbes: false })
   const mapTraffic = albStructure.snapshot ?? traffic.snapshot
   const trafficSnapshot = traffic.snapshot
-  const progress = applyProgress({ stackId, inventory: state.inventory, traffic: albStructure.snapshot,
+  const progress = applyProgress({ stackId, terraformOnly, inventory: state.inventory, traffic: albStructure.snapshot,
     run: terraform.run, expected: expected.topology, topologyError: expected.error, inventoryError: Boolean(state.error), trafficError: Boolean(albStructure.error),
     disconnected: terraform.error, requesting: applyPending })
   const progressStatus = terraformProgressStatus(progress, terraform.run,
@@ -430,7 +433,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
 
   const { inventory, loading, error } = state
   const completedDestroy = progress.operation === 'destroy' && terraform.run?.status === 'succeeded' ? terraform.run.run_id : undefined
-  const backup = useDatabaseBackup(active && awsAvailable ? stackId : undefined, vpcId, completedDestroy)
+  const backup = useDatabaseBackup(!terraformOnly && active && awsAvailable ? stackId : undefined, vpcId, completedDestroy)
   const deploymentPrerequisite = operationPrerequisite ?? (!inventory
     ? operationGuidance(error ? 'aws_check_failed' : 'loading')
     : !vpcId ? operationGuidance('no_workload_targets') : undefined)
@@ -447,10 +450,10 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
   }, [backupDetailClosed, vpcId])
   const provisioning = working || Boolean(!stackId && inventory && needsProvisioningWatch(inventory))
   useLayoutEffect(() => {
-    onHeaderChange({ stackId, awsVersion, inventory, loading })
-  }, [stackId, awsVersion, inventory, loading, onHeaderChange])
+    onHeaderChange({ stackId, awsVersion, inventory, loading: terraformOnly ? !terraform.loaded && !terraform.error : loading })
+  }, [stackId, awsVersion, inventory, loading, onHeaderChange, terraformOnly, terraform.loaded, terraform.error])
 
-  const queriedHealth = useServiceHealth(active && awsAvailable && Boolean(stackId || inventory?.instances.length), stackId, awsVersion)
+  const queriedHealth = useServiceHealth(!terraformOnly && active && awsAvailable && Boolean(stackId || inventory?.instances.length), stackId, awsVersion)
   const serviceHealth = healthForVpc(queriedHealth, vpcId)
   const loadNodeOverview = useCallback((nodeId: string, signal: AbortSignal) =>
     fetchNodeOverview(nodeId, signal, stackId), [stackId])
@@ -564,12 +567,13 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
       </div>}
       <TerraformProgress inventory={inventory} run={terraform.run} progress={progress} status={terraformAvailable ? progressStatus : undefined}
         working={working} albObservationError={Boolean(albStructure.error)}
-        showStages={awsAvailable && terraformAvailable && Boolean(stack || inventory && (!inventory.vpc || provisioning))}
+        showStages={!terraformOnly && awsAvailable && terraformAvailable && Boolean(stack || inventory && (!inventory.vpc || provisioning))}
         controls={awsAvailable && terraformAvailable && stack && <TerraformSourceControl key={stack.stack_id} stack={stack} active={active} />}
         actions={<TerraformActions key={stack?.stack_id} stack={stack} refresh={refreshRequest} active={active} run={terraform.run} serviceBusy={serviceBusy}
           prerequisite={operationPrerequisite ?? (terraformAvailable ? undefined : operationGuidance('stack_observation_only'))}
           onRun={acceptTerraform} onApplyPending={setApplyPending} onPlanningChange={setPlanPending} onBusyChange={onTerraformBusy}
           onViewConsole={viewTerraformConsole} />} />
+      {!terraformOnly && <>
       {awsAvailable && <StackMonitoring infrastructure={infrastructure} zones={zones}
         hasVpc={Boolean(inventory?.vpc)} failed={Boolean(serviceHealth.error)} />}
       {(inventory?.vpc && !provisioning || awsAvailable && stack?.vpc_id && !inventory?.vpc) && <InventorySummary
@@ -617,10 +621,12 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
           <LoadingRows label="AWS 구성도 조회 중" /><LoadingRows label="가용 영역 조회 중" />
         </div> : <p className="panel-body subtle" role="status">{error ? 'AWS 구성도를 확인하지 못했습니다.' : '아직 표시할 AWS 리소스가 없습니다.'}</p>}
       </section>}
+      </>}
       <div className="console-observation-grid">
         {stackId && <InfrastructureConsole key={'infrastructure-console:' + stackId} stackId={stackId}
           active={active} openRequest={consoleRequest} watchDestroyRun={ownedTerraform?.action === 'destroy' ? ownedTerraform.id : undefined}
           onDestroyUpdate={recordDestroyUpdate} />}
+        {!terraformOnly && <>
         <AnsibleDeployment key={vpcId ?? ''} stackId={stackId} vpcId={vpcId} subtitle={stack?.display_name} active={active} prerequisite={deploymentPrerequisite}
           onViewRun={(runId) => openOperationDetails('service', runId)}
           refresh={refreshRequest} observationOnly={!terraformAvailable}
@@ -628,6 +634,7 @@ function LiveOverviewContent({ active, stack, onAudit, awsAvailable, awsVersion,
         {awsAvailable && !stackId && provisioning && <ProvisioningPanel key={inventory?.vpc?.id} inventory={inventory} services={observedServices} healthAt={serviceHealth.collectedAt} />}
         <RecoveryPanel status={recovery} watch={recoveryQuery.watch} error={recoveryQuery.error ?? recoveryQuery.watchError}
           operations={operationRuns} instances={inventory?.instances ?? []} evidence={evidence} onSelect={selectNode} />
+        </>}
       </div>
     </>
   )

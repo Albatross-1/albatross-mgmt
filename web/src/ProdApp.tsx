@@ -35,16 +35,17 @@ export default function ProdApp({ account }: { account: ReactNode }) {
       {refresh && <div className="console-stack-tools">{refresh}</div>}
       <StackSelector stacks={directory.stacks} active={directory.active?.stack_id} inventory={inventory} onSelect={directory.select} />
     </>
+  const standalone = directory.active?.vpc_mode === 'terraform'
   const operationPrerequisite = !directory.active ? operationGuidance(directory.loading ? 'loading'
     : directory.error ? 'directory_unavailable' : 'stack_unselected')
-    : !aws.available ? operationGuidance(aws.status === 'checking' ? 'loading'
+    : !standalone && !aws.available ? operationGuidance(aws.status === 'checking' ? 'loading'
       : aws.status === 'unavailable' ? 'aws_check_failed' : 'aws_login_required') : undefined
   const ready = !directory.loading && !directory.error
   const managementVisible = page === 'overview' || (ready && page !== 'home')
   const views = <ManagementViews visible={managementVisible} stack={directory.active} renderSelector={renderSelector} operationPrerequisite={operationPrerequisite}
-    awsAvailable={aws.available && (Boolean(directory.active) || !directory.registryAvailable && !directory.loading && !directory.error)}
+    awsAvailable={standalone || aws.available && (Boolean(directory.active) || !directory.registryAvailable && !directory.loading && !directory.error)}
     awsVersion={aws.version}
-    awsNotice={<>{awsNotice}{directory.error && <p role="alert" className="panel-body subtle">{directory.error}{' '}
+    awsNotice={<>{!standalone && awsNotice}{directory.error && <p role="alert" className="panel-body subtle">{directory.error}{' '}
       <button type="button" className="btn btn-text ops-button" onClick={() => directory.refresh()}>다시 불러오기</button></p>}</>} />
   return <OperationToastSoundProvider><AppShell page={page} environment="prod" account={account}>
     {page === 'home' ? <ManagementHome stacks={directory.stacks} directoryLoading={directory.loading} directoryError={directory.error}
@@ -72,6 +73,7 @@ function ManagementViews({ visible, stack, renderSelector, awsAvailable, awsVers
   awsAvailable: boolean; awsVersion: number; awsNotice: ReactNode; operationPrerequisite?: OperationGuidance
 }) {
   const { page, incidentReport, incidentId } = useRoute('home')
+  const terraformOnly = stack?.vpc_mode === 'terraform'
   const stackId = stack?.stack_id
   const scope = JSON.stringify([stackId, stack?.vpc_id])
   const [selection, setSelection] = useState<{ stackId?: string; audit?: { nodeId: string; scope: AuditScope }; reportNodeId?: string }>({ stackId })
@@ -94,15 +96,20 @@ function ManagementViews({ visible, stack, renderSelector, awsAvailable, awsVers
 
   return (
     <OperationToastProvider key={scope}>
-      <AuditRunsProvider active={visible && (page === 'audit' || page === 'reports' && !incidentReport)}>
+      <AuditRunsProvider active={!terraformOnly && visible && (page === 'audit' || page === 'reports' && !incidentReport)}>
         <div hidden={!visible || page !== 'overview'}>
           <LiveOverview active={visible && page === 'overview'} stack={stack} renderStackSelector={renderSelector} onAudit={openAudit}
             awsAvailable={awsAvailable} awsVersion={awsVersion} operationPrerequisite={operationPrerequisite}
             awsNotice={page === 'overview' ? awsNotice : null} />
         </div>
-        {visible && page === 'audit' && <LiveAudit stackSelector={stackSelector} stack={stack} nodeId={selection.audit?.nodeId} initialScope={selection.audit?.scope} onReport={openReport} />}
-        {visible && (page === 'incidents' || incidentReport) && <Incidents stackSelector={stackSelector} stack={stack} id={incidentId} report={incidentReport} />}
-        {visible && page === 'reports' && !incidentReport && (
+        {visible && terraformOnly && page !== 'overview' && <div className="page">
+          <header className="page-heading"><h1>{page === 'audit' ? 'CCE 점검' : page === 'incidents' ? '장애 타임라인' : '보고서'}</h1></header>
+          {stackSelector}
+          <p className="card panel panel-body">일반 Terraform 스택은 운영 현황에서 관리합니다. 이 기능을 사용하려면 VPC 스택을 선택하세요.</p>
+        </div>}
+        {visible && !terraformOnly && page === 'audit' && <LiveAudit stackSelector={stackSelector} stack={stack} nodeId={selection.audit?.nodeId} initialScope={selection.audit?.scope} onReport={openReport} />}
+        {visible && !terraformOnly && (page === 'incidents' || incidentReport) && <Incidents stackSelector={stackSelector} stack={stack} id={incidentId} report={incidentReport} />}
+        {visible && !terraformOnly && page === 'reports' && !incidentReport && (
           <div className="page report-page">
             <header className="page-heading"><h1 tabIndex={-1}>점검 보고서</h1></header>
             {stackSelector}

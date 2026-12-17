@@ -15,7 +15,7 @@ export function StackSelector({ stacks, active, inventory, onSelect, onSettings 
       return <div className="console-stack-card" key={stack.stack_id} data-selected={selected}>
         <button className="console-stack-select" type="button" aria-pressed={selected} onClick={() => onSelect(stack.stack_id)}>
           <span className="console-stack-icon"><Cloud size={18} aria-hidden="true" /></span>
-          <span><strong>{stack.display_name}</strong><small>{stack.project}</small>
+          <span><strong>{stack.display_name}</strong><small>{stack.vpc_mode === 'terraform' ? 'Terraform · ' + stack.configuration_id : stack.project}</small>
             {stack.vpc_mode === 'existing' && stack.terraform_available === false && <small>관측 전용</small>}
           </span>
           <span className="console-stack-scope">
@@ -24,7 +24,7 @@ export function StackSelector({ stacks, active, inventory, onSelect, onSettings 
           </span>
         </button>
         {onSettings && <button className="console-stack-settings" type="button" aria-haspopup="dialog"
-          aria-label={stack.display_name + ' VPC 설정'} title="VPC 설정"
+          aria-label={stack.display_name + ' 스택 설정'} title="스택 설정"
           onClick={(event) => onSettings(stack, event.currentTarget)}><Pencil size={17} aria-hidden="true" /></button>}
       </div>
     })}

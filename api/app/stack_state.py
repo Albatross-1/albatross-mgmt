@@ -124,7 +124,8 @@ def web_rows(ops: Path) -> list[dict]:
         rows = json.loads((ops / "terraform/web-stacks.json").read_bytes())["stacks"]
         if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
             raise ValueError("Invalid web stack list")
-        return rows
+        # Only VPC stacks belong in Ansible, monitoring and CCE discovery.
+        return [row for row in rows if row.get("vpc_mode") != "terraform"]
     except FileNotFoundError:
         return []
 

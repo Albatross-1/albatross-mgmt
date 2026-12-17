@@ -41,6 +41,8 @@ export function TerraformPlanControl({ root, stack, active, block, variableEditi
   const dialog = useRef<HTMLDialogElement>(null)
   const request = useRef<AbortController | null>(null)
   const planVersion = useRef(0)
+  const boundFolder = stack.vpc_mode === 'terraform' ? stack.configuration_id ?? null : undefined
+  const planOnOpen = useRef(false)
   const [open, setOpen] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [mode, setMode] = useState<Mode>('configuration')
@@ -90,7 +92,11 @@ export function TerraformPlanControl({ root, stack, active, block, variableEditi
         if (useCatalog) {
           const result = await readTerraform<TerraformConfigurations>(root + '/configurations', { signal })
           if (controller.signal.aborted) return
-          const current = activeConfiguration(result)
+          const current = activeConfiguration(result, boundFolder)
+          if (!current && boundFolder !== undefined) {
+            setLoadError('연결한 Terraform 폴더를 찾을 수 없습니다. 폴더 이름과 구성 파일을 확인하세요.')
+            return
+          }
           if (!current) throw new Error('Invalid configuration list')
           setCatalog(result)
           setSelected(current)
@@ -111,7 +117,7 @@ export function TerraformPlanControl({ root, stack, active, block, variableEditi
     }
     void load()
     return () => controller.abort()
-  }, [active, attempt, open, root, useCatalog, variableEditing])
+  }, [active, attempt, open, root, useCatalog, variableEditing, boundFolder])
 
   useEffect(() => {
     if (!visible || !open || !active || !pendingPlan) return
@@ -224,6 +230,14 @@ export function TerraformPlanControl({ root, stack, active, block, variableEditi
     })
   }
 
+  // Only an explicit click requests a plan. Remounts, polling and retries never approve one.
+  useEffect(() => {
+    if (!planOnOpen.current || !open || !active || !visible || !enabled || busy || request.current
+        || !boundFolder || selected !== boundFolder || !configurationInput) return
+    planOnOpen.current = false
+    preparePlan()
+  })
+
   function approve() {
     if (!plan || expired || !canApprovePlan(plan, Date.now())) return
     if (useCatalog && (!('configuration_id' in plan) || plan.configuration_id !== selected)) return
@@ -254,16 +268,17 @@ export function TerraformPlanControl({ root, stack, active, block, variableEditi
       setMode('configuration')
       setLegacyOnly(false)
       resetConfiguration()
+      planOnOpen.current = Boolean(boundFolder)
       setOpen(true)
       onReviewChange(true)
       dialog.current.showModal()
     })}>인프라 구성</button>
     <Dialog ref={dialog} className="console-terraform-dialog" aria-labelledby="terraform-plan-title"
       dismissBlocked={dismissBlocked}
-      onClose={() => { onReviewChange(false); setOpen(false); discard() }}>
+      onClose={() => { planOnOpen.current = false; onReviewChange(false); setOpen(false); discard() }}>
       <h3 id="terraform-plan-title">인프라 구성 계획</h3>
-      <p><strong>{stack.display_name}</strong> · {stack.project} · {stack.region}</p>
-      {useCatalog && catalog && <TerraformConfigurationSelect configurations={catalog.configurations} value={selected}
+      <p><strong>{stack.display_name}</strong> · {boundFolder ?? stack.project} · {stack.region}</p>
+      {useCatalog && !boundFolder && catalog && <TerraformConfigurationSelect configurations={catalog.configurations} value={selected}
         disabled={busy} onChange={(id) => {
           discard()
           setSelected(id)
@@ -314,6 +329,8 @@ export function TerraformPlanControl({ root, stack, active, block, variableEditi
           </li>)}
         </ul> : !useCatalog && <p role="status">변경할 AWS 리소스가 없습니다. 승인한 변수 값은 적용이 성공한 뒤 저장됩니다.</p>}
         <p className="console-destroy-state">{configurationChangeCounts(plan.changes)}</p>
+        {boundFolder && 'output_change_count' in plan && Boolean(plan.output_change_count) &&
+          <p>Terraform 출력 변경 {plan.output_change_count}개</p>}
         {expired ? <p className="console-destroy-state is-error" role="alert">계획이 만료됐습니다. 계획을 다시 확인하세요.</p>
           : Number.isFinite(deadline) ? <p className="console-destroy-state"><Clock3 size={16} aria-hidden="true" />
             <span>계획 만료 <time dateTime={plan.expires_at ?? undefined}>{formatTime(deadline)} KST</time></span></p>
@@ -330,8 +347,8 @@ export function TerraformPlanControl({ root, stack, active, block, variableEditi
           onClick={resetConfiguration}>{useCatalog ? '구성 다시 불러오기' : '변수 다시 불러오기'}</button>}
         {plan?.status === 'no_changes' && <button type="button" className="btn btn-text ops-button" disabled={busy}
           onClick={() => { dialog.current?.close(); onViewConsole() }}>실행 콘솔 보기</button>}
-        {(useCatalog ? catalog : configuration?.variables.length) && <button type="button" className="btn btn-outline ops-button"
-          disabled={!input || !enabled || busy} onClick={preparePlan}>계획 확인</button>}
+        {(!boundFolder || !busy) && (useCatalog ? catalog : configuration?.variables.length) && <button type="button" className="btn btn-outline ops-button"
+          disabled={!input || !enabled || busy} onClick={preparePlan}>{boundFolder && plan ? '계획 다시 확인' : '계획 확인'}</button>}
         {canApprove && <button type="button" className="btn btn-solid ops-button" disabled={!enabled || busy} onClick={approve}>
           {running === 'confirm' ? '승인 중' : '승인하고 적용'}
         </button>}

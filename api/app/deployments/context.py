@@ -59,7 +59,7 @@ def _configured(stack_id: str) -> bool:
 
 
 def resolve_source(stack: StackConfig | None) -> DeploymentSource:
-    if not stack or stack.legacy or os.getenv("MGMT_ENV") != "prod":
+    if not stack or stack.legacy or stack.vpc_mode == "terraform" or os.getenv("MGMT_ENV") != "prod":
         raise DeploymentUnavailable("workflow_disabled")
     directory = os.getenv("MGMT_ANSIBLE_WEB_STATE_DIR")
     if not directory:

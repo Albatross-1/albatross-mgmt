@@ -387,6 +387,8 @@ def audit_nodes(stack: StackConfig | None) -> dict[str, NodeSettings]:
             raise AuditUnavailable("스택 등록이 변경되었습니다. 점검 대상을 다시 조회하세요.")
         nodes = {}
         for registered in registry.stacks:
+            if registered.vpc_mode == "terraform":
+                continue
             automatic = automatic_stack_entry(registered, publication)
             replaced_or_conflicted = automatic is not None and (
                 automatic.get("conflict") or registered.vpc_id not in (None, automatic["vpc_id"])
