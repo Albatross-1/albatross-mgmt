@@ -54,7 +54,9 @@ export function LiveReports({ preferredNodeId, onSelect, onAuditRequested }: {
   const instanceIds = new Map(catalog?.targets.map(({ id, instance_id }) => [id, instance_id ?? null]))
   const report = selected && savedReport(selected, auditScopeLabel(catalog, selected.audit_scope), instanceIds.get(selected.node_id))
   // 현재 상태 표가 있는 보고서를 읽을 때만 다른 서버의 최신 보고서를 불러와 같은 DBMS 항목을 노드별로 보여 준다.
-  const wantsPeers = Boolean(selected?.report?.findings.some(hasCheckObservations))
+  const wantsPeers = Boolean(selected?.report?.findings.some(
+    (item) => item.scope.toLowerCase() === 'postgresql' && hasCheckObservations(item),
+  ))
   const peerRuns = wantsPeers ? reports.filter(({ node_id }) => node_id !== selected?.node_id) : []
   const peerKey = peerRuns.map(({ id }) => id).join(',')
   const [peerDetails, setPeerDetails] = useState<{ key: string; details: AuditDetail[] }>()
