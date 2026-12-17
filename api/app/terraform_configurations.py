@@ -206,5 +206,6 @@ def snapshot_source(source: Path, destination: Path, *, worktree: bool = False):
             target = destination / relative  # Terraform 구성 목록의 대상을 정한다
             target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)  # Terraform 구성 목록에서 mkdir을 호출한다
             target.write_bytes(content)  # Terraform 구성 목록에서 write_bytes을 호출한다
-            target.chmod(0o600)  # Terraform 구성 목록에서 chmod를 호출한다
+            # local-exec에서 ./setup.sh처럼 직접 호출하는 파일의 실행 권한을 유지한다.
+            target.chmod(0o700 if info.st_mode & stat.S_IXUSR else 0o600)
             copied += 1  # copied를 snapshot_source 처리에 사용한다

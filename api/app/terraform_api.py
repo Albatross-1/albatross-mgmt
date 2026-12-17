@@ -38,7 +38,7 @@ ERROR_MESSAGES = {  # Terraform 실행 요청의 ERROR_MESSAGES을 정한다
     "connected_vpc_destroy_protected": "기존 VPC에 연결한 Terraform 작업 폴더에서는 웹 인프라 삭제를 사용할 수 없습니다.",  # connected_vpc_destroy_protected 값에 표시할 문구를 연결한다
     "stack_observation_only": "이 VPC는 관측 전용입니다. 호환 Terraform 구성을 연결하세요.",  # stack_observation_only 값에 표시할 문구를 연결한다
     "configuration_scope": "VPC의 프로젝트 태그와 리전이 등록된 스택과 일치해야 합니다.",  # 구성 범위 항목에 대응하는 값을 지정한다
-    "sandbox_unavailable": "VM의 Terraform 격리 실행기를 확인하세요.",  # sandbox_unavailable 항목에 대응하는 값을 지정한다
+    "sandbox_unavailable": "VM의 Terraform 호스트 실행기를 확인하세요.",  # sandbox_unavailable 항목에 대응하는 값을 지정한다
     "sandbox_aws_unavailable": "VM의 AWS 로그인 상태를 확인하세요.",  # sandbox_aws_unavailable 항목에 대응하는 값을 지정한다
     "state_changed": "등록된 Terraform 상태가 없거나 변경되었습니다.",  # 상태 변경된 값에 표시할 문구를 연결한다
     "state_busy": "이 Terraform 상태에서 다른 작업이 진행 중입니다.",  # 상태 작업 진행 여부 값에 표시할 문구를 연결한다

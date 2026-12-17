@@ -713,27 +713,21 @@ class TerraformExecutionTests(TestCase):
         self.assertEqual((result["status"], result["error"]), ("failed", "configuration_unsafe"))
         command.assert_not_called()
 
-    def test_sandbox_cannot_read_another_stack_or_unrelated_host_files(self):
+    def test_host_plan_reads_snapshot_and_keeps_selected_and_other_state(self):
         start_terraform_sandbox(self, self.root)
         catalog = self.root / "terraform"
         source = catalog / "fixture"
         source.mkdir(parents=True)
-        other_state = self.root / self.stacks[1] / "terraform.tfstate"
-        same_root = self.root / self.stacks[0] / "unrelated.txt"
-        same_root.write_text("synthetic private file")
-        host_file = self.root / "outside.txt"
-        host_file.write_text("synthetic outside file")
+        states = [self.root / stack / "terraform.tfstate" for stack in self.stacks]
+        before = [path.read_bytes() for path in states]
         (source / "main.tf").write_text(
-            'resource "terraform_data" "workspace" {\n'
-            '  input = [file("visible.txt"), try(file("/state/unrelated.txt"), ""), '
-            f'try(file("{host_file}"), "hidden"), try(file("{other_state}"), "hidden")]\n'
-            '}\n'
+            'resource "terraform_data" "workspace" { input = file("visible.txt") }\n'
         )
         (source / "visible.txt").write_text("workspace file")
         with patch.dict(os.environ, MGMT_TERRAFORM_CONFIGURATIONS_DIR=str(catalog)):
             plan = self.post("configuration-plans", {"configuration_id": "fixture"}).json()
-            result = self.post(f"configuration-plans/{plan['plan_id']}/confirm")
-            self.assertEqual(result.status_code, 202, result.text)
-        resource = self.state()["resources"][0]
-        self.assertEqual(resource["instances"][0]["attributes"]["input"]["value"],
-                         ["workspace file", "", "hidden", "hidden"])
+            self.assertEqual(plan["status"], "planning")
+            result = self.client.get(self.route("configuration-plans/" + plan["plan_id"])).json()
+            self.assertEqual(result["status"], "ready", result)
+        self.assertEqual([path.read_bytes() for path in states], before)
+        self.assertFalse((source / ".albatross-terraform").exists())

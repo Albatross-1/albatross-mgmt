@@ -57,7 +57,7 @@ V2 Amazon·Ubuntu에서 같은 스택을 다시 구성하면 Plan이 삭제 이�
 
 V2 모니터링 서버를 새로 만들 때 승인한 계획에 `telegram_sync`가 표시되면 관리 API가 [VM의 Telegram 설정](../docs/operations/team-install.md#telegram-알림-설정)을 먼저 SSM에 저장합니다. Terraform에는 SSM 경로만 전달합니다.
 
-Terraform 통합 테스트는 Linux에서 Terraform과 Bubblewrap이 PATH에 있으면 임시 디렉터리에 격리 실행기를 띄웁니다. PostgreSQL이 필요한 테스트를 함께 실행하려면 운영과 분리된 DB의 DSN을 `ALBATROSS_TERRAFORM_TEST_DSN`으로 지정하세요.
+Terraform 통합 테스트는 Linux에서 PATH에 Terraform이 있으면 임시 디렉터리에서 호스트 실행기를 시작합니다. PostgreSQL이 필요한 테스트를 함께 실행하려면 운영과 분리된 DB의 DSN을 `ALBATROSS_TERRAFORM_TEST_DSN`으로 지정하세요.
 
 ## 일반 Terraform 스택
 
@@ -65,7 +65,7 @@ Terraform 통합 테스트는 Linux에서 Terraform과 Bubblewrap이 PATH에 있
 
 `GET /api/stacks/templates`는 `terraform/` 바로 아래에서 루트 모듈을 찾습니다. 별도 설정 파일이 없는 폴더는 `vpc_modes: ["terraform"]`으로 반환합니다. 기존 클라이언트에서 `POST /api/stacks`에 `vpc_mode: "terraform"`, `configuration_id`, `display_name`, `region`을 보내면 해당 폴더만 사용하는 스택과 빈 state를 만듭니다.
 
-일반 스택도 기존 `configuration-plans`와 `confirm`을 사용합니다. 승인할 때 Plan 만료와 state 변경 여부를 다시 확인합니다. `destroy`는 저장된 적용본을 사용합니다. [입력 파일과 실행 범위](../terraform/README.md#일반-terraform-폴더-실행)를 확인하세요.
+일반 스택의 공급자 선택은 Terraform에 맡깁니다. `local-exec`는 관리 VM의 실행기 계정으로 동작합니다. 일반 스택도 기존 `configuration-plans`와 `confirm`을 사용합니다. 승인할 때 Plan 만료와 state 변경 여부를 다시 확인합니다. `destroy`는 저장된 적용본을 사용합니다. [입력 파일과 실행 범위](../terraform/README.md#일반-terraform-폴더-실행)를 확인하세요.
 
 ## 운영 현황과 관측 API
 

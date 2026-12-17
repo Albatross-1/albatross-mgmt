@@ -400,7 +400,10 @@ class TerraformExecutor(VariablePlans, ConfigurationSources, ConfigurationPlans,
             actions = item["change"]["actions"]  # Terraform 실행의 작업 목록을 정한다
             if self.target.configuration_id and item.get("mode") == "managed":  # 실행 모드 값이 비교 기준과 일치하는지 확인한다
                 after = item["change"].get("after") or {}  # 변경 항목을 읽어 변경 후 값으로 사용한다
-                if after.get("region") not in (None, self.target.region):  # 리전 조건이 성립하지 않는 경우를 처리한다
+                aws_resource = item.get("provider_name") == "registry.terraform.io/hashicorp/aws" or (
+                    not item.get("provider_name") and item.get("type", "").startswith("aws_")
+                )
+                if (not self.target.terraform_only or aws_resource) and after.get("region") not in (None, self.target.region):  # 리전 조건이 성립하지 않는 경우를 처리한다
                     raise ExecutionError("folder_region_mismatch" if self.target.terraform_only else "configuration_scope")  # Terraform 실행 처리를 중단하고 folder_region_mismatch 오류를 알린다
                 if self.target.bound_vpc_id and (  # self.target.bound_vpc_id 조건에 따라 Terraform 실행 처리를 나눈다
                     after.get("vpc_id") not in (None, self.target.bound_vpc_id)  # Terraform 실행에서 get을 호출한다

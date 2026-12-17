@@ -245,13 +245,13 @@ class FolderStackTests(TestCase):
         self.assertEqual(configuration_modes(self.folder), ["terraform"])
 
     @skipUnless(sys.platform == "linux" and shutil.which("terraform"), "Linux and Terraform required")
-    def test_unsupported_backend_and_provisioner_stop_before_init(self):
+    def test_backend_and_remote_exec_stop_before_init(self):
         stack = self.register()
         plans = "/api/stacks/" + stack + "/terraform/configuration-plans"
         self.enterContext(patch.object(TerraformExecutor, "command", side_effect=AssertionError))
         for content, error in (
             ('terraform { backend "s3" {} }', "external_backend_unsupported"),
-            ('resource "null_resource" "x" { provisioner "local-exec" { command = "false" } }',
+            ('resource "null_resource" "x" { provisioner "remote-exec" { inline = ["false"] } }',
              "folder_source_unsupported"),
         ):
             with self.subTest(error=error):
@@ -274,6 +274,47 @@ class FolderStackTests(TestCase):
         lock.write_text('provider "registry.terraform.io/hashicorp/aws" {\n  version = "6.0.0"\n}\n')
         self.assertTrue(runner.requires_aws(self.root))
 
+    def test_custom_providers_and_local_exec_only_in_generic_folders(self):
+        for text in (
+            'terraform { required_providers { edge = { source = "cloudflare/cloudflare" } } }',
+            'provider "tailscale" { api_key = var.api_key }',
+            'resource "cloudflare_record" "app" { provider = edge.example }',
+            'data "tailscale_device" "app" { name = "test" }',
+            'resource "terraform_data" "x" { provisioner "local-exec" { command = "true" } }',
+            'resource "null_resource" "x" { provisioner "local-exec" { when = destroy command = "true" } }',
+            'resource "local_file" "x" { filename = "${path.module}/inventory.yml" }',
+            'resource "local_file" "x" { filename = "inventory.ini" }',
+            'resource "local_file" "x" { filename = "ansible.cfg" }',
+        ):
+            with self.subTest(text=text):
+                (self.folder / "main.tf").write_text(text)
+                validate_sandbox_root(self.folder, terraform_only=True)
+                with self.assertRaises(UnsupportedSource):
+                    validate_sandbox_root(self.folder)
+
+    @skipUnless(sys.platform == "linux" and shutil.which("terraform"), "Linux and Terraform required")
+    def test_web_plan_never_runs_local_exec_or_changes_state(self):
+        start_terraform_sandbox(self, self.root)
+        stack = self.new_stack()
+        state = self.workspace / stack / "terraform.tfstate"
+        original = state.read_bytes()
+        marker = self.root / "must-not-exist"
+        (self.folder / "main.tf").write_text(
+            'variable "label" { type = string }\nresource "terraform_data" "item" {\n'
+            '  input = var.label\n  provisioner "local-exec" {\n'
+            f'    command = "touch {marker}"\n'
+            '  }\n  provisioner "local-exec" {\n    when = destroy\n    command = "false"\n  }\n}\n'
+        )
+        plans = f"/api/stacks/{stack}/terraform/configuration-plans"
+        response = self.client.post(plans, json={"configuration_id": self.folder.name})
+        self.assertEqual(response.status_code, 202, response.text)
+        preview = self.client.get(plans + "/" + response.json()["plan_id"]).json()
+        self.assertEqual(preview["status"], "ready", preview)
+        self.assertEqual(preview["changes"][0]["address"], "terraform_data.item")
+        self.assertFalse(marker.exists())
+        self.assertEqual(state.read_bytes(), original)
+        self.assertIsNone(selected_stack(stack).configuration_id)
+
     def test_folder_providers_and_script_boundary(self):
         source = self.folder / "main.tf"
         source.write_text('resource "random_id" "suffix" { byte_length = 4 }\n'
@@ -284,9 +325,9 @@ class FolderStackTests(TestCase):
             validate_sandbox_root(self.folder)
         for text in ('resource "local_file" "bad" { filename = "/state/terraform.tfstate" }',
                      'resource "local_file" "bad" { filename = "../bad.txt" }',
-                     'resource "null_resource" "x" { provisioner "local-exec" { command = "false" } }',
-                     'module "x" { source = "../other" }', 'data "external" "cmd" {}',
-                     'terraform { required_providers { aws = { source = "other/aws" } } }'):
+                     'resource "null_resource" "x" { provisioner "remote-exec" { inline = ["false"] } }',
+                     'module "x" { source = "../other" }',
+                     'resource "terraform_data" "x" { provisioner "file" { source = "a" } }'):
             source.write_text(text)
             with self.subTest(text=text), self.assertRaises(UnsupportedSource):
                 validate_sandbox_root(self.folder, terraform_only=True)
@@ -300,6 +341,9 @@ class FolderStackTests(TestCase):
         self.assertEqual(runner.scope_variables(), ())
         runner.inspect_plan({"resource_changes": [{"mode": "managed", "type": "aws_vpc",
                             "change": {"after": {}, "actions": ["create"]}}]})
+        runner.inspect_plan({"resource_changes": [{"mode": "managed", "type": "custom_zone",
+                            "provider_name": "registry.terraform.io/example/custom",
+                            "change": {"after": {"region": "global"}, "actions": ["create"]}}]})
         with self.assertRaisesRegex(ExecutionError, "folder_region_mismatch"):
             runner.inspect_plan({"resource_changes": [{"mode": "managed", "type": "aws_vpc",
                                 "change": {"after": {"region": "us-west-2"}, "actions": ["create"]}}]})

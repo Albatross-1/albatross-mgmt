@@ -1,12 +1,7 @@
 ---
-- name: 호스트에 Terraform 격리 실행기 준비
+- name: 호스트에 Terraform 실행기 준비
   become: true
   block:
-    - name: Bubblewrap 설치
-      ansible.builtin.package:
-        name: bubblewrap
-        state: present
-
     - name: Terraform 호스트 실행기 디렉터리 준비
       ansible.builtin.file:
         path: /usr/local/libexec
@@ -30,7 +25,7 @@
         mode: '0644'
         content: |
           [Unit]
-          Description=Albatross Terraform workspace isolation
+          Description=Albatross Terraform host runner
           After=network.target
 
           [Service]

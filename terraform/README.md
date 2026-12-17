@@ -23,14 +23,29 @@
 
 이 파일은 주소만 연결합니다. DNS와 인증서는 별도로 준비하세요. HTTP만 열려 있는 서버에는 HTTPS를 먼저 설정하세요.
 
-`cloudinfra_terraform` 예제를 옮길 때는 로컬 Ansible 실행 단계를 확인하세요. `test01_https`의 `local_file.ansible_inventory`와 `local_file.ansible_cfg`는 웹 실행기에서 쓸 수 없는 경로에 파일을 만듭니다. `test02_basic/example`과 `example2`에서는 인벤토리와 설정 파일 생성 외에 `terraform_data.wait_for_instance`와 `terraform_data.ansible_run`의 `local-exec`도 분리해야 합니다. 일반 스택은 플레이북을 실행하지 않으므로 Nginx 설치와 인증서 설정은 별도로 진행하세요.
+### test09와 test10으로 Plan 확인하기
+
+예제마다 폴더를 하나씩 `terraform/` 바로 아래에 복사하세요. `.terraform.lock.hcl`과 플레이북을 함께 옮기고 이전 state와 `.terraform/`은 제외하세요. `test10_cloudflared`에는 루트 모듈이 없어 목록에 나오지 않습니다.
+
+| 폴더 | 스택 리전 | 필요한 입력 |
+|---|---|---|
+| `test09_exitnode` | 도쿄 `ap-northeast-1` | Tailscale |
+| `test09_tailscale`, `test09_tailscale_only` | 서울 `ap-northeast-2` | Tailscale |
+| `test10_cloudflared_aws` | 서울 `ap-northeast-2` | Tailscale과 Cloudflare |
+| `test10_cloudflared_vm`, `test10_cloudflared_vm_playbook` | 스택 등록 시 선택 | Cloudflare |
+
+입력은 각 폴더의 개인 `terraform.tfvars`에 넣으세요. Tailscale은 `tailnet_name`, `tailscale_auth_key`, `tailscale_api_key`를 씁니다. Cloudflare는 `cloudflare_api_token`, `cloudflare_zone_id`, `cloudflare_account_id`, `domain_name`을 씁니다. 키와 토큰은 Git에 올리지 마세요.
+
+**계획 확인**을 누르면 Terraform이 공급자를 설치하고 필요한 데이터를 조회합니다. Plan만 확인하려면 내역을 읽고 **닫기**를 누르세요. Plan이 성공해도 적용 단계의 인증과 로컬 명령 실행은 별도로 확인해야 합니다.
 
 ### 실행 범위
 
 - 일반 폴더에는 `albatross-stack.json`, `project`, `aws_region`이 필요 없습니다. AWS를 사용하는 구성은 홈에서 해당 계정에 로그인하세요. 공급자의 리전은 스택에 선택한 리전과 맞추세요.
 - 폴더 이름은 영문이나 숫자로 시작하고 영문, 숫자, 점, 밑줄, 하이픈을 포함해 64자까지 쓸 수 있습니다. `default`와 `worktree`는 예약된 이름입니다.
-- 웹은 폴더 안의 로컬 모듈과 허용된 공급자를 격리해서 실행합니다. `terraform_data`, AWS 리소스, TLS, Random, Time과 일부 로컬 파일 출력을 지원합니다. 로컬 출력은 격리된 실행 폴더에만 남습니다. VM에서 꺼내 써야 할 개인키는 이 방식으로 관리하지 마세요.
-- 별도 backend, Terraform Cloud, 원격 모듈, 외부 명령과 임의의 공급자는 지원하지 않습니다. 삭제·교체·이동·가져오기가 포함된 Plan도 적용을 차단합니다. 기존 원격 state를 쓰는 환경은 원래 실행 경로에서 관리하세요.
+- 일반 폴더는 Terraform이 공급자 주소와 버전을 확인합니다. 관리 VM의 실행기 계정이 작업 사본에서 Terraform을 직접 실행하므로 신뢰하는 폴더만 등록하세요. 공급자와 데이터 소스는 Plan 때도 실행됩니다.
+- `local-exec`는 해당 리소스를 만들거나 삭제할 때 설정에 따라 실행합니다. 플레이북에서 사용하는 파일도 폴더 안에 두세요. 실행기 계정이 `ansible-playbook`, `curl` 등 필요한 명령을 실행할 수 있어야 합니다. 대화형 비밀번호 입력은 지원하지 않습니다.
+- `local_file`로 `inventory.yml`, `inventory.ini`, `ansible.cfg` 등을 작업 사본에 만들 수 있습니다. 원본 폴더에는 복사하지 않습니다.
+- 스택은 등록된 로컬 state를 사용합니다. 별도 backend, Terraform Cloud, 원격 모듈과 `remote-exec`는 지원하지 않습니다. 삭제·교체·이동·가져오기가 포함된 구성 Plan은 적용할 수 없습니다.
 - 일반 스택에서는 Terraform 실행 기록과 콘솔을 확인합니다. 예시 서비스, 모니터링, CCE 점검은 Albatross VPC 스택을 선택하세요.
 
 ## Albatross VPC 구성
