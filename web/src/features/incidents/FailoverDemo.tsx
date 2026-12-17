@@ -15,17 +15,17 @@ export type DemoNode = { id: string; name: string; zone: string }
 type Node = DemoNode
 type Evidence = { node: Node; http_status: number; requested_at: string }
 export type DemoWrite = { node: Node; via: Node; observed_at: string }
-export type DemoRun = { run_id: string; stack_id: string; vpc_id: string; workload?: Workload; kind: Kind; phase: Phase; target: Node;
+export type DemoRun = { manual_start?: boolean; run_id: string; stack_id: string; vpc_id: string; workload?: Workload; kind: Kind; phase: Phase; target: Node;
   standby?: Node | null; db_promoted_at?: string | null; db_write?: DemoWrite | null; db_replica_rejoined_at?: string | null;
-  ec2_running_at?: string | null; monitor_start_at?: string | null; monitor_zone?: string | null;
+  restore_requested_at?: string | null; ec2_running_at?: string | null; monitor_start_at?: string | null; monitor_zone?: string | null;
   systemd_restart_at?: string | null; db_primary_returned_at?: string | null; autonomous?: boolean;
   accepted_at?: string | null; outage_at: string | null; other_response: Evidence | null; recovered_response: Evidence | null; message: string | null }
 type Run = DemoRun
 type WorkloadView = { target: Node | null; primary?: Node | null; standby?: Node | null; message: string | null; run: Run | null;
-  service_enabled: boolean; ec2_enabled: boolean; ec2_message?: string | null; autonomous_recovery?: boolean }
+  manual_start?: boolean; replica_target?: boolean; service_enabled: boolean; ec2_enabled: boolean; ec2_message?: string | null; autonomous_recovery?: boolean }
 type View = { stack_id: string; vpc_id: string | null; scope?: FailoverScope; message?: string | null;
   workloads?: Partial<Record<Workload, WorkloadView>>; active_run?: Run | null }
-type Selection = { scope: FailoverScope; kind: Kind; target: Node; standby?: Node | null }
+type Selection = { manual: boolean; replica: boolean; scope: FailoverScope; kind: Kind; target: Node; standby?: Node | null }
 
 export const workloadNames = { web: 'Web', api: 'FastAPI', db: 'PostgreSQL' }
 const services = { web: 'Nginx', api: 'FastAPI', db: 'PostgreSQL' }
@@ -77,14 +77,16 @@ function Target({ node, role }: { node: Node; role?: string }) {
   </p>
 }
 
-export function FailoverDemo({ stackId, vpcId, nodeId, workload, healthKey, busy, onObservation, onPrimary }: {
+export function FailoverDemo({ stackId, vpcId, nodeId, workload, healthKey, busy, onObservation, onPrimary, serviceButton, serverMode }: {
+  serverMode?: string
+  serviceButton?: React.ReactNode
   healthKey?: string
   stackId: string; vpcId: string; nodeId: string; workload: Workload; busy: boolean; onObservation: (run?: DemoRun) => void
   onPrimary: (current?: { vpc: string; selected: string; id: string }) => void
 }) {
   const base = '/api/stacks/' + encodeURIComponent(stackId) + '/failover-demo'
   const scope: FailoverScope = { vpc_id: vpcId, node_id: nodeId, workload }
-  const details = base + '?' + new URLSearchParams(scope)
+  const details = base + '?' + new URLSearchParams({ ...scope, unified: 'true' })
   const [view, setView] = useState<View>()
   const [requested, setRequested] = useState<Kind>()
   const [loadError, setLoadError] = useState('')
@@ -120,6 +122,8 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, healthKey, busy
   }, [onPrimary, primaryId, nodeId, vpcId])
 
   const activeRun = scoped?.active_run ?? (isActive(run) ? run : undefined)
+  const matchesMode = serverMode === 'manual' ? candidate?.manual_start === true
+    : serverMode === 'automatic' && candidate?.manual_start !== true
   const disabled = !visible || busy || isActive(activeRun) || sending || Boolean(loadError) || !scoped
 
   useEffect(() => {
@@ -215,15 +219,17 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, healthKey, busy
   }, [base, details, stackId, vpcId, nodeId, workload])
 
   // Re-read eligibility after a health transition. Never mutate a frozen demo selection.
-  const lastHealth = useRef(healthKey)
+  // Changing the policy refreshes eligibility without cancelling an in-flight stop.
+  const eligibility = JSON.stringify([healthKey, serverMode])
+  const lastHealth = useRef(eligibility)
   useEffect(() => {
-    if (requested || sending || lastHealth.current === healthKey) return
-    lastHealth.current = healthKey
+    if (requested || sending || lastHealth.current === eligibility) return
+    lastHealth.current = eligibility
     refreshStatus.current()
-  }, [healthKey, requested, sending])
+  }, [eligibility, requested, sending])
 
   function allowed(kind: Kind) {
-    return !disabled && canStartDemo(scope, kind, candidate)
+    return !disabled && (kind !== 'ec2' || matchesMode) && canStartDemo(scope, kind, candidate)
   }
 
   // Open immediately. Only a matching, permitted read can populate the target.
@@ -231,10 +237,10 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, healthKey, busy
   useEffect(() => {
     if (!requested || selected || disabled || !dialog.current?.open || !candidate?.target) return
     const checked = { vpc_id: vpcId, node_id: nodeId, workload }
-    if (canStartDemo(checked, requested, candidate)) {
-      setSelected({ scope: checked, kind: requested, target: candidate.target, standby: candidate.standby })
+    if ((requested !== 'ec2' || matchesMode) && canStartDemo(checked, requested, candidate)) {
+      setSelected({ scope: checked, kind: requested, target: candidate.target, standby: candidate.standby, manual: !!candidate.manual_start, replica: !!candidate.replica_target })
     }
-  }, [requested, selected, disabled, candidate, vpcId, nodeId, workload])
+  }, [requested, selected, disabled, candidate, matchesMode, vpcId, nodeId, workload])
 
   function confirm(kind: Kind, button: HTMLButtonElement) {
     if (dialog.current?.open || mutation.current || isActive(activeRun)) return
@@ -242,7 +248,7 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, healthKey, busy
     setRequested(kind)
     trigger.current = button
     if (candidate?.target && allowed(kind)) {
-      setSelected({ scope, kind, target: candidate.target, standby: candidate.standby })
+      setSelected({ scope, kind, target: candidate.target, standby: candidate.standby, manual: !!candidate.manual_start, replica: !!candidate.replica_target })
     }
     // Freeze the target above, but never submit from the initial readiness snapshot.
     setChecking(true)
@@ -278,16 +284,17 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, healthKey, busy
         ? error.message : '중지 요청의 접수 여부를 다시 확인합니다.')
     } finally {
       version.current++
-      mutation.current = undefined
-      if (!controller.signal.aborted) {
+      if (mutation.current === controller) {
+        mutation.current = undefined
         setSending(false)
-        refreshStatus.current()
+        if (!controller.signal.aborted) refreshStatus.current()
       }
     }
   }
 
   function reviewed(selection: Selection) {
     return sameFailoverScope(selection.scope, scope) && selection.target.id === nodeId
+      && selection.manual === !!candidate?.manual_start && selection.replica === !!candidate?.replica_target
       && candidate?.target?.id === nodeId && candidate.standby?.id === selection.standby?.id
   }
 
@@ -299,7 +306,7 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, healthKey, busy
       pending.current = { key: crypto.randomUUID(), selection: selected }
     }
     dialog.current?.close()
-    const payload = { ...selected.scope, kind, ...(standby && { standby_id: standby.id }) }
+    const payload = { ...selected.scope, kind, ...(selected.manual && { manual_start: true }), ...(selected.replica && { replica_target: true }), ...(standby && { standby_id: standby.id }) }
     const key = pending.current?.key
     if (key) void submit(payload, key)
   }
@@ -317,37 +324,42 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, healthKey, busy
     return (kind === 'ec2' ? candidate?.ec2_message : candidate?.message)
       || candidate?.message || '대상과 복구 설정을 확인하세요.'
   }
-  const serviceReason = reason('service')
+  const unified = Boolean(serviceButton)
+  const manualMode = isActive(run) && run?.kind === 'ec2' ? run.manual_start : serverMode === 'manual'
+  const label = (kind: Kind) => unified ? '서버 복구 시연' : actionLabels[kind]
+  const serviceReason = unified ? '' : reason('service')
   const serverReason = reason('ec2')
   const confirmationReady = Boolean(!checking && selected && !changed && allowed(selected.kind))
   const confirmationNotice = checking ? '상태 확인 중' : requested && !selected ? reason(requested)
     : changed ? '대상이 바뀌었습니다. 다시 선택하세요.'
     : selected && !allowed(selected.kind) ? reason(selected.kind) : ''
-  return <section className="node-failover-demo" aria-labelledby={dialogId + '-heading'}>
+  return <section className={unified ? 'node-failover-demo demo-unified' : 'node-failover-demo'} aria-labelledby={dialogId + '-heading'}>
     <div className="demo-heading">
-      <h3 id={dialogId + '-heading'} ref={heading} tabIndex={-1}>모의 장애</h3>
+      <h3 id={dialogId + '-heading'} ref={heading} tabIndex={-1}>{unified ? '복구 시연' : '모의 장애'}</h3>
       <button type="button" className="demo-refresh" disabled={sending}
         onClick={() => refreshStatus.current()}>다시 확인</button>
     </div>
     <div className="inventory-actions demo-actions">
-      {(['service', 'ec2'] as const).map((kind) => <button key={kind} type="button" className="btn btn-outline ops-button"
-        aria-haspopup="dialog" disabled={sending || isActive(activeRun)}
+      {unified && serviceButton}
+      {(['service', 'ec2'] as const).filter(kind => !unified || kind === 'ec2').map((kind) => <button key={kind} type="button" className="btn btn-outline ops-button"
+        aria-haspopup="dialog" disabled={sending || isActive(activeRun) || (unified && busy)}
         data-ready={allowed(kind)} onClick={(event) => confirm(kind, event.currentTarget)}>
-        {actionLabels[kind]}
+        {label(kind)}
       </button>)}
     </div>
+    {unified && <p className="demo-block subtle">서버 시연은 EC2를 실제로 중지합니다. {manualMode ? '중지 후 EC2 시작을 눌러야 합니다.' : '서버 자동 복구는 모니터링 설정을 따릅니다.'}</p>}
     <p className="demo-block subtle" role="status" hidden={!notice || !!loadError}>{notice}</p>
     {!notice && !loadError && !sending && !isActive(activeRun) && (serviceReason && serviceReason === serverReason
       ? <p className="demo-block" role="status">{serviceReason}</p>
       : <>
         {serviceReason && <p className="demo-block" role="status"><strong>서비스 중지</strong> · {serviceReason}</p>}
-        {serverReason && <p className="demo-block" role="status"><strong>서버 중지</strong> · {serverReason}</p>}
+        {serverReason && <p className="demo-block" role="status"><strong>{unified ? '서버 시연' : '서버 중지'}</strong> · {serverReason}</p>}
       </>)}
     <p role="alert" className="demo-block subtle" hidden={!submitError && !loadError}>{submitError || loadError}</p>
     {sending && <p className="demo-block subtle" role="status">중지 요청 전송 중</p>}
-    {!sending && run && <Result key={run.run_id} run={run} />}
+    {!sending && run && (!unified || run.kind === 'ec2') && <Result key={run.run_id} run={run} />}
     <ConfirmDialog dialog={dialog} className="console-terraform-dialog demo-confirm" danger
-      titleId={dialogId} title={requested ? actionLabels[requested] : '모의 장애'} descriptionId={dialogId + '-description'}
+      titleId={dialogId} title={requested ? label(requested) : '모의 장애'} descriptionId={dialogId + '-description'}
       confirmLabel="시연 시작" disabled={!confirmationReady} onConfirm={launch} onClose={() => {
         setRequested(undefined)
         setSelected(undefined)
@@ -356,11 +368,11 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, healthKey, busy
       }}>
       <div className="demo-confirm-body" id={dialogId + '-description'}>{selected && <>
         <div>
-          <Target node={selected.target} role={selected.standby ? 'Primary' : undefined} />
-          {selected.standby && <Target node={selected.standby} role="Standby" />}
+          <Target node={selected.target} role={selected.standby ? (selected.replica ? 'Standby' : 'Primary') : undefined} />
+          {selected.standby && <Target node={selected.standby} role={selected.replica ? 'Primary' : 'Standby'} />}
         </div>
         <p>{selected.kind === 'ec2'
-          ? 'EC2를 중지하고 모니터링 시스템의 자동 복구를 확인합니다.'
+          ? selected.manual ? 'EC2를 중지합니다. 중지 확인 후 15분 안에 EC2 시작을 누르세요. 시간이 지나도 서버는 자동으로 시작되지 않습니다.' : 'EC2를 중지하고 모니터링 시스템의 자동 복구를 확인합니다.'
           : selected.scope.workload === 'db'
             ? 'PostgreSQL을 강제 종료하고 Patroni의 복구를 확인합니다.'
             : `${services[selected.scope.workload]} 강제 종료 후 systemd의 재시작을 확인합니다.`}</p>
@@ -368,7 +380,7 @@ export function FailoverDemo({ stackId, vpcId, nodeId, workload, healthKey, busy
       </>}</div>
       <p className="demo-confirm-block" data-ready={confirmationReady}
         data-checking={!view && !loadError && !busy} role="status">
-        {confirmationReady ? <><CircleCheck size={16} aria-hidden="true" />자동 복구 준비 완료</> : confirmationNotice}
+        {confirmationReady ? <><CircleCheck size={16} aria-hidden="true" />{selected?.manual ? '수동 복구 준비 완료' : '자동 복구 준비 완료'}</> : confirmationNotice}
       </p>
     </ConfirmDialog>
   </section>

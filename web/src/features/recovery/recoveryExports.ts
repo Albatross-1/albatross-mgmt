@@ -2,16 +2,17 @@ import { escapeHtml } from '../reports/reportDownload'
 import { reportSheet, reportTable } from '../reports/reportExports'
 import { type recoveryReport } from './recoveryReport'
 
-type Report = Pick<ReturnType<typeof recoveryReport>, 'details' | 'rows' | 'headers' | 'name' | 'duration' | 'elapsed' | 'observedLabel'> & { note?: string }
+type Report = Pick<ReturnType<typeof recoveryReport>, 'details' | 'rows' | 'headers' | 'name' | 'duration' | 'elapsed' | 'observedLabel'> & { note?: string; maintenance?: boolean }
 export const timeNote = '처리 시간은 접수부터 결과 기록까지입니다. 관측부터 정상 확인까지는 접수 전 대기도 포함합니다. 실제 서비스 중단 시각은 다를 수 있습니다.'
 
 export function recoveryHtml(report: Report) {
   const { details, rows, headers, name, duration, elapsed, observedLabel } = report
   const info = Object.fromEntries(details)
+  const title = report.maintenance ? '부하 점검 보고서' : '장애 복구 보고서'
   const text = (key: string) => escapeHtml(String(info[key]))
   const tone = info['상태'] === '정상 확인' ? 'ok' : info['상태'] === '실패' ? 'bad' : ''
   return `<!doctype html><html lang="ko"><head><meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1"><title>Albatross · ${escapeHtml(name)} 장애 복구 보고서</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1"><title>Albatross · ${escapeHtml(name)} ${title}</title>
   <style>
   *{box-sizing:border-box}body{color:#182f4a;background:#eff4fa;font:15px/1.55 system-ui;margin:0}
   main{margin:26px auto;max-width:1000px;padding:0 18px}header{background:#214b81;color:white;padding:24px;border-radius:14px}
@@ -25,13 +26,13 @@ export function recoveryHtml(report: Report) {
   @media(max-width:520px){main{padding:6px;margin:0}section{padding:8px}td,th{padding:6px;font-size:12px}aside{gap:0}}
   @media print{body{background:white;font-size:10px}main{margin:0}header{background:white;color:#214b81;padding:0}
   section,article{margin-top:8px;padding:10px}td,th{padding:4px}h1,strong{font-size:17px}footer{font-size:10px}}
-  </style></head><body><main><header>Albatross · 장애 복구 보고서
+  </style></head><body><main><header>Albatross · ${title}
   <h1>${escapeHtml(name)} · ${text('실행 방식')} · ${text('작업')}</h1>${text('스택')} / ${text('대상 EC2')}</header>
   <aside><article><small>작업 상태</small><strong class="${tone}">${text('상태')}</strong></article>
   <article><small>접수부터 결과까지</small><strong>${escapeHtml(duration)}</strong></article>
-  <article><small>${observedLabel}부터 정상 확인까지</small><strong>${escapeHtml(elapsed)}</strong></article></aside>
+  <article><small>${escapeHtml(observedLabel)}${report.maintenance ? '' : '부터 정상 확인까지'}</small><strong>${escapeHtml(elapsed)}</strong></article></aside>
   <section><h2>작업 개요</h2>${reportTable(['항목', '값'], details)}</section>
-  <section><h2>복구 과정 · 한국 시간</h2>${reportTable(headers, rows)}</section>
+  <section><h2>${report.maintenance ? '점검 기록' : '복구 과정'} · 한국 시간</h2>${reportTable(headers, rows)}</section>
   <footer>${escapeHtml(report.note ?? timeNote)}</footer></main></body></html>`
 }
 
@@ -39,7 +40,7 @@ export async function recoveryWorkbook(report: Report) {
   const { default: writeExcel } = await import('write-excel-file/universal')
   const { details, headers, rows } = report
   const info = Object.fromEntries(details)
-  const overview = reportSheet('작업 개요', [['Albatross', '장애 복구 보고서'], ...details, ['시간 기준', report.note ?? timeNote]], [36, 70])
+  const overview = reportSheet('작업 개요', [['Albatross', report.maintenance ? '부하 점검 보고서' : '장애 복구 보고서'], ...details, ['시간 기준', report.note ?? timeNote]], [36, 70])
   const events = reportSheet('이벤트 기록', [headers, ...rows], [24, 30, 24, 56])
   function emphasize(row: typeof overview.data[number], ok = false) {
     for (const cell of row) {

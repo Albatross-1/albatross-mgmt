@@ -39,7 +39,7 @@ const runsPerPage = 5
 export function RecoveryTimeline({ stack, history, records, showSummary, previousOption, emptyCategory, error, report, selected, select, pending, refreshing, refresh }: Props) {
   const [runPage, setRunPage] = useState<{ server: string; vpc: string; selected: string; page: number }>()
   const servers = recoveryRunsByServer(records)
-  const run = records.find((row) => row.run_id === selected) ?? servers[0]?.runs[0]
+  const run = records.find((row) => row.run_id === selected || ('events' in row && row.linkedRecovery === selected)) ?? servers[0]?.runs[0]
   const server = servers.find(({ id, vpc }) => id === run?.instance_id && vpc === run.vpc)
   const pageOverride = runPage && runPage.server === server?.id && runPage.vpc === server.vpc && runPage.selected === selected ? runPage.page : undefined
   const selectedIndex = server?.runs.findIndex((item) => item.run_id === run?.run_id) ?? 0
@@ -48,7 +48,7 @@ export function RecoveryTimeline({ stack, history, records, showSummary, previou
   const figures = summary && summaryFigures(summary)
   return <section className={`card panel sr-history${pending || run ? ' sr-history-reserved' : ''}`} id="sr-detail" aria-labelledby="sr-title" aria-busy={pending}>
     <header className="panel-heading">
-      <h2 id="sr-title"><Activity size={18} aria-hidden="true" />서비스 장애 복구</h2>
+      <h2 id="sr-title"><Activity size={18} aria-hidden="true" />서비스·서버 장애 복구</h2>
       <div className="sr-header-actions">
         {previousOption}
         {servers.length > 0 && <span className="subtle mono">서버 {servers.length}대</span>}
@@ -68,11 +68,13 @@ export function RecoveryTimeline({ stack, history, records, showSummary, previou
       <p>{emptyCategory ? emptyCategory + ' 기록이 없습니다.' : '이 VPC에 저장된 서비스 복구 기록이 없습니다.'}</p>
     </div>}
     {showSummary && summary && figures && run && <section className="sr-summary" aria-label="현재 VPC의 누적 복구 통계">
-      <span>일반 복구 누적 <strong>{summary.total}건</strong></span>
+      <span>복구 작업 누적 <strong>{summary.total}건</strong></span>
       <span>정상 확인 <strong>{summary.succeeded}건</strong></span>
       <span>실패 <strong>{summary.failed}건</strong></span>
       <span>확인 필요 <strong>{summary.unverified}건</strong></span>
       <span>대기·진행 <strong>{figures.pending}건</strong></span>
+      {records.some(item => !('events' in item) && item.code === 'service_down') &&
+        <span>접수 전 복구 대기 <strong>{records.filter(item => !('events' in item) && item.code === 'service_down').length}건</strong></span>}
       <span>종료 작업 성공률 <strong>{figures.rate}</strong></span>
       <span>성공 평균 <strong>{figures.mean}</strong></span>
     </section>}
@@ -84,7 +86,7 @@ export function RecoveryTimeline({ stack, history, records, showSummary, previou
             <button type="button" className="sr-entry" aria-pressed={server === item}
               onClick={() => { if (server !== item) select(item.runs[0].run_id) }}>
               <Server size={16} aria-hidden="true" />
-              <span><strong>{item.name}</strong>{item.name !== item.id && <small>{item.id}</small>}{item.vpc !== stack.vpc_id && <small>{item.vpc ? '이전 VPC · ' + item.vpc : 'VPC 미확인'}</small>}</span>
+              <span><strong>{item.name}</strong>{item.name !== item.id && <small>{item.id}</small>}{stack.vpc_id && item.vpc !== stack.vpc_id && <small>{item.vpc ? '이전 VPC · ' + item.vpc : 'VPC 미확인'}</small>}</span>
               <span className="sr-entry-meta"><small>{item.runs.length}건</small>{item.failed > 0 && <span className="badge tag bad">실패 {item.failed}건</span>}</span>
             </button>
           </li>)}
@@ -94,7 +96,7 @@ export function RecoveryTimeline({ stack, history, records, showSummary, previou
           {page.items.map((item) => <li key={item.run_id}>
             <button type="button" className="sr-entry" aria-pressed={run.run_id === item.run_id} onClick={() => select(item.run_id)}>
               <StatusMark tone={recoveryTones[item.status]} icon={item.status === 'running' ? LoaderCircle : undefined} />
-              <span><strong>{'events' in item ? categoryNames[item.category] : recoveryRunLabel(item)}</strong><time dateTime={item.created_at}>{atKst(item.created_at)}</time></span>
+              <span><strong>{'events' in item ? categoryNames[item.category] + (item.manual ? ' · 수동 복구' : item.linkedRecovery ? ' · 자동 복구' : '') : recoveryRunLabel(item)}</strong><time dateTime={item.created_at}>{atKst(item.created_at)}</time></span>
               <small>{statusText[item.status]}</small>
             </button>
           </li>)}
@@ -119,7 +121,7 @@ function DemoDetails({ run, stack }: { run: DemoRecovery; stack: ManagedStack })
     <header className="panel-heading">
       <div>
         <h3>{result.task}</h3>
-        <p><strong>{result.name}</strong> · <code>{run.instance_id}</code>{run.vpc !== stack.vpc_id &&
+        <p><strong>{result.name}</strong> · <code>{run.instance_id}</code>{stack.vpc_id && run.vpc !== stack.vpc_id &&
           (run.vpc ? ' · 이전 VPC ' + run.vpc : ' · VPC 미확인')}</p>
       </div>
       <div className="button-group">
@@ -128,7 +130,7 @@ function DemoDetails({ run, stack }: { run: DemoRecovery; stack: ManagedStack })
       </div>
     </header>
     <div className="sr-stats">
-      <div><span>모의 사고</span><strong><StatusMark tone={recoveryTones[run.status]} />{statusText[run.status]}</strong>
+      <div><span>{run.manual ? '서버 수동 복구 · 시연 결과' : run.linkedRecovery ? '서버 자동 복구 · 시연 결과' : '모의 사고'}</span><strong><StatusMark tone={recoveryTones[run.status]} />{statusText[run.status]}</strong>
         <small>{result.detail}</small></div>
       <div><span>{result.restoredLabel}</span><strong><StatusMark tone={restored ? 'good' : 'muted'} />{restored ? '복구 확인' : '미확인'}</strong>
         <small>{record(restored)}</small></div>
@@ -150,7 +152,8 @@ function RunDetails({ run, stack, report, history }: Pick<Props,'stack'|'report'
   const events = history.events?.[run.run_id]
   const result = recoveryReport(run, events, stack.display_name)
   const { evidence, rows, headers, timeline, duration, name, detected, elapsed, observedLabel } = result
-  const state = statusText[run.status]
+  const waiting = run.code === 'service_down'
+  const state = waiting ? '복구 대기' : statusText[run.status]
   const tone = recoveryTones[run.status]
   function html() {
     downloadHtml('recovery-' + run.run_id + '.html', recoveryHtml(result))
@@ -165,8 +168,8 @@ function RunDetails({ run, stack, report, history }: Pick<Props,'stack'|'report'
     </header>
     <div className="sr-stats">
       <div><span>현재 상태</span><strong className={'sr-' + tone}><StatusMark tone={tone} icon={run.status === 'running' ? LoaderCircle : undefined} />{state}</strong><small>{recoveryRunMessage(run)}</small></div>
-      <div><span>처리 시간</span><strong>{duration}</strong><small>접수 {atKst(run.created_at)} KST</small></div>
-      <div><span>관측부터 정상 확인까지</span><strong>{elapsed}</strong><small>{observedLabel} 기준</small></div>
+      <div><span>처리 시간</span><strong>{duration}</strong><small>{waiting ? '중지 확인' : '접수'} {atKst(run.created_at)} KST</small></div>
+      <div><span>{run.evidence?.incident_at ? '장애 확인부터 정상까지' : '관측부터 정상 확인까지'}</span><strong>{elapsed}</strong><small>{observedLabel} 기준</small></div>
     </div>
     <div className="sr-evidence">
       <span>{observedLabel} · {detected}</span>
@@ -182,7 +185,7 @@ function RunDetails({ run, stack, report, history }: Pick<Props,'stack'|'report'
     })}</ol>}
     <details className="sr-log" open={report}>
       <summary>이벤트 기록{events?.length ? ` (${rows.length})` : ''}</summary>
-      {!events?.length && <p className="sr-event-availability subtle" role="status">
+      {!waiting && !events?.length && <p className="sr-event-availability subtle" role="status">
         {run.status === 'queued' || run.status === 'running' ? '이벤트가 기록되면 자동으로 표시됩니다.' : '기록된 실행 단계가 없어 마지막 상태를 표시합니다.'}
       </p>}
       <div className="incident-table-wrap" role="region" aria-label="선택한 복구의 이벤트 기록" tabIndex={0}><table className="incident-table">

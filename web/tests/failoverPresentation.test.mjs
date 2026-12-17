@@ -47,3 +47,13 @@ test('dispatch acceptance is not evidence of an outage or a leader change', () =
   assert.equal(resultLabel({ ...accepted, phase: 'requested', accepted_at: null }), '요청 확인 중')
   assert.equal(resultLabel({ ...accepted, outage_at: at(2) }), '시연 중')
 })
+
+test('manual EC2 progress moves from operator wait to startup and verification', () => {
+  const waiting = { kind: 'ec2', target: node, phase: 'restoring', manual_start: true, outage_at: at(1) }
+  assert.match(resultLabel(waiting), /EC2 시작을 누르세요/)
+  const accepted = { ...waiting, restore_requested_at: at(2) }
+  assert.match(resultLabel(accepted), /수동 시작 접수/)
+  assert.equal(resultSteps(accepted)[1].label, '운영자가 EC2 시작 요청')
+  assert.equal(resultLabel({ ...accepted, ec2_running_at: at(4) }), '복구 확인 중')
+  assert.equal(resultLabel({ ...accepted, phase: 'completed' }), '전환·복구 확인')
+})

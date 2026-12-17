@@ -12,7 +12,7 @@ import { assessmentLabels, counts, displayedVerdict, findingSummary, isWeb16, it
 import type { ReportDocument, ReportRow } from './reportDocument'
 import { formatDateTime } from '../../utils/time'
 import { StatusMark } from '../../components/visuals'
-import { CheckObservations } from './CheckObservations'
+import { CheckObservations } from './CheckObservations.tsx'
 import { observationScope } from './checkObservations'
 import type { NodeReport, NodeScope, PeerFailure } from './checkObservations'
 import '../../reportSheet.css'

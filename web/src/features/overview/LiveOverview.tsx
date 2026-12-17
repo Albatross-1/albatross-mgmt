@@ -312,6 +312,11 @@ function LiveOverviewContent({ vmware, active, stack, onAudit, awsAvailable, aws
   const [applyPending, setApplyPending] = useState(false)
   const [planPending, setPlanPending] = useState(false)
   const [terraformBusy, setTerraformBusy] = useState(false)
+  const [demoLock, setDemoLock] = useState(false)
+  const onTerraformBusy = useCallback((busy: boolean, demoOnly = false) => {
+    setTerraformBusy(busy)
+    setDemoLock(busy && demoOnly)
+  }, [])
   const [demo, setDemo] = useState<DemoRun>()
   const [primary, setPrimary] = useState<{ vpc: string; selected: string; id: string }>()
   const [serviceBusy, setServiceBusy] = useState(false)
@@ -518,6 +523,13 @@ function LiveOverviewContent({ vmware, active, stack, onAudit, awsAvailable, aws
     ? [instance.state, ...nodeServices.filter(row => row.kind === 'service').map(row => row.state).sort(),
         ...(targetsByNode.get(instance.id) ?? []).map(row => row.state).sort()].join('|')
     : undefined
+  const otherWork = terraformActive || applyPending || planPending || serviceBusy
+  const actionsBusy = terraformBusy || otherWork
+  const onlyDemo = demoLock && !otherWork
+  const demoControl = (serviceButton?: ReactNode, drillBusy = false, serverMode?: string) => active && stackId && vpcId && instance && !vm && demoWorkload && <FailoverDemo
+    key={stackId + ':' + vpcId + ':' + instance.id + ':' + demoWorkload} stackId={stackId} vpcId={vpcId}
+    nodeId={instance.id} workload={demoWorkload} healthKey={demoHealth} serverMode={serverMode} onObservation={setDemo}
+    onPrimary={setPrimary} busy={actionsBusy || drillBusy} serviceButton={serviceButton} />
   const matchingNames = instance?.name
     ? [...(inventory?.instances ?? []), ...vmware.nodes].filter(({ name }) => name === instance.name)
     : []
@@ -530,7 +542,7 @@ function LiveOverviewContent({ vmware, active, stack, onAudit, awsAvailable, aws
     ? { label: 'EC2 상태 조회 지연', tone: 'muted' } : computeStatus(node)
   function statusFor(node: AwsInstance): NodeStatuses {
     const observed = demo && active && node.id && demo.stack_id === stackId && demo.vpc_id === vpcId
-      && demo.target.id === selectedId && demo.workload === demoWorkload && !vm && !serviceBusy && !terraformBusy
+      && demo.target.id === selectedId && demo.workload === demoWorkload && !vm && !otherWork && (!terraformBusy || onlyDemo)
       ? nodeObservation(demo, node.id) : undefined
     const leader = active && !error && !vm && demoWorkload === 'db' && primary?.vpc === vpcId
       && primary?.selected === selectedId && primary?.id === node.id && node.state === 'running'
@@ -570,7 +582,7 @@ function LiveOverviewContent({ vmware, active, stack, onAudit, awsAvailable, aws
         controls={awsAvailable && terraformAvailable && stack && <TerraformSourceControl key={stack.stack_id} stack={stack} active={active} />}
         actions={<TerraformActions key={stack?.stack_id} stack={stack} refresh={refreshRequest} active={active} run={terraform.run} serviceBusy={serviceBusy}
           prerequisite={operationPrerequisite ?? (terraformAvailable ? undefined : operationGuidance('stack_observation_only'))}
-          onRun={acceptTerraform} onApplyPending={setApplyPending} onPlanningChange={setPlanPending} onBusyChange={setTerraformBusy}
+          onRun={acceptTerraform} onApplyPending={setApplyPending} onPlanningChange={setPlanPending} onBusyChange={onTerraformBusy}
           onViewConsole={viewTerraformConsole} />} />
       {awsAvailable && <StackMonitoring infrastructure={infrastructure} zones={zones}
         hasVpc={Boolean(inventory?.vpc)} failed={Boolean(serviceHealth.error)} />}
@@ -599,10 +611,9 @@ function LiveOverviewContent({ vmware, active, stack, onAudit, awsAvailable, aws
               {active && stackId && vpcId && instance && !vm && recoveryAction &&
                 <ManualRecoveryControl key={stackId + ':' + vpcId + ':' + instance.id}
                   stackId={stackId} vpc={vpcId} instanceId={instance.id} name={instance.name ?? instance.id}
-                  fallbackAction={recoveryAction} servicePolicy={instance.role === 'web' || instance.role === 'api'} />}
-              {active && stackId && vpcId && instance && !vm && demoWorkload && <FailoverDemo
-                key={stackId + ':' + vpcId + ':' + instance.id + ':' + demoWorkload} stackId={stackId} vpcId={vpcId} nodeId={instance.id} workload={demoWorkload} healthKey={demoHealth} onObservation={setDemo} onPrimary={setPrimary}
-                busy={terraformBusy || terraformActive || applyPending || planPending || serviceBusy} />}
+                  blocked={actionsBusy} demoOnly={onlyDemo} fallbackAction={recoveryAction} servicePolicy={role === 'web' || role === 'api' || role === 'db' || role === 'db_standby' ? role : undefined}
+                  renderDemo={demoControl} />}
+              {!recoveryAction && demoControl()}
             </InstanceDetails>
             {active && instance && !witness && <Fragment key={instance.id}>
               <ServerMetrics nodeId={instance.id} load={loadNodeOverview} refreshMs={healthPollInterval}

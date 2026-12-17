@@ -28,7 +28,7 @@ export function DemoObservation({ event, currentVpcId, onSelect }: { event: Demo
         </>}</span>
       </div>
       <small>{workloadNames[event.workload ?? 'web']} {event.action === 'service' ? '서비스 시연' : 'EC2 시연'}
-        {event.vpc_id && event.vpc_id !== currentVpcId && <> · 이전 VPC <code>{event.vpc_id}</code></>}
+        {currentVpcId && event.vpc_id && event.vpc_id !== currentVpcId && <> · 이전 VPC <code>{event.vpc_id}</code></>}
         {event.response && <> · HTTP {event.response.http_status}</>}
         {event.db_write && <> · {event.db_write.via.name} 경유 · 임시 쓰기와 롤백</>}
         {event.monitor_zone && <> · {event.monitor_zone}</>}
@@ -74,8 +74,9 @@ export function useDemoHistory(stackId?: string, vpcId?: string, revision = 0): 
           !Object.hasOwn(titles, row.kind) || !Number.isFinite(Date.parse(row.observed_at)))) {
           throw new Error('Invalid failover history')
         }
-        if (!controller.signal.aborted) setData({ scope: requestScope, events: rows.map((row) =>
-          legacy && !row.vpc_id && vpcId ? { ...row, vpc_id: vpcId } : row)
+        if (!controller.signal.aborted) setData({ scope: requestScope, events: rows.map((row): DemoEvent =>
+          row.manual_start && row.action === 'ec2' && row.kind === 'restore_requested' ? { ...row, kind: 'manual_request' } : row)
+          .map((row) => legacy && !row.vpc_id && vpcId ? { ...row, vpc_id: vpcId } : row)
           .filter((row) => !legacy || row.vpc_id === vpcId) })
       } catch {
         if (!controller.signal.aborted) setData((previous) => ({ scope: requestScope, events: previous?.scope === requestScope ? previous.events : [], error: true }))

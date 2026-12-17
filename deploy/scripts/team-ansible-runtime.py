@@ -246,7 +246,15 @@ def idle_workspace(path, lock=False):
                    OR (status IN ('queued', 'auto_queued') AND (created_at IS NULL OR created_at>=?)) LIMIT 1""",
                 ((datetime.now(UTC) - RECOVERY_QUEUE_AGE).isoformat(),),
             ).fetchone()
-            if deployments or recovery:
+            drill_schema = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='recovery_drills'"
+            ).fetchone()
+            drilling = drill_schema and connection.execute(
+                """SELECT 1 FROM recovery_drills WHERE status='running' OR
+                   (status='queued' AND created_at>=?) LIMIT 1""",
+                ((datetime.now(UTC) - RECOVERY_QUEUE_AGE).isoformat(),),
+            ).fetchone()
+            if deployments or recovery or drilling:
                 raise Busy("Ansible 작업이 대기 중이거나 실행 중입니다. 완료 후 다시 업데이트하세요.")
             yield
     except sqlite3.OperationalError as error:

@@ -24,11 +24,26 @@ def ensure_schema(dsn):
         db.execute(Path(__file__).with_name("incident_schema.sql").read_text(encoding="utf-8"))
 
 
-def deployment_context(stack_id, vpc_id, at):
+def service_demos(db, stack, at):
+    # Service stops are executed by the host worker, outside the EC2 demo store.
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='recovery_drills'").fetchone():
+        return []
+    rows = db.execute("""
+        SELECT instance_id, incident_at, updated_at, status FROM recovery_drills
+        WHERE stack=? AND vpc=? AND account=? AND kind='fault' AND incident_at IS NOT NULL
+          AND (status='waiting' OR (status IN ('recovered','external') AND updated_at>=?))
+    """, (stack.stack_id, stack.vpc_id, stack.vpc_owner, (at - timedelta(minutes=3)).isoformat()))
+    return [(target, "service", datetime.fromisoformat(incident).timestamp(),
+             at.timestamp() if status == "waiting" else datetime.fromisoformat(updated).timestamp() + 15)
+            for target, incident, updated, status in rows]
+
+
+def deployment_context(stack, at):
+    stack_id, vpc_id = stack.stack_id, stack.vpc_id
     directory = os.getenv("MGMT_ANSIBLE_WEB_STATE_DIR", "")
     path = Path(directory) / "workspace.sqlite3"
     if not directory or not path.is_file():
-        return False, [], set()
+        return False, [], set(), []
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
         rows = db.execute("""
             SELECT action, started, updated, status FROM deployments
@@ -43,6 +58,7 @@ def deployment_context(stack_id, vpc_id, at):
             SELECT instance_id FROM recovery_policies WHERE stack=? AND vpc=? AND maintenance=1
         """, (stack_id, vpc_id))} if db.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='recovery_policies'").fetchone() else set()
+        drills = service_demos(db, stack, at)
     windows = []
     for action, started, updated, status in rows:
         if status == "queued":
@@ -51,7 +67,7 @@ def deployment_context(stack_id, vpc_id, at):
         if status == "running" or (action == "stop" and status == "succeeded" and not windows):
             end = at.timestamp()
         windows.append((action, datetime.fromisoformat(started).timestamp(), end))
-    return last == ("start",), windows, maintenance
+    return last == ("start",), windows, maintenance, drills
 
 
 def context_for(db, stack, at):
@@ -79,7 +95,8 @@ def context_for(db, stack, at):
                   WHERE newer.stack_id=r.stack_id AND newer.started_at>r.started_at)
             LIMIT 1
         """, (stack.stack_id, at, at - timedelta(seconds=45))).fetchone())
-    deployed, jobs, maintenance = deployment_context(stack.stack_id, stack.vpc_id, at)
+    deployed, jobs, maintenance, drills = deployment_context(stack, at)
+    demos.extend(drills)
     return Context(destroying=destroying, deployed=deployed, jobs=jobs, maintenance=maintenance, demos=demos)
 
 

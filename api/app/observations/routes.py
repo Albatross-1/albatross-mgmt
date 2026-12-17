@@ -108,7 +108,8 @@ def read_service_health(stack: StackConfig | None, *, with_sample_time: bool = F
             return ServiceSnapshot(collected_at=datetime.now(UTC), services=[], stack_id=stack.stack_id,
                                    az_status={}, node_status={})
         if with_sample_time:
-            nodes = [node for node in nodes if node.role in {"web", "api"}]
+            # Recovery needs dated PostgreSQL samples for both Patroni members.
+            nodes = [node for node in nodes if node.role in {"web", "api", "db", "db_standby"}]
         return monitor.services(nodes, with_sample_time=with_sample_time).model_copy(update={"vpc_id": monitor.routes.vpc_id})
 
     url, node_label, project_label, project = prometheus_scope(stack)

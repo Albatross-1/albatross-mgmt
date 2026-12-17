@@ -20,11 +20,13 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from .ansible_workflow import (
-    INSTANCE_ID, ROLE_ACTION, SERVICE_LABEL, DeploymentStore, WorkflowError, ec2_checks_ok, now, operation_for,
+    DB_ROLES, INSTANCE_ID, ROLE_ACTION, SERVICE_LABEL, DeploymentStore, WorkflowError, ec2_checks_ok, now, operation_for,
     scoped_instance,
 )
 from .auth import require_same_origin, require_session
-from .failover_demo_state import demo_active
+from .failover_demo_state import DemoStore, demo_active
+from .failover_demo import (MANUAL_WAIT, DemoSelection, DemoUnavailable, client, database_ready,
+                            resolve_selection, verify_observation_documents)
 from .service_lifecycle import service_store, terraform_state
 from .stack_state import api_roots, web_state_scope
 from .stacks import StackId, VpcId, selected_stack, web_registry_path
@@ -32,8 +34,15 @@ from .terraform_execution import ExecutionError, load_runner
 
 
 InstanceId = Annotated[str, Field(pattern=f"^{INSTANCE_ID.pattern}$")]
-Action = Literal["start_ec2", "restart_nginx", "restart_fastapi"]
+Action = Literal["start_ec2", "restart_nginx", "restart_fastapi", "start_patroni"]
 MESSAGES = {
+    "db_not_ready": "DB 두 대의 복제, Writer 쓰기, etcd 3대와 DB·API 시연용 SSM 문서를 확인하세요.",
+    "server_tags_changed": "서버 복구 태그가 바뀌었거나 별도 운영 정책이 있습니다. 다시 확인하세요.",
+    "server_tags_failed": "태그 변경을 확인하지 못했습니다. AWS 권한과 실제 태그를 다시 확인하세요.",
+    "drill_busy": "진행 중인 점검이나 복구 대기 중인 시연을 먼저 확인하세요.",
+    "drill_worker_missing": "시연과 부하 점검을 지원하는 호스트 워커가 필요합니다.",
+    "drill_not_ready": "대상 서비스와 ALB가 정상이고 같은 그룹에 정상인 예비 서버가 있어야 합니다.",
+    "auto_cooldown": "자동 재시작 대기 시간 또는 시간당 한도를 확인하세요.",
     "recovery_unavailable": "복구를 지원하는 등록 스택과 호스트 워커가 필요합니다.",
     "observation_failed": "AWS 또는 작업 상태를 확인하지 못했습니다.",
     "state_busy": "Terraform 작업이 진행 중입니다.",
@@ -63,6 +72,7 @@ class RecoveryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     instance_id: InstanceId
     action: Action
+    demo_id: UUID | None = None
 
 
 class RecoveryPolicyRequest(BaseModel):
@@ -71,6 +81,89 @@ class RecoveryPolicyRequest(BaseModel):
     revision: int = Field(ge=0)
     auto_restart: bool
     maintenance: bool
+
+
+class ServerPolicyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    vpc: VpcId
+    automatic: bool
+    expected: Literal["automatic", "manual"]
+
+
+MANUAL_TAGS = {"AutoRecover": "false", "AlbatrossManualRecovery": "true"}
+
+
+def server_mode(tags):
+    # Only modify the default pair or the exact manual pair. Preserve team overrides.
+    actual = {k: tags[k] for k in MANUAL_TAGS if k in tags}
+    if not actual:
+        return "automatic"
+    return "manual" if actual == MANUAL_TAGS else "custom"
+
+
+def server_target(stack, runner, instance, ec2):
+    state, role, tags, account, _ = registered_target(stack, runner, instance, ec2)
+    if role in DB_ROLES and not db_pair(stack, runner, instance):
+        raise failure("target_unregistered", 404)
+    raw = ec2.describe_instances(InstanceIds=[instance])
+    if scoped_instance(raw, instance, account, stack.vpc_id, stack.project) != (state, role, tags):
+        raise failure("action_changed")
+    node = raw["Reservations"][0]["Instances"][0]
+    if (node.get("InstanceId") != instance or node.get("RootDeviceType") != "ebs"
+            or "aws:autoscaling:groupName" in tags):
+        raise failure("target_unregistered")
+    return state, server_mode(tags)
+
+
+def manual_demo(stack, instance):
+    try:
+        run = DemoStore().active_for(stack.stack_id, stack.vpc_id)
+    except (*READ_ERRORS, RuntimeError, HTTPException):
+        return None
+    if (run and run.manual_start and run.stack_id == stack.stack_id and run.vpc_id == stack.vpc_id
+            and run.kind == "ec2" and run.target.id == instance and run.outage_at and run.provider_id
+            and run.outage_at <= datetime.now(UTC) < run.outage_at + MANUAL_WAIT):
+        return run
+    return None
+
+
+def db_pair(stack, runner, instance):
+    digest, groups = bound_state(runner, stack)
+    data = (runner.root / "terraform.tfstate").read_bytes()
+    if (hashlib.sha256(data).hexdigest() != digest or
+            not json.loads(data)["outputs"].get("target_architecture", {}).get("value", {}).get("etcd_witness_id")):
+        return None
+    ids = [node for role in DB_ROLES for node in groups.get(role, {}).get("hosts", {})]
+    if (len(set(ids)) != 2 or instance not in ids or
+            any(len(groups.get(role, {}).get("hosts", {})) != 1 for role in DB_ROLES)):
+        raise failure("target_unregistered", 404)
+    return next(node for node in ids if node != instance)
+
+
+class DrillRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    instance_id: InstanceId
+    vpc: VpcId
+    revision: int = Field(ge=0)
+    role: Literal["web", "api", "db", "db_standby"]
+    kind: Literal["fault", "cpu", "memory", "combined"]
+    cpu: int = Field(default=0, ge=0, le=70)
+    memory: int = Field(default=0, ge=0, le=65)
+    seconds: int = Field(default=0, ge=0, le=180)
+
+    def settings(self):
+        if ((self.cpu >= 10 if self.kind in ("cpu", "combined") else self.cpu == 0)
+                and (self.memory >= 10 if self.kind in ("memory", "combined") else self.memory == 0)
+                and (self.seconds == 0 if self.kind == "fault" else self.seconds >= 30)):
+            return self.model_dump(exclude={"instance_id", "vpc"})
+        raise HTTPException(422, "점검 유형과 목표값, 시간을 확인하세요.")
+
+
+def public_drill(row):
+    keys = ("run_id", "instance_id", "vpc", "role", "name", "kind", "created_at", "updated_at",
+            "incident_at", "recovery_id", "status", "stop", "code")
+    return {**{key: row[key] for key in keys}, "settings": json.loads(row["settings"]),
+            "samples": json.loads(row["samples"])}
 
 
 def failure(code, status=409):
@@ -115,6 +208,9 @@ def evidence_for(stack, instance_id, role, read_health, read_traffic):
         if len(readings) == 1:
             service = readings[0].state
             sample_at = getattr(readings[0], "sample_at", None)
+    if role in DB_ROLES:
+        # A replica is intentionally unhealthy on the Writer NLB. Never use that as a failure.
+        return service, [], sample_at
     try:
         traffic = read_traffic(stack)
     except (*READ_ERRORS, HTTPException):
@@ -151,12 +247,12 @@ def recovery_context(stack_id):
     return stack, store, registered
 
 
-def recovery_blocker(stack, store):
+def recovery_blocker(stack, store, *, allow_manual=False):
     if not store.recovery_available(stack.stack_id):
         return "recovery_unavailable"
     if store.active(stack.stack_id) or store.recovery_busy(stack.stack_id):
         return "deployment_busy"
-    if demo_active(stack.stack_id):
+    if not allow_manual and demo_active(stack.stack_id):
         return "failover_demo_busy"
     intent = store.recovery_intent(stack.stack_id, stack.vpc_id)
     return None if intent == "running" else f"intent_{intent}"
@@ -192,22 +288,30 @@ def registered_target(stack, runner, instance_id, ec2):
 def candidate(stack, runner, instance_id, ec2, read_health, read_traffic):
     state, role, tags, account, state_digest = registered_target(stack, runner, instance_id, ec2)
     service, targets, sample_at = "unknown", [], None
+    peer = db_pair(stack, runner, instance_id) if role in DB_ROLES and state == "running" else None
+    if state == "running" and role in DB_ROLES and not peer:
+        return None, "ec2_already_running", account, role, state_digest, [], {"server_mode": server_mode(tags)}
     if state == "running" and role in ROLE_ACTION:
         if not ec2_checks_ok(ec2.describe_instance_status(InstanceIds=[instance_id]), instance_id):
             return None, "ec2_checks_unhealthy", account, role, state_digest, [], {}
         service, targets, sample_at = evidence_for(stack, instance_id, role, read_health, read_traffic)
+        if role in DB_ROLES:
+            targets = [{"id": peer, "arn": "patroni", "port": 8008, "state": service}]
     action, reason = operation_for(state, role, tags, service_state=service,
                                    target_states=[item["state"] for item in targets])
     # Only persist the display name. Never serialize unrelated AWS tags.
     evidence = {"ec2_state": state, "service_state": service, "target_states": [item["state"] for item in targets],
                 "server_name": tags.get("Name", "").strip()[:128], "observed_at": now()}
+    if role in DB_ROLES:
+        evidence["target_states"] = []
     if sample_at is not None:
         evidence["service_sample_at"] = sample_at
+    evidence["server_mode"] = server_mode(tags)
     return action, reason, account, role, state_digest, targets, evidence
 
 
 def repeated_failures(previous, samples, scope, targets, evidence):
-    """Only count a newer Prometheus scrape and the exact same unhealthy ALB registration."""
+    """Require a newer scrape and the same ALB registration or Patroni peer."""
     stamp = evidence.get("service_sample_at")
     if stamp is None:
         return []
@@ -236,7 +340,21 @@ def poll_automatic_recovery(previous, ec2_client, read_health, read_traffic):
     if not directory or not (Path(directory) / "workspace.sqlite3").is_file():
         return {}
     samples = {}
-    configured = DeploymentStore(directory).automatic_recovery_targets()
+    workspace = DeploymentStore(directory)
+    # An operator may restore the unit independently. Never attach a later incident to it.
+    for item in workspace.waiting_drills():
+        try:
+            stack, store, registered = recovery_context(item["stack"])
+            if stack.vpc_id != item["vpc"] or store.recovery_busy(item["stack"]):
+                continue
+            service, targets, stamp = evidence_for(stack, item["instance_id"], item["role"], read_health, read_traffic)
+            if (service == "healthy" and (item["role"] in DB_ROLES or
+                    (targets and all(t["state"] == "healthy" for t in targets)))
+                    and stamp and stamp > datetime.fromisoformat(item["incident_at"]).timestamp() + 10):
+                store.close_external_drill(item["run_id"])
+        except (*READ_ERRORS, WorkflowError, ExecutionError, HTTPException):
+            continue
+    configured = workspace.automatic_recovery_targets()
     for (stack_id, vpc), policies in groupby(configured, key=lambda row: (row["stack"], row["vpc"])):
         try:
             stack, store, registered = recovery_context(stack_id)
@@ -254,7 +372,7 @@ def poll_automatic_recovery(previous, ec2_client, read_health, read_traffic):
                 except (*READ_ERRORS, ExecutionError, HTTPException):
                     continue
                 if (action is None or action != ROLE_ACTION.get(role) or evidence["service_state"] != "unhealthy"
-                        or "unhealthy" not in evidence["target_states"]):
+                        or (role not in DB_ROLES and "unhealthy" not in evidence["target_states"])):
                     continue
                 scope = (stack_id, vpc, instance_id, revision, account, digest, action)
                 targets = repeated_failures(previous, samples, scope, targets, evidence)
@@ -289,7 +407,7 @@ async def observe_service_recovery(ec2_client, read_health, read_traffic):
         await asyncio.sleep(AUTO_POLL_SECONDS)
 
 
-def make_router(ec2_client, read_health, read_traffic):
+def make_router(ec2_client, read_health, read_traffic, fresh_catalog=None, elb=None):
     router = APIRouter(prefix="/api/stacks/{stack_id}/recovery", dependencies=[Depends(require_session)])
 
     @router.get("/targets")
@@ -300,17 +418,54 @@ def make_router(ec2_client, read_health, read_traffic):
             stack, store, registered = recovery_context(stack_id)
             runs = [public_run(row) for row in store.recent_recovery(stack_id, instance_id, vpc=stack.vpc_id)]
             reason = recovery_blocker(stack, store)
+            active = manual_demo(stack, instance_id) if reason == "failover_demo_busy" else None
+            if active:
+                reason = recovery_blocker(stack, store, allow_manual=True)
             action = None
+            mode = None
             if reason is None:
-                action, reason, *_ = candidate(
-                    stack, load_runner(registered), instance_id, ec2_client(stack.region), read_health, read_traffic)
-            return {"instance_id": instance_id, "vpc": stack.vpc_id, "action": action, "reason": reason, "runs": runs,
+                runner, ec2 = load_runner(registered), ec2_client(stack.region)
+                action, reason, *_, evidence = candidate(
+                    stack, runner, instance_id, ec2, read_health, read_traffic)
+                mode = evidence.get("server_mode")
+                if active and action != "start_ec2":
+                    action, reason = None, "failover_demo_busy"
+            waiting = active if active and action == "start_ec2" and mode == "manual" else None
+            return {"server_mode": mode, "instance_id": instance_id, "vpc": stack.vpc_id,
+                    "manual_demo_id": str(waiting.run_id) if waiting else None,
+                    "manual_until": (waiting.outage_at + MANUAL_WAIT).isoformat() if waiting else None,
+                    "action": action, "reason": reason, "runs": runs,
+                    "server_counts": store.server_counts(stack_id, stack.vpc_id, instance_id),
                     "counts": store.restart_counts(stack_id, stack.vpc_id, instance_id),
                     "policy": visible_policy(store, stack, instance_id)}
         except ExecutionError as exc:
             raise failure(exc.code) from None
         except READ_ERRORS:
             raise failure("observation_failed", 503) from None
+
+    @router.put("/targets/{instance_id}/server-policy", dependencies=[Depends(require_same_origin)])
+    def server_policy(stack_id: StackId, instance_id: InstanceId, body: ServerPolicyRequest):
+        try:
+            stack, store, registered = recovery_context(stack_id)
+            if stack.vpc_id != body.vpc:
+                raise failure("action_changed")
+            runner, ec2 = load_runner(registered), ec2_client(stack.region)
+            with runner.reserve():
+                state, mode = server_target(stack, runner, instance_id, ec2)
+                if state != "running" or recovery_blocker(stack, store) or store.recovery_busy(stack_id, waiting_vpc=body.vpc):
+                    raise failure("action_changed")
+                if mode != body.expected or body.automatic == (mode == "automatic"):
+                    raise failure("server_tags_changed")
+                mutate = ec2.delete_tags if body.automatic else ec2.create_tags
+                mutate(Resources=[instance_id], Tags=[{"Key": k, "Value": v} for k, v in MANUAL_TAGS.items()])
+                _, mode = server_target(stack, runner, instance_id, ec2)
+                if mode != ("automatic" if body.automatic else "manual"):
+                    raise failure("server_tags_failed")
+                return {"server_mode": mode}
+        except (ExecutionError, WorkflowError) as exc:
+            raise failure(exc.code) from None
+        except READ_ERRORS:
+            raise failure("server_tags_failed", 503) from None
 
     @router.put("/targets/{instance_id}/policy", dependencies=[Depends(require_same_origin)])
     def set_policy(stack_id: StackId, instance_id: InstanceId, body: RecoveryPolicyRequest):
@@ -321,6 +476,8 @@ def make_router(ec2_client, read_health, read_traffic):
             runner = load_runner(registered)
             with runner.reserve():
                 _, role, *_ = registered_target(stack, runner, instance_id, ec2_client(stack.region))
+                if role in DB_ROLES and not db_pair(stack, runner, instance_id):
+                    raise failure("target_unregistered", 404)
                 if role not in ROLE_ACTION:
                     raise failure("target_unregistered", 404)
                 policy = store.recovery_policy(stack_id, body.vpc, instance_id)
@@ -329,7 +486,74 @@ def make_router(ec2_client, read_health, read_traffic):
                 store.set_recovery_policy(stack_id, body.vpc, instance_id, auto_restart=body.auto_restart,
                                           maintenance=body.maintenance)
                 return visible_policy(store, stack, instance_id)
-        except ExecutionError as exc:
+        except (ExecutionError, WorkflowError) as exc:
+            raise failure(exc.code) from None
+        except READ_ERRORS:
+            raise failure("observation_failed", 503) from None
+
+    @router.get("/drills")
+    def drills(stack_id: StackId, response: Response, instance_id: str | None = None):
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            stack, store, _ = recovery_context(stack_id)
+            rows, count = store.drill_history(stack_id, stack.vpc_id, instance_id)
+            return {"vpc": stack.vpc_id, "items": [public_drill(row) for row in rows], "count": count}
+        except READ_ERRORS:
+            raise failure("observation_failed", 503) from None
+
+    @router.post("/drills/{rid}/stop", dependencies=[Depends(require_same_origin)])
+    def stop_drill(stack_id: StackId, rid: UUID):
+        stack, store, _ = recovery_context(stack_id)
+        if not store.cancel_drill(stack_id, stack.vpc_id, str(rid)):
+            raise failure("action_changed")
+        return {"requested": True}
+
+    @router.post("/drills", status_code=202, dependencies=[Depends(require_same_origin)])
+    def drill(stack_id: StackId, body: DrillRequest, request_id: Annotated[UUID, Header(alias="Idempotency-Key")]):
+        settings = body.settings()
+        try:
+            stack, store, registered = recovery_context(stack_id)
+            if body.vpc != stack.vpc_id:
+                raise failure("action_changed")
+            key = (stack_id, str(request_id), body.vpc, body.instance_id, settings)
+            if prior := store.drill_replay(*key):
+                return public_drill(prior)
+            runner = load_runner(registered)
+            with runner.reserve():
+                if prior := store.drill_replay(*key):
+                    return public_drill(prior)
+                if blocked := recovery_blocker(stack, store):
+                    raise failure(blocked)
+                if body.role in DB_ROLES and not db_pair(stack, runner, body.instance_id):
+                    raise failure("target_unregistered", 422)
+                traffic = read_traffic(stack) if body.role not in DB_ROLES else None
+                _, reason, account, role, digest, targets, evidence = candidate(
+                    stack, runner, body.instance_id, ec2_client(stack.region), read_health, lambda _: traffic or read_traffic(stack))
+                if role in DB_ROLES and role == body.role:
+                    if (not fresh_catalog or reason != "already_healthy" or evidence.get("service_state") != "healthy"):
+                        raise failure("db_not_ready")
+                    try:
+                        selection = DemoSelection(vpc_id=body.vpc, node_id=body.instance_id, workload="db")
+                        route = resolve_selection(registered, None, selection, fresh_catalog, ec2_client, elb).route
+                        ssm = client("ssm", stack.region)
+                        verify_observation_documents(ssm, route)
+                        if (not route.ready() or {route.node.id, route.standby.id} != {body.instance_id, targets[0]["id"]}
+                                or not database_ready(ssm, route)):
+                            raise failure("db_not_ready")
+                        targets = [{"id": route.node.id, "arn": route.group_arn, "peer": route.standby.id}]
+                        return public_drill(store.submit_drill(*key, account, role, digest, targets, evidence["server_name"]))
+                    except DemoUnavailable:
+                        raise failure("db_not_ready") from None
+                if (role != body.role or reason != "already_healthy" or evidence.get("service_state") != "healthy"
+                        or not targets or not all(item["state"] == "healthy" for item in targets)):
+                    raise failure("drill_not_ready")
+                for target in targets:
+                    if not any(peer.node_id and peer.node_id != body.instance_id and peer.port == target["port"]
+                               and peer.state == "healthy" for group in traffic.health if group.group_arn == target["arn"]
+                               for peer in group.targets):
+                        raise failure("drill_not_ready")
+                return public_drill(store.submit_drill(*key, account, role, digest, targets, evidence["server_name"]))
+        except (ExecutionError, WorkflowError) as exc:
             raise failure(exc.code) from None
         except READ_ERRORS:
             raise failure("observation_failed", 503) from None
@@ -364,6 +588,8 @@ def make_router(ec2_client, read_health, read_traffic):
             stack, store, registered = recovery_context(stack_id)
             def replay():
                 prior = store.recovery_replay(stack_id, str(request_id), body.instance_id, body.action)
+                if prior and body.demo_id and json.loads(prior["evidence"]).get("drill_id") != str(body.demo_id):
+                    raise failure("action_changed")
                 if prior and prior["vpc"] != stack.vpc_id:
                     raise failure("action_changed")
                 return public_run(prior) if prior else None
@@ -374,12 +600,20 @@ def make_router(ec2_client, read_health, read_traffic):
             with runner.reserve():
                 if prior := replay():
                     return prior
-                if reason := recovery_blocker(stack, store):
+                active = (manual_demo(stack, body.instance_id)
+                          if body.action == "start_ec2" and demo_active(stack_id) else None)
+                if body.demo_id and (not active or active.run_id != body.demo_id):
+                    raise failure("action_changed")
+                if reason := recovery_blocker(stack, store, allow_manual=bool(active)):
                     raise failure(reason)
                 action, reason, account, role, state_digest, targets, evidence = candidate(
                     stack, runner, body.instance_id, ec2_client(stack.region), read_health, read_traffic)
                 if action != body.action:
                     raise failure(reason or "action_changed")
+                if active:
+                    if evidence.get("server_mode") != "manual" or datetime.now(UTC) >= active.outage_at + MANUAL_WAIT:
+                        raise failure("action_changed")
+                    evidence.update(origin="simulation", drill_id=str(active.run_id), incident_at=active.outage_at.isoformat())
                 return public_run(store.submit_recovery(
                     stack_id, str(request_id), body.instance_id, action, account=account, vpc=stack.vpc_id,
                     role=role, state_digest=state_digest, targets=targets, evidence=evidence,
