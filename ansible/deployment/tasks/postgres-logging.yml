@@ -1,0 +1,54 @@
+---
+# 처음 부팅할 때와 기존 관리 노드를 갱신할 때 같은 설정을 쓴다. 여기서는 DB를 재시작하지 않는다.
+- name: PostgreSQL 로컬 원문 로그를 다른 계정과 백업 데이터에서 분리
+  ansible.builtin.file:
+    path: /var/lib/albatross-patroni/activity
+    state: directory
+    owner: postgres
+    group: postgres
+    mode: '0700'
+
+- name: 관리 클러스터의 Patroni 파라미터 경로 확인
+  ansible.builtin.slurp:
+    src: /etc/albatross/db-ha/patroni.yml
+  register: activity_patroni_file
+  no_log: true
+
+- name: 관리 대상과 다른 설정에는 SQL 수집 설정을 덮어쓰지 않음
+  vars:
+    content: "{{ activity_patroni_file.content | b64decode }}"
+    settings: "{{ (content | from_yaml).postgresql }}"
+  ansible.builtin.assert:
+    that:
+      - settings.data_dir == '/var/lib/albatross-patroni/data'
+      - settings.parameters.log_timezone == 'Asia/Seoul'
+      - "'    log_timezone: Asia/Seoul' in content.splitlines()"
+      - >-
+        '# BEGIN ALBATROSS POSTGRES ACTIVITY' in content or
+        not (settings.parameters.keys() | intersect(['logging_collector', 'log_destination', 'log_directory',
+          'log_filename', 'log_min_duration_statement', 'log_statement', 'log_parameter_max_length',
+          'log_parameter_max_length_on_error', 'log_rotation_age', 'log_rotation_size',
+          'log_truncate_on_rotation', 'log_file_mode', 'lc_messages']))
+    quiet: true
+  no_log: true
+
+- name: PostgreSQL 실행문과 오류를 바인드 값 없이 비공개 JSON으로 수집
+  ansible.builtin.blockinfile:
+    path: /etc/albatross/db-ha/patroni.yml
+    marker: '    # {mark} ALBATROSS POSTGRES ACTIVITY'
+    insertafter: '^    log_timezone: Asia/Seoul$'
+    block: |2
+          logging_collector: 'on'
+          log_destination: jsonlog
+          log_directory: /var/lib/albatross-patroni/activity
+          log_file_mode: '0600'
+          log_filename: 'activity-%M.log'
+          log_rotation_age: 1min
+          log_rotation_size: 0
+          log_truncate_on_rotation: 'on'
+          lc_messages: C
+          log_statement: none
+          log_min_duration_statement: 0
+          log_parameter_max_length: 0
+          log_parameter_max_length_on_error: 0
+  no_log: true

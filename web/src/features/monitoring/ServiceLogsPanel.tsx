@@ -1,8 +1,10 @@
+import { DatabaseLogStatus } from './DatabaseLogStatus'
+import { databaseRows } from './databaseActivity'
 import { usePageVisible } from '../../observations/visibility' /* Loki 로그에 필요한 visibility 모듈을 불러온다 */
 import { requestJson } from '../../api/client.ts' /* Loki 로그에 필요한 client.ts 모듈을 불러온다 */
 import { Dialog } from '../../components/Dialog' /* Loki 로그에 필요한 Dialog 모듈을 불러온다 */
 import { ArrowDownToLine, Maximize2, RefreshCw, X } from 'lucide-react' /* Loki 로그에 쓸 아이콘을 선택한다 */
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react' /* Loki 로그에 필요한 React 기능을 불러온다 */
+import { memo, useMemo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react' /* Loki 로그에 필요한 React 기능을 불러온다 */
 import { ResourceMark } from '../../components/visuals' /* Loki 로그에 필요한 visuals 모듈을 불러온다 */
 import { mergeServiceLogHistory, parseNodeLogs, parseServiceLogs, serviceLogExpiry, withoutSuccessfulHealthChecks } from './serviceLogs' /* Loki 로그에 필요한 serviceLogs 모듈을 불러온다 */
 import type { LogSnapshot, NodeLogStatus, ServiceLogHistory, ServiceLogNode, ServiceLogRow } from './serviceLogs' /* serviceLogs에서 타입 정보만 가져온다 */
@@ -27,10 +29,13 @@ export function NodeLogsPanel({ stackId, node, availabilityZone }: { stackId: st
   </section> /* Loki 로그 구역을 닫는다 */
 } /* NodeLogsPanel의 처리 범위를 닫는다 */
 
-const LogRows = memo(function LogRows({ rows, raw }: { rows: ServiceLogRow[]; raw: boolean }) { /* memo 호출 결과를 로그 조회한 행 값으로 사용한다 */
+const LogRows = memo(function LogRows({ rows, raw, database }: { rows: ServiceLogRow[]; raw: boolean; database: boolean }) { /* memo 호출 결과를 로그 조회한 행 값으로 사용한다 */
   if (!rows.length) return null /* rows.length 조건에 해당하면 여기서 결과를 반환한다 */
   return <ol className="console-service-log-rows">{rows.map(({ key, position, node, stream, timestamp, message }) => /* Loki 로그 순서 목록을 배치한다 */
-    <li key={key} data-log-position={position}>{/* Loki 로그 목록 항목을 배치한다 */}
+    <li key={key} data-log-position={position} className={database ? 'db-log-line' : undefined}
+      data-error={database && /^(?:ERROR|FATAL|PANIC)\b/.test(message)}>
+      {database && timestamp && Number.isFinite(Date.parse(timestamp)) &&
+        <time dateTime={timestamp}>{formatTime(Date.parse(timestamp))}</time>}{/* Loki 로그 목록 항목을 배치한다 */}
       {!raw && <small>{node} · {stream}{timestamp ? ` · ${timestamp}` : ''}</small>}{/* 표시 조건에 맞는 Loki 로그 내용만 렌더링한다 */}
       <span>{message}</span>{/* 메시지를 문구에 표시한다 */}
     </li>)}</ol> /* Loki 로그 목록 항목을 닫는다 */
@@ -46,9 +51,9 @@ type LogView = { /* Loki 로그에서 사용할 LogView 타입을 정의한다 *
 } /* LogView의 처리 범위를 닫는다 */
 const emptyLogView: LogView = { history: { rows: [], snapshotKeys: new Set() } } /* 비어 있는 로그 화면 항목의 중복을 없앤다 */
 
-function LogContent({ label, snapshot, rows, boundary, warning, loki, lokiStatus, includeHealth }: { /* Loki 로그의 LogContent을 화면에 구성한다 */
+function LogContent({ label, snapshot, rows, boundary, warning, loki, lokiStatus, includeHealth, database }: { /* Loki 로그의 LogContent을 화면에 구성한다 */
   label: string; snapshot?: LogSnapshot; rows: ServiceLogRow[]; boundary?: LogBoundary; warning: boolean /* 라벨 항목에 대응하는 값을 지정한다 */
-  loki: boolean; lokiStatus?: Exclude<NodeLogStatus, 'observed'>; includeHealth: boolean /* Loki 항목에 대응하는 값을 지정한다 */
+  database: boolean; loki: boolean; lokiStatus?: Exclude<NodeLogStatus, 'observed'>; includeHealth: boolean /* Loki 항목에 대응하는 값을 지정한다 */
 }) { /* LogContent의 처리 단계를 마친다 */
   const output = useRef<HTMLDivElement>(null) /* 렌더링 사이에 출력을 보관할 참조를 만든다 */
   const following = useRef(true) /* 렌더링 사이에 following을 보관할 참조를 만든다 */
@@ -62,6 +67,7 @@ function LogContent({ label, snapshot, rows, boundary, warning, loki, lokiStatus
   const hasUnavailableSource = snapshot?.sources.some(({ status }) => status === 'unavailable') /* hasUnavailableSource 조건을 만족하는 항목을 찾는다 */
   const recentEmpty = hasUnavailableSource /* Loki 로그의 recentEmpty를 정한다 */
     ? '조회된 스트림의 최근 30분 로그가 없습니다.' /* Loki 로그 조건이 참일 때 사용할 값을 정한다 */
+    : database ? '최근 30분에 표시할 SQL이나 복제 기록이 없습니다.'
     : includeHealth ? '최근 30분에 확인된 로그가 없습니다.' : '최근 30분 동안 정상 헬스체크 외에 표시할 로그가 없습니다.' /* Loki 로그 조건이 거짓일 때 사용할 값을 정한다 */
 
   useLayoutEffect(() => { following.current = true }, [boundary, includeHealth]) /* Loki 로그 상태와 외부 동작을 동기화한다 */
@@ -77,7 +83,8 @@ function LogContent({ label, snapshot, rows, boundary, warning, loki, lokiStatus
       {lokiMessages[lokiStatus]}{rows.length > 0 && ' · 마지막 로그를 표시합니다.'}{/* 표시 조건에 맞는 Loki 로그 내용만 렌더링한다 */}
     </p>}{/* Loki 로그 문단을 닫는다 */}
     {warning && !lokiStatus && <p role="status">{snapshot ? '로그 갱신이 끊겼습니다. 마지막 로그를 표시합니다.' : '로그를 불러오지 못했습니다. 자동으로 다시 확인합니다.'}</p>}{/* 표시 조건에 맞는 Loki 로그 내용만 렌더링한다 */}
-    {collectedAt && <p className="subtle">{!loki || current ? '최근 수집' : '마지막 수집'} <time dateTime={collectedAt}>{formatTime(Date.parse(collectedAt))} KST</time></p>}{/* 표시 조건에 맞는 Loki 로그 내용만 렌더링한다 */}
+    {database && snapshot && <DatabaseLogStatus sample={current ? snapshot.database : undefined} />}
+    {collectedAt && !database && <p className="subtle">{!loki || current ? '최근 수집' : '마지막 수집'} <time dateTime={collectedAt}>{formatTime(Date.parse(collectedAt))} KST</time></p>}{/* 표시 조건에 맞는 Loki 로그 내용만 렌더링한다 */}
     {snapshot && (snapshot.sources.length === 0 ? allowEmptyNotice && <p className="subtle">{/* 표시 조건에 맞는 Loki 로그 내용만 렌더링한다 */}
       {loki ? recentEmpty : '표시할 로그가 없습니다.'}{/* 표시 조건에 맞는 Loki 로그 내용만 렌더링한다 */}
     </p> /* Loki 로그 문단을 닫는다 */
@@ -89,9 +96,9 @@ function LogContent({ label, snapshot, rows, boundary, warning, loki, lokiStatus
         const { scrollHeight, scrollTop, clientHeight } = event.currentTarget /* Loki 로그의 scrollHeight을 정한다 */
         following.current = scrollHeight - scrollTop - clientHeight < 20 /* following.current 값을 결정할 조건을 비교한다 */
       }}>{/* LogContent의 처리 범위를 닫는다 */}
-      <LogRows rows={past} raw={loki} />{/* Loki 로그에서 LogRows을 렌더링한다 */}
+      <LogRows rows={past} raw={loki} database={database} />{/* Loki 로그에서 LogRows을 렌더링한다 */}
       <div className={boundary ? 'console-service-log-since-flush' : undefined}>{/* Loki 로그 영역을 배치한다 */}
-        <LogRows rows={latest} raw={loki} />{/* Loki 로그에서 LogRows을 렌더링한다 */}
+        <LogRows rows={latest} raw={loki} database={database} />{/* Loki 로그에서 LogRows을 렌더링한다 */}
         {!latest.length && (boundary || allowEmptyNotice) && <p className="console-service-log-empty subtle">{/* 표시 조건에 맞는 Loki 로그 내용만 렌더링한다 */}
           {boundary ? '새 로그를 기다리는 중입니다. 위로 스크롤하면 이전 로그를 볼 수 있습니다.' : loki ? recentEmpty : '최근 로그가 없습니다.'}{/* 표시 조건에 맞는 Loki 로그 내용만 렌더링한다 */}
         </p>}{/* Loki 로그 문단을 닫는다 */}
@@ -152,7 +159,7 @@ function ServiceLogViewer({ stackId, node, service, availabilityZone }: LogViewe
         const available = service ? sources : sources.filter(({ status }) => status === 'ok') /* 가용 조건에 맞는 항목만 남긴다 */
         return { ...previous, lokiStatus: undefined, failed: false, /* Loki 로그 처리 결과를 호출부에 반환한다 */
           history: mergeServiceLogHistory(previous.history, available), /* 이력 항목에 대응하는 값을 지정한다 */
-          snapshot: { collected_at: result.collected_at, sources } } /* 스냅샷 항목에 대응하는 값을 지정한다 */
+          snapshot: { database: result.database, collected_at: result.collected_at, sources } } /* 스냅샷 항목에 대응하는 값을 지정한다 */
       }) /* ServiceLogViewer의 처리 범위를 닫는다 */
     } catch { /* Loki 로그에서 처리 중 발생한 오류를 받아 처리한다 */
       if (!controller.signal.aborted) updateView((previous) => ({ ...previous, lokiStatus: undefined, failed: true })) /* 취소되지 않은 요청만 후속 처리를 진행한다 */
@@ -211,7 +218,9 @@ function ServiceLogViewer({ stackId, node, service, availabilityZone }: LogViewe
 
   const label = service ? 'HAProxy' : 'Loki' /* 조건에 맞춰 라벨을 선택한다 */
   const monitored = lokiStatus !== 'not_monitored' /* monitored 값을 결정할 조건을 비교한다 */
-  const content = { label, snapshot: monitored ? snapshot : undefined, rows: monitored ? history.rows : [], boundary, /* 조건에 맞춰 내용을 선택한다 */
+  const database = Boolean(node?.database)
+  const ordered = useMemo(() => database ? databaseRows(history.rows) : history.rows, [database, history.rows])
+  const content = { label, database, snapshot: monitored ? snapshot : undefined, rows: monitored ? ordered : [], boundary, /* 조건에 맞춰 내용을 선택한다 */
     loki, lokiStatus, includeHealth, /* Loki를 관련 항목에 포함한다 */
     warning: failed || Boolean(collectedAt && collectedAt === staleTimestamp) } /* warning 항목에 대응하는 값을 지정한다 */
   const actions = <>{/* Loki 로그의 작업 목록을 정한다 */}
@@ -221,7 +230,7 @@ function ServiceLogViewer({ stackId, node, service, availabilityZone }: LogViewe
         setRefreshing(false) /* Refreshing을 새 상태로 갱신한다 */
         setIncludeHealth(event.currentTarget.checked) /* IncludeHealth을 새 상태로 갱신한다 */
       }} />{/* ServiceLogViewer의 처리 범위를 닫는다 */}
-      <span>헬스체크 포함</span>{/* ‘헬스체크 포함’ 문구를 표시한다 */}
+      <span>{database ? 'Patroni 반복 로그' : '헬스체크 포함'}</span>
     </label>}{/* Loki 로그 입력 안내를 닫는다 */}
     <button type="button" className="btn btn-text ops-button" aria-label={loki ? 'Loki 로그 새로고침' : '서비스 로그 새로고침'} aria-busy={refreshing} /* Loki 로그 작업 버튼을 화면에 배치한다 */
       disabled={refreshing} onClick={() => void load(true)}><RefreshCw size={14} aria-hidden="true" />새로고침</button>{/* Loki 로그에서 조작을 막을 조건을 지정한다 */}

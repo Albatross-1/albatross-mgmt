@@ -6,7 +6,7 @@ import { Activity, Clock3, LoaderCircle, RefreshCw, Server, TriangleAlert } from
 import { recoveryRunLabel, recoveryRunMessage } from './manualRecovery' /* 복구 타임라인에 필요한 manualRecovery 모듈을 불러온다 */
 import type { RecoveryRun } from './manualRecovery' /* manualRecovery에서 타입 정보만 가져온다 */
 import type { ManagedStack } from '../stacks/stackScope' /* stackScope에서 타입 정보만 가져온다 */
-import { formatTime } from '../../utils/time' /* 복구 타임라인에 필요한 time 모듈을 불러온다 */
+import { RecoveryStages } from './RecoveryStages'
 import { StatusMark } from '../../components/visuals' /* 복구 타임라인에 필요한 visuals 모듈을 불러온다 */
 import { DownloadButtons } from '../reports/ReportDownloadButtons' /* 복구 타임라인에 필요한 ReportDownloadButtons 모듈을 불러온다 */
 import { downloadFile, downloadHtml } from '../reports/reportDownload' /* 복구 타임라인에 필요한 reportDownload 모듈을 불러온다 */
@@ -149,20 +149,14 @@ function DemoDetails({ run, stack }: { run: DemoRecovery; stack: ManagedStack })
         <small>{record(peer)}</small></div>{/* 복구 타임라인 보조 설명을 배치한다 */}
     </div>{/* 복구 타임라인 영역을 닫는다 */}
     <div className="sr-evidence"><span>요청부터 결과까지 · {result.duration}</span><span>중지 관측부터 복구까지 · {result.elapsed}</span></div>{/* 복구 타임라인 영역을 배치한다 */}
-    <div className="incident-table-wrap sr-demo-table" role="region" aria-label="모의 장애 관측 단계" tabIndex={0}>{/* 복구 타임라인 영역을 배치한다 */}
-      <table className="incident-table"><thead><tr>{headers.map(h => <th key={h} scope="col">{h}</th>)}</tr></thead>{/* 복구 타임라인 표를 배치한다 */}
-        <tbody>{rows.map((row, i) => <tr key={run.events[i].kind}>{/* 복구 타임라인 표 본문을 배치한다 */}
-          {row.map((cell, j) => <td key={j}>{cell}</td>)}{/* 행을 순서대로 화면에 표시한다 */}
-        </tr>)}</tbody>{/* 복구 타임라인 행을 닫는다 */}
-      </table>{/* 복구 타임라인 표를 닫는다 */}
-    </div>{/* 복구 타임라인 영역을 닫는다 */}
+    <RecoveryStages rows={rows} headers={headers} label="모의 장애 관측 단계" />
   </article> /* 복구 타임라인 항목을 닫는다 */
 } /* DemoDetails의 처리 범위를 닫는다 */
 
 function RunDetails({ run, stack, report, history }: Pick<Props,'stack'|'report'> & { run: RecoveryRun; history: History }) { /* 복구 타임라인에서 상세 내역을 실행한다 */
   const events = history.events?.[run.run_id] /* 복구 타임라인의 이벤트 목록을 정한다 */
   const result = recoveryReport(run, events, stack.display_name) /* recoveryReport 호출 결과를 결과 값으로 사용한다 */
-  const { evidence, rows, headers, timeline, duration, name, detected, elapsed, observedLabel } = result /* 복구 타임라인의 판정 근거를 정한다 */
+  const { evidence, rows, headers, duration, name, detected, elapsed, observedLabel } = result /* 복구 타임라인의 판정 근거를 정한다 */
   const waiting = run.code === 'service_down' /* waiting 값을 결정할 조건을 비교한다 */
   const external = run.code === 'external_recovery' /* external 값을 결정할 조건을 비교한다 */
   const state = waiting ? '복구 대기' : statusText[run.status] /* 조건에 맞춰 상태를 선택한다 */
@@ -189,24 +183,10 @@ function RunDetails({ run, stack, report, history }: Pick<Props,'stack'|'report'
       <span>{observedLabel} · {detected}</span>{/* 관측 라벨을 문구에 표시한다 */}
       {evidence.map(([key, value]) => <span key={key}>{key} · {value}</span>)}{/* 판정 근거를 순서대로 화면에 표시한다 */}
     </div>{/* 복구 타임라인 영역을 닫는다 */}
-    {!report && <ol className={run.action === 'start_ec2' ? 'sr-steps' : 'sr-steps sr-service-steps'} aria-label="복구 진행" tabIndex={0}>{timeline.map((event, i) => { /* 표시 조건에 맞는 복구 타임라인 내용만 렌더링한다 */
-      const last = i === timeline.length - 1 /* 마지막 값을 결정할 조건을 비교한다 */
-      return <li key={event.at + i}>{/* 복구 타임라인 목록 항목을 배치한다 */}
-        <StatusMark tone={['observed', 'detected', 'confirmed', 'service_down', 'drill_requested'].includes(event.code) ? 'blue' : last ? tone : 'good'} />{/* 복구 타임라인에서 StatusMark을 렌더링한다 */}
-        <strong>{rows[i][0]}</strong>{/* 복구 타임라인 강조 문구를 배치한다 */}
-        <time dateTime={event.at}>{formatTime(Date.parse(event.at))}</time>{/* 복구 타임라인 시각을 배치한다 */}
-      </li> /* 복구 타임라인 목록 항목을 닫는다 */
-    })}</ol>}{/* RunDetails의 처리 단계를 마친다 */}
-    <details className="sr-log" open={report}>{/* 복구 타임라인 상세 영역을 배치한다 */}
-      <summary>이벤트 기록 ({rows.length})</summary>{/* 복구 타임라인 펼침 제목을 배치한다 */}
+    <RecoveryStages rows={rows} headers={headers} expanded={report} label="선택한 복구의 이벤트 기록" note={timeNote}>
       {!waiting && !external && !events?.length && <p className="sr-event-availability subtle" role="status">{/* 표시 조건에 맞는 복구 타임라인 내용만 렌더링한다 */}
         {run.status === 'queued' || run.status === 'running' ? '이벤트가 기록되면 자동으로 표시됩니다.' : '세부 실행 기록이 없어 확인된 상태만 표시합니다.'}{/* 표시 조건에 맞는 복구 타임라인 내용만 렌더링한다 */}
       </p>}{/* 복구 타임라인 문단을 닫는다 */}
-      <div className="incident-table-wrap" role="region" aria-label="선택한 복구의 이벤트 기록" tabIndex={0}><table className="incident-table">{/* 복구 타임라인 영역을 배치한다 */}
-        <thead><tr>{headers.map(h => <th key={h} scope="col">{h}</th>)}</tr></thead>{/* 복구 타임라인 표 머리글을 배치한다 */}
-        <tbody>{rows.map((row, i) => <tr key={i}>{row.map((cell, j) => <td key={j}>{cell}</td>)}</tr>)}</tbody>{/* 복구 타임라인 표 본문을 배치한다 */}
-      </table></div>{/* 복구 타임라인 표를 닫는다 */}
-      <p>{timeNote}</p>{/* timeNote를 문단에 표시한다 */}
-    </details>{/* 복구 타임라인 상세 영역을 닫는다 */}
+    </RecoveryStages>
   </article> /* 복구 타임라인 항목을 닫는다 */
 } /* RunDetails의 처리 범위를 닫는다 */

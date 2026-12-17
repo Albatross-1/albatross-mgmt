@@ -297,6 +297,9 @@
         group: albatross-db-ha
         mode: '0640'
       no_log: true
+    - name: 첫 번째 PostgreSQL 기동 전 SQL 로그 출력 경로 준비
+      ansible.builtin.include_tasks: tasks/postgres-logging.yml
+      when: not ansible_check_mode
     - name: Patroni systemd 유닛 설치
       ansible.builtin.template:
         src: templates/patroni-bootstrap.service.j2

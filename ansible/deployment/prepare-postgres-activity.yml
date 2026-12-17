@@ -1,0 +1,11 @@
+---
+# 기존 스택의 정상 가동 경로에서만 실행한다. Patroni 기동은 기존 수명 주기 작업이 담당한다.
+- name: 기존 Patroni 서비스 시작 전 SQL 및 복제 상태 수집 준비
+  hosts: "{{ 'db:db_standby' if groups.get('db_standby') else 'db:!db' }}"
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: 관리 중인 DB 수집기와 설정 확인
+      ansible.builtin.include_tasks: tasks/postgres-activity.yml
+      when: not ansible_check_mode

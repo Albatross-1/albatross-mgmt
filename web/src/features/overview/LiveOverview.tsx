@@ -440,7 +440,7 @@ function LiveOverviewContent({ onStackConfigured, active, stack, onAudit, awsAva
                 collectorStatus={instance.role === 'monitoring' ? undefined : collectorHealthStatus(nodeServices)} /* 호스트 지표에는 별도의 수집기 판정을 붙이지 않는다 */
                 availabilityZone={instance.availability_zone} monitoringNode={instance.role === 'monitoring'} />{/* 가용 영역을 하위 컴포넌트에 전달한다 */}
               {stackId && <NodeLogsPanel stackId={stackId} /* 표시 조건에 맞는 운영 현황 내용만 렌더링한다 */
-                node={{ id: instance.id, name: instance.name }} availabilityZone={instance.availability_zone} />}{/* 노드를 하위 컴포넌트에 전달한다 */}
+                node={{ id: instance.id, name: instance.name, database: role === 'db' || role === 'db_standby' }} availabilityZone={instance.availability_zone} />}{/* 노드를 하위 컴포넌트에 전달한다 */}
             </Fragment>}{/* 운영 현황 Fragment을 닫는다 */}
           </> : selection && <>{/* 운영 현황에서 여러 요소를 추가 태그 없이 묶는다 */}
             <NetworkInspector selection={selection} inventory={inventory} traffic={mapTraffic} backup={backup} onSelect={setSelection} />{/* 운영 현황에서 NetworkInspector을 렌더링한다 */}

@@ -1,14 +1,16 @@
+import { readActivity, type DatabaseActivity } from './databaseActivity.ts'
+
 export type ServiceLogKind = 'web' | 'api' | 'db' | 'proxy' /* 로그 필터에서 사용할 ServiceLogKind 타입을 정의한다 */
 export type ServiceLogLine = { id?: string | null; timestamp: string | null; message: string } /* 로그 필터에서 사용할 ServiceLogLine 타입을 정의한다 */
 export type ServiceLogSource = { node: string; node_id?: string | null; stream: string; status: 'ok' | 'unavailable'; lines: ServiceLogLine[] } /* 로그 필터에서 사용할 ServiceLogSource 타입을 정의한다 */
-export type LogSnapshot = { collected_at: string; sources: ServiceLogSource[] } /* 로그 필터에서 사용할 LogSnapshot 타입을 정의한다 */
+export type LogSnapshot = { database?: DatabaseActivity; collected_at: string; sources: ServiceLogSource[] } /* 로그 필터에서 사용할 LogSnapshot 타입을 정의한다 */
 export type ServiceLogs = LogSnapshot & { stack_id: string; service: ServiceLogKind } /* 로그 필터에서 사용할 ServiceLogs 타입을 정의한다 */
 export type NodeLogStatus = 'observed' | 'preparing' | 'unavailable' | 'permission_denied' | 'not_monitored' /* 로그 필터에서 사용할 NodeLogStatus 타입을 정의한다 */
 export type NodeLogs = LogSnapshot & { /* 로그 필터에서 사용할 NodeLogs 타입을 정의한다 */
   stack_id: string; node_id: string; availability_zone: string | null /* 스택 ID 항목에 대응하는 값을 지정한다 */
   source: 'loki'; status: NodeLogStatus; reason: string | null /* 원본 항목에 대응하는 값을 지정한다 */
 } /* NodeLogs의 처리 범위를 닫는다 */
-export type ServiceLogNode = { id: string; name?: string | null } /* 로그 필터에서 사용할 ServiceLogNode 타입을 정의한다 */
+export type ServiceLogNode = { database?: boolean; id: string; name?: string | null } /* 로그 필터에서 사용할 ServiceLogNode 타입을 정의한다 */
 export type ServiceLogRow = ServiceLogLine & { key: string; position: number; node: string; stream: string } /* 로그 필터에서 사용할 ServiceLogRow 타입을 정의한다 */
 export type ServiceLogHistory = { rows: ServiceLogRow[]; snapshotKeys: ReadonlySet<string> } /* 로그 필터에서 사용할 ServiceLogHistory 타입을 정의한다 */
 
@@ -89,6 +91,7 @@ export function parseNodeLogs(value: unknown, stackId: string, nodeId: string, a
     || typeof value.collected_at !== 'string' || !Number.isFinite(Date.parse(value.collected_at)) /* 앞 조건이 거짓이면 이 조건도 검사한다 */
     || !Array.isArray(value.sources) || !value.sources.every((entry) => /* 앞 조건이 거짓이면 이 조건도 검사한다 */
       isSource(entry, true) && entry.node_id === nodeId)) return /* 로그 필터에서 isSource를 호출한다 */
-  return { stack_id: stackId, node_id: nodeId, availability_zone: availabilityZone, source: 'loki', /* 로그 필터 처리 결과를 호출부에 반환한다 */
+  const database = readActivity(value.database, value.collected_at)
+  return { ...(database ? {database} : {}), stack_id: stackId, node_id: nodeId, availability_zone: availabilityZone, source: 'loki', /* 로그 필터 처리 결과를 호출부에 반환한다 */
     status: value.status as NodeLogStatus, reason: value.reason, collected_at: value.collected_at, sources: value.sources } /* 상태 항목에 대응하는 값을 지정한다 */
 } /* parseNodeLogs의 처리 범위를 닫는다 */

@@ -235,6 +235,20 @@ class AnsibleNoChangeTest(TestCase):
                 worker.exec_playbook.assert_called_once_with(*args[:3], "prepare-hosts.yml", tag="timezone")
                 self.assertEqual(calls.mock_calls[0][0], "playbook")
 
+    def test_installed_patroni_configures_activity_before_regular_start(self):
+        module = load_worker()
+        worker = module.Worker.__new__(module.Worker)
+        calls = []
+        worker.exec_playbook = Mock(side_effect=lambda *args, **kw: calls.append(args[3]) or 0)
+        worker.verify_services = Mock(side_effect=lambda *a, **kw: calls.append("start"))
+        targets = {"first": ("node", "db"), "second": ("other", "db_standby")}
+        with TemporaryDirectory() as root:
+            source = Path(root) / "source"
+            source.mkdir()
+            (source / "prepare-postgres-activity.yml").touch()
+            worker.start({}, "stack", Path(root), targets, "first", Mock(), installed=True)
+        self.assertEqual(calls, ["prepare-hosts.yml", "prepare-postgres-activity.yml", "start"])
+
     def test_starting_existing_services_keeps_each_start_before_its_verification(self):
         module = load_worker()
         worker = module.Worker.__new__(module.Worker)

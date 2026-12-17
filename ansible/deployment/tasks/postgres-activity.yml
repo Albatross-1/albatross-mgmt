@@ -1,0 +1,79 @@
+---
+- name: Albatross에서 구성한 Patroni 확인
+  ansible.builtin.stat:
+    path: /etc/albatross/db-ha/patroni.yml
+    get_checksum: false
+    get_mime: false
+  register: managed_patroni
+
+- name: 관리 중인 두 DB에서 SQL과 복제 상태 수집
+  when: managed_patroni.stat.isreg | default(false)
+  block:
+    - name: PostgreSQL 16 구문 분석기 설치 여부 확인
+      ansible.builtin.command:
+        argv:
+          - /opt/albatross-patroni/bin/python
+          - -c
+          - "from importlib.metadata import version; print(version('pglast'))"
+      changed_when: false
+      failed_when: false
+      register: installed_sql_parser
+
+    - name: PostgreSQL 16 문법에 맞는 토큰 분석기 준비
+      ansible.builtin.pip:
+        executable: /opt/albatross-patroni/bin/pip
+        name: pglast==6.17
+        extra_args: '--only-binary=:all: --no-deps'
+      when: installed_sql_parser.stdout | default('') != '6.17'
+
+    - name: 기존 DB에 다음 시작부터 사용할 로그 설정 배치
+      ansible.builtin.include_tasks: postgres-logging.yml
+
+    - name: 로그 수집기 경로 준비
+      ansible.builtin.file:
+        path: /usr/local/lib/albatross
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+
+    - name: 로컬 SQL 마스킹과 WAL 조회 프로그램 배치
+      ansible.builtin.copy:
+        src: "files/{{ item.src }}"
+        dest: "{{ item.dest }}"
+        owner: root
+        group: root
+        mode: '0644'
+      loop:
+        - {src: postgres_sql.py, dest: /usr/local/lib/albatross/postgres_sql.py}
+        - {src: postgres_activity.py, dest: /usr/local/lib/albatross/postgres_activity.py}
+        - {src: albatross-postgres-logs.service, dest: /etc/systemd/system/albatross-postgres-logs.service}
+      register: activity_program
+
+    - name: 인프라에서 설치한 Telegraf의 Loki 저널 입력 확인
+      ansible.builtin.stat:
+        path: /etc/telegraf/telegraf.d/albatross-loki.conf
+        get_mime: false
+        get_checksum: false
+      register: managed_loki
+
+    - name: 기존 Patroni 저널의 인스턴스와 AZ 태그로 수집기 연결
+      ansible.builtin.replace:
+        path: /etc/telegraf/telegraf.d/albatross-loki.conf
+        regexp: '^([ \t]*"_SYSTEMD_UNIT=patroni\.service",)\n(?![ \t]*"_SYSTEMD_UNIT=albatross-postgres-logs\.service",)'
+        replace: '\1\n    "_SYSTEMD_UNIT=albatross-postgres-logs.service",\n'
+      when: managed_loki.stat.isreg | default(false)
+      register: activity_journal
+
+    - name: 저널 입력이 바뀐 경우에만 기존 Telegraf 갱신
+      ansible.builtin.systemd_service:
+        name: telegraf.service
+        state: restarted
+      when: activity_journal.changed
+
+    - name: DB 재시작 없이 SQL 및 복제 수집기 가동
+      ansible.builtin.systemd_service:
+        name: albatross-postgres-logs.service
+        state: "{{ 'restarted' if activity_program.changed else 'started' }}"
+        daemon_reload: true
+        enabled: true

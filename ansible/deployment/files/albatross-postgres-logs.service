@@ -1,0 +1,21 @@
+[Unit]
+Description=Albatross PostgreSQL query and WAL observations
+After=patroni.service
+
+[Service]
+User=postgres
+Group=postgres
+ExecStart=/opt/albatross-patroni/bin/python -Bu /usr/local/lib/albatross/postgres_activity.py
+Restart=on-failure
+RestartSec=10
+StandardOutput=journal
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/albatross-patroni/activity
+ProtectHome=true
+PrivateTmp=true
+RestrictAddressFamilies=AF_UNIX
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

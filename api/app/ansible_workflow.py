@@ -21,7 +21,9 @@ SUPPORT_FILES = (  # 배포 작업 큐의 SUPPORT_FILES을 정한다
     "vars/Ubuntu.yml", "callback_plugins/albatross_progress.py", "verify-example-deployment.yml",  # vars을 배포 작업 큐 처리에 사용한다
 )  # 배포 작업 큐의 인수 구성을 마친다
 PATRONI_DEPLOYMENT_FILES = ("deploy-patroni-app-db.yml", "tasks/read-patroni-db-role.yml")  # 배포 작업 큐의 PATRONI_DEPLOYMENT_FILES을 정한다
-OPTIONAL_DEPLOYMENT_FILES = (  # 배포 작업 큐의 OPTIONAL_DEPLOYMENT_FILES을 정한다
+OPTIONAL_DEPLOYMENT_FILES = (
+    "prepare-postgres-activity.yml", "tasks/postgres-activity.yml", "tasks/postgres-logging.yml",  # 초기 설치와 기존 클러스터의 공통 작업
+    "files/postgres_sql.py", "files/postgres_activity.py", "files/albatross-postgres-logs.service",  # DB 원문 로그를 밖으로 내보내지 않는 노드 수집기
     "deploy-patroni-bootstrap.yml", "templates/etcd-bootstrap.yml.j2",  # deploy를 배포 작업 큐 처리에 사용한다
     "prepare-example-workloads.yml", "verify-deployment-inputs.yml",  # prepare를 배포 작업 큐 처리에 사용한다
     "templates/patroni-bootstrap.yml.j2", "templates/etcd-bootstrap.service.j2",  # templates을 배포 작업 큐 처리에 사용한다

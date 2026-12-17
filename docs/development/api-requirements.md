@@ -91,6 +91,7 @@ Ansible 배포 목록은 요청마다 한 번 읽는다. 실행 직전에는 스
 - Web은 Nginx 페이지 GET, API는 FastAPI 로그인·회원 가입·Items 요청만 집계한다. HTTP 2xx와 304가 성공이다. 정적 파일과 헬스체크는 제외한다. 자동 재조회도 요청에 포함되므로 방문자 수나 고유 작업 수로 해석하지 않는다.
 - 노드 로그의 `include_health` 기본값은 true다. false이면 Web·API 노드에서 `/healthz`, `/nginx_status`, `/api/v1/utils/health-check`, `/api/v1/utils/db-readiness`의 GET·HEAD 2xx 응답을 Loki 단계에서 먼저 제외한다. 오류 응답과 본문에 경로가 등장하는 일반 로그는 보존한다.
 - AWS 노드 로그는 같은 스택·VPC에서 노드 AZ에 배정된 Loki 소켓(모니터링이 한 대면 그 서버)에서 최근 30분 최대 200줄을 조회한다. 예시 서비스의 Telegraf는 Terraform 출력에서 연결한 사설 Loki(target-v2는 AZ B 한 대)에 로그를 전송하고 `instance_id`, `az`, `project`를 붙인다. API는 Albatross Telegraf가 전송한 로그 본문을 꺼내 기존 응답에 담는다. 수집 로그의 `instance_id`가 현재 EC2 ID와 일치해야 하며, `az` 또는 `project` 라벨이 있으면 인벤토리의 범위와 일치해야 한다. 성공한 빈 응답은 `observed`와 빈 `sources`, 연결 대기·조회 불가·권한 부족·범위 밖은 상태와 빈 `sources`로 반환한다. 미등록 또는 다른 스택의 노드는 404다. 새로고침도 같은 GET이며 VMware·ALB 스냅샷의 기존 계약을 유지한다.
+- DB 두 노드의 Loki 응답은 선택한 EC2의 최근 45초 관측으로만 `database`를 채운다. 역할은 `primary`, `secondary`, `unavailable`이며, 상태가 오래됐거나 EC2가 실행 중이 아니면 `null`이다. `pending_bytes`는 수신 위치에서 적용 위치를 뺀 값이다. SQL은 실행 시각을 우선 사용한다. 상태 표본은 로그 본문에서 제외하고, `include_health=false`일 때는 반복 상태 문장만 숨겨 오류와 전환 기록을 남긴다.
 
 ### 호스트 Terraform 구성 폴더와 재실행 결과
 

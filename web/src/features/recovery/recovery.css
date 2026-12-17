@@ -75,24 +75,12 @@
   .sr-demo-table td:last-child { grid-column: 1/-1; color: var(--muted); } /* 장애 복구의 열 범위, 글자색을 지정한다 */
 } /* 장애 복구 스타일 적용 범위를 닫는다 */
 .sr-evidence { display: flex; flex-wrap: wrap; gap: 6px 12px; padding: 0 18px 12px; color: var(--muted); font-size: .8125rem; } /* 장애 복구의 배치 방식, 항목 줄바꿈, 4가지 추가 속성을 지정한다 */
-.sr-steps { display: flex; margin: 0; padding: 14px 18px; overflow: auto; list-style: none; background: var(--surface-soft); border-block: 1px solid var(--line); } /* 장애 복구의 배치 방식, 바깥 여백, 5가지 추가 속성을 지정한다 */
-.sr-steps li { position: relative; display: grid; flex: 1 0 90px; justify-items: center; gap: 4px; font-size: .8125rem; } /* 장애 복구의 위치 기준, 배치 방식, 4가지 추가 속성을 지정한다 */
-.sr-steps li + li::before { content: ""; position: absolute; top: 11px; left: calc(-50% + 14px); width: calc(100% - 28px); height: 2px; background: var(--line); } /* 장애 복구의 content, 위치 기준, 5가지 추가 속성을 지정한다 */
-.sr-steps strong { text-align: center; text-wrap: balance; } /* 장애 복구의 글자 정렬, text-wrap을 지정한다 */
-.sr-steps time { font-variant-numeric: tabular-nums; color: var(--muted); } /* 장애 복구의 font-variant-numeric, 글자색을 지정한다 */
 .sr-log summary { padding: 12px 18px; cursor: pointer; font-size: .875rem; font-weight: 650; } /* 장애 복구의 안쪽 여백, 포인터 모양, 2가지 추가 속성을 지정한다 */
 .sr-log p { padding: 12px 18px; } /* 장애 복구의 안쪽 여백을 지정한다 */
 @media (max-width: 860px) { /* 장애 복구에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
   .sr-history-layout { grid-template-columns: minmax(0, 1fr); } /* 장애 복구의 열 너비를 지정한다 */
   .sr-browser { border-right: 0; border-bottom: 1px solid var(--line); } /* 장애 복구의 border-right, border-bottom을 지정한다 */
 } /* 장애 복구 스타일 적용 범위를 닫는다 */
-@media (max-width: 620px) { /* 장애 복구에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
-  .sr-steps { display: grid; gap: 12px; } /* 장애 복구의 배치 방식, 항목 간격을 지정한다 */
-  .sr-steps li { grid-template-columns: 30px 1fr auto; align-items: center; justify-items: start; } /* 장애 복구의 열 너비, 교차축 정렬, justify-items을 지정한다 */
-  .sr-steps li + li::before { display: none; } /* 장애 복구의 배치 방식을 지정한다 */
-} /* 장애 복구 스타일 적용 범위를 닫는다 */
-
-/* Reserve the shell of a populated five-run page while the first history loads. */
 .sr-history { min-block-size: 10rem; } /* 장애 복구의 min-block-size를 지정한다 */
 .sr-history.sr-history-reserved { min-block-size: 39.25rem; } /* 장애 복구의 min-block-size를 지정한다 */
 .sr-history > .panel-heading { flex-wrap: wrap; gap: 8px; } /* 장애 복구의 항목 줄바꿈, 항목 간격을 지정한다 */
@@ -118,18 +106,7 @@
   .sr-record .sr-stats { grid-template-columns: minmax(0, 1fr); gap: 5px; padding: 8px 12px; } /* 장애 복구의 열 너비, 항목 간격, 안쪽 여백을 지정한다 */
   .sr-record .sr-stats > div { grid-template-columns: minmax(0, 1fr) auto; gap: 3px; min-block-size: 0; padding: 6px 8px; } /* 장애 복구의 열 너비, 항목 간격, 2가지 추가 속성을 지정한다 */
   .sr-record .sr-stats small { grid-column: 1 / -1; } /* 장애 복구의 열 범위를 지정한다 */
-  .sr-record .sr-steps { display: flex; gap: 5px; padding: 8px 12px; } /* 장애 복구의 배치 방식, 항목 간격, 안쪽 여백을 지정한다 */
-  .sr-record .sr-steps li { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; text-align: center; } /* 장애 복구의 배치 방식, 열 너비, 2가지 추가 속성을 지정한다 */
 } /* 장애 복구 스타일 적용 범위를 닫는다 */
-
-.sr-record .sr-service-steps { /* 장애 복구에서 같은 스타일을 적용할 요소를 묶는다 */
-  display: grid; /* 장애 복구의 배치 방식을 지정한다 */
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 5rem), 1fr)); /* 장애 복구의 열 너비를 지정한다 */
-  row-gap: 12px; /* 장애 복구의 row-gap을 지정한다 */
-} /* 장애 복구 스타일 적용 범위를 닫는다 */
-.sr-service-steps li { grid-template-rows: auto 1fr auto; align-items: center; } /* 장애 복구의 행 높이, 교차축 정렬을 지정한다 */
-.sr-service-steps li + li::before { display: none; } /* 장애 복구의 배치 방식을 지정한다 */
-.sr-service-steps strong { word-break: keep-all; } /* 장애 복구의 단어 줄바꿈을 지정한다 */
 
 .drill-control { border-top: 1px solid #ceddeb; padding-top: 12px; font-size: 13px; } /* 장애 복구의 border-top, padding-top, 글자 크기를 지정한다 */
 .drill-control, .drill-chart { display: grid; gap: 9px; min-width: 0; } /* 장애 복구의 배치 방식, 항목 간격, 최소 너비를 지정한다 */
