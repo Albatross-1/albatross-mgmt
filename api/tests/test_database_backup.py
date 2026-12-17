@@ -5,6 +5,8 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
+from app.backup_timer import configured_calendar
+from app.deployments.context import DeploymentSource
 from app.database_backup import read_backup_schedule, read_database_backup
 from app.db_cutover import BackupManifest, CutoverError, RecoveryConfig
 from app.stacks import StackConfig
@@ -138,6 +140,46 @@ class DatabaseBackupTests(TestCase):
             result = read_backup_schedule(stack, recovery)
             self.assertEqual(result.on_calendar, body["on_calendar"])
             self.assertNotIn("source_instance_id", result.model_dump())
+            path.write_text(json.dumps(body | {"source_instance_id": "i-b"}))
+            self.assertIsNotNone(read_backup_schedule(stack, recovery, {"i-a", "i-b"}))
+            self.assertIsNone(read_backup_schedule(stack, recovery, {"i-a"}))
             for entry in ({"vpc_id": "vpc-b"}, {"source_instance_id": "i-b"}, {"observed_at": "2026-11-29T01:00:00"}):
                 path.write_text(json.dumps(body | entry))
                 self.assertIsNone(read_backup_schedule(stack, recovery))
+
+    def test_configuration_uses_the_service_playbook_for_the_same_registered_vpc(self):
+        deployed = Path(__file__).resolve().parents[2] / "ansible/deployment"
+        source = DeploymentSource("release", str(deployed), "vpc-a")
+        with patch("app.backup_timer.resolve_source", return_value=source):
+            self.assertEqual(configured_calendar(self.stack, "vpc-a"), "*-*-* 03:00:00 Asia/Seoul")
+            self.assertIsNone(configured_calendar(self.stack, "vpc-b"))
+        with TemporaryDirectory() as folder:
+            path = Path(folder, "backup-db.yml")
+            template = (deployed / "backup-db.yml").read_text().replace("03:00:00", "21:30:00")
+            with patch("app.backup_timer.resolve_source", return_value=DeploymentSource("release", folder, "vpc-a")):
+                path.write_text(template)
+                self.assertEqual(configured_calendar(self.stack, "vpc-a"), "*-*-* 21:30:00 Asia/Seoul")
+                for bad in ("no: [", template.replace("21:30:00", "{{ time }}"), template.replace("backup.timer", "other.timer")):
+                    path.write_text(bad)
+                    self.assertIsNone(configured_calendar(self.stack, "vpc-a"))
+
+    @patch("app.database_backup.boto3.client")
+    @patch("app.database_backup.latest_backup", side_effect=CutoverError("empty"))
+    def test_actual_timer_wins_over_fallback_and_does_not_depend_on_a_dump(self, _latest, _client):
+        _, state = self.state(self.configuration)
+        with (
+            TemporaryDirectory() as folder,
+            patch("app.database_backup.verified_dashboard_state", return_value=("rev", state)),
+            patch("app.database_backup.configured_calendar", return_value="daily") as config,
+        ):
+            path = Path(folder, "timer.json")
+            stack = self.stack.model_copy(update={"database_backup_schedule_file": path})
+            fallback = read_database_backup(stack)
+            self.assertEqual(fallback.configured_on_calendar, "daily")
+            self.assertIsNone(fallback.schedule)
+            path.write_text(json.dumps({"vpc_id": "vpc-a", "source_instance_id": "i-a", "enabled": False,
+                                        "status": "inactive", "observed_at": "2026-12-17T01:00:00+09:00"}))
+            live = read_database_backup(stack)
+            self.assertIsNone(live.configured_on_calendar)
+            self.assertFalse(live.schedule.enabled)
+            config.assert_called_once_with(stack, "vpc-a")

@@ -10,16 +10,9 @@ export type DatabaseBackup = { /* DB 백업에서 사용할 DatabaseBackup 타�
   latest_backup: { /* 최근 백업 항목에 대응하는 값을 지정한다 */
     backup_id: string; source_instance_id: string; created_at: string | null; observed_at: string; evidence: 's3_manifest' /* 백업 ID 항목에 대응하는 값을 지정한다 */
   } | null /* DatabaseBackup의 처리 단계를 마친다 */
+  configured_on_calendar?: string | null
   schedule?: { status: 'active' | 'inactive'; on_calendar: string | null; enabled: boolean; next_run_at: string | null; observed_at: string } | null /* 일정 항목에 대응하는 값을 지정한다 */
 } /* DatabaseBackup의 처리 범위를 닫는다 */
-
-export function backupScheduleLabel(schedule: DatabaseBackup['schedule']) { /* 일정을 받아 DB 백업의 backupScheduleLabel 작업을 처리한다 */
-  if (!schedule) return '주기 미확인' /* 일정 조건에 해당하면 여기서 결과를 반환한다 */
-  if (schedule.status === 'inactive' || !schedule.enabled) return '자동 실행 꺼짐' /* schedule.status 조건에 해당하면 여기서 결과를 반환한다 */
-  const rule = schedule.on_calendar /* DB 백업의 규칙을 정한다 */
-  const seoulDaily = rule?.match(/^\*-\*-\* (\d{2}:\d{2}):00 Asia\/Seoul$/) /* DB 백업의 seoulDaily를 정한다 */
-  return seoulDaily ? `매일 ${seoulDaily[1]} KST` : rule ?? '주기 미확인' /* DB 백업 처리 결과를 호출부에 반환한다 */
-} /* backupScheduleLabel의 처리 범위를 닫는다 */
 
 export function useDatabaseBackup(stackId?: string, vpcId?: string, completedDestroy?: string) { /* DB 백업에서 데이터베이스 백업을 관리한다 */
   const scope = useMemo(() => stackId && vpcId ? { stackId, vpcId, completedDestroy } : undefined, /* 범위 계산 결과를 의존 값이 바뀔 때까지 재사용한다 */

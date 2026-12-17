@@ -259,6 +259,8 @@ API 경로는 `GET /api/inventory/aws`이며 `GET /api/health`에서 백엔드 �
 
 ## ALB 대상 상태와 응답 확인
 
+ALB 상세에서 분산 방식을 보려면 `elasticloadbalancing:DescribeTargetGroupAttributes` 권한이 필요합니다. 관리 API는 선택한 ALB에 속한 대상 그룹의 `load_balancing.algorithm.type`을 최대 60초간 보관합니다. 권한이 없는 경우에도 기존 리스너와 대상 상태를 조회합니다.
+
 `GET /api/traffic/alb`는 프로젝트 VPC의 ALB 리스너 규칙, 대상 그룹 및 EC2의 대상 상태와 AWS 사유 코드를 반환합니다. IAM 역할에 `elasticloadbalancing:DescribeLoadBalancers`, `DescribeListeners`, `DescribeRules`, `DescribeTargetGroups`, `DescribeTargetHealth` 권한을 추가합니다. 구성은 1분, 대상 상태는 5초 단위로 조회합니다. [AWS 대상 상태와 사유 코드](https://docs.aws.amazon.com/elasticloadbalancing/latest/APIReference/API_TargetHealth.html)
 
 실제 요청을 처리한 노드를 보려면 `MGMT_ALB_PROBE_NAME`에 Terraform `alb.name`을, `MGMT_ALB_PROBE_PATHS`에 같은 출력의 `probe_paths` JSON 배열을 설정합니다. `MGMT_ALB_PROBE_ORIGIN`은 그 ALB로 연결되고 ACM 인증서와 이름이 일치하는 HTTPS 주소를 사용합니다. IP 제한 HTTP 실습 환경에서는 ALB의 HTTP 주소를 사용할 수 있습니다. 모든 프런트 요청은 관리 API를 사용합니다.

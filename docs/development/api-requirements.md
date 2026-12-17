@@ -69,7 +69,8 @@ Ansible 배포 목록은 요청마다 한 번 읽는다. 실행 직전에는 스
 - 사용량 수집이 완료되면 같은 계정의 `GetAccountPlanState`에서 Free Tier 크레딧 잔액·통화를 읽고 수집 시각과 함께 같은 스냅샷에 저장한다. 크레딧 조회가 실패하거나 값이 없으면 `credit.status=unavailable`과 `null`을 저장하되 수집한 사용량은 제공한다. 확인된 잔액 0과 미조회 상태를 구분한다. 사용된 크레딧 및 청구액은 AWS Billing 콘솔로 안내한다.
 - AWS 인벤토리는 서브넷의 AZ와 유효 `route_table_id`, IPv4·IPv6 기본 경로의 대상 ID·타입·상태, IGW의 VPC 연결, NAT의 상태·소속 서브넷, EC2의 서브넷과 역할을 제공한다. 라우트 연결 전환 중 유효 경로가 불명확하면 해당 서브넷은 `unknown`으로 표시한다. 게이트웨이 수집 성공 후 빈 목록과 조회 불가를 `gateway_status`로 구분한다.
 - NAT의 `availability_mode`는 AWS가 제공한 `zonal` 또는 `regional`이다. AWS 응답에 필드가 없으면 null을 제공한다.
-- 스택의 선택 설정 `database_backup_schedule_file`은 DB EC2의 `albatross-db-backup.timer`에서 읽은 `vpc_id`, `source_instance_id`, `status`, `on_calendar`, `enabled`, `next_run_at`, `observed_at` JSON을 가리킨다. 타이머 설정과 최근 S3 백업 결과는 서로 다른 관측으로 취급한다.
+- 스택의 선택 설정 `database_backup_schedule_file`은 DB EC2의 `albatross-db-backup.timer`에서 읽은 `vpc_id`, `source_instance_id`, `status`, `on_calendar`, `enabled`, `next_run_at`, `observed_at` JSON을 가리킨다. 같은 VPC와 검증된 기존 DB 또는 복제 DB의 기록만 허용한다. 관측이 없으면 워커가 등록한 동일 VPC의 배포 플레이북에서 일일 서울 시각을 읽어 `configured_on_calendar`로 제공한다. 설정으로 활성 여부와 다음 시각을 추정하지 않는다.
+- ALB 상세의 `routing_for`는 실측 VPC 내 ALB ARN과 대조한다. 대상 그룹별 `load_balancing_algorithm`은 AWS 속성값이며 미조회·권한 부족·미지원 시 null이다. 공용 트래픽 관측값은 변경하지 않는다.
 - ALB의 스킴·상태·서브넷·리스너 ARN과 대상 그룹·등록 대상은 선택 VPC의 AWS 응답으로 제공한다. 구성도는 배포 중 확인된 리소스와 연결선부터 채운다. 검증된 Terraform state의 ALB 대상 그룹과 EC2 등록 연결은 `alb_target_registration` 링크의 `from_key`(그룹)와 `to_key`(인스턴스)로 제공한다. 같은 VPC의 실제 등록 목록과 비교해 구성 진척을 확인한다. 서비스 준비는 대상 헬스와 HTTP 응답으로 확인한다.
 - 노드 개요는 선택한 EC2 한 대의 동일 시각축에서 CPU·메모리 `%`와 RX/TX `B/s`를 제공한다. 측정값이 없으면 `null`이며 관측·누락·조회 불가 상태를 구분한다. 전체 탭은 이 노드의 CPU·메모리·같은 시각의 RX+TX를 겹쳐 표시한다. 네트워크 비율 기준은 실측 링크 용량이며, 용량 정보가 없으면 표시 구간 최고값을 썼음을 화면에 명시한다.
 - Terraform 실행과 이벤트는 신뢰한 실행기의 공개용 자료를 관리 DB에 적재한다. 스택·외부 실행 식별자, 실행 UUID와 이벤트 시퀀스로 이력을 분리하고 재전송을 처리한다. FE는 진행을 5초마다 조회하고 새로고침 시 서버 이력에서 복원한다. 연결 오류 시 같은 스택·VPC의 마지막 정상 응답과 관측 시각을 표시한다.

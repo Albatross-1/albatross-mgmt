@@ -1,3 +1,4 @@
+import { serviceIdentity } from './serviceMarks'
 import { Check, CircleX, Clock, Clock3, LoaderCircle, Minus, Server, X } from 'lucide-react' /* 상태 아이콘에 쓸 아이콘을 선택한다 */
 import type { LucideIcon } from 'lucide-react' /* lucide-react에서 타입 정보만 가져온다 */
 
@@ -5,11 +6,6 @@ export type Tone = 'good' | 'bad' | 'muted' | 'blue' /* 상태 아이콘에서 �
 export type ResourceStatus = { label: string; tone: Tone; icon?: LucideIcon } /* 상태 아이콘에서 사용할 ResourceStatus 타입을 정의한다 */
 
 const marks = { good: Check, bad: X, muted: Minus, blue: Clock } /* 상태 아이콘의 marks을 정한다 */
-const serviceMarks = new Map([ /* serviceMarks 항목을 키별로 관리한다 */
-  ['NGINX', 'nginx'], ['FastAPI', 'fastapi'], ['PostgreSQL', 'postgresql'], /* Nginx을 상태 아이콘 처리에 사용한다 */
-  ['Grafana', 'grafana'], ['Loki', 'loki'], ['Prometheus', 'prometheus'], /* Grafana를 상태 아이콘 처리에 사용한다 */
-]) /* 상태 아이콘의 값 구성을 마친다 */
-
 export function StatusMark({ tone, icon }: { tone: Tone; icon?: LucideIcon }) { /* 상태 아이콘의 StatusMark을 화면에 구성한다 */
   const Icon = icon ?? marks[tone] /* 상태 아이콘의 아이콘을 정한다 */
   return <span className={`status-mark ${tone}${Icon === LoaderCircle ? ' console-loading-mark' : ''}`} aria-hidden="true">{/* 상태 아이콘의 장식 요소를 화면 읽기 순서에서 뺀다 */}
@@ -36,7 +32,7 @@ export function ResourceMark({ status, variant }: MarkProps) { /* 상태 아이�
 } /* ResourceMark의 처리 범위를 닫는다 */
 
 export function WorkloadMark({ names }: { names: readonly string[] }) { /* 상태 아이콘의 WorkloadMark을 화면에 구성한다 */
-  const marks = [...new Set(names.map((name) => serviceMarks.get(name)).filter((mark) => mark !== undefined))] /* marks 항목의 중복을 없앤다 */
+  const marks = [...new Set(names.map((name) => serviceIdentity(name)?.mark).filter((mark) => mark !== undefined))] /* marks 항목의 중복을 없앤다 */
   if (!marks.length) return <Server size={21} aria-hidden="true" /> /* marks.length 조건에 해당하면 여기서 결과를 반환한다 */
   return <span className="flow-service-marks" aria-hidden="true">{/* 상태 아이콘의 장식 요소를 화면 읽기 순서에서 뺀다 */}
     {marks.map((mark) => <img className="flow-service-mark" key={mark} src={'/service-marks/' + mark + '.svg'} alt="" width={20} height={20} />)}{/* marks을 순서대로 화면에 표시한다 */}

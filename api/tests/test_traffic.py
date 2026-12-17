@@ -1,9 +1,10 @@
 import os
 from datetime import UTC, datetime
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import boto3
+from botocore.exceptions import ClientError
 from botocore.stub import Stubber
 from fastapi.testclient import TestClient
 
@@ -11,6 +12,7 @@ from app.inventory import AwsInventory
 from app.main import app, traffic_catalog, traffic_state
 from app.stacks import StackConfig, selected_stack
 from tests import isolate_management_endpoint
+from app.traffic import TrafficSnapshot, with_routing_algorithms
 from app.traffic import Edge, Group, GroupHealth, Probe, Target, node_token, observe_traffic
 
 REGION = "ap-northeast-2"
@@ -29,6 +31,23 @@ class TrafficTests(TestCase):
     def tearDown(self):
         traffic_catalog.cache_clear()
         traffic_state.cache_clear()
+
+    def test_routing_is_scoped_cached_and_optional_on_access_denied(self):
+        client = Mock()
+        client.describe_target_group_attributes.side_effect = [
+            ClientError({"Error": {"Code": "AccessDenied"}}, "DescribeTargetGroupAttributes"),
+            {"Attributes": [{"Key": "load_balancing.algorithm.type", "Value": "weighted_random"}]},
+        ]
+        groups = [Group(arn=GROUP_ARN + name, name=name, port=80, target_type="instance") for name in ("web", "api")]
+        edge = Edge(arn=EDGE_ARN, name="edge", listeners=[], groups=groups)
+        traffic = TrafficSnapshot(vpc_id=VPC, collected_at=datetime.now(UTC), edges=[edge], health=[], probes=[])
+        with_routing_algorithms(client, traffic, "unknown")
+        client.describe_target_group_attributes.assert_not_called()
+        for _ in range(2):
+            detail = with_routing_algorithms(client, traffic, EDGE_ARN)
+            self.assertEqual([g.load_balancing_algorithm for g in detail.edges[0].groups], [None, "weighted_random"])
+        self.assertEqual(client.describe_target_group_attributes.call_count, 2)
+        self.assertIsNone(traffic.edges[0].groups[1].load_balancing_algorithm)
 
     def test_route_targets_are_provided_by_aws_and_scoped_to_project_vpc(self):
         elb = boto3.client("elbv2", region_name=REGION, aws_access_key_id="fake", aws_secret_access_key="fake")
@@ -55,6 +74,10 @@ class TrafficTests(TestCase):
         stub.add_response("describe_target_health", {"TargetHealthDescriptions": [{
             "Target": {"Id": NODE, "Port": 8000}, "TargetHealth": {"State": "unused", "Reason": "Target.InvalidState"},
         }]}, {"TargetGroupArn": GROUP_ARN})
+        stub.add_response("describe_target_group_attributes", {"Attributes": [
+            {"Key": "stickiness.enabled", "Value": "true"},
+            {"Key": "load_balancing.algorithm.type", "Value": "round_robin"},
+        ]}, {"TargetGroupArn": GROUP_ARN})
         inventory = AwsInventory.model_validate({
             "region": REGION, "project": "acceptance", "collected_at": datetime.now(UTC),
             "vpc": {"id": VPC, "name": None, "cidrs": [], "state": "available"}, "subnets": [],
@@ -66,7 +89,7 @@ class TrafficTests(TestCase):
             patch("app.main.elb_client", return_value=elb), patch("app.main.ec2_client"),
             patch("app.main.query_inventory", return_value=inventory),
         ):
-            response = TestClient(app).get("/api/traffic/alb")
+            response = TestClient(app).get("/api/traffic/alb", params={"routing_for": EDGE_ARN})
             stub.assert_no_pending_responses()
 
         self.assertEqual(response.status_code, 200)
@@ -77,6 +100,7 @@ class TrafficTests(TestCase):
         self.assertEqual((edge["subnet_ids"], edge["scheme"], edge["state"]), (["subnet-edge"], "internet-facing", "active"))
         self.assertEqual(edge["listeners"][0]["arn"], LISTENER)
         self.assertEqual(edge["groups"][0]["name"], "orders-prod")
+        self.assertEqual(edge["groups"][0]["load_balancing_algorithm"], "round_robin")
         route = edge["listeners"][0]["routes"][0]
         self.assertEqual(route["paths"], ["/orders/*"])
         self.assertEqual(route["forward"][0]["weight"], 55)

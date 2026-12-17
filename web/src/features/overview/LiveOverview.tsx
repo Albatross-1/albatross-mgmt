@@ -39,7 +39,7 @@ import type { DestroyConsoleUpdate } from '../../InfrastructureConsole' /* Infra
 import { AnsibleDeployment } from '../ansible/AnsibleDeployment' /* 운영 현황에 필요한 AnsibleDeployment 모듈을 불러온다 */
 import { operationGuidance } from '../../operationGuidance' /* 운영 현황에 필요한 operationGuidance 모듈을 불러온다 */
 import type { OperationGuidance } from '../../operationGuidance' /* operationGuidance에서 타입 정보만 가져온다 */
-import { NodeLogsPanel, ProxyLogsPanel } from '../monitoring/ServiceLogsPanel' /* 운영 현황에 필요한 ServiceLogsPanel 모듈을 불러온다 */
+import { NodeLogsPanel } from '../monitoring/ServiceLogsPanel' /* 운영 현황에 필요한 ServiceLogsPanel 모듈을 불러온다 */
 import { ProvisioningPanel } from '../terraform/ProvisioningPanel' /* 운영 현황에 필요한 ProvisioningPanel 모듈을 불러온다 */
 import { needsProvisioningWatch, provisioningPollInterval } from '../terraform/provisioningTimeline' /* 운영 현황에 필요한 provisioningTimeline 모듈을 불러온다 */
 import { RecoveryPanel } from '../incidents/RecoveryPanel' /* 운영 현황에 필요한 RecoveryPanel 모듈을 불러온다 */
@@ -155,9 +155,12 @@ function LiveOverviewContent({ onStackConfigured, active, stack, onAudit, awsAva
   const folderLinks = folderReady ? folderNginxAccess(stackId, expected.topology) : [] /* 조건에 맞춰 폴더 연결 목록을 선택한다 */
   useTerraformVerificationDeadline(terraformOnly ? undefined : terraform.run) /* 운영 현황에서 useTerraformVerificationDeadline를 호출한다 */
   const supportsAlbProbes = stack?.alb_probes_configured !== false /* supportsAlbProbes 값을 결정할 조건을 비교한다 */
+  // ALB 상세가 열린 동안에만 현재 구성도에 쓰는 조회 한 곳에 속성을 요청한다.
+  const routingFor = selectedResource?.kind === 'alb' ? selectedResource.id : undefined
+  const showStructure = readInfrastructure && terraformAvailable
   const traffic = useAlbTraffic(active && (supportsAlbProbes || !terraformAvailable) ? vpcId : undefined, refreshRequest, /* 운영 현황에서 traffic를 관리할 훅을 호출한다 */
-    { stackId, includeProbes: supportsAlbProbes }) /* 스택 ID를 LiveOverviewContent 처리에 사용한다 */
-  const albStructure = useAlbTraffic(readInfrastructure && terraformAvailable ? vpcId : undefined, refreshRequest, { stackId, includeProbes: false }) /* 운영 현황에서 albStructure를 관리할 훅을 호출한다 */
+    { stackId, includeProbes: supportsAlbProbes, routingFor: showStructure ? undefined : routingFor }) /* 스택 ID를 LiveOverviewContent 처리에 사용한다 */
+  const albStructure = useAlbTraffic(showStructure ? vpcId : undefined, refreshRequest, { stackId, includeProbes: false, routingFor }) /* 운영 현황에서 albStructure를 관리할 훅을 호출한다 */
   const mapTraffic = albStructure.snapshot ?? traffic.snapshot /* 운영 현황의 mapTraffic를 정한다 */
   const progress = applyProgress({ stackId, terraformOnly, inventory: state.inventory, traffic: albStructure.snapshot, /* applyProgress 호출 결과를 진행률 값으로 사용한다 */
     run: terraform.run, expected: expected.topology, topologyError: expected.error, inventoryError: Boolean(state.error), trafficError: Boolean(albStructure.error), /* 실행 항목에 대응하는 값을 지정한다 */
@@ -444,7 +447,6 @@ function LiveOverviewContent({ onStackConfigured, active, stack, onAudit, awsAva
             </Fragment>}{/* 운영 현황 Fragment을 닫는다 */}
           </> : selection && <>{/* 운영 현황에서 여러 요소를 추가 태그 없이 묶는다 */}
             <NetworkInspector selection={selection} inventory={inventory} traffic={mapTraffic} backup={backup} onSelect={setSelection} />{/* 운영 현황에서 NetworkInspector을 렌더링한다 */}
-            {active && stackId && selection.kind === 'alb' && <ProxyLogsPanel key={selection.id} stackId={stackId} />}{/* 표시 조건에 맞는 운영 현황 내용만 렌더링한다 */}
           </>}{/* 운영 현황에서 여러 요소를 추가 태그 없이 묶는다 */}
         </OverviewWorkbench> /* 운영 현황 OverviewWorkbench을 닫는다 */
       ) : awsAvailable && stack && <section className="card panel console-map-placeholder" aria-labelledby="overview-map-placeholder-title" aria-busy={awaitingInventory}>{/* LiveOverviewContent 본문에서 앞서 받은 입력을 사용한다 */}

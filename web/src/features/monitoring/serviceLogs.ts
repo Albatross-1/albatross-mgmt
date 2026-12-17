@@ -1,6 +1,6 @@
 import { readActivity, type DatabaseActivity } from './databaseActivity.ts'
 
-export type ServiceLogKind = 'web' | 'api' | 'db' | 'proxy' /* 로그 필터에서 사용할 ServiceLogKind 타입을 정의한다 */
+export type ServiceLogKind = 'web' | 'api' | 'db' /* 로그 필터에서 사용할 ServiceLogKind 타입을 정의한다 */
 export type ServiceLogLine = { id?: string | null; timestamp: string | null; message: string } /* 로그 필터에서 사용할 ServiceLogLine 타입을 정의한다 */
 export type ServiceLogSource = { node: string; node_id?: string | null; stream: string; status: 'ok' | 'unavailable'; lines: ServiceLogLine[] } /* 로그 필터에서 사용할 ServiceLogSource 타입을 정의한다 */
 export type LogSnapshot = { database?: DatabaseActivity; collected_at: string; sources: ServiceLogSource[] } /* 로그 필터에서 사용할 LogSnapshot 타입을 정의한다 */

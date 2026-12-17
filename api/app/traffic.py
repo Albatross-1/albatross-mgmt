@@ -9,9 +9,11 @@ from datetime import UTC, datetime  # datetime에서 UTC, datetime를 가져온�
 from typing import Literal  # typing에서 Literal을 가져온다
 from urllib.parse import urlsplit  # urllib.parse에서 urlsplit을 가져온다
 
+from botocore.exceptions import BotoCoreError, ClientError
 from botocore.client import BaseClient  # botocore.client에서 BaseClient을 가져온다
 from pydantic import BaseModel, Field  # pydantic에서 BaseModel, Field를 가져온다
 
+from .observations.cache import ObservationCache
 from .inventory import AwsInventory  # inventory에서 AwsInventory를 가져온다
 
 NODE_HEADER = "X-Albatross-Node"  # ALB 경로의 노드 헤더를 정한다
@@ -45,6 +47,7 @@ class Group(BaseModel):  # ALB 경로 요청이나 응답에서 Group을 검증�
     arn: str  # ARN 필드의 자료형을 지정한다
     name: str  # 이름 필드의 자료형을 지정한다
     port: int  # 포트 필드의 자료형을 지정한다
+    load_balancing_algorithm: str | None = None  # 조회하지 못한 대상 그룹은 분산 방식을 추정하지 않는다.
     target_type: str  # 대상 자료형 필드의 자료형을 지정한다
 
 
@@ -95,6 +98,36 @@ class TrafficSnapshot(BaseModel):  # ALB 경로 요청이나 응답에서 Traffi
     probe_error: str | None = None  # 응답 검사 오류 값이 아직 없음을 나타낸다
     stack_id: str | None = None  # 스택 ID 값이 아직 없음을 나타낸다
     example_origin: str | None = None  # example_origin 값이 아직 없음을 나타낸다
+
+
+# 대상 상태를 갱신하는 5초마다 속성까지 읽지 않도록 클라이언트와 대상 그룹별로 보관한다.
+_algorithm_cache = ObservationCache[tuple[BaseClient, str], str | None](capacity=128, ttl=60)
+
+
+def _group_algorithm(elb: BaseClient, arn: str) -> str | None:
+    try:
+        response = elb.describe_target_group_attributes(TargetGroupArn=arn)
+    except (BotoCoreError, ClientError):
+        # 속성 조회 권한이 없어도 기존 리스너와 대상 상태를 보여준다.
+        return None
+    return next((attr.get("Value") for attr in response.get("Attributes", [])
+                 if attr.get("Key") == "load_balancing.algorithm.type"), None)
+
+
+def with_routing_algorithms(elb: BaseClient, traffic: TrafficSnapshot, selected_arn: str) -> TrafficSnapshot:
+    """선택한 ALB의 실측 대상 그룹에만 분산 방식을 붙이고 공용 관측 결과는 보존한다."""
+    def enrich(group: Group) -> Group:
+        if group.target_type not in ("instance", "ip"):
+            return group
+        algorithm = _algorithm_cache.read((elb, group.arn), lambda: _group_algorithm(elb, group.arn))
+        return group.model_copy(update={"load_balancing_algorithm": algorithm})
+
+    edges = [
+        edge.model_copy(update={"groups": [enrich(group) for group in edge.groups]})
+        if edge.arn == selected_arn else edge
+        for edge in traffic.edges
+    ]
+    return traffic.model_copy(update={"edges": edges})
 
 
 def forward_groups(actions: list[dict]) -> list[Forward]:  # ALB 경로의 forward_groups 결과를 list[Forward] 형식으로 반환한다
