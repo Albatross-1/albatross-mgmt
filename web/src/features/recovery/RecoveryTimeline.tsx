@@ -149,7 +149,7 @@ function DemoDetails({ run, stack }: { run: DemoRecovery; stack: ManagedStack })
         <small>{record(peer)}</small></div>{/* 복구 타임라인 보조 설명을 배치한다 */}
     </div>{/* 복구 타임라인 영역을 닫는다 */}
     <div className="sr-evidence"><span>요청부터 결과까지 · {result.duration}</span><span>중지 관측부터 복구까지 · {result.elapsed}</span></div>{/* 복구 타임라인 영역을 배치한다 */}
-    <RecoveryStages rows={rows} headers={headers} label="모의 장애 관측 단계" />
+    <RecoveryStages rows={rows} events={run.events} headers={headers} label="모의 장애 관측 단계" />
   </article> /* 복구 타임라인 항목을 닫는다 */
 } /* DemoDetails의 처리 범위를 닫는다 */
 
@@ -183,7 +183,7 @@ function RunDetails({ run, stack, report, history }: Pick<Props,'stack'|'report'
       <span>{observedLabel} · {detected}</span>{/* 관측 라벨을 문구에 표시한다 */}
       {evidence.map(([key, value]) => <span key={key}>{key} · {value}</span>)}{/* 판정 근거를 순서대로 화면에 표시한다 */}
     </div>{/* 복구 타임라인 영역을 닫는다 */}
-    <RecoveryStages rows={rows} headers={headers} expanded={report} label="선택한 복구의 이벤트 기록" note={timeNote}>
+    <RecoveryStages rows={rows} events={result.timeline} headers={headers} expanded={report} label="선택한 복구의 이벤트 기록" note={timeNote}>
       {!waiting && !external && !events?.length && <p className="sr-event-availability subtle" role="status">{/* 표시 조건에 맞는 복구 타임라인 내용만 렌더링한다 */}
         {run.status === 'queued' || run.status === 'running' ? '이벤트가 기록되면 자동으로 표시됩니다.' : '세부 실행 기록이 없어 확인된 상태만 표시합니다.'}{/* 표시 조건에 맞는 복구 타임라인 내용만 렌더링한다 */}
       </p>}{/* 복구 타임라인 문단을 닫는다 */}

@@ -9,8 +9,10 @@ from urllib.parse import urlencode  # urllib.parse에서 urlencode를 가져온�
 from pydantic import BaseModel, Field  # pydantic에서 BaseModel, Field를 가져온다
 
 from .az_monitoring import AzMonitoring, QUERY_ERRORS, query_error  # az_monitoring에서 AzMonitoring 등 3개 이름을 가져온다
-from .observations.postgres_activity import (DB_ROLES, SAMPLE_TTL, UNIT, DatabaseActivity, activity_line,
-                                             patroni_idle, read_state)
+from .observations.postgres_activity import (
+    DB_ROLES, IDLE_FILTER, SAMPLE_TTL, STATE_FILTER, UNIT, DatabaseActivity, activity_line,
+    patroni_idle, read_state,
+)
 from .inventory import Instance  # inventory에서 Instance를 가져온다
 from .prometheus_ssm import MonitoringStatus, UnixQuery  # prometheus_ssm에서 MonitoringStatus, UnixQuery를 가져온다
 from .service_logs import LogLine, LogSource  # service_logs에서 LogLine, LogSource를 가져온다
@@ -126,24 +128,56 @@ def latest_database(entries: list[LokiEntry], end: datetime) -> DatabaseActivity
     return fallback
 
 
+def database_log_entries(endpoint: UnixQuery, node: Instance, project: str, end: datetime, *,
+                         include_health: bool) -> tuple[list[LokiEntry], DatabaseActivity | None]:
+    entries, full = query_entries(endpoint, [node], project, end, pipeline="", seconds=LOOKBACK_SECONDS, limit=LOG_LIMIT)
+    entries.sort(key=lambda item: item.ns)
+    database = latest_database(entries, end) if node.state == "running" else None
+    if not full:
+        return entries, database
+
+    if node.state == "running" and (database is None or database.sql_logging is None):
+        # SQL이 많아 상태 표본이 밀렸을 때만 같은 서버의 최신 상태를 따로 읽는다.
+        try:
+            states, _ = query_entries(endpoint, [node], project, end, pipeline=' |= "ALBPG_STATE "',
+                                      seconds=int(SAMPLE_TTL.total_seconds()), limit=8)
+            database = latest_database(sorted(states, key=lambda item: item.ns), end) or database
+        except QUERY_ERRORS:
+            pass  # 역할 조회가 실패해도 이미 읽은 SQL은 표시한다.
+
+    # 숨겨지는 표본이 200행을 차지했다면 같은 시간 범위에서 먼저 걸러낸 뒤 본문을 다시 읽는다.
+    def hidden(item: LokiEntry) -> bool:
+        if item.stream == UNIT:
+            return item.message.startswith("ALBPG_STATE ")
+        return not include_health and patroni_idle(item.stream, item.message) is not None
+
+    if any(map(hidden, entries)):
+        pipeline = " !~ " + json.dumps(STATE_FILTER)
+        if not include_health:
+            pipeline += " !~ " + json.dumps(IDLE_FILTER)
+        try:
+            rows, _ = query_entries(endpoint, [node], project, end, pipeline=pipeline,
+                                    seconds=LOOKBACK_SECONDS, limit=LOG_LIMIT)
+        except QUERY_ERRORS:
+            # 첫 응답에 실제 기록이 있다면 보존한다. 전부 숨김 대상일 때는 빈 조회로 오인하지 않는다.
+            if all(map(hidden, entries)):
+                raise
+        else:
+            entries = sorted(rows, key=lambda item: item.ns)
+    return entries, database
+
+
 def query_node_logs(endpoint: UnixQuery, node: Instance, project: str, end: datetime, *,
                     include_health: bool = True) -> tuple[list[LogSource], DatabaseActivity | None]:
     hide = not include_health and node.role in {"web", "api"}
-    pipeline = " !~ " + json.dumps(SUCCESSFUL_CHECK.pattern) if hide else ""
-    entries, full = query_entries(endpoint, [node], project, end, pipeline=pipeline, seconds=LOOKBACK_SECONDS, limit=LOG_LIMIT)
-    entries.sort(key=lambda item: item.ns)
-    database = None
     is_db = node.role in DB_ROLES
-    if is_db and node.state == "running":
-        database = latest_database(entries, end)
-        if full and (database is None or database.sql_logging is None):
-            # 짧은 시간에 SQL이 200줄을 넘었을 때만 같은 노드의 상태 표본을 추가 조회한다.
-            try:
-                states, _ = query_entries(endpoint, [node], project, end, pipeline=' |= "ALBPG_STATE "',
-                                          seconds=int(SAMPLE_TTL.total_seconds()), limit=8)
-                database = latest_database(sorted(states, key=lambda item: item.ns), end) or database
-            except QUERY_ERRORS:
-                pass  # 선택적 역할 조회가 실패해도 이미 읽은 SQL은 표시한다.
+    database = None
+    if is_db:
+        entries, database = database_log_entries(endpoint, node, project, end, include_health=include_health)
+    else:
+        pipeline = " !~ " + json.dumps(SUCCESSFUL_CHECK.pattern) if hide else ""
+        entries, _ = query_entries(endpoint, [node], project, end, pipeline=pipeline, seconds=LOOKBACK_SECONDS, limit=LOG_LIMIT)
+        entries.sort(key=lambda item: item.ns)
     grouped: dict[str, list[LogLine]] = {}
     for entry in entries:
         if hide and SUCCESSFUL_CHECK.match(entry.message):

@@ -1116,8 +1116,10 @@ class Worker:
         playbook = "prepare-postgres-activity.yml"
         if not (root / "source" / playbook).is_file():
             return False
+        # 수집 전용 플레이북의 실패만 경고한다. 서비스 가동과 실제 응답 검증은 계속 수행한다.
         if self.exec_playbook(run, stack, root, playbook) != 0:
-            raise Blocked("playbook_failed", "prepare_hosts")
+            if publish := run.get("publish_console"):
+                publish("stderr", "PostgreSQL 로그 수집 준비 실패 · 서비스 가동과 검증은 계속합니다.")
         return True
 
     def start(self, run, stack, root, targets, db, record, *, installed, rolling_update=False):
@@ -1139,7 +1141,10 @@ class Worker:
                 bootstrapped = self.prepare_first_start(run, stack, root, targets, record)
             else:
                 bootstrapped = self.bootstrap_patroni(run, stack, root, targets, record)
-            if not bootstrapped:
+            if bootstrapped:
+                # 새 클러스터는 Patroni를 처음 시작하기 전에 이미 수집기를 준비했다.
+                activity_prepared = True
+            else:
                 activity_prepared = self.prepare_postgres_activity(run, stack, root)
                 self.service(run, stack, root, "postgresql", "start", db, patroni=True)
 

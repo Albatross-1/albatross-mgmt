@@ -12,11 +12,15 @@ Patroni를 처음 구성할 때 PostgreSQL 로그도 한국 시간으로 설정�
 
 Amazon Linux 2023과 Ubuntu 24.04의 관리형 Patroni 노드는 PostgreSQL 16에서 실행한 SQL과 오류 코드를 수집합니다. [수집기](files/postgres_activity.py)는 10초마다 로컬 소켓에서 역할과 복제 위치를 읽습니다. Secondary에서 WAL 위치나 수신 상태가 바뀌면 변경 내용을 저널에 보냅니다. 트랜잭션 시각은 마지막으로 재생한 트랜잭션이 원본 서버에서 끝난 시각입니다. 복제 지연 시간은 이 값만으로 알 수 없습니다.
 
-새 클러스터는 첫 기동 전에 [로그 설정](tasks/postgres-logging.yml)을 적용합니다. 기존 클러스터는 새 워커와 배포 소스를 함께 설치하면 다음 정상 가동 때 [수집 준비](prepare-postgres-activity.yml)를 먼저 실행합니다. 이미 가동 중이면 상태만 확인합니다. `logging_collector`는 PostgreSQL 시작 때 적용하므로 관리 콘솔을 업데이트하는 것만으로는 SQL이 나타나지 않습니다. SQL 수집은 앱 배포용 두 DB에서만 설정하며, 단일 DB와 복원 노드는 그대로 둡니다.
+새 클러스터는 Patroni를 처음 시작하기 전에 수집기를 준비합니다. 기존 클러스터는 워커와 배포 소스를 함께 업데이트한 뒤 다음 정상 가동 때 [수집 준비](prepare-postgres-activity.yml)를 실행합니다. 이미 가동 중인 DB는 재시작하지 않습니다. PostgreSQL은 시작할 때 `logging_collector`를 읽으므로 관리 콘솔만 업데이트하면 SQL이 바로 보이지 않을 수 있습니다. 단일 DB와 복원 노드에는 이 설정을 적용하지 않습니다.
 
-바인드 값 기록은 끕니다. PostgreSQL이 직접 받은 SQL에는 입력값이 포함될 수 있어 원문은 `postgres` 전용 폴더 `/var/lib/albatross-patroni/activity`에만 둡니다. 파일은 1분마다 교체합니다. 수집기가 동작하면 가장 최근 파일을 남겨 두고 마지막 수정 후 2분이 지난 이전 파일을 정리합니다. 전체 SQL을 기록하므로 요청이 많을 때는 디스크 사용량과 로그 유실 여부를 확인하세요.
+구버전 설정에 `log_timezone`이 없으면 `Asia/Seoul`을 추가합니다. CCE에서 설정한 `log_statement`는 유지합니다. 수집기를 준비하지 못하면 실행 콘솔에 실패한 작업을 표시하고 서비스 가동과 응답 검증을 계속합니다. 전용 저장소를 연결할 수 없으면 [로그 설정](tasks/postgres-logging.yml)에서 Albatross가 관리하는 블록만 해제합니다. OS만 재부팅될 때도 Patroni가 시작되기 전에 [전용 공간을 확인](files/postgres_log_guard.py)합니다. 해제한 설정은 다음 서비스 가동 때 저장소가 정상이라면 다시 추가합니다.
 
-`albatross-postgres-logs.service`는 `pglast==6.17`로 문자열과 숫자를 가리고 주석을 뺍니다. 분석할 수 없는 문장과 비밀번호 문장은 원문을 보내지 않습니다. 테이블·열 이름은 화면에 남습니다. 오류에는 SQLSTATE를 표시합니다. 기존 Telegraf가 해당 저널을 Loki로 보냅니다. SQL 실행 기록은 트랜잭션 커밋의 증거로 쓸 수 없습니다.
+PostgreSQL은 바인드 값을 기록하지 않습니다. SQL에 직접 적은 값은 원문에 남을 수 있습니다. 원문은 `postgres`만 읽을 수 있는 [32 MiB 임시 파일 시스템](tasks/postgres-log-storage.yml) `/var/log/albatrosspg`에 저장합니다. 1분마다 파일을 교체하고 다 읽은 이전 파일은 마지막 기록에서 2분이 지나면 정리합니다. 사용량이 80%를 넘으면 경고를 남기고 다 읽은 이전 파일부터 정리합니다. 공간이 가득 차면 일부 로그가 누락될 수 있습니다.
+
+[파일 읽기 모듈](files/postgres_log_reader.py)은 읽은 위치를 저장해 수집기를 다시 시작하면 남은 행부터 읽습니다. 갑자기 종료하면 마지막 묶음이 중복될 수 있습니다. 서버를 재부팅하면 임시 파일과 읽은 위치가 함께 지워집니다.
+
+[SQL 필터](files/postgres_sql.py)는 `pglast==6.17`로 문자열과 숫자를 가리고 주석을 뺍니다. 비밀번호 변경문, 설정값이 든 `SET` 문장, 분석하지 못한 SQL은 원문을 전송하지 않습니다. 오류에는 SQLSTATE와 값이 가려진 실행문만 남깁니다. 기존 Telegraf가 저널을 Loki로 보냅니다. `실행 시작`은 감사 설정에 따라 실행 전에 기록한 문장입니다. SQL이 기록돼도 트랜잭션이 커밋됐는지는 별도로 확인해야 합니다.
 
 ## 재구성 후 DB 복원
 

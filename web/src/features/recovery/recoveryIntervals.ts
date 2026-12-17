@@ -1,14 +1,23 @@
 // 화면과 내려받기 자료가 동일하게 사용하는 초 단위 간격을 그대로 읽는다.
 export type RecoveryRow = (string | number)[]
 
-export function recoveryIntervals(rows: RecoveryRow[]) {
+export type StageEvent = { kind: string; observed_at: string } | { code: string; at: string }
+
+export function recoveryIntervals(rows: RecoveryRow[], events: StageEvent[] = []) {
   let maximum = 0
+  const occurrences = new Map<string, number>()
   const stages = rows.map(([name, kst, gap], index) => {
+    // 뒤늦게 합쳐진 요청 때문에 순번과 간격이 달라져도 같은 단계가 선택돼야 한다.
+    const event = events[index]
+    const identity = !event ? [name, kst] : 'kind' in event ? [event.kind, event.observed_at] : [event.code, event.at]
+    const key = JSON.stringify(identity)
+    const occurrence = occurrences.get(key) ?? 0
+    occurrences.set(key, occurrence + 1)
     const seconds = index > 0 && typeof gap === 'number' && Number.isFinite(gap) && gap >= 0 ? gap : null
     if (seconds !== null) maximum = Math.max(maximum, seconds)
     const clock = String(kst).match(/\d{2}:\d{2}:\d{2}$/)?.[0] ?? '—'
     const value = seconds === null ? (index ? '—' : '시작') : seconds + '초'
-    return { name, clock, seconds, value, label: (index + 1) + '단계 · ' + name + ' · ' + kst + ' KST · ' + value }
+    return { id: key + ':' + occurrence, name, clock, seconds, value, label: (index + 1) + '단계 · ' + name + ' · ' + kst + ' KST · ' + value }
   })
   // 4칸 눈금의 최댓값은 관측값보다 작지 않은 읽기 쉬운 정수로 잡는다.
   const unit = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, maximum / 4))))

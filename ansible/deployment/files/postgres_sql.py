@@ -6,7 +6,9 @@ from pglast import scan
 
 SEOUL = timezone(timedelta(hours=9))
 # JSON 로그의 parse/bind는 실행이 아니다. 실행 완료 한 건만 전송한다.
-EXECUTED = re.compile(r"^duration: [\d.]+ ms\s+(?:statement|execute [^:\r\n]*): (.+)$", re.S)
+# CCE 감사 설정에서 실행 전에 문장을 남기면 완료 행에는 소요 시간만 남는다.
+STATEMENT = re.compile(r"^(?P<duration>duration: [\d.]+ ms\s+)?(?:statement|execute [^:\r\n]*): (?P<sql>.+)$", re.S)
+HIDDEN_SETTING = "[설정값이 포함된 SQL 생략]"
 CONSTANTS = {"SCONST", "USCONST", "FCONST", "ICONST", "BCONST", "XCONST", "TRUE_P", "FALSE_P"}
 COMMENTS = {"SQL_COMMENT", "C_COMMENT"}
 TOO_LONG = "[긴 SQL 생략]"
@@ -21,6 +23,7 @@ def safe_statement(sql):
     try:
         parts = []
         end = 0
+        command = None
         for token in scan(sql):
             gap = sql[end:token.start]
             if gap.strip():
@@ -29,6 +32,13 @@ def safe_statement(sql):
                 parts.append(" ")
             value = sql[token.start:token.end + 1]
             end = token.end + 1
+            # SET의 우변은 식별자여도 유효하다. DML의 UPDATE ... SET 열 이름은 유지한다.
+            if token.name == "ASCII_59":
+                command = None
+            elif token.name not in COMMENTS:
+                command = command or token.name
+                if token.name == "SET" and command not in {"UPDATE", "INSERT", "WITH", "MERGE", "EXPLAIN"}:
+                    return HIDDEN_SETTING
             if token.name in CONSTANTS:
                 parts.append("?")
             elif token.name in COMMENTS:
@@ -77,16 +87,26 @@ def sql_event(record):
     failure = level in ("ERROR", "FATAL", "PANIC", "WARNING")
     if not failure and record.get("application_name") == "albatross_activity":
         return None
-    match = EXECUTED.match(message)
-    if not match and not failure:
-        return None
-    statement = match[1] if match else record.get("statement")
+    # 오류의 message·detail은 애플리케이션이 자유롭게 넣을 수 있는 문구다.
+    # 실제 실행문은 PostgreSQL의 구조화된 statement 필드에서만 가져온다.
+    match = None
+    if failure:
+        statement = record.get("statement")
+    else:
+        if level not in ("LOG", None):
+            return None
+        match = STATEMENT.match(message)
+        if not match or (not match["duration"] and level != "LOG"):
+            return None
+        statement = match["sql"]
     query = safe_statement(statement) if isinstance(statement, str) else None
     timestamp = event_time(record.get("timestamp")) or 0
     if failure:
         code = record.get("state_code")
         state = code if isinstance(code, str) and re.fullmatch("[0-9A-Z]{5}", code) else "-----"
         query = f"{level} {state}" + (f" · {query}" if query else "")
+    elif query and match and not match["duration"]:
+        query = f"실행 시작 · {query}"
     if query:
         return f"ALBPG_SQL {timestamp} {query}"
     return None

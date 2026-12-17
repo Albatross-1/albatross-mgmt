@@ -61,6 +61,51 @@ class DeploymentSourceTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    @unittest.skipUnless(shutil.which("ansible-playbook"), "Requires the ops dependency group")
+    def test_legacy_patroni_logging_is_idempotent_and_preserves_audit_policy(self):
+        # 구버전에서 누락된 log_timezone과 운영자가 지정한 CCE 감사 정책을 함께 재현한다.
+        import yaml
+        tasks = DEPLOYMENT / "tasks"
+        prepare = yaml.safe_load((tasks / "postgres-activity.yml").read_text())
+        checks = [task for task in prepare[1]["block"]
+                  if "ansible.builtin.assert" in task or "ansible.builtin.slurp" in task]
+        logging = yaml.safe_load((tasks / "postgres-logging.yml").read_text())
+        self.assertEqual(len(checks), 2)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            config = root / "patroni.yml"
+            config.write_text("postgresql:\n  data_dir: /var/lib/albatross-patroni/data\n  parameters:\n"
+                              "    unix_socket_directories: /var/run/postgresql\n    log_statement: ddl\n")
+            # 이 테스트에서 만질 수 있는 경로는 임시 파일 하나뿐이다.
+            actions = checks + logging
+            for task in actions:
+                op, = [name for name in task if name.startswith("ansible.builtin.")]
+                self.assertIn(op, {"ansible.builtin.assert", "ansible.builtin.slurp",
+                                   "ansible.builtin.lineinfile", "ansible.builtin.blockinfile"})
+                if op == "ansible.builtin.assert":
+                    continue
+                key = "src" if op.endswith(".slurp") else "path"
+                self.assertEqual(task[op][key], "/etc/albatross/db-ha/patroni.yml")
+                task[op][key] = str(config)
+            play = [{"hosts": "localhost", "connection": "local", "gather_facts": False,
+                     "become": False, "tasks": actions}]
+            (root / "check.yml").write_text(yaml.safe_dump(play))
+            (root / "ansible.cfg").touch()
+            for _ in range(2):
+                result = subprocess.run(
+                    ["ansible-playbook", "-i", "localhost,", "check.yml"], cwd=root,
+                    capture_output=True, text=True, timeout=60,
+                    env={**os.environ, "ANSIBLE_CONFIG": str(root / "ansible.cfg"),
+                         "ANSIBLE_LOCAL_TEMP": str(root / "tmp"), "ANSIBLE_NOCOLOR": "1"},
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("changed=0", result.stdout)
+            settings = yaml.safe_load(config.read_text())["postgresql"]["parameters"]
+            self.assertEqual(settings["log_timezone"], "Asia/Seoul")
+            self.assertEqual(settings["log_statement"], "ddl")
+            self.assertEqual(settings["log_destination"], "jsonlog")
+            self.assertEqual(settings["log_directory"], "/var/log/albatrosspg")
+
 
 class DeploymentStoreTests(unittest.TestCase):
     def setUp(self):

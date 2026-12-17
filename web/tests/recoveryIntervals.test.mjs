@@ -25,3 +25,14 @@ test('값이 없는 구간은 실제 0초와 구분한다', () => {
   assert.deepEqual(stages.map(step => step.value), ['시작', '—', '0초'])
   assert.equal(stages[1].clock, '—')
 })
+
+test('앞에 복구 요청이 합쳐져도 선택한 단계와 동일 시각의 별개 관측을 구분한다', () => {
+  const at = '2026-12-17T12:30:48.104Z'
+  const events = ['ec2_down', 'db_promoted', 'completed'].map(kind => ({ kind, observed_at: at }))
+  const from = list => recoveryIntervals(list.map(({ kind }, i) => [kind, '21:30:48', i ? 0 : '—']), list).stages
+  const selected = from(events)[1].id
+  const after = from([{ kind: 'manual_request', observed_at: '2026-12-17T12:29:00Z' }, ...events, events[1]])
+  assert.equal(after[2].id, selected)
+  assert.equal(new Set(after.map(stage => stage.id)).size, after.length)
+  assert.equal(after.find(stage => stage.id === selected).name, 'db_promoted')
+})

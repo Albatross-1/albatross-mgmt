@@ -14,11 +14,20 @@ SEOUL = ZoneInfo("Asia/Seoul")
 SAMPLE_TTL = timedelta(seconds=45)
 POSITION = r"(?:[A-F0-9]{1,8}/[A-F0-9]{1,8}|-)"
 WAL = re.compile(rf"(streaming|disconnected|paused) ({POSITION}) ({POSITION}) (\d{{13}}|-)")
-IDLE = re.compile(
-    r"(?:^|:\s+)(?:no action\.\s+)?I am (?:\([^)]+\),?\s+)?(?:a |the )?"
-    r"(leader|secondary|replica|standby)(?:,? (?:and )?(?:following|with) (?:a |the )?leader(?: \([^)]+\))?(?: with the lock)?| with the lock)?\.?\s*$",
-    re.I,
+# Loki와 API가 같은 반복 상태 문구를 판별한다. ERROR/WARNING과 역할 전환은 걸러내지 않는다.
+IDLE_BODY = (
+    r"(?:no action\.\s+)?I am (?:\([^)]+\),?\s+)?(?:a |the )?"
+    r"(leader|secondary|replica|standby)(?:,? (?:and )?(?:following|with) (?:a |the )?leader"
+    r"(?: \([^)]+\))?(?: with the lock)?| with the lock)?\.?"
 )
+IDLE = re.compile(r"(?:^|:\s+)" + IDLE_BODY + r"\s*$", re.I)
+# 메시지 앞에는 Telegraf 포장, Patroni 시각과 INFO만 허용한다. SQL 본문의 일치 문구는 남긴다.
+# LogQL 필터는 그룹 값을 읽지 않으므로 일반 괄호만 쓴다.
+IDLE_FILTER = (
+    r'(?i)^(message=")?([0-9:., +T-]+\s+)?(INFO:\s+)?'
+    + IDLE_BODY.replace("(?:", "(") + r'(" )?\s*$'
+)
+STATE_FILTER = r'^(message=")?ALBPG_STATE '
 
 
 class DatabaseActivity(BaseModel):
