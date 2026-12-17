@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { categoryCounts, demoReport, groupDemos } from '../src/features/incidents/demoRecords.ts'
+import { categoryCounts, combineRecords, demoReport, groupDemos } from '../src/features/incidents/demoRecords.ts'
 import { recoveryRunsByServer } from '../src/features/recovery/recoveryReport.ts'
 
 const node = { name: 'same', zone: 'az-c', id: 'i-current' }
@@ -55,4 +55,45 @@ test('separate VPCs and same-named servers cannot share records or manufacture m
   const partial = demoReport(records[1], 'qa')
   assert.equal(partial.duration, '—')
   assert.equal(partial.elapsed, '—')
+})
+
+test('a verified server recovery keeps its AZ observations in one demo record', () => {
+  const demo = groupDemos([event('requested', 1), event('completed', 12)].map(e => ({ ...e, action: 'ec2' })))
+  const run = { action: 'start_ec2', run_id: 'r', code: 'ec2_recovered', trigger_kind: 'automatic',
+    instance_id: node.id, vpc: 'vpc-a', status: 'succeeded', evidence: { origin: 'simulation', drill_id: 'run-a' } }
+  const records = combineRecords([run], demo)
+  assert.equal(records.length, 1)
+  assert.equal(records[0].linkedRecovery, 'r')
+  assert.match(demoReport(records[0], 'lab').details[1][1], /자동 복구/)
+  assert.equal(combineRecords([{ ...run, vpc: 'different' }], demo).length, 2)
+  assert.equal(categoryCounts([run, { ...run, action: 'restart_nginx' }], 0, 0).demoService, 1)
+})
+
+test('a manual EC2 start is linked only to its drill and records the operator request', () => {
+  const demo = groupDemos([event('requested', 1), event('completed', 12)]
+    .map(e => ({ ...e, action: 'ec2', manual_start: true })))
+  const run = { action: 'start_ec2', run_id: 'r', code: 'ec2_started', trigger_kind: 'manual',
+    created_at: event('requested', 6).observed_at, instance_id: node.id, vpc: 'vpc-a',
+    status: 'succeeded', evidence: { origin: 'simulation', drill_id: 'run-a' } }
+  const records = combineRecords([run], demo)
+  assert.equal(records.length, 1)
+  assert.deepEqual(records[0].events.map(e => e.kind), ['requested', 'manual_request', 'completed'])
+  assert.match(demoReport(records[0], 'lab').details[1][1], /수동 복구/)
+  assert.equal(combineRecords([{ ...run, trigger_kind: 'automatic' }], demo).length, 2)
+})
+
+test('keeps one manual request from waiting to completion and preserves unrelated records', () => {
+  const demos = groupDemos([event('requested', 1), event('manual_request', 9)]
+    .map(e => ({ ...e, action: 'ec2', manual_start: true })))
+  const run = { action: 'start_ec2', run_id: 'r', code: 'preflight', trigger_kind: 'manual',
+    created_at: event('requested', 9).observed_at, instance_id: node.id, vpc: 'vpc-a',
+    status: 'running', evidence: { origin: 'simulation', drill_id: 'run-a' } }
+  const records = combineRecords([run], demos)
+  assert.equal(records.length, 1)
+  assert.equal(records[0].events.length, 2)
+  assert.equal(records[0].status, 'running')
+  assert.match(demoReport(records[0], 'test').detail, /EC2 시작 진행 중/)
+  assert.equal(combineRecords([{ ...run, evidence: {} }], demos).length, 2)
+  assert.equal(combineRecords([{ ...run, instance_id: 'other' }], demos).length, 2)
+  assert.equal(combineRecords([{ ...run, vpc: 'other' }], demos).length, 2)
 })

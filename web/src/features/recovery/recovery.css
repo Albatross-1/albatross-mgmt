@@ -116,3 +116,33 @@
   .sr-record .sr-steps { display: flex; gap: 5px; padding: 8px 12px; }
   .sr-record .sr-steps li { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; text-align: center; }
 }
+
+.drill-control { border-top: 1px solid #ceddeb; padding-top: 12px; font-size: 13px; }
+.drill-control, .drill-chart { display: grid; gap: 9px; min-width: 0; }
+.drill-control .node-failover-demo { margin: 0; padding: 0; border: 0; }
+.drill-control .demo-actions { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(135px, 100%), 1fr)); }
+.drill-control .demo-actions button { width: 100%; min-width: 0; }
+.drill-control form { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.drill-control label { display: grid; gap: 4px; min-width: 0; }
+.drill-control input, .drill-control select { width: 100%; min-width: 0; border: 1px solid #acc1d9; border-radius: 7px; background: white; color: #18334d; padding: 8px; }
+.drill-control form :is(small,button) { grid-column: 1 / -1; }
+.drill-control [role=alert] { color: #962b1d; }
+.sr-control .drill-stop { background: #a62c25; color: white; }
+.sr-control .drill-stop:hover:not(:disabled) { background: #82201c; }
+.drill-chart { background: white; padding: 12px; border: 1px solid #d5e0ed; border-radius: 10px; }
+.drill-chart > div { display: flex; justify-content: space-between; flex-wrap: wrap; }
+.drill-chart strong:first-child { color: #1755bd; }
+.drill-chart strong:last-child { color: #b04512; }
+.drill-chart svg { width: 100%; max-height: 155px; }
+.drill-history { background: white; border-radius: 14px; padding: 18px; border: 1px solid #dae3ed; margin-block: 16px; }
+.drill-history h2 { font-size: 17px; }
+.drill-history details { border-top: 1px solid #dae3ed; padding-block: 12px; font-size: 14px; }
+.drill-body { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,270px),1fr)); gap: 15px; margin-block: 14px; overflow-wrap: anywhere; }
+.drill-history summary { cursor: pointer; font-weight: 600; }
+
+.sr-control .sr-switches, .sr-control .sr-starts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 154px), 1fr));
+}
+.sr-control .sr-switches button { padding-inline: 5px; font-size: 12px; }
+.sr-control .sr-switch { flex-shrink: 0; }

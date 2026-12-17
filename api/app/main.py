@@ -210,7 +210,7 @@ def recovery_traffic(stack):
 
 
 app.include_router(make_failover_demo_router(demo_catalog, fresh_demo_catalog, ec2_client, elb_client))
-app.include_router(make_recovery_router(ec2_client, recovery_health, recovery_traffic))
+app.include_router(make_recovery_router(ec2_client, recovery_health, recovery_traffic, fresh_demo_catalog, elb_client))
 
 
 @lru_cache(maxsize=8)

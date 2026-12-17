@@ -214,7 +214,7 @@ class Database(unittest.TestCase):
     def test_startup_after_already_deployed_service_failed(self):
         item = sample(AT)
         item.readings["Nginx"] = [Reading(AT-i, "down","Telegraf") for i in (15,0)]
-        with patch("app.observations.incident_store.deployment_context",return_value=(True,[],set())):
+        with patch("app.observations.incident_store.deployment_context",return_value=(True,[],set(),[])):
             self.store.save(self.stack,[item],NOW)
         [row] = self.store.history(self.stack)["records"]
         self.assertEqual(row["phase"],"open")

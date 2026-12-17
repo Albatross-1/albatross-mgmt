@@ -34,6 +34,41 @@ def load_monitor(os_name):
 
 
 class AutonomousRecoveryTests(TestCase):
+    def test_legacy_pair_requires_matching_metrics_from_both_distinct_monitors(self):
+        a, c = SCOPE[1]+"a", SCOPE[1]+"c"
+        pair = {a: "i-0123456789abcdef1", c: "i-0123456789abcdef2"}
+        with patch.object(observer, "recovery_samples") as samples:
+            for check, value in ((observer.require_monitors, 1), (observer.require_manual_monitors, 0)):
+                for nodes in (ZONES, pair):
+                    samples.return_value = dict.fromkeys(nodes, value)
+                    check(*SCOPE, nodes)
+                    self.assertEqual(samples.call_args.kwargs.get("auto_flag", False), value == 0)
+                for readings in ({a: value}, {c: value}, {a: value, c: 1-value}, {a: value, "x": value}):
+                    samples.return_value = readings
+                    with self.assertRaises(DemoUnavailable):
+                        check(*SCOPE, pair)
+                for invalid in ({}, {a: TARGET, c: pair[c]}, {a: pair[c], c: pair[c]},
+                                {a: pair[a], SCOPE[1]+"b": pair[c]}, pair | ZONES):
+                    samples.reset_mock()
+                    with self.assertRaises(DemoUnavailable):
+                        check(*SCOPE, invalid)
+                    samples.assert_not_called()
+
+    def test_incomplete_inventory_never_collapses_legacy_pair_to_one(self):
+        a, c = SCOPE[1]+"a", SCOPE[1]+"c"
+        def node(zone, state="running"):
+            return SimpleNamespace(id="i-"+zone[-1]*17, availability_zone=zone, state=state, role="monitoring")
+        for partner in (node(a), node(c, "pending"), node(c, "stopped"), node(c, "stopping")):
+            self.assertFalse(observer.monitor_ids(SimpleNamespace(instances=[node(a), partner])))
+        self.assertEqual(set(observer.monitor_ids(SimpleNamespace(instances=[node(a), node(c)]))), {a, c})
+        index = {SCOPE[0]: {"zones": {a: {}, c: {}}}}
+        with (patch.dict(os.environ, MGMT_PROMETHEUS_SSM_DIR="/fixture"),
+              patch.object(observer, "indexed_stacks", return_value=index),
+              patch.object(observer, "query_prometheus") as query):
+            with self.assertRaises(DemoUnavailable):
+                observer.require_monitors(*SCOPE, {a: node(a).id})
+            query.assert_not_called()
+
     def test_command_documents_have_no_start_path_and_fixed_targets(self):
         for prefix, unit in [("", "nginx"), ("api-", "fastapi"), ("db-", "patroni")]:
             doc = json.loads((REPO / "deploy/failover-demo" / (prefix+"ssm-document.json")).read_text())

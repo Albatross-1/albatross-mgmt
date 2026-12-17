@@ -50,7 +50,7 @@ export const executionErrors: Record<string, string> = {
 export function TerraformActions({ stack, refresh, active, prerequisite, run, serviceBusy, onRun, onApplyPending, onPlanningChange, onBusyChange, onViewConsole }: {
   stack?: ManagedStack; refresh: number; active: boolean; prerequisite?: OperationGuidance; run?: TerraformRun; onRun: (run: TerraformRun, action: TerraformAction) => void
   onApplyPending: (pending: boolean) => void; onPlanningChange: (pending: boolean) => void
-  serviceBusy: boolean; onBusyChange: (busy: boolean) => void; onViewConsole: () => void
+  serviceBusy: boolean; onBusyChange: (busy: boolean, demoOnly?: boolean) => void; onViewConsole: () => void
 }) {
   const root = stack && '/api/stacks/' + encodeURIComponent(stack.stack_id) + '/terraform'
   const enabledScope = active && !prerequisite && Boolean(root)
@@ -74,6 +74,7 @@ export function TerraformActions({ stack, refresh, active, prerequisite, run, se
   const runActive = terraformRunActive(run)
   const executionBusy = Boolean(execution?.busy)
   const busy = destroying || planBusy || runActive || executionBusy
+  const demoOnly = executionBusy && execution?.code === 'failover_demo_busy' && !destroying && !planBusy && !runActive
   const refreshExecution = useCallback(() => {
     setExecution(undefined)
     setStatusError(undefined)
@@ -81,9 +82,9 @@ export function TerraformActions({ stack, refresh, active, prerequisite, run, se
   }, [])
 
   useEffect(() => {
-    onBusyChange(active && busy)
+    onBusyChange(active && busy, active && demoOnly)
     return () => onBusyChange(false)
-  }, [active, busy, onBusyChange])
+  }, [active, busy, demoOnly, onBusyChange])
 
   useEffect(() => () => destroyRequest.current?.abort(), [])
   useEffect(() => {

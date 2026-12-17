@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  recoveryActionForDetails, recoveryPath, recoveryReason, recoveryRunLabel, recoveryRunMessage, saveRecoveryPolicy, submitRecovery,
+  canStartEc2, recoveryActionForDetails, recoveryPath, recoveryReason, recoveryRunLabel, recoveryRunMessage, saveRecoveryPolicy, saveServerMode, submitRecovery,
 } from '../src/features/recovery/manualRecovery.ts'
 
 test('saves maintenance for the chosen EC2 and VPC and labels automatic jobs', async (t) => {
@@ -19,7 +19,7 @@ test('shows only EC2 start for stopped database members and preserves Web and AP
   for (const role of ['db', 'db_standby']) {
     assert.equal(recoveryActionForDetails(role, 'stopped'), 'start_ec2')
     for (const state of ['running', 'stopping', 'pending']) {
-      assert.equal(recoveryActionForDetails(role, state), undefined)
+      assert.equal(recoveryActionForDetails(role, state), 'start_patroni')
     }
   }
   assert.equal(recoveryActionForDetails('db_restore', 'stopped'), undefined)
@@ -64,4 +64,35 @@ test('rejects unreadable or empty successes without retrying a mutation', async 
     assert.equal(init.credentials, 'same-origin')
     assert.equal(init.cache, 'no-store')
   }
+})
+
+test('server switch sends only the selected VPC and expected mode', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({}))
+  for (const expected of ['automatic', 'manual']) {
+    await saveServerMode('team web', 'i-123', 'vpc-test', expected)
+    const [path, init] = fetch.mock.calls.at(-1).arguments
+    assert.equal(path, '/api/stacks/team%20web/recovery/targets/i-123/server-policy')
+    assert.equal(init.method, 'PUT')
+    assert.deepEqual(JSON.parse(init.body), { vpc: 'vpc-test', expected, automatic: expected === 'manual' })
+  }
+})
+
+test('only an eligible manual EC2 start remains available during a demo-only lock', () => {
+  const target = { action: 'start_ec2', manual_demo_id: 'demo', server_mode: 'manual', reason: null }
+  assert.equal(canStartEc2(target, true, true), true)
+  assert.equal(canStartEc2(target, true, false), false)
+  assert.equal(canStartEc2({ ...target, reason: 'deployment_busy' }, true, true), false)
+  assert.equal(canStartEc2({ ...target, action: 'restart_nginx' }, true, true), false)
+  assert.equal(canStartEc2({ ...target, server_mode: 'automatic' }, true, true), false)
+  assert.equal(canStartEc2({ ...target, manual_demo_id: null }, true, true), false)
+  assert.equal(canStartEc2({ ...target, manual_demo_id: null }, false, false), true)
+})
+
+test('binds a manual EC2 request to the reviewed demo only', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({}))
+  await submitRecovery('test', 'i-a', 'start_ec2', 'op', 'demo')
+  assert.deepEqual(JSON.parse(fetch.mock.calls[0].arguments[1].body),
+    { instance_id: 'i-a', action: 'start_ec2', demo_id: 'demo' })
+  await submitRecovery('test', 'i-a', 'start_ec2', 'op2')
+  assert.deepEqual(JSON.parse(fetch.mock.calls[1].arguments[1].body), { instance_id: 'i-a', action: 'start_ec2' })
 })

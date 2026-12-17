@@ -206,3 +206,283 @@
             ansible_remote_tmp: /tmp/ansible-local-task
           delegate_to: localhost
           become: false
+
+    - name: 한 대에서만 복구 시연 또는 제한된 부하 점검 실행
+      tags: [never, drill]
+      when: lifecycle_action == 'drill'
+      block:
+        - name: 대상과 동작 확인
+          ansible.builtin.assert:
+            that:
+              - ansible_play_hosts_all == [recovery_instance]
+              - inventory_hostname == recovery_instance
+              - recovery_role in ['web', 'api', 'db', 'db_standby'] and recovery_role in group_names
+              - drill_op in ['fault', 'start', 'poll', 'stop', 'verify', 'join']
+              - drill_op != 'join' or recovery_role in ['db', 'db_standby']
+        - name: 서비스 중지 또는 작업 ID에 해당하는 점검 유닛 제어
+          ansible.builtin.command:
+            argv:
+              - /usr/bin/python3
+              - -c
+              - "import sys; program = sys.stdin.read(); exec(program)"
+              - "{{ drill_op }}"
+              - "{{ drill_id }}"
+              - "{{ recovery_role }}"
+              - "{{ drill_cpu | string }}"
+              - "{{ drill_memory | string }}"
+              - "{{ drill_seconds | string }}"
+              - "{{ ansible_host }}"
+              - "{{ db_peer | default('none') }}"
+              - "{{ db_leader | default('none') }}"
+            stdin: |
+              # Runs on exactly one example host. The load itself has no root privileges.
+              import base64
+              import http.client
+              import json
+              import os
+              import re
+              import subprocess
+              import sys
+              import time
+              from datetime import datetime, timezone
+              from pathlib import Path
+
+              op, rid, role, raw_cpu, raw_memory, raw_seconds, *addresses = sys.argv[1:]
+              cpu, memory, seconds = map(int, (raw_cpu, raw_memory, raw_seconds))
+              if not re.fullmatch("[0-9a-f-]{36}", rid) or role not in ("web", "api", "db", "db_standby"):
+                  raise ValueError("invalid scope")
+              unit = "albatross-drill-" + rid + ".service"
+              lease = Path("/run/" + unit + ".lease")
+              database = role in ("db", "db_standby")
+              service = "patroni.service" if database else ("nginx.service" if role == "web" else "fastapi.service")
+              if database:
+                  import ipaddress
+                  local, peer, leader = [str(ipaddress.IPv4Address(a)) for a in addresses]
+                  if local == peer or leader not in (local, peer):
+                      raise ValueError("invalid HA members")
+
+              def patroni(address, path):
+                  connection = http.client.HTTPConnection(address, 8008, timeout=2)
+                  try:
+                      connection.request("GET", "/" + path)
+                      response = connection.getresponse()
+                      if response.status != 200:
+                          return False
+                      data = json.loads(response.read(65536))
+                      return (data.get("state") in ("running", "streaming")
+                              and not (data.get("pause") or data.get("cluster_unlocked")
+                                       or data.get("tags", {}).get("nofailover")))
+                  except (OSError, http.client.HTTPException, ValueError):
+                      return False
+                  finally:
+                      connection.close()
+
+              def pair_ready():
+                  replica = peer if leader == local else local
+                  return patroni(leader, "primary") and patroni(replica, "replica?lag=1MB")
+
+              def sql(statement):
+                  return subprocess.check_output(["runuser", "-u", "postgres", "--", "psql", "-h",
+                      "/var/run/postgresql", "-XwqAt", "--set=ON_ERROR_STOP=1", "--dbname=postgres",
+                      "--command", statement], text=True, timeout=5).strip()
+
+              def streaming():
+                  try:
+                      return sql("SELECT sender_host FROM pg_stat_wal_receiver WHERE status='streaming'") == peer
+                  except (OSError, subprocess.SubprocessError):
+                      return False
+
+              def join():
+                  # Only Patroni may start PostgreSQL. Never restart a live leader or promote a member.
+                  state = system("show", service, "-p", "ActiveState", "--value")
+                  if state == "active":
+                      if pair_ready() and streaming():
+                          return {"code": "already_healthy"}
+                      raise ValueError("active Patroni requires inspection")
+                  if state not in ("inactive", "failed") or leader != peer:
+                      raise ValueError("unexpected member state")
+                  for _ in range(10):
+                      if patroni(peer, "primary"):
+                          break
+                      time.sleep(2)
+                  else:
+                      raise ValueError("cannot confirm peer leader")
+                  if system("is-enabled", service) != "enabled":
+                      raise ValueError("unmanaged service")
+                  if system("show", service, "-p", "ActiveState", "--value") not in ("inactive", "failed"):
+                      raise ValueError("member state changed")
+                  system("start", "--no-block", service)
+                  for _ in range(25):
+                      time.sleep(3)
+                      if pair_ready() and streaming():
+                          return {"code": "service_recovered"}
+                  raise ValueError("replication not confirmed")
+
+
+              def stamp():
+                  return datetime.now(timezone.utc).isoformat()
+
+
+              def healthy():
+                  if database:
+                      return pair_ready()
+                  connection = http.client.HTTPConnection("127.0.0.1", 80 if role == "web" else 8000, timeout=1)
+                  try:
+                      connection.request("GET", "/healthz" if role == "web" else "/api/v1/utils/health-check/")
+                      return connection.getresponse().status == 200
+                  except (OSError, http.client.HTTPException):
+                      return False
+                  finally:
+                      connection.close()
+
+
+              def ticks():
+                  values = list(map(int, Path("/proc/stat").read_text().splitlines()[0].split()[1:9]))
+                  return sum(values), values[3] + values[4]
+
+
+              def resources():
+                  total, idle = ticks()
+                  time.sleep(.35)
+                  after, rest = ticks()
+                  busy = max(0, min(100, 100 - (rest - idle) * 100 / max(1, after - total)))
+                  data = {line.split(":")[0]: int(line.split()[1]) for line in Path("/proc/meminfo").read_text().splitlines()
+                          if line.startswith(("MemTotal:", "MemAvailable:"))}
+                  return round(busy, 1), round(100 - data["MemAvailable"] * 100 / data["MemTotal"], 1), data
+
+
+              def allocation(data):
+                  # Never consume more than 512 MiB or leave less than 256 MiB available.
+                  desired = data["MemAvailable"] - data["MemTotal"] * (100 - memory) // 100
+                  return max(0, min(512, desired // 1024, data["MemAvailable"] // 1024 - 256)) if memory else 0
+
+
+              def exercise():
+                  import multiprocessing as mp
+                  share = mp.Value("d", 0.0)
+                  end = time.monotonic() + seconds
+                  workers = min(4, os.cpu_count() or 1) if cpu else 0
+
+                  def spin():
+                      while time.monotonic() < end:
+                          start = time.monotonic()
+                          until = start + share.value * .1
+                          while time.monotonic() < until:
+                              pass
+                          time.sleep(max(0, start + .1 - time.monotonic()))
+
+                  children = [mp.get_context("fork").Process(target=spin) for _ in range(workers)]
+                  pages = []
+                  try:
+                      for child in children:
+                          child.start()
+                      while time.monotonic() < end:
+                          used, ram, data = resources()
+                          if time.time() - lease.stat().st_mtime > 25:
+                              return 40
+                          if not healthy():
+                              return 41
+                          if used >= 95 or ram >= 82 or data["MemAvailable"] < 160 * 1024:
+                              return 42
+                          if workers:
+                              step = (cpu - used) / 100 * (os.cpu_count() or 1) / workers
+                              share.value = max(0, min(.75, share.value + .45 * step))
+                          if memory:
+                              if ram > memory + 1 and pages:
+                                  del pages[-16:]
+                              elif ram < memory:
+                                  for _ in range(min(16, allocation(data), 512 - len(pages))):
+                                      pages.append(bytearray(b"x" * 1048576))
+                          time.sleep(.4)
+                      return 0
+                  finally:
+                      for child in children:
+                          if child.pid:
+                              child.terminate()
+                              child.join(timeout=.2)
+
+
+              def system(*args):
+                  return subprocess.check_output(["systemctl", *args], text=True, timeout=12).strip()
+
+
+              def control():
+                  if op == "join" and database:
+                      return join()
+                  if op == "fault":
+                      if system("is-active", service) != "active" or not healthy():
+                          raise ValueError("not ready")
+                      if database:
+                          if system("is-enabled", service) != "enabled":
+                              raise ValueError("unmanaged Patroni")
+                          if leader == local:
+                              synced = sql("SELECT client_addr FROM pg_stat_replication WHERE state='streaming' "
+                                           "AND replay_lsn >= pg_current_wal_flush_lsn()")
+                              if synced != peer:
+                                  raise ValueError("standby not caught up")
+                          elif not streaming():
+                              raise ValueError("unexpected primary")
+                          if not pair_ready():
+                              raise ValueError("role changed")
+                          subprocess.run(["systemctl", "stop", service], check=True, timeout=60)
+                      else:
+                          system("stop", service)
+                      at = stamp()
+                      if system("show", service, "-p", "ActiveState", "--value") != "inactive":
+                          raise ValueError("not stopped")
+                      return {"at": at, "service": False}
+                  if not (0 <= cpu <= 70 and 0 <= memory <= 65 and 30 <= seconds <= 180 and (cpu or memory)):
+                      raise ValueError("out of bounds")
+                  if op == "stop":
+                      lease.unlink(missing_ok=True)
+                      subprocess.run(["systemctl", "stop", unit], timeout=10, check=False)
+                  used, ram, data = resources()
+                  sample = {"cpu": used, "memory": ram, "at": stamp(), "service": healthy()}
+                  if op == "start":
+                      if (not sample["service"] or used >= 85 or ram >= 75 or data["MemAvailable"] < 256 * 1024
+                              or (memory and allocation(data) < 1) or (cpu and cpu <= used)):
+                          return dict(sample, phase="refused")
+                      lease.touch(mode=0o644, exist_ok=False)
+                      lease.chmod(0o644)
+                      payload = base64.b64encode(program.encode()).decode("ascii")
+                      quota = min(300, cpu * (os.cpu_count() or 1)) if cpu else 15
+                      try:
+                          subprocess.run(["systemd-run", "--quiet", "--unit=" + unit, "--remain-after-exit",
+                              "-p", "DynamicUser=yes", "-p", "NoNewPrivileges=yes", "-p", "TasksMax=12",
+                              "-p", "MemoryMax=608M", "-p", "MemorySwapMax=0", "-p", "CPUQuota=" + str(quota) + "%",
+                              "-p", "RuntimeMaxSec=" + str(seconds + 5), "-p", "TimeoutStopSec=2",
+                              "/usr/bin/python3", "-c", "import base64;exec(base64.b64decode('" + payload + "'))",
+                              "exercise", rid, role, raw_cpu, raw_memory, raw_seconds, *addresses], check=True, timeout=10)
+                      except Exception:
+                          lease.unlink(missing_ok=True)
+                          raise
+                      return dict(sample, phase="started")
+                  if op == "poll" and lease.exists():
+                      os.utime(lease, None)
+                  props = dict(line.split("=", 1) for line in system("show", unit, "-p", "SubState", "-p",
+                               "ExecMainStatus", "-p", "Result").splitlines())
+                  if op in ("stop", "verify"):
+                      if props["SubState"] not in ("dead", "failed"):
+                          raise ValueError("still active")
+                      return dict(sample, phase="stopped")
+                  if props["SubState"] == "running":
+                      return dict(sample, phase="running")
+                  if props["SubState"] == "exited" and props["Result"] == "success" and props["ExecMainStatus"] == "0":
+                      return dict(sample, phase="finished")
+                  return dict(sample, phase="service_failed" if props["ExecMainStatus"] == "41" else "safety")
+
+
+              if op == "exercise":
+                  sys.exit(exercise())
+              print(json.dumps(control()))
+          register: drill_result
+          changed_when: drill_op in ['fault', 'start', 'stop', 'join']
+        - name: 관리 워커에 관측 결과 전달
+          ansible.builtin.copy:
+            dest: /runtime/progress/drill-result.json
+            content: "{{ drill_result.stdout | from_json | to_json }}"
+            mode: "0600"
+          vars:
+            ansible_remote_tmp: /tmp/ansible-local-task
+          delegate_to: localhost
+          become: false

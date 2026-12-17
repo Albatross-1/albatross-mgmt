@@ -96,6 +96,40 @@ class WorkspaceTests(unittest.TestCase):
         self.workspace.claim_deployment("stack")
         self.workspace.record(start["run_id"], "deployment", "succeeded", "ready", vpc=VPC, finished="succeeded")
 
+    def test_server_results_are_attributed_once_and_never_enqueued(self):
+        from app.failover_demo import sync_server_recovery
+        from app.failover_demo_state import DemoNode, DemoResponse, DemoRun
+        at = datetime.now(UTC)
+        node = DemoNode(id=INSTANCE, name="web-a", zone="ap-northeast-2a")
+        reply = DemoResponse(node=node, http_status=200, requested_at=at + timedelta(seconds=45))
+        demo = DemoRun(run_id=uuid4(), stack_id="stack", vpc_id=VPC, target=node, kind="ec2",
+                       edge_arn="edge", group_arn=f"arn:aws:elasticloadbalancing:ap-northeast-2:{ACCOUNT}:group",
+                       phase="completed", started_at=at, outage_at=at + timedelta(seconds=5),
+                       monitor_start_at=at + timedelta(seconds=25), ec2_running_at=at + timedelta(seconds=40),
+                       recovered_response=reply, finished_at=at + timedelta(seconds=46))
+        stack = SimpleNamespace(vpc_id=VPC, terraform_lineage="lab")
+        with patch("app.failover_demo.selected_stack", return_value=stack), \
+                patch("app.failover_demo.service_store", return_value=self.workspace):
+            for invalid in ({"phase": "running"}, {"phase": "failed"}, {"workload": "db"},
+                            {"kind": "service"}, {"monitor_start_at": None}, {"vpc_id": "old"},
+                            {"recovered_response": reply.model_copy(update={"http_status": 502})},
+                            {"recovered_response": reply.model_copy(update={"node": node.model_copy(update={"id": "peer"})})}):
+                sync_server_recovery(demo.model_copy(update=invalid))
+            self.assertEqual(self.workspace.recent_recovery("stack"), [])
+            sync_server_recovery(demo)
+            sync_server_recovery(demo)
+        self.assertIsNone(self.workspace.claim_recovery("stack"))
+        self.assertEqual([r["code"] for r in self.workspace.recovery_events(str(demo.run_id))],
+                         ["monitor_start", "ec2_running", "ec2_recovered"])
+        self.assertEqual(self.workspace.server_counts("stack", VPC, INSTANCE), {"manual": 0, "automatic": 1})
+        for code in ("ec2_already_starting", "ec2_started"):
+            self.accept()
+            claimed = self.workspace.claim_recovery("stack")
+            self.workspace.record_recovery(claimed["run_id"], code, "succeeded")
+        self.assertEqual(self.workspace.server_counts("stack", VPC, INSTANCE), {"manual": 1, "automatic": 1})
+        self.assertEqual(self.workspace.server_counts("stack", "old", INSTANCE), {"manual": 0, "automatic": 0})
+        self.assertEqual(self.workspace.restart_counts("stack", VPC, INSTANCE), {"manual": 0, "automatic": 0})
+
     def test_first_deployment_enables_service_recovery_and_preserves_explicit_settings(self):
         self.workspace.set_recovery_policy("stack", VPC, OTHER, auto_restart=False, maintenance=True)
         start = self.workspace.submit("stack", str(uuid4()), "revision", None)
@@ -131,6 +165,35 @@ class WorkspaceTests(unittest.TestCase):
         self.workspace.interrupted()
         self.assertEqual(self.workspace.recovery_run("stack", job["run_id"])["status"], "verification_required")
         self.assertFalse(self.workspace.recovery_busy("stack"))
+
+    def test_finished_app_release_does_not_supply_or_override_lifecycle_intent(self):
+        from app.deployments.releases import enqueue
+
+        def update(vpc=VPC, result="succeeded"):
+            with self.workspace.transaction(write=True) as db:
+                enqueue(db, "stack", vpc, "web", "a" * 40, DIGEST)
+            run = self.workspace.claim_deployment("stack")
+            self.assertEqual(self.workspace.recovery_intent("stack", VPC), "unknown")
+            self.workspace.record(run["run_id"], "deployment", result, "done", finished=result)
+
+        def lifecycle(action, result):
+            run = self.workspace.submit("stack", str(uuid4()), "revision", None, action=action)
+            self.workspace.claim_deployment("stack")
+            self.workspace.record(run["run_id"], "deployment", result, "done", vpc=VPC, finished=result)
+
+        update()
+        self.assertEqual(self.workspace.recovery_intent("stack", VPC), "unknown")
+        self.running_intent()
+        update(result="failed")
+        self.assertEqual(self.workspace.recovery_intent("stack", VPC), "running")
+        update("different-vpc")
+        self.assertEqual(self.workspace.recovery_intent("stack", VPC), "unknown")
+        lifecycle("stop", "succeeded")
+        update()
+        self.assertEqual(self.workspace.recovery_intent("stack", VPC), "stopped")
+        lifecycle("start", "failed")
+        update()
+        self.assertEqual(self.workspace.recovery_intent("stack", VPC), "unknown")
 
     def test_deployment_intent_is_scoped_and_a_stop_request_blocks_immediately(self):
         self.assertEqual(self.workspace.recovery_intent("stack", VPC), "unknown")
@@ -258,6 +321,97 @@ class WorkerTests(unittest.TestCase):
         with patch.object(self.module.os, "chown", create=True):
             self.worker.recover(job)
         return self.workspace.recovery_run("stack", requested["run_id"])
+
+    def test_worker_dispatches_only_validated_drill_and_always_stops_load(self):
+        self.workspace.recovery_heartbeat(["stack"], automatic=True, drills=True)
+        self.workspace.set_recovery_policy("stack", VPC, INSTANCE, auto_restart=False, maintenance=True)
+        outputs = {"deployment_inventory": {"value": {"all": {"children": {
+            "web": {"hosts": {INSTANCE: {"ansible_host": IP}, OTHER: {"ansible_host": "10.0.1.12"}}}
+        }}}}}
+        self.stack.outputs.return_value = (STATE, outputs, VPC, None)
+        self.stack.inventory.return_value = ({INSTANCE: (IP, "web")}, set())
+        self.stack.connections.return_value = nullcontext({})
+        responses = {"get-caller-identity": {"Account": ACCOUNT}, "describe-instances": aws_instance(state="running"),
+                     "describe-instance-status": checks(), "describe-target-health": {"TargetHealthDescriptions": [
+                         {"Target": {"Id": node, "Port": 80}, "TargetHealth": {"State": "healthy"}}
+                         for node in (INSTANCE, OTHER)]}}
+        self.stack.aws.side_effect = lambda service, operation, *args: responses[operation]
+        for kind, phase, status in (("cpu", "finished", "completed"), ("memory", "safety", "safety"),
+                                    ("combined", "service_failed", "safety"), ("fault", "inactive", "waiting")):
+            settings = dict(revision=1, kind=kind, role="web", cpu=40 if kind in {"cpu", "combined"} else 0,
+                            memory=45 if kind in {"memory", "combined"} else 0, seconds=60 if kind != "fault" else 0)
+            self.workspace.submit_drill("stack", str(uuid4()), VPC, INSTANCE, settings, ACCOUNT, "web", DIGEST,
+                                        [{"arn": "test", "id": INSTANCE, "port": 80}], "web-a")
+            calls = []
+
+            def execute(run, stack, root, dispatch, **kwargs):
+                if kwargs["tag"] == "identity":
+                    return 0
+                self.assertEqual(kwargs["tag"], "drill")
+                op = kwargs["variables"]["drill_op"]
+                calls.append(op)
+                sample = dict(at=datetime.now(UTC).isoformat(), cpu=22, memory=38, service=op != "fault",
+                              phase={"start": "started", "stop": "stopped"}.get(op, phase))
+                (root / "progress/drill-result.json").write_text(json.dumps(sample), encoding="utf-8")
+                return 0
+
+            self.worker.exec_playbook = execute
+            with patch.object(self.module.os, "chown", create=True):
+                self.worker.recover(self.workspace.claim_drill("stack"))
+            row = self.workspace.drill_history("stack", VPC)[0][0]
+            self.assertEqual(row["status"], status, row["code"])
+            self.assertEqual(calls, ["fault"] if kind == "fault" else ["start", "poll", "stop"])
+        self.assertFalse(self.workspace.recovery_policy("stack", VPC, INSTANCE)["auto_restart"])
+
+    def test_drill_target_program_limits_allocation_and_never_restarts_a_fault(self):
+        import textwrap
+        source = (ROOT / "deploy/scripts/example-service-lifecycle.yml").read_text(encoding="utf-8")
+        program = textwrap.dedent(source.split("            stdin: |\n")[-1].split("          register: drill_result")[0])
+        compile(program, "drill-target", "exec")
+        for role, unit in [("api", "fastapi.service"), ("web", "nginx.service")]:
+            args = ["python", "fault", str(uuid4()), role, "0", "0", "0"]
+            namespace = {}
+            with patch.object(sys, "argv", args):
+                exec(program.split('\nif op == "exercise":')[0], namespace)
+            system = Mock(side_effect=["active", "", "inactive"])
+            namespace.update(system=system, healthy=lambda: True)
+            self.assertFalse(namespace["control"]()["service"])
+            self.assertEqual(system.call_args_list[1].args, ("stop", unit))
+            self.assertEqual(len(system.call_args_list), 3)
+            namespace["memory"] = 65
+            for total, free, expected in ((8192, 7000, 512), (512, 300, 44), (512, 230, 0)):
+                self.assertEqual(namespace["allocation"]({"MemTotal": total*1024, "MemAvailable": free*1024}), expected)
+
+    def test_patroni_join_requires_a_live_peer_leader_and_confirmed_streaming(self):
+        import textwrap
+        source = (ROOT / "deploy/scripts/example-service-lifecycle.yml").read_text(encoding="utf-8")
+        program = textwrap.dedent(source.split("            stdin: |\n")[-1].split("          register: drill_result")[0])
+        for role in ("db", "db_standby"):
+            args = ["python", "join", str(uuid4()), role, "0", "0", "0", IP, "10.0.2.10", "10.0.2.10"]
+            scope = {}
+            with patch.object(sys, "argv", args):
+                exec(program.split('\nif op == "exercise":')[0], scope)
+            system = Mock(return_value="inactive")
+            scope.update(system=system, time=Mock(), patroni=lambda *_: False)
+            with self.assertRaisesRegex(ValueError, "peer leader"):
+                scope["control"]()
+            self.assertEqual(system.call_count, 1)
+            system.side_effect = ["inactive", "enabled", "inactive", ""]
+            scope.update(patroni=lambda *_: True, streaming=lambda: True)
+            self.assertEqual(scope["control"]()["code"], "service_recovered")
+            system.assert_called_with("start", "--no-block", "patroni.service")
+            system.reset_mock()
+            system.side_effect = ["active"]
+            scope["streaming"] = lambda: False
+            with self.assertRaisesRegex(ValueError, "active Patroni"):
+                scope["control"]()
+            self.assertEqual(system.call_count, 1)
+            scope.update(op="fault", leader=IP, sql=lambda _: "")
+            system.side_effect = ["active", "enabled"]
+            with patch.object(scope["subprocess"], "run") as stop:
+                with self.assertRaisesRegex(ValueError, "not caught up"):
+                    scope["control"]()
+                stop.assert_not_called()
 
     def test_stopped_instance_starts_only_once_and_waits_for_checks(self):
         run = self.run_job("start_ec2", "web", "stopped", tags=MANUAL)

@@ -915,6 +915,20 @@ class DemoIntegrationTests(TestCase):
         self.assertTrue({"service_down", "db_primary_returned", "unverified"} <= events)
         self.assertFalse({"db_promoted", "db_replica_rejoined", "completed"} & events)
 
+    def test_legacy_pair_is_rechecked_at_submission_and_recorded_for_recovery(self):
+        pair = {REGION+"a": "i-0123456789abcdef7", REGION+"c": "i-0123456789abcdef8"}
+        with (patch.dict(MONITORS, pair, clear=True),
+              patch.object(recovery, "recovery_samples", return_value=dict.fromkeys(pair, 1)) as samples):
+            self.assertTrue(self.selected_view()["ec2_enabled"])
+            samples.return_value = {REGION+"a": 1}
+            self.assertEqual(self.start("ec2").status_code, 409)
+            self.fis.start_experiment.assert_not_called()
+            self.assertTrue(self.selected_view()["service_enabled"])
+            samples.return_value = dict.fromkeys(pair, 1)
+            self.start("ec2").raise_for_status()
+            self.assertEqual(DemoStore().active_for(self.stack_id, VPC).monitors, pair)
+            self.fis.start_experiment.assert_called_once()
+
     def test_missing_or_disabled_monitors_block_only_ec2_and_are_rechecked(self):
         self.assertTrue(self.selected_view()["ec2_enabled"])
         for samples in ({}, {REGION+"b": 0}, {REGION+"a": 1}):
