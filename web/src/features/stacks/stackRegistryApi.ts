@@ -42,7 +42,11 @@ export async function discoverVpcs(region: string, signal: AbortSignal) { /* 리
 
 type StackSettings = { display_name?: string; configuration_id?: string } /* 스택 등록에서 사용할 StackSettings 타입을 정의한다 */
 
-function jsonMutation(method: 'POST' | 'PATCH', body: StackRegistration | StackSettings | { hidden: boolean }) { /* method, 본문을 받아 스택 등록의 jsonMutation 작업을 처리한다 */
+type RemovalReview = { stack_id: string; fingerprint: string; bucket: string | null }
+type RemovalConfirmation = RemovalReview & { permanent: true; plan: string | null }
+export type RemovalPlan = { stack_id: string; bucket: string; digest: string; actions: string[]; imported: boolean }
+
+function jsonMutation(method: 'POST' | 'PATCH', body: StackRegistration | StackSettings | { hidden: boolean } | RemovalReview | RemovalConfirmation) { /* method, 본문을 받아 스택 등록의 jsonMutation 작업을 처리한다 */
   return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } /* 스택 등록 처리 결과를 호출부에 반환한다 */
 } /* jsonMutation의 처리 범위를 닫는다 */
 
@@ -60,3 +64,52 @@ export async function setStackHidden(stackId: string, hidden: boolean, signal: A
     jsonMutation('PATCH', { hidden })) /* 스택 등록에서 jsonMutation을 호출한다 */
   if (saved.hidden !== hidden) throw new Error(fallback) /* saved.hidden 값이 비교 기준과 일치하는지 확인한다 */
 } /* setStackHidden의 처리 범위를 닫는다 */
+
+// 삭제 대상과 버전 목록은 서버가 검증한다. 화면에는 파일 경로나 AWS 키를 받지 않는다.
+export type RemovalPreview = {
+  stack_id: string
+  display_name: string
+  region: string
+  status: 'unused' | 'destroyed'
+  fingerprint: string
+  backup: { bucket: string; versions: number; markers: number; removed: boolean } | null
+}
+
+function removalPath(stackId: string) {
+  return '/' + encodeURIComponent(stackId) + '/deletion'
+}
+
+export async function previewRemoval(stackId: string, signal: AbortSignal) {
+  const message = '삭제할 스택과 백업을 확인하지 못했습니다.'
+  const item = await request<RemovalPreview>(removalPath(stackId), signal, message, { cache: 'no-store' })
+  const backup = item.backup
+  if (item.stack_id !== stackId || !['unused', 'destroyed'].includes(item.status)
+    || !/^[a-f0-9]{64}$/.test(item.fingerprint) || (backup !== null && (
+      !backup?.bucket || typeof backup.removed !== 'boolean'
+      || ![backup.versions, backup.markers].every(n => Number.isSafeInteger(n) && n >= 0)
+    ))) throw new Error(message)
+  return item
+}
+
+export async function planRemoval(item: RemovalPreview, signal: AbortSignal) {
+  const message = '전용 백업의 삭제 계획을 확인하지 못했습니다.'
+  if (!item.backup || item.backup.removed) throw new Error(message)
+  const plan = await request<RemovalPlan>(removalPath(item.stack_id) + '/plan', signal, message,
+    jsonMutation('POST', { stack_id: item.stack_id, fingerprint: item.fingerprint, bucket: item.backup.bucket }))
+  if (plan.stack_id !== item.stack_id || plan.bucket !== item.backup.bucket || !/^[a-f0-9]{64}$/.test(plan.digest)
+    || !Array.isArray(plan.actions) || !plan.actions.length || !plan.actions.every(a => typeof a === 'string')) {
+    throw new Error(message)
+  }
+  return plan
+}
+
+export async function removeStack(item: RemovalPreview, typed: string, accepted: boolean, signal: AbortSignal, plan?: RemovalPlan) {
+  const message = '삭제 결과를 확인하지 못했습니다. 스택 목록을 새로고침하세요.'
+  if (typed !== item.stack_id || !accepted) throw new Error('스택 ID와 영구 삭제 동의를 확인하세요.')
+  if (item.backup && !item.backup.removed && (!plan || plan.stack_id !== typed || plan.bucket !== item.backup.bucket)) {
+    throw new Error('삭제 계획을 확인하세요.')
+  }
+  const saved = await request<{ stack_id: string; deleted: boolean }>(removalPath(item.stack_id), signal, message,
+    jsonMutation('POST', { stack_id: typed, permanent: true, plan: plan?.digest ?? null, fingerprint: item.fingerprint, bucket: item.backup?.bucket ?? null }))
+  if (saved.stack_id !== item.stack_id || saved.deleted !== true) throw new Error(message)
+}

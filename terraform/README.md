@@ -11,6 +11,14 @@
 
 스택을 만들 때마다 별도 state를 준비합니다. 폴더에 있던 state는 가져오지 않습니다. 관리 중인 리소스를 변경할 때는 처음 만든 스택에서 다시 Plan을 확인하세요. 같은 코드를 여러 스택에 쓰면 AWS 리소스 이름이 겹칠 수 있습니다.
 
+### DB 백업의 보존 기간
+
+웹에서 새 VPC를 만들 때 `albatross-stack.json`에 `"persistent": "database-backup"`이 있고 `enable_db_backups`가 켜져 있으면 버킷과 공개 액세스 차단, 버전 관리, 암호화, 정책은 [백업 전용 구성](../api/app/terraform/persistent/main.tf)에서 관리합니다. 관리 VM의 `runs/<lineage>/persistent/terraform.tfstate`는 VPC state와 독립적입니다. 두 계획을 한 번에 검토하고 승인하면 Terraform이 백업을 먼저 준비합니다. 인프라 구성은 `albatross_retained_db_backup_bucket`으로 받은 버킷에 접근할 권한을 설정합니다.
+
+**인프라 삭제**는 전용 백업을 보존합니다. **스택 삭제**에서 버킷명과 모든 버전을 확인하고 승인하면 Terraform이 전용 백업까지 영구 삭제합니다. 예전 VPC state에 들어 있는 버킷은 운영 중에 옮기지 않습니다. 기존 방식으로 인프라 삭제 시 보존하고 다음 구성이나 스택 삭제 때 전용 state로 가져옵니다.
+
+일반 Terraform 폴더는 기존 state를 그대로 씁니다. 명령줄에서 예제 폴더를 직접 실행할 때도 웹 전용 백업 계획은 만들어지지 않습니다.
+
 ### Nginx 접속 버튼
 
 `target-v2-amazon`과 `target-v2-ubuntu`는 [도메인과 HTTPS](DOMAIN-HTTPS.md)를 설정하면 기존 `public_url` 출력을 씁니다. 운영 현황에서 Nginx 서버를 선택하고 **접속**을 누르면 공개 ALB가 요청을 분배합니다.

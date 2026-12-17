@@ -1,5 +1,6 @@
+import { StackRemovalDialog } from './StackRemovalDialog'
 import { Dialog } from '../../components/Dialog' /* 스택 설정에 필요한 Dialog 모듈을 불러온다 */
-import { Plus, X } from 'lucide-react' /* 스택 설정에 쓸 아이콘을 선택한다 */
+import { Plus, Trash2, X } from 'lucide-react' /* 스택 설정에 쓸 아이콘을 선택한다 */
 import { useEffect, useId, useRef, useState } from 'react' /* 스택 설정에 필요한 React 기능을 불러온다 */
 import type { FormEvent, ReactNode } from 'react' /* react에서 타입 정보만 가져온다 */
 import type { AwsInventory } from '../../observations/awsInventory' /* awsInventory에서 타입 정보만 가져온다 */
@@ -17,6 +18,9 @@ export function StackRegistryControls({ stacks, hiddenStacks, canHide, active, i
   refresh?: ReactNode /* refresh 항목에 대응하는 값을 지정한다 */
   onSelect: (id: string) => void; onSaved: (preferredStackId?: string) => void /* onSelect 호출에 필요한 인수를 정한다 */
 }) { /* StackRegistryControls의 처리 단계를 마친다 */
+  const [removalId, setRemovalId] = useState<string>()
+  const selected = stacks.find(stack => stack.stack_id === active)
+  useEffect(() => { setRemovalId(undefined) }, [active])
   const [task, setTask] = useState<Task>() /* 작업을 화면 상태로 두고 갱신 함수를 받는다 */
   const trigger = useRef<HTMLButtonElement | null>(null) /* 렌더링 사이에 계기를 보관할 참조를 만든다 */
   const addButton = useRef<HTMLButtonElement>(null) /* 렌더링 사이에 addButton을 보관할 참조를 만든다 */
@@ -38,6 +42,10 @@ export function StackRegistryControls({ stacks, hiddenStacks, canHide, active, i
           aria-haspopup="dialog" onClick={(event) => open(event.currentTarget, { kind: 'connect' })}>{/* 연결할 VPC를 조회한다 */}
           기존 VPC 연결{/* 기존 AWS 리소스를 조회하는 경로를 유지한다 */}
         </button>{/* 기존 VPC 전용 진입점 */}
+        {selected && <button className="btn btn-outline ops-button stack-removal-open" type="button"
+          aria-haspopup="dialog" onClick={() => setRemovalId(selected.stack_id)}>
+          <Trash2 size={16} aria-hidden="true" />스택 삭제
+        </button>}
         <button ref={addButton} className="btn btn-solid ops-button" type="button" /* 스택 설정 작업 버튼을 화면에 배치한다 */
           aria-haspopup="dialog" onClick={(event) => open(event.currentTarget, { kind: 'register' })}>{/* 스택 설정에서 접근성 상태를 보조 기기에 전달한다 */}
           <Plus size={16} aria-hidden="true" />스택 추가
@@ -47,6 +55,12 @@ export function StackRegistryControls({ stacks, hiddenStacks, canHide, active, i
     </div>{/* 스택 설정 영역을 닫는다 */}
     <StackSelector stacks={stacks} active={active} inventory={inventory} onSelect={onSelect} /* 스택 설정에서 StackSelector을 렌더링한다 */
       onSettings={(stack, button) => open(button, { kind: 'settings', stack })} />{/* onSettings을 하위 컴포넌트에 전달한다 */}
+    {selected && removalId === selected.stack_id && <StackRemovalDialog key={removalId} stack={selected}
+      onClose={() => setRemovalId(undefined)} onDeleted={() => {
+        setRemovalId(undefined)
+        onSaved()
+        window.requestAnimationFrame(() => addButton.current?.focus({ preventScroll: true }))
+      }} />}
     {task && <StackRegistryDialog task={task} canHide={canHide} onSaved={(id, visibilityChanged) => { /* 표시 조건에 맞는 스택 설정 내용만 렌더링한다 */
       if (visibilityChanged) trigger.current = addButton.current /* visibilityChanged 조건에 따라 스택 설정 처리를 나눈다 */
       onSaved(id) /* 스택 설정에서 onSaved를 호출한다 */

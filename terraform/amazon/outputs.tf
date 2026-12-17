@@ -2,7 +2,7 @@
 # terraform_test/test02_basic/example/main.tf 참고. 여기서는 파일 대신 구조화된 출력을 제공한다.
 locals {
   db_backup_destination = var.enable_db_backups ? {
-    backup_bucket  = aws_s3_bucket.database[0].id
+    backup_bucket  = local.db_backup_bucket_name
     backup_region  = var.aws_region
     backup_project = var.project
   } : {}
@@ -113,4 +113,9 @@ output "database_recovery" {
 output "client_vpn_id" {
   description = "관리 VM이 VPN 연결을 준비할 때 사용하는 AWS Client VPN 엔드포인트 ID입니다."
   value       = try(aws_ec2_client_vpn_endpoint.project[0].id, null)
+}
+
+output "retained_database_backup_bucket" {
+  description = "인프라 삭제 후에도 별도 상태에서 관리할 백업 버킷"
+  value       = var.enable_db_backups ? var.albatross_retained_db_backup_bucket : null
 }

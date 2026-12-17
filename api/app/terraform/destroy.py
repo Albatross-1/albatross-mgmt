@@ -10,6 +10,7 @@ from ..terraform_configurations import WORKTREE  # terraform_configurations에�
 from ..terraform_runs import TerraformRunDetail, TerraformRunStore  # terraform_runs에서 TerraformRunDetail, TerraformRunStore를 가져온다
 from ..terraform_source_policy import EXTERNAL_VPC_RESOURCES  # terraform_source_policy에서 EXTERNAL_VPC_RESOURCES을 가져온다
 from ..terraform_variables import DESIRED_COUNT, StateFingerprint  # terraform_variables에서 DESIRED_COUNT, StateFingerprint을 가져온다
+from .persistent_plan import state_bucket
 from .contracts import ExecutionError  # contracts에서 ExecutionError을 가져온다
 
 
@@ -67,6 +68,7 @@ class DestroyService:  # 인프라 삭제 관련 데이터와 동작을 DestroyS
             self.invalidate_configuration_plan()  # 인프라 삭제에서 invalidate_configuration_plan을 호출한다
             self.destroy_resources(lock, console, path, configuration, (), self.configuration_options(configuration))  # 인프라 삭제에서 destroy_resources을 호출한다
             return run  # 실행을 호출부에 반환한다
+        preserved = state_bucket(self) if self.target.web_managed else None
         retention = backup_retention(state, self.target.project, self.target.region)  # backup_retention 호출 결과를 retention 값으로 사용한다
         if retention.backup_addresses & retention.other_addresses:  # retention.backup_addresses 조건에 따라 인프라 삭제 처리를 나눈다
             # A deposed instance can share an address with a different object.
@@ -108,6 +110,8 @@ class DestroyService:  # 인프라 삭제 관련 데이터와 동작을 DestroyS
             retained = state.get("outputs", {}).get("retained_database_backup_bucket", {}).get("value")  # 출력값 항목을 읽어 retained 값으로 사용한다
             if retained == active.retained_backup_bucket:  # retained 값이 비교 기준과 일치하는지 확인한다
                 retained_buckets.add(active.retained_backup_bucket)  # retained_buckets에 항목을 추가한다
+        if preserved:
+            retained_buckets.add(preserved)
         if retained_buckets:  # retained_buckets 조건에 따라 인프라 삭제 처리를 나눈다
             for bucket in sorted(retained_buckets):  # 인프라 삭제에서 버킷을 하나씩 처리한다
                 run = self.update(store, run, "retain_backup", "running", "backup_bucket_retained", bucket,  # update 호출 결과를 실행 값으로 사용한다

@@ -25,6 +25,9 @@ Ansible 배포 목록은 요청마다 한 번 읽는다. 실행 직전에는 스
 | `GET /api/stacks/{stack_id}/database-backup` | 검증한 Terraform 상태로 스택 VPC와 백업 대상 버킷을 확인한다. S3 매니페스트의 원본 EC2·프로젝트·백업 ID와 실제 덤프 크기가 일치하면 최신 백업 시각과 원본 EC2를 제공한다. 등록된 타이머 관측이 같은 VPC와 운영 DB EC2에 속하면 `schedule`도 제공한다. 미구성·백업 없음·조회 불가를 구분한다. |
 | `GET /api/stacks/{stack_id}/terraform/runs`, `GET /api/stacks/{stack_id}/terraform/runs/{run_id}` | 관리 DB에 적재한 Terraform 실행과 순서가 보존된 이벤트를 조회한다. |
 | `GET`, `PUT /api/stacks/{stack_id}/terraform/source` | 같은 구성 목록의 VM 작업 트리에서 Terraform 원문을 조회하고 생성 또는 저장한다. |
+| `GET /api/stacks/{stack_id}/deletion` | 독립 스택의 삭제 가능 여부, 전용 백업과 버전 수, 현재 상태의 지문을 반환한다. |
+| `POST /api/stacks/{stack_id}/deletion/plan` | 소유권이 확인된 보존 버킷을 필요할 때 별도 state로 가져온 뒤 Terraform 삭제 계획과 해시를 반환한다. |
+| `POST /api/stacks/{stack_id}/deletion` | 스택 ID와 영구 삭제 동의를 검증한다. 백업이 있으면 동일한 버전 목록과 10분 이내의 승인 계획을 대조한다. 삭제가 확인된 후 스택별 등록과 state, 저장된 계획을 정리한다. |
 | `POST /api/stacks/{stack_id}/terraform/destroy` | 일반 Terraform은 마지막 적용본으로 해당 state의 리소스를 삭제한다. Albatross 구성은 등록 DB 백업 S3를 보존하며 별도 계획·승인 없이 나머지 관리 리소스의 삭제를 예약한다. Patroni 스택은 삭제 직전에 DB를 S3에 백업한다. DB가 모두 꺼져 있으면 중지 시점 백업을 확인해 사용하고, 확인된 백업이 없으면 삭제하지 않는다. |
 | `GET /api/stacks/{stack_id}/terraform/variables`, `POST .../plans`, `GET .../plans/{plan_id}`, `POST .../plans/{plan_id}/confirm` | 허용 변수 값을 편집하고 서버가 저장한 계획을 검토·승인한다. |
 | `GET /api/stacks/{stack_id}/service-logs?service=web\|api\|db\|proxy` | 인증된 운영자가 등록 스택의 서비스별 로그 스냅샷을 조회한다. |
@@ -112,6 +115,11 @@ Ansible 배포 목록은 요청마다 한 번 읽는다. 실행 직전에는 스
 - 팀 Compose의 `worktree`는 두 창이 공유하는 읽기·쓰기 마운트의 스택 폴더다. 웹에서 저장한 파일은 다음 Plan 생성 시 포함된다. 등록 변수와 state는 기존 운영 경로에서 읽는다.
 - 개인 VM에서 Ansible 작업 트리를 명시적으로 켜면 같은 배포 엔드포인트가 요청할 때의 소스를 실행 기록에 고정한다. 호스트 워커는 일치하는 스냅샷으로 가동하고, 주기 점검은 설치된 커밋의 프로브를 사용한다. 고정 지문을 사용하는 기존 배포는 기존 흐름을 유지한다.
 
+### 웹 스택의 DB 백업 수명
+
+- `persistent`가 `database-backup`인 새 VPC 구성에서 DB 백업을 켠 경우에만 전용 백업 계획을 만든다. 별도 state를 사용하며 인프라 계획과 함께 승인받는다. 일반 Terraform에는 백업 리소스를 추가하지 않는다.
+- 인프라를 삭제할 때는 백업을 보존한다. 스택 삭제 시에는 미사용 상태 또는 마지막 인프라 삭제 성공 및 빈 state를 확인한다. 다른 스택이 참조하거나 소유권이 모호한 버킷은 삭제하지 않는다. AWS 조회만 재시도할 수 있으며 등록을 정리해도 원본과 기존 실행 이력은 유지한다.
+
 ### 모니터링 서버 생성 시 Telegram 설정
 
 - V2 Amazon·Ubuntu의 루트 `aws_instance.monitoring` 생성이 포함된 구성 Plan에 VM 설정이 있으면 `telegram_sync: true`를 반환한다. 입력한 두 값은 API의 전용 파일에서만 읽고 Plan, 실행 환경, 실행 기록과 로그에 전달하지 않는다. Terraform은 `telegram_ssm_prefix` 경로를 `sensitive`로 표시한다.
@@ -119,6 +127,8 @@ Ansible 배포 목록은 요청마다 한 번 읽는다. 실행 직전에는 스
 - 오류 코드는 `telegram_invalid`, `telegram_prefix_mismatch`, `telegram_changed`, `telegram_sync_failed`로 제한한다. 외부 예외 원문과 실제 경로는 사용자 응답에서 제외한다.
 
 ## Ansible 배포와 복원 진행
+
+웹에서 신규 VPC를 구성하는 중이거나 구성에 성공한 뒤 2분 이내에 Ansible 실행 대상이 아직 등록되지 않았으면 배포 조회는 HTTP 200과 `lifecycle.code=worker_registering`을 반환한다. 이때 가동과 중지 요청은 거절한다. 등록 지연이 계속되면 기존 설정 오류를 표시한다.
 
 ### 등록 스택의 Ansible 서비스 배포
 

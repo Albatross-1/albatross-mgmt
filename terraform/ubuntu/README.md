@@ -33,3 +33,7 @@ Terraform 계획을 확인하고 적용하면 ACM 인증서 발급과 DNS 검증
 Telegram 알림은 부팅 전에 같은 리전의 SSM Parameter Store에 `/albatross-amazon/telegram/bot-token`과 `/albatross-amazon/telegram/chat-id`를 SecureString으로 등록하세요. 채팅 ID는 쉼표로 구분합니다. 경로는 `telegram_ssm_prefix`로 변경하고 빈 문자열로 비활성화합니다. 일반 Ubuntu는 관리 API의 자동 등록 대상에서 제외됩니다.
 
 기존 스택에서는 적용 전에 모니터링 EC2와 서브넷이 계획에 추가되는지 확인하세요. 기존 서비스 EC2는 서비스 가동 단계에서 Telegraf를 준비해야 할 수 있습니다. 관리 웹의 서비스 아이콘은 Nginx·FastAPI·PostgreSQL이 배포되고 응답이 확인된 뒤 표시됩니다.
+
+## 웹에서 DB 백업 보존하기
+
+웹에서 새 VPC를 만들 때 DB 백업을 켜면 버킷과 설정은 [별도 Terraform 상태](../README.md#db-백업의-보존-기간)에 저장합니다. **인프라 삭제** 후에도 백업을 다시 쓸 수 있습니다. **스택 삭제**에서 영구 삭제를 승인하면 모든 버전과 버킷이 사라집니다. 이 구성에서는 `enable_db_backups`의 기본값이 `false`입니다.

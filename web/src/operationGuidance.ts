@@ -50,6 +50,7 @@ const guidance: Record<string, OperationGuidance> = { /* 작업 안내의 guidan
   worker_index_missing: { reason: 'Ansible 실행기가 아직 배포 목록을 만들지 않았습니다.', next: '잠시 뒤 다시 시도하세요. 계속되면 실행기 상태와 공유 폴더를 확인하세요.' }, /* 워커 순번 누락된 값에 표시할 문구를 연결한다 */
   worker_index_invalid: { reason: 'Ansible 배포 목록을 읽을 수 없습니다.', next: '관리 VM의 실행기 로그와 시스템 시각을 확인하세요.' }, /* 워커 순번 유효하지 않은 값에 표시할 문구를 연결한다 */
   worker_stale: { reason: 'Ansible 배포 목록이 1분 넘게 갱신되지 않았습니다.', next: '관리 VM에서 Ansible 실행기 상태와 최근 로그를 확인하세요.' }, /* 워커 오래된 값에 표시할 문구를 연결한다 */
+  worker_registering: { reason: 'Ansible이 새 서버를 등록하고 있습니다.', next: '준비가 끝나면 자동으로 갱신됩니다.' },
   worker_unregistered: { reason: 'Ansible 배포 목록에 이 스택이 없습니다.', next: '선택한 VPC의 Terraform 상태와 실행기의 등록 기록을 확인하세요.' }, /* worker_unregistered 값에 표시할 문구를 연결한다 */
   worker_scope_changed: { reason: '배포 대상과 현재 VPC의 Terraform 상태가 다릅니다.', next: 'VPC를 새로고침하고 실행기에 등록된 대상을 확인하세요.' }, /* 워커 범위 변경된 값에 표시할 문구를 연결한다 */
   state_changed: { reason: '확인하는 동안 배포 대상이나 버전이 바뀌었습니다.', next: '새로고침한 뒤 대상을 다시 확인하세요.' }, /* 상태 변경된 값에 표시할 문구를 연결한다 */
