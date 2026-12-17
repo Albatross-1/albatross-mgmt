@@ -12,6 +12,7 @@ from ..terraform_configurations import (  # terraform_configurations 모듈에�
     catalog_source,  # 카탈로그 원본을 관련 항목에 포함한다
     catalogue,  # catalogue를 관련 항목에 포함한다
     configuration_modes,  # configuration_modes을 관련 항목에 포함한다
+    initial_folders,  # 미구성 스택에서만 두 종류의 폴더를 함께 허용한다
     has_root_files,  # has_root_files을 관련 항목에 포함한다
 )  # 구성 원본의 인수 구성을 마친다
 from .contracts import ExecutionError  # contracts에서 ExecutionError을 가져온다
@@ -41,6 +42,9 @@ class ConfigurationSources:  # 구성 원본 관련 데이터와 동작을 Confi
         return {"configuration": path} if path is not None else {}  # 구성 원본 처리 결과를 호출부에 반환한다
 
     def configurations(self):  # 구성 원본에서 configurations 작업을 처리한다
+        if self.target.pending:  # 새 스택에는 이전에 적용한 구성이나 암묵적인 기본 폴더가 없다
+            choices = [ConfigurationChoice(id=name, label=name) for name in initial_folders()]  # 사용자가 직접 고르게 한다
+            return {"active_configuration_id": None, "configurations": choices}  # 목록의 첫 항목을 임의로 적용하지 않는다
         active = self.applied_configuration()  # applied_configuration 호출 결과를 활성 값으로 사용한다
         names = self.configuration_catalog()  # configuration_catalog 호출 결과를 이름 목록 값으로 사용한다
         worktree = self.worktree_source() is not None  # worktree 값을 결정할 조건을 비교한다

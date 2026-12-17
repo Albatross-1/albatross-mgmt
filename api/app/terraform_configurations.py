@@ -62,6 +62,7 @@ class AppliedConfiguration(BaseModel):  # Terraform 구성 목록 요청이나 �
 
 
 class SavedConfigurationPlan(BaseModel):  # Terraform 구성 목록 요청이나 응답에서 SavedConfigurationPlan을 검증할 기준을 정한다
+    initial_mode: Literal["new", "terraform"] | None = None  # 첫 승인 때 Plan을 만든 실행 유형을 다시 대조한다
     preview: ConfigurationPlan  # 미리보기 필드의 자료형을 지정한다
     state: StateFingerprint  # 상태 필드의 자료형을 지정한다
     isolated: bool = False  # isolated를 거짓으로 설정한다
@@ -112,6 +113,17 @@ def configuration_modes(root: Path) -> list[str]:  # Terraform 구성 목록의 
     if not isinstance(modes, list) or any(mode not in ("new", "existing") for mode in modes):  # Terraform 구성 목록에서 예상한 자료형과 다른지 확인한다
         return []  # Terraform 구성 목록 처리 결과를 호출부에 반환한다
     return [mode for mode in ("new", "existing") if mode in modes]  # Terraform 구성 목록 처리 결과를 호출부에 반환한다
+
+
+def initial_folders() -> dict[str, Literal["new", "terraform"]]:  # 신규 스택에서 선택할 수 있는 폴더만 분류한다
+    folders: dict[str, Literal["new", "terraform"]] = {}  # 이름 대신 서버가 읽은 구성 설명으로 유형을 정한다
+    for name, root in catalogue().items():  # 허용한 루트 바로 아래의 검증된 폴더만 본다
+        modes = configuration_modes(root)  # 기존 VPC 전용이거나 설명이 손상된 폴더는 건너뛴다
+        if "new" in modes:  # 새 VPC 생성용 Albatross 구성이다
+            folders[name] = "new"  # 스택의 프로젝트와 리전을 주입한다
+        elif "terraform" in modes:  # 별도 설명이 없는 일반 Terraform 폴더다
+            folders[name] = "terraform"  # 스택별 격리와 일반 Terraform 정책을 적용한다
+    return folders  # 목록 조회와 첫 Plan 및 승인에서 같은 기준을 쓴다
 
 
 def parse_configuration(content: bytes, *, json_format: bool):  # Terraform 구성 목록에서 구성을 해석한다

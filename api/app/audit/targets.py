@@ -86,7 +86,7 @@ def audit_nodes(stack: StackConfig | None) -> dict[str, NodeSettings]:  # 점검
             raise AuditUnavailable("스택 등록이 변경되었습니다. 점검 대상을 다시 조회하세요.")  # 점검 대상에서 AuditUnavailable를 호출부에 전달한다
         nodes = {}  # 노드 목록 항목을 모을 빈 공간을 준비한다
         for registered in registry.stacks:  # 점검 대상에서 등록된을 하나씩 처리한다
-            if registered.vpc_mode == "terraform":  # registered.vpc_mode 값이 비교 기준과 일치하는지 확인한다
+            if registered.vpc_mode in ("pending", "terraform"):  # 미구성 스택과 일반 폴더에서는 CCE 대상을 찾지 않는다
                 continue  # 현재 항목을 건너뛰고 다음 항목을 검사한다
             automatic = automatic_stack_entry(registered, publication)  # automatic_stack_entry 호출 결과를 자동 값으로 사용한다
             replaced_or_conflicted = automatic is not None and (  # replaced_or_conflicted 값을 결정할 조건을 비교한다

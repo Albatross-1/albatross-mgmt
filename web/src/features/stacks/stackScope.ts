@@ -8,7 +8,7 @@ export type ManagedStack = { /* 스택 범위에서 사용할 ManagedStack 타�
   project: string /* 프로젝트 항목에 대응하는 값을 지정한다 */
   region: string /* 리전 항목에 대응하는 값을 지정한다 */
   vpc_id: string | null /* VPC ID 항목에 대응하는 값을 지정한다 */
-  vpc_mode?: 'new' | 'existing' | 'terraform' | null /* VPC 실행 모드 항목에 대응하는 값을 지정한다 */
+  vpc_mode?: 'pending' | 'new' | 'existing' | 'terraform' | null /* VPC 실행 모드 항목에 대응하는 값을 지정한다 */
   terraform_available?: boolean | null /* Terraform 가용 항목에 대응하는 값을 지정한다 */
   configuration_id?: string | null /* 구성 ID 항목에 대응하는 값을 지정한다 */
   alb_probes_configured?: boolean | null /* ALB 응답 검사 목록 설정 여부 항목에 대응하는 값을 지정한다 */

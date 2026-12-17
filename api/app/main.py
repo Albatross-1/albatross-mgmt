@@ -251,10 +251,10 @@ def stack_summary(stack: StackConfig, *, observe: bool) -> StackSummary:  # 관�
     summary = StackSummary(  # StackSummary 호출 결과를 요약 값으로 사용한다
         stack_id=stack.stack_id, display_name=stack.display_name, os=stack.os, project=stack.project,  # 관리 API의 스택 ID를 정한다
         region=stack.region, vpc_id=stack.vpc_id, vpc_mode=stack.vpc_mode, configuration_id=stack.configuration_id,  # 관리 API의 리전을 정한다
-        terraform_available=bool(stack.configuration_id) if stack.vpc_mode else None,  # 조건에 맞춰 Terraform 가용을 선택한다
+        terraform_available=(stack.vpc_mode == "pending" or bool(stack.configuration_id)) if stack.vpc_mode else None,  # 빈 스택에서도 인프라 구성을 열 수 있다
         alb_probes_configured=bool(stack.alb_probe) if not stack.legacy else None,  # 조건에 맞춰 ALB 응답 검사 목록 설정 여부를 선택한다
     )  # stack_summary의 인수 구성을 마친다
-    if observe and stack.vpc_mode != "terraform":  # observe 값이 비교 기준과 일치하는지 확인한다
+    if observe and stack.vpc_mode not in ("pending", "terraform"):  # 미구성 스택과 일반 폴더는 VPC를 조회하지 않는다
         try:  # 관리 API 작업 중 발생할 예외를 이 범위에서 처리한다
             with aws_read_errors("관리 백엔드의 IAM 역할에 VPC 조회 권한이 필요합니다.", "스택 VPC"):  # 관리 API 처리 후 자원을 정리할 수 있게 범위를 정한다
                 observed = stack_vpc(stack.region, stack.project, int(monotonic() // 15), stack.vpc_id)  # 현재 시점을 관측 값으로 기록한다
@@ -363,7 +363,7 @@ def stack_templates():  # 관리 API에서 templates 경로의 GET 요청을 처
 @app.post("/api/stacks", status_code=201, response_model=StackSummary,  # 관리 API의 POST 요청을 아래 함수에 연결한다
           dependencies=[Depends(require_stack_registration), Depends(require_same_origin)])  # 관리 API의 의존 대상을 정한다
 def create_stack(body: StackCreate) -> StackSummary:  # 관리 API에서 스택을 만든다
-    if body.region not in registration_regions(body.vpc_mode == "terraform"):  # body.region 값이 비교 기준과 일치하는지 확인한다
+    if body.region not in registration_regions(body.vpc_mode in ("pending", "terraform")):  # 미구성 스택과 일반 폴더는 로컬 SDK에서 지원하는 리전을 검증한다
         raise error(422, "REGION_UNAVAILABLE", "이 계정에서 사용할 수 있는 리전을 선택하세요.")  # 관리 API 처리를 중단하고 REGION_UNAVAILABLE 오류를 알린다
     project, resource = None, None  # 프로젝트, 리소스를 결과에서 나누어 받는다
     if body.vpc_id:  # 관리 API의 VPC 식별자 조건을 검사한다
@@ -373,7 +373,7 @@ def create_stack(body: StackCreate) -> StackSummary:  # 관리 API에서 스택�
             raise error(404, "VPC_NOT_FOUND", "선택한 리전에 연결할 수 있는 VPC가 없습니다.")  # 관리 API 처리를 중단하고 VPC_NOT_FOUND 오류를 알린다
         project = tag(resource, "Project")  # tag 호출 결과를 프로젝트 값으로 사용한다
     summary = stack_summary(register_stack(body, project, resource), observe=False)  # stack_summary 호출 결과를 요약 값으로 사용한다
-    if body.vpc_mode != "terraform":  # body.vpc_mode 값이 비교 기준과 일치하는지 확인한다
+    if body.vpc_mode not in ("pending", "terraform"):  # VPC가 있는 유형에만 생성 또는 관측 상태를 표시한다
         summary.vpc_status = "observed" if body.vpc_id else "not_created"  # 조건에 맞춰 summary.vpc_status을 선택한다
     return summary  # 요약을 호출부에 반환한다
 

@@ -81,6 +81,10 @@ class TerraformTarget(BaseModel):  # 공용 자료형 요청이나 응답에서 
     web_managed: bool = False  # Web 관리 대상을 거짓으로 설정한다
     terraform_only: bool = False  # terraform_only를 거짓으로 설정한다
 
+    @property  # 기존 수동 실행 대상과 웹에서 만든 빈 스택을 구별한다
+    def pending(self) -> bool:  # 계획 전용 실행기에서만 구성 없는 웹 스택을 허용한다
+        return self.web_managed and self.configuration_id is None  # 등록부 검증을 통과한 빈 스택에는 아직 폴더가 없다
+
     @model_validator(mode="before")  # 모델 검증 과정에서 아래 검사를 수행한다
     @classmethod  # 공용 자료형에 classmethod 데코레이터를 적용한다
     def read_legacy_registry(cls, values):  # 공용 자료형에서 legacy_registry를 읽는다

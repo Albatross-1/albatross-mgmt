@@ -49,7 +49,7 @@ curl -fsS http://127.0.0.1:8001/api/health
 
 운영 설정과 점검·복구 명령은 [운영 가이드](../docs/operations/api.md)에 있습니다. 모의 장애는 운영 현황에서 고른 한 대에만 실행합니다. 중지 후에는 systemd, Patroni 또는 모니터링 서버의 복구 과정을 관측하고 기록합니다. API는 서비스 중지와 서버 중지의 준비 상태를 따로 확인하고, 시작 직전에 선택한 EC2와 복구 설정을 다시 대조합니다. Web·FastAPI·PostgreSQL 시연에 필요한 SSM 문서와 FIS 템플릿은 [실습 가이드](../docs/operations/failover-demo.md)를 참고하세요. API 계약은 [요구사항 문서](../docs/development/api-requirements.md)에 있습니다.
 
-운영 현황에서 VPC를 추가하고 각 카드의 연필 버튼에서 표시 이름이나 호환 Terraform 연결을 설정할 수 있습니다. 웹 등록의 저장 위치와 기존 VPC 연결 방법은 [팀 설치 가이드](../docs/operations/team-install.md#4-같은-웹에서-aws-인프라-구성)를 참고하세요.
+운영 현황에서 표시 이름과 리전으로 스택을 만듭니다. 기존 VPC는 **기존 VPC 연결**에서 등록합니다. 카드의 연필을 누르면 표시 이름을 바꾸거나 관측 전용 VPC에 호환 구성을 연결할 수 있습니다. 웹 등록의 저장 위치와 기존 VPC 연결 방법은 [팀 설치 가이드](../docs/operations/team-install.md#4-같은-웹에서-aws-인프라-구성)를 참고하세요.
 
 웹에서 인프라를 삭제하면 등록된 DB 백업 S3와 백업 버전은 보존합니다. 보존 버킷은 정리한 인프라의 VPC 구성도에서 빠지고, 삭제 실행 이력에는 백업 보존이 기록됩니다.
 
@@ -61,7 +61,9 @@ Terraform 통합 테스트는 Linux에서 Terraform과 Bubblewrap이 PATH에 있
 
 ## 일반 Terraform 스택
 
-`GET /api/stacks/templates`는 `terraform/` 바로 아래에서 루트 모듈을 찾습니다. 별도 설정 파일이 없는 폴더는 `vpc_modes: ["terraform"]`으로 반환합니다. `POST /api/stacks`에 `vpc_mode: "terraform"`, `configuration_id`, `display_name`, `region`을 보내면 해당 폴더만 사용하는 스택과 빈 state를 만듭니다.
+새 화면은 `POST /api/stacks`에 `display_name`과 `region`만 보냅니다. 서버는 스택 ID와 빈 state를 만들고 `vpc_mode`를 `pending`으로 저장합니다. **인프라 구성**을 열면 `GET /api/stacks/{stack_id}/terraform/configurations`에서 선택 가능한 폴더를 읽습니다. 계획을 다시 만들면 이전 계획은 만료됩니다. 첫 계획을 승인할 때 폴더를 연결하고 같은 state를 사용합니다.
+
+`GET /api/stacks/templates`는 `terraform/` 바로 아래에서 루트 모듈을 찾습니다. 별도 설정 파일이 없는 폴더는 `vpc_modes: ["terraform"]`으로 반환합니다. 기존 클라이언트에서 `POST /api/stacks`에 `vpc_mode: "terraform"`, `configuration_id`, `display_name`, `region`을 보내면 해당 폴더만 사용하는 스택과 빈 state를 만듭니다.
 
 일반 스택도 기존 `configuration-plans`와 `confirm`을 사용합니다. 승인할 때 Plan 만료와 state 변경 여부를 다시 확인합니다. `destroy`는 저장된 적용본을 사용합니다. [입력 파일과 실행 범위](../terraform/README.md#일반-terraform-폴더-실행)를 확인하세요.
 

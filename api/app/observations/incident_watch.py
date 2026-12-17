@@ -229,7 +229,7 @@ async def observe_incidents():  # 장애 관측에서 사고 목록을 관측한
                             logger.warning("Incident poll unavailable for %s (%s)", stack.stack_id, type(exc).__name__)  # 장애 관측 처리 중 확인한 내용을 로그에 남긴다
 
                 await asyncio.gather(*(observe(registered_stack) for registered_stack in registry.stacks  # 장애 관측에서 gather을 호출한다
-                                       if registered_stack.vpc_mode != "terraform" and registered_stack.stack_id not in hidden))  # 장애 관측의 스택 식별자 조건을 검사한다
+                                       if registered_stack.vpc_mode not in ("pending", "terraform") and registered_stack.stack_id not in hidden))  # VPC 관측 대상 스택만 장애를 추적한다
         except Exception as exc:  # 장애 관측에서 Exception을 받아 처리한다
             logger.warning("Incident observer unavailable (%s)", type(exc).__name__)  # 장애 관측 처리 중 확인한 내용을 로그에 남긴다
         await asyncio.sleep(POLL_SECONDS)  # 장애 관측에서 sleep을 호출한다

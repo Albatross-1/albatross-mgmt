@@ -37,6 +37,7 @@ const guidance: Record<string, OperationGuidance> = { /* 작업 안내의 guidan
   sandbox_unavailable: { reason: 'Terraform 실행기가 작업 환경을 준비하지 못했습니다.', next: '관리 VM의 Terraform 실행기 설정을 확인하세요.' }, /* sandbox_unavailable 값에 표시할 문구를 연결한다 */
   sandbox_aws_unavailable: { reason: login.reason, next: '홈에서 AWS 계정을 연결한 뒤 다시 시도하세요.' }, /* sandbox_aws_unavailable 값에 표시할 문구를 연결한다 */
   aws_credentials: login, /* AWS 자격 증명 항목에 대응하는 값을 지정한다 */
+  configuration_required: { reason: '아직 연결된 Terraform 폴더가 없습니다.', next: '인프라 구성에서 폴더를 선택하고 계획을 확인하세요.' }, /* 미구성 스택에서는 삭제할 리소스가 없다 */
   configuration_changed: { reason: '등록된 Terraform 구성과 현재 파일이 일치하지 않습니다.', next: '인프라 구성에서 선택한 구성과 관리 VM의 파일을 확인하세요.' }, /* 구성 변경된 값에 표시할 문구를 연결한다 */
   external_backend_unsupported: { reason: '이 폴더에는 별도 Terraform backend 설정이 있습니다.', next: '일반 스택은 자체 state를 사용합니다. 기존 원격 state를 쓰는 구성은 원래 환경에서 관리하세요.' }, /* external_backend_unsupported 값에 표시할 문구를 연결한다 */
   folder_region_mismatch: { reason: '계획의 리전이 스택과 다릅니다.', next: 'AWS 공급자의 region과 스택에 선택한 리전을 확인하세요.' }, /* folder_region_mismatch 값에 표시할 문구를 연결한다 */

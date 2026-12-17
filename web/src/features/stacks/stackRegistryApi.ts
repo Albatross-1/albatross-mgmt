@@ -8,10 +8,7 @@ export type DiscoveredVpc = { vpc_id: string; name: string | null; cidr_block: s
 export type StackRegistration = { /* 스택 등록에서 사용할 StackRegistration 타입을 정의한다 */
   display_name: string /* 표시 이름 항목에 대응하는 값을 지정한다 */
   region: string /* 리전 항목에 대응하는 값을 지정한다 */
-  vpc_mode: VpcMode /* VPC 실행 모드 항목에 대응하는 값을 지정한다 */
-  configuration_id?: string /* 구성 ID 항목에 대응하는 값을 지정한다 */
-  vpc_id?: string /* VPC ID 항목에 대응하는 값을 지정한다 */
-} /* StackRegistration의 처리 범위를 닫는다 */
+} & ({ vpc_mode?: never; vpc_id?: never } | { vpc_mode: 'existing'; vpc_id: string }) /* 새 스택에는 아직 Terraform 구성이나 VPC가 없다 */
 
 const root = '/api/stacks' /* 루트를 현재 값에 맞춰 구성한다 */
 

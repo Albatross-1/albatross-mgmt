@@ -15,6 +15,7 @@ from .stacks import (  # stacks 모듈에서 스택 등록에 필요한 이름�
     StackConfig, StackId, StackRegistry, VpcId, VpcMode, load_stack_registry, load_web_stack_registry, web_registry_path,  # 스택 설정을 관련 항목에 포함한다
 )  # 스택 등록의 인수 구성을 마친다
 from .terraform_configurations import CONFIGURATION_ID, WORKTREE, catalogue, configuration_modes  # terraform_configurations에서 CONFIGURATION_ID 등 4개 이름을 가져온다
+from .terraform.contracts import TerraformTarget  # 검토한 Plan의 실행 범위를 기준으로 등록한다
 from .terraform_execution import write_runtime_json  # terraform_execution에서 write_runtime_json을 가져온다
 
 
@@ -32,11 +33,13 @@ class StackFields(BaseModel):  # 스택 등록 요청이나 응답에서 StackFi
 class StackCreate(StackFields):  # 스택 등록 관련 데이터와 동작을 StackCreate 클래스에 모은다
     display_name: str = Field(min_length=1, max_length=80)  # 표시 이름 필드의 허용값과 기본 동작을 지정한다
     region: str = Field(pattern=r"^[a-z][a-z0-9-]{1,31}$")  # 스택 등록에서 허용하는 입력 형식을 정규식으로 제한한다
-    vpc_mode: VpcMode  # VPC 실행 모드 필드의 자료형을 지정한다
+    vpc_mode: VpcMode = "pending"  # 이름과 리전만 받으면 첫 Plan을 기다리는 스택을 등록한다
     vpc_id: VpcId | None = None  # VPC ID 값이 아직 없음을 나타낸다
 
     @model_validator(mode="after")  # 모델 검증 과정에서 아래 검사를 수행한다
     def validate_choice(self):  # 스택 등록 입력값이 모델의 조건에 맞는지 검증한다
+        if self.vpc_mode == "pending" and (self.configuration_id is not None or self.vpc_id is not None):  # 등록 요청으로 폴더나 VPC를 미리 연결할 수 없다
+            raise ValueError("Choose the Terraform folder when planning")  # 기존 모드의 명시적 등록 형식은 아래에서 따로 검증한다
         if self.vpc_mode in ("new", "terraform") and (not self.configuration_id or self.vpc_id):  # 스택 등록의 VPC 식별자 조건을 검사한다
             raise ValueError("Choose a configuration without an existing VPC")  # 스택 등록에서 ValueError을 호출부에 전달한다
         if self.vpc_mode == "existing" and not self.vpc_id:  # 스택 등록의 VPC 식별자 조건을 검사한다
@@ -120,7 +123,7 @@ def check_configuration(configuration_id: str, mode: VpcMode):  # 스택 등록�
 
 
 def vpc_registered(stacks, region: str, vpc_id: str, project_tag: str | None) -> bool:  # 스택 등록에서 vpc_registered 조건을 판정한다
-    return any(stack.vpc_mode != "terraform" and stack.region == region and (  # any 호출 결과를 반환한다
+    return any(stack.vpc_mode not in ("pending", "terraform") and stack.region == region and (  # any 호출 결과를 반환한다
         stack.vpc_id == vpc_id or (stack.vpc_id is None and stack.project == project_tag)  # 스택 등록 값과 기대값을 비교한다
     ) for stack in stacks)  # 스택 등록의 각 항목을 조건에 맞춰 변환한다
 
@@ -244,12 +247,36 @@ def register_stack(body: StackCreate, project_tag: str | None, vpc: dict | None 
             changes = choose_state(local_states(api_roots(registry)), registry, stack, existing, vpc)  # choose_state 호출 결과를 변경 목록 값으로 사용한다
             if changes:  # 변경 목록 조건에 따라 스택 등록 처리를 나눈다
                 stack = StackConfig.model_validate({**stack.model_dump(), **changes})  # model_validate 호출 결과를 스택 값으로 사용한다
-        if stack.configuration_id and not stack.state_source:  # stack.configuration_id 조건이 성립하지 않는 경우를 처리한다
+        if (stack.vpc_mode == "pending" or stack.configuration_id) and not stack.state_source:  # 선택할 폴더와 무관하게 스택별 빈 state는 한 번만 만든다
             initialize_state(registry, stack)  # 스택 등록에서 initialize_state를 호출한다
         web = load_web_stack_registry()  # load_web_stack_registry 호출 결과를 Web 값으로 사용한다
         web.stacks.append(stack)  # web.stacks에 항목을 추가한다
         write_runtime_json(registry, web.model_dump(mode="json", exclude_none=True))  # 스택 등록에서 write_runtime_json을 호출한다
     return stack  # 스택을 호출부에 반환한다
+
+
+@contextmanager  # 실행 접수가 실패하면 등록부를 승인 전 상태로 되돌린다
+def bind_first_configuration(target: TerraformTarget):  # 실행 잠금을 보유한 최초 승인 요청에서만 호출한다
+    with registry_lock() as registry:  # 이름 변경과 다른 스택 등록이 동시에 들어와도 최신 목록을 기준으로 쓴다
+        web = load_web_stack_registry()  # 다른 스택의 등록 정보와 기존 state는 변경하지 않는다
+        for index, stack in enumerate(web.stacks):  # 표시 이름이 아니라 등록 ID로 찾는다
+            if stack.stack_id != target.stack_id:  # 다른 스택의 폴더는 건드리지 않는다
+                continue  # 다음 등록 항목을 확인한다
+            if (stack.vpc_mode != "pending" or stack.configuration_id or stack.terraform_lineage != target.lineage  # 다른 요청이 먼저 연결하거나 state가 교체되면 중단한다
+                    or stack.region != target.region or stack.project != target.project):  # 계획한 리전과 프로젝트가 그대로인지 확인한다
+                break  # 오래된 승인으로 덮어쓰지 않는다
+            mode = "terraform" if target.terraform_only else "new"  # 사용자가 선택한 폴더의 서버 측 판정을 사용한다
+            check_configuration(target.configuration_id, mode)  # 승인 전에 폴더가 사라지거나 다른 유형으로 바뀌면 거부한다
+            web.stacks[index] = stack.model_copy(update={"vpc_mode": mode, "configuration_id": target.configuration_id})  # ID와 lineage를 보존한다
+            write_runtime_json(registry, web.model_dump(mode="json", exclude_none=True))  # 등록부만 원자적으로 교체한다
+            try:  # 실행 이력이 저장될 때까지 등록부 쓰기 잠금을 유지한다
+                yield  # 호출자가 작업을 접수한다
+            except BaseException:  # 접수 실패로 실행되지 않은 스택의 폴더를 고정하지 않는다
+                web.stacks[index] = stack  # 잠금을 획득할 때 읽은 이름과 상태 계보를 복원한다
+                write_runtime_json(registry, web.model_dump(mode="json", exclude_none=True))  # 다른 스택 정보는 그대로 둔다
+                raise  # 호출자에게 접수 실패를 전달한다
+            return  # 초기화나 state 복사는 필요 없다
+        raise registration_error(409, "STACK_CHANGED", "스택이 변경되었습니다. 새로고침 후 계획을 다시 확인하세요.")  # 오래된 화면에서의 승인을 거절한다
 
 
 def update_stack(stack_id: str, body: StackUpdate) -> StackConfig:  # 스택 등록에서 스택을 갱신한다

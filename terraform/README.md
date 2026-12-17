@@ -3,9 +3,11 @@
 ## 일반 Terraform 폴더 실행
 
 1. 관리 VM의 `terraform/` 바로 아래에 폴더를 하나 만드세요. 예를 들어 `terraform/my-lab/main.tf`가 있으면 목록에 `my-lab`이 나타납니다. 폴더 안에 `.tf`나 `.tf.json` 파일이 있어야 합니다. 필요한 입력은 같은 폴더의 `terraform.tfvars`나 `*.auto.tfvars`에 넣으세요.
-2. **운영 현황 → 스택 추가 → 일반 Terraform**에서 표시 이름과 리전을 정하고 폴더를 고른 뒤 **스택 생성**을 누르세요. 폴더를 나중에 추가했다면 창을 다시 열면 됩니다.
-3. **인프라 구성**을 누르면 Plan이 열립니다. 리소스와 작업을 확인하고 **승인하고 적용**을 누르면 검토한 Plan을 실행합니다. 출력값만 바뀌어도 변경 개수가 표시됩니다. 변경이 없으면 승인할 필요가 없습니다.
+2. **운영 현황 → 스택 추가**에서 표시 이름과 AWS 리전을 정하고 **스택 생성**을 누르세요.
+3. **인프라 구성**에서 폴더를 고르고 **계획 확인**을 누르세요. 폴더를 나중에 추가했다면 계획 창을 다시 여세요. 리소스와 작업을 확인하고 **승인하고 적용**을 누르면 검토한 Plan을 실행합니다. 출력값만 바뀌어도 변경 개수가 표시됩니다. 변경이 없으면 승인할 필요가 없습니다.
 4. 모두 정리하려면 **인프라 삭제**에서 스택과 폴더 이름을 확인한 뒤 **삭제 실행**을 누르세요. 마지막으로 적용한 구성으로 이 스택이 관리하는 리소스를 삭제합니다. 일반 스택에는 Albatross의 DB 백업과 S3 보존이 적용되지 않습니다.
+
+첫 계획을 승인할 때 선택한 폴더를 스택에 연결합니다. 승인 전에는 폴더를 바꿔 다시 계획할 수 있습니다. 이미 일반 폴더를 연결한 스택에서는 **인프라 구성**을 누르면 그 폴더의 계획을 바로 만듭니다.
 
 스택을 만들 때마다 별도 state를 준비합니다. 폴더에 있던 state는 가져오지 않습니다. 관리 중인 리소스를 변경할 때는 처음 만든 스택에서 다시 Plan을 확인하세요. 같은 코드를 여러 스택에 쓰면 AWS 리소스 이름이 겹칠 수 있습니다.
 
@@ -35,7 +37,11 @@
 
 이 문서는 `terraform/target-v2-amazon` 폴더를 처음 보는 분을 위한 안내서입니다. 개발 지식이 없어도 읽을 수 있게 썼습니다.
 
-**운영 현황 → 스택 추가 → 새 VPC**에서 팀 구성을 선택하세요. 팀 폴더는 `albatross-stack.json`에 `"vpc_modes": ["new"]`를 지정합니다. 새 VPC 구성은 `project`와 `aws_region`을 받으며 새 VPC에는 `Project` 태그를 붙입니다. 기존 VPC용 구성은 `albatross-stack.json`에 `"vpc_modes": ["existing"]`을 명시하고 `existing_vpc_id`를 받습니다. [기존 VPC 연결 예시](existing-vpc-security-group/main.tf) · [팀 설치 가이드](../docs/operations/team-install.md#4-같은-웹에서-aws-인프라-구성)
+관리 VM의 `AWS_REGION`은 새 스택의 기본 리전입니다. 값이 비어 있으면 `AWS_DEFAULT_REGION`을 쓰고 둘 다 없으면 서울(`ap-northeast-2`)을 먼저 표시합니다. 화면에서 고른 리전은 스택별로 저장합니다. 관리 VM의 `.env`는 그대로 둡니다.
+
+실행기는 각 스택의 리전을 `AWS_REGION`과 `AWS_DEFAULT_REGION`에 넣습니다. 일반 폴더에서 AWS 공급자에 리전을 직접 지정했다면 스택 리전과 일치하는지 확인하세요. `target-v2-amazon`과 `target-v2-ubuntu`는 `aws_region` 변수로도 이 값을 받습니다. 두 구성 모두 `zones` 기본값은 서울의 A·C 가용 영역입니다. 다른 리전을 쓸 때는 `zones`의 `availability_zone`도 해당 리전에 맞춰 주세요.
+
+새 스택의 **인프라 구성**에서 팀 폴더를 선택하세요. 팀 폴더는 `albatross-stack.json`에 `"vpc_modes": ["new"]`를 지정합니다. 새 VPC 구성은 `project`와 `aws_region`을 받으며 새 VPC에는 `Project` 태그를 붙입니다. 기존 VPC용 구성은 `albatross-stack.json`에 `"vpc_modes": ["existing"]`을 명시하고 `existing_vpc_id`를 받습니다. [기존 VPC 연결 예시](existing-vpc-security-group/main.tf) · [팀 설치 가이드](../docs/operations/team-install.md#4-같은-웹에서-aws-인프라-구성)
 
 ## 구성별 팀 공통 입력
 

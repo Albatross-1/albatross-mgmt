@@ -10,7 +10,7 @@ export type TerraformPlan = { /* 계획 검토에서 사용할 TerraformPlan 타
 } /* TerraformPlan의 처리 범위를 닫는다 */
 
 type Configuration = { id: string; label: string } /* 계획 검토에서 사용할 Configuration 타입을 정의한다 */
-export type TerraformConfigurations = { configurations: Configuration[]; active_configuration_id: string } /* 계획 검토에서 사용할 TerraformConfigurations 타입을 정의한다 */
+export type TerraformConfigurations = { configurations: Configuration[]; active_configuration_id: string | null } /* 계획 검토에서 사용할 TerraformConfigurations 타입을 정의한다 */
 export type TerraformConfigurationPlan = Omit<TerraformPlan, 'status'> & { /* 계획 검토에서 사용할 TerraformConfigurationPlan 타입을 정의한다 */
   configuration_id: string /* 구성 ID 항목에 대응하는 값을 지정한다 */
   status: TerraformPlan['status'] | 'no_changes' /* 상태 항목에 대응하는 값을 지정한다 */
@@ -49,11 +49,12 @@ export function canApprovePlan(plan: ReviewedPlan | undefined, now: number) { /*
   return Boolean(plan && plan.status === 'ready' && planDeadline(plan) > now) /* Boolean 호출 결과를 반환한다 */
 } /* canApprovePlan의 처리 범위를 닫는다 */
 
-export function activeConfiguration(catalog: TerraformConfigurations, boundId?: string | null) { /* 카탈로그, boundId를 받아 계획 검토의 activeConfiguration 작업을 처리한다 */
+export function activeConfiguration(catalog: TerraformConfigurations, boundId?: string | null, pending = false) { /* 카탈로그, boundId를 받아 계획 검토의 activeConfiguration 작업을 처리한다 */
   if (!Array.isArray(catalog.configurations) || !catalog.configurations.every((option) => /* Array.isArray 조건이 성립하지 않는 경우를 처리한다 */
     typeof option?.id === 'string' && option.id && typeof option.label === 'string' && option.label) /* 계획 검토 값과 기대값을 비교한다 */
     || new Set(catalog.configurations.map(({ id }) => id)).size !== catalog.configurations.length /* 앞 조건이 거짓이면 이 조건도 검사한다 */
     || catalog.configurations.length === 0) return undefined /* 앞 조건이 거짓이면 이 조건도 검사한다 */
+  if (pending) return catalog.active_configuration_id === null ? '' : undefined /* 미구성 스택은 첫 폴더를 자동 선택하지 않는다 */
   if (boundId !== undefined) { /* boundId 값이 있는지 확인한다 */
     return boundId && catalog.active_configuration_id === boundId && catalog.configurations.length === 1 /* 계획 검토의 조건 충족 여부를 반환한다 */
       && catalog.configurations[0].id === boundId ? boundId : undefined /* catalog.configurations 값이 있는지 확인한다 */

@@ -22,7 +22,7 @@ from .stack_state import api_roots, matches_vpc, owned_scope, state_root  # stac
 from .core.origin import OriginConfigurationError, operation_origin  # core.origin에서 OriginConfigurationError 등 2개 이름을 가져온다
 from .stacks import StackConfig, selected_stack, web_registry_path  # stacks에서 StackConfig 등 3개 이름을 가져온다
 from .terraform_backup_retention import RETAINED_BUCKET_VARIABLE  # terraform_backup_retention에서 RETAINED_BUCKET_VARIABLE를 가져온다
-from .terraform_configurations import ROOT_FILES, has_root_files, validate_backend, without_legacy_account_guard  # terraform_configurations에서 ROOT_FILES 등 4개 이름을 가져온다
+from .terraform_configurations import initial_folders, ROOT_FILES, has_root_files, validate_backend, without_legacy_account_guard  # terraform_configurations에서 ROOT_FILES 등 4개 이름을 가져온다
 from .terraform_runs import ACTIVE, RunStatus, TerraformEvent, TerraformRunDetail, TerraformRunStore  # terraform_runs에서 ACTIVE 등 5개 이름을 가져온다
 from .terraform_sandbox import sandbox_socket  # terraform_sandbox에서 sandbox_socket을 가져온다
 from .terraform_source_policy import EXTERNAL_VPC_RESOURCES  # terraform_source_policy에서 EXTERNAL_VPC_RESOURCES을 가져온다
@@ -56,7 +56,7 @@ from .terraform.apply import ApplyService  # terraform.apply에서 ApplyService�
 PLAN_TTL = timedelta(minutes=5)  # timedelta 호출 결과를 PLAN_TTL 값으로 사용한다
 
 
-def load_runner(stack: StackConfig) -> "TerraformExecutor":  # 선택한 스택에 등록된 Terraform 실행기만 불러온다
+def load_runner(stack: StackConfig, *, allow_pending: bool = False) -> "TerraformExecutor":  # 선택한 스택에 등록된 Terraform 실행기만 불러온다
     registry_file = os.getenv("MGMT_TERRAFORM_TARGETS_FILE")  # 등록 정보 파일을 MGMT_TERRAFORM_TARGETS_FILE에서 읽는다
     runtime_dir = os.getenv("MGMT_TERRAFORM_RUN_DIR")  # runtime_dir을 MGMT_TERRAFORM_RUN_DIR에서 읽는다
     executable = shutil.which("terraform")  # which 호출 결과를 executable 값으로 사용한다
@@ -69,7 +69,10 @@ def load_runner(stack: StackConfig) -> "TerraformExecutor":  # 선택한 스택�
         raise ExecutionError(str(exc)) from None  # Terraform 실행의 내부 예외 대신 호출부에 전달할 오류를 발생시킨다
     if stack.terraform_lineage:  # stack.terraform_lineage 조건에 따라 Terraform 실행 처리를 나눈다
         web_path = web_registry_path()  # web_registry_path 호출 결과를 Web 경로 값으로 사용한다
-        if not web_path or not stack.configuration_id:  # Web 경로 조건이 성립하지 않는 경우를 처리한다
+        pending = stack.vpc_mode == "pending"  # 아직 승인한 Terraform 폴더가 없는 스택이다
+        if pending and not allow_pending:  # 직접 적용, 삭제, 소스 수정 등은 첫 승인 전까지 허용하지 않는다
+            raise ExecutionError("configuration_required")  # 계획 경로에서만 폴더를 선택할 수 있다
+        if not web_path or (not pending and not stack.configuration_id):  # 관측 전용 기존 VPC는 계속 보호한다
             raise ExecutionError("stack_observation_only")  # Terraform 실행 처리를 중단하고 stack_observation_only 오류를 알린다
         root = (state_root(api_roots(web_path), stack.state_source) if stack.state_source  # 조건에 맞춰 루트를 선택한다
                 else web_path.parent / stack.stack_id)  # 앞의 조건이 맞지 않을 때 적용할 값을 선택한다
@@ -143,6 +146,13 @@ class TerraformExecutor(VariablePlans, ConfigurationSources, ConfigurationPlans,
         })  # __init__의 처리 범위를 닫는다
         self.environment.update(AWS_REGION=target.region, AWS_DEFAULT_REGION=target.region)  # self.environment을 갱신한다
 
+    def for_first_folder(self, name: str) -> "TerraformExecutor":  # 첫 Plan에 한정해 선택 폴더를 실행기에 연결한다
+        mode = initial_folders().get(name)  # 서버의 허용 목록에서 유형을 확인한다
+        if not self.target.pending or not mode:  # 기존 VPC 전용 폴더와 임의 경로는 제외한다
+            raise ExecutionError("configuration_not_found")  # 존재하지 않는 폴더로 실행하지 않는다
+        target = self.target.model_copy(update={"configuration_id": name, "terraform_only": mode == "terraform"})  # 스택 ID와 state 경로는 고정한다
+        return TerraformExecutor(target, self.runtime.parent, self.executable)  # 같은 실행 잠금과 lineage를 공유하고 등록 정보는 그대로 둔다
+
     def verified_state(self) -> StateFingerprint:  # 계정과 VPC 소유권을 대조하고 현재 state의 일련번호와 해시를 계산한다
         if not self.root.is_absolute() or self.root.resolve(strict=True) != self.root:  # self.root.is_absolute 값이 비교 기준과 일치하는지 확인한다
             raise ExecutionError("configuration_changed")  # Terraform 실행 처리를 중단하고 configuration_changed 오류를 알린다
@@ -159,6 +169,8 @@ class TerraformExecutor(VariablePlans, ConfigurationSources, ConfigurationPlans,
             version = json.loads(state)  # JSON을 해석해 버전을 얻는다
             serial = version["serial"]  # 지정한 위치에서 serial을 읽는다
             lineage = version["lineage"]  # 지정한 위치에서 lineage를 읽는다
+            if self.target.pending and (serial != 0 or version.get("resources") != [] or version.get("outputs") != {}):  # 새 스택은 생성 당시의 빈 상태에서만 출발한다
+                raise ExecutionError("state_changed")  # 외부에서 옮겨온 상태를 새 구성에 연결하지 않는다
             if self.target.bound_vpc_id:  # self.target.bound_vpc_id 조건에 따라 Terraform 실행 처리를 나눈다
                 scope = owned_scope(version)  # owned_scope 호출 결과를 범위 값으로 사용한다
                 if (scope.vpc_id, scope.region, scope.project, scope.account) != (  # Terraform 실행의 VPC 식별자 조건을 검사한다
@@ -214,8 +226,12 @@ class TerraformExecutor(VariablePlans, ConfigurationSources, ConfigurationPlans,
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # Terraform 실행에서 flock을 호출한다
             if (self.root / ".terraform.tfstate.lock.info").exists():  # self.root 조건에 따라 Terraform 실행 처리를 나눈다
                 raise ExecutionError("state_busy")  # Terraform 실행 처리를 중단하고 state_busy 오류를 알린다
-            if self.target.web_managed and selected_stack(self.target.stack_id).terraform_lineage != self.target.lineage:  # Terraform 실행의 스택 식별자 조건을 검사한다
-                raise ExecutionError("state_changed")  # Terraform 실행 처리를 중단하고 state_changed 오류를 알린다
+            if self.target.pending:  # 첫 승인을 기다리던 요청은 잠금을 얻은 뒤 등록 상태를 다시 본다
+                registered = selected_stack(self.target.stack_id)  # 실행 잠금을 획득한 뒤 등록부를 다시 읽는다
+                if (registered.terraform_lineage != self.target.lineage  # 다른 스택의 상태 파일을 쓰지 않는다
+                        or registered.vpc_mode != "pending" or registered.region != self.target.region  # 대기 중 다른 요청이 연결한 스택을 덮어쓰지 않는다
+                        or registered.project != self.target.project):  # 다른 프로젝트의 진행 요청도 거부한다
+                    raise ExecutionError("state_changed")  # Terraform 실행 처리를 중단하고 state_changed 오류를 알린다
         except BlockingIOError:  # Terraform 실행에서 BlockingIOError을 받아 처리한다
             lock.close()  # 잠금을 닫는다
             raise ExecutionError("state_busy") from None  # Terraform 실행 처리를 중단하고 state_busy 오류를 알린다
