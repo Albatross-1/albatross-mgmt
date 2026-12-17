@@ -47,6 +47,7 @@ from .terraform.contracts import (  # terraform.contracts 모듈에서 Terraform
     write_runtime_json,  # write_runtime_json을 관련 항목에 포함한다
     error_code,  # 오류 코드를 관련 항목에 포함한다
 )  # Terraform 실행의 인수 구성을 마친다
+from .terraform.local_exec_console import LocalExecConsole  # 하위 Ansible 출력의 공개 범위를 구분한다.
 from .terraform.variables import VariablePlans  # terraform.variables에서 VariablePlans을 가져온다
 from .terraform.configuration import ConfigurationSources  # terraform.configuration에서 ConfigurationSources을 가져온다
 from .terraform.plans import ConfigurationPlans  # terraform.plans에서 ConfigurationPlans을 가져온다
@@ -345,6 +346,8 @@ class TerraformExecutor(VariablePlans, ConfigurationSources, ConfigurationPlans,
                         console.publish(stream, line)  # Terraform 실행에서 publish을 호출한다
 
                 publisher = publish if failure == "destroy_failed" else console.publish  # publisher 값을 결정할 조건을 비교한다
+                if console and operation in {"apply", "destroy"}:  # Plan 본문과 show JSON은 기존 공개 제한을 지킨다.
+                    publisher = LocalExecConsole(console, publisher).publish  # 이번 명령의 하위 플레이북만 추적한다.
                 code = relay_command(command, publisher, **options)  # relay_command 호출 결과를 코드 값으로 사용한다
                 if code:  # 코드 조건에 따라 Terraform 실행 처리를 나눈다
                     if isolated and code == 125:  # isolated 값이 비교 기준과 일치하는지 확인한다

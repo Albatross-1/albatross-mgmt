@@ -8,6 +8,7 @@ import re  # 실행 콘솔에 필요한 re 모듈을 불러온다
 import sqlite3  # 실행 콘솔에 필요한 sqlite3 모듈을 불러온다
 import subprocess  # 실행 콘솔에 필요한 subprocess 모듈을 불러온다
 import sys  # 실행 콘솔에 필요한 sys 모듈을 불러온다
+from collections.abc import Callable  # 출력 경로마다 민감값을 가리는 함수를 받는다.
 from concurrent.futures import ThreadPoolExecutor  # concurrent.futures에서 ThreadPoolExecutor을 가져온다
 from contextlib import closing  # contextlib에서 closing을 가져온다
 from datetime import UTC, datetime  # datetime에서 UTC, datetime를 가져온다
@@ -30,11 +31,14 @@ TF_RESOURCE = re.compile(  # TF_RESOURCE 검사에 쓸 정규식을 미리 컴�
 )  # 실행 콘솔의 인수 구성을 마친다
 ANSIBLE_RESULT = re.compile(r"(ok|changed|skipping|fatal|failed): \[([\w.-]{1,96})\](?:.*)")  # Ansible 결과 검사에 쓸 정규식을 미리 컴파일한다
 ANSIBLE_TOTALS = re.compile(r"([\w.-]{1,96})\s+: ((?:(?:ok|changed|unreachable|failed|skipped|rescued|ignored)=\d+\s*)+)")  # ANSIBLE_TOTALS 검사에 쓸 정규식을 미리 컴파일한다
-SENSITIVE_FIELD = re.compile(  # SENSITIVE_FIELD 검사에 쓸 정규식을 미리 컴파일한다
-    r"""(?i)\b[\w.-]*(?:password|passwd|secret|token|private[_-]?key|access[_-]?key|authorization|credential)"""  # 비밀번호를 실행 콘솔 처리에 사용한다
-    r"""[\w.-]*["']?\s*[:=]\s*|--(?:password|token|private-key|secret-key)(?:\s+|=)"""  # 비밀번호를 실행 콘솔 처리에 사용한다
-)  # 실행 콘솔의 인수 구성을 마친다
-CREDENTIAL_IN_URL = re.compile(r"(?<=://)[^/\s@]+@")  # CREDENTIAL_IN_URL 검사에 쓸 정규식을 미리 컴파일한다
+SENSITIVE_FIELD = re.compile(  # 출력 형식에 따라 JSON, 셸 변수, 명령 옵션을 모두 확인한다.
+    r"""\b[\w.-]*(?:password|passwd|secret|token|private[_-]?key|access[_-]?key|api[_-]?key|"""
+    r"""auth[_-]?key|ansible_(?:ssh_|become_)?pass|authorization|credential|cookie)[\w.-]*"""
+    r"""(?:\\*["'])?\s*[:=]\s*|"""
+    r"""--(?:password|token|private-key|secret-key|api-key|auth-?key|extra-vars)(?:\s+|=|\\*["']\s*,\s*)""",
+    re.IGNORECASE,
+)
+CREDENTIAL_IN_URL = re.compile(r"""(?<=://)[^/\s?#"\x27]+@""")  # 사용자 정보에 @가 있어도 호스트 앞까지 가린다.
 AWS_ACCESS_KEY = re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b")  # AWS 접속 키 검사에 쓸 정규식을 미리 컴파일한다
 BEARER = re.compile(r"(?i)\b(?:bearer|basic)\s+[a-zA-Z0-9._~+/=-]{8,}")  # BEARER 검사에 쓸 정규식을 미리 컴파일한다
 PRIVATE_KEY_START = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")  # 사설 키 시작 검사에 쓸 정규식을 미리 컴파일한다
@@ -182,7 +186,9 @@ class DashboardConsole:  # 실행 콘솔 관련 데이터와 동작을 Dashboard
             self.unavailable = True  # unavailable를 참으로 설정한다
             print("Could not write the dashboard console spool.", file=sys.stderr)  # 실행 콘솔에서 print을 호출한다
 
-    def terminal_line(self, stream: str, line: str) -> str | None:  # 실행 콘솔의 terminal_line 결과를 str | None 형식으로 반환한다
+    def terminal_line(self, stream: str, line: str, *,
+                      mask_fields: Callable[[str], str] | None = None) -> str | None:
+        """출력별 개인키 본문을 건너뛰고 콘솔에 보낼 한 줄을 정리한다."""
         text = ANSI.sub("", line).rstrip("\r\n")  # sub 호출 결과를 문자열 값으로 사용한다
         if stream in self.private_key_streams:  # 스트림 조건에 따라 실행 콘솔 처리를 나눈다
             if PRIVATE_KEY_END.search(text):  # PRIVATE_KEY_END.search 조건에 따라 실행 콘솔 처리를 나눈다
@@ -192,10 +198,12 @@ class DashboardConsole:  # 실행 콘솔 관련 데이터와 동작을 Dashboard
             if not PRIVATE_KEY_END.search(text):  # PRIVATE_KEY_END.search 조건이 성립하지 않는 경우를 처리한다
                 self.private_key_streams.add(stream)  # self.private_key_streams에 항목을 추가한다
             return "[민감값 가림]"  # 실행 콘솔 처리 결과를 호출부에 반환한다
-        if self.tool == "terraform" and TF_SOURCE_EXCERPT.match(text):  # self.tool 값이 비교 기준과 일치하는지 확인한다
+        if self.tool == "terraform" and stream == "stderr" and TF_SOURCE_EXCERPT.match(text):  # self.tool 값이 비교 기준과 일치하는지 확인한다
             # A diagnostic can quote local tfvars verbatim. Keep its filename and message.
             return None  # 실행 콘솔 결과가 없음을 반환한다
-        if secret := SENSITIVE_FIELD.search(text):  # 비밀 값 조건에 따라 실행 콘솔 처리를 나눈다
+        if mask_fields is not None:  # local-exec는 같은 줄의 공개 가능한 JSON 결과도 남긴다.
+            text = mask_fields(text)
+        elif secret := SENSITIVE_FIELD.search(text):  # 비밀 값 조건에 따라 실행 콘솔 처리를 나눈다
             text = text[:secret.end()] + "[민감값 가림]"  # 실행 콘솔의 문자열을 정한다
         text = CREDENTIAL_IN_URL.sub("[민감값 가림]@", text)  # sub 호출 결과를 문자열 값으로 사용한다
         text = AWS_ACCESS_KEY.sub("[민감값 가림]", text)  # sub 호출 결과를 문자열 값으로 사용한다
