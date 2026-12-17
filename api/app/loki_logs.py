@@ -18,13 +18,14 @@ LOOKBACK_SECONDS = 30 * 60  # Loki 로그의 LOOKBACK_SECONDS을 정한다
 NANOSECONDS = 1_000_000_000  # Loki 로그의 NANOSECONDS을 정한다
 LogStatus = Literal["observed", "preparing", "unavailable", "permission_denied", "not_monitored"]  # 지정한 위치에서 로그 상태를 읽는다
 
-# Match the request field of Nginx combined and Uvicorn access logs, not referrers or tracebacks.
-# These expressions also run in Loki (RE2), before its line limit.
-ACCESS_PREFIX = r'^(message=")?(\S+ \S+ \S+ \[[^]]+\] |(INFO:\s+)?\S+ - )"'  # Loki 로그의 접속 접두사를 정한다
-SUCCESSFUL_CHECK = re.compile(  # SUCCESSFUL_CHECK 검사에 쓸 정규식을 미리 컴파일한다
-    ACCESS_PREFIX + r'(GET|HEAD) /(healthz|nginx_status|api/v1/utils/(health-check|db-readiness))/?'  # 접속 접두사를 Loki 로그 처리에 사용한다
-    r'(\?[^ "\s]*)? HTTP/[0-9.]+" 2[0-9]{2}(\s|$)'  # HTTP을 Loki 로그 처리에 사용한다
-)  # Loki 로그의 인수 구성을 마친다
+# Loki(RE2)와 API가 같은 요청 필드를 판별한다. 로그 본문은 그대로 둔다.
+ACCESS_QUOTE = r'\\?"'  # 원본의 큰따옴표와 Telegraf가 역슬래시를 붙인 큰따옴표를 모두 읽는다.
+ACCESS_PREFIX = r'^(message=")?(\S+ \S+ \S+ \[[^]]+\] |(INFO:\s+)?\S+ - )' + ACCESS_QUOTE  # Nginx와 Uvicorn의 요청 시작
+ACCESS_STATUS_PREFIX = r'(\?[^"\s]*)? HTTP/[0-9]+(\.[0-9]+)?' + ACCESS_QUOTE + ' '  # 쿼리와 HTTP 버전 뒤에 상태 코드가 온다.
+SUCCESSFUL_CHECK = re.compile(  # 최근 200줄을 고르기 전에 Loki에서 정상 응답만 제외한다.
+    ACCESS_PREFIX + r'(GET|HEAD) /(healthz|nginx_status|api/v1/utils/(health-check|db-readiness))/?'  # 점검 경로 네 개만 허용한다.
+    + ACCESS_STATUS_PREFIX + r'2[0-9]{2}(\s|$)'  # 리다이렉트와 실패 응답은 남긴다.
+)
 
 
 class NodeLogs(BaseModel):  # Loki 로그 요청이나 응답에서 NodeLogs을 검증할 기준을 정한다

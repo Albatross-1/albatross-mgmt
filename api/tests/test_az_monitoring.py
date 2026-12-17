@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import socketserver
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler
@@ -304,6 +305,78 @@ class AzMonitoringTests(TestCase):
             parameters = parse_qs(server.calls[-1].query)
             self.assertIn(" !~ ", parameters["query"][0])
             self.assertEqual(parameters["limit"], ["200"])
+
+    def test_telegraf_quotes_filter_at_loki_and_preserve_failures_in_api(self):
+        self.add_monitors()
+        self.inventory.return_value[1].append(instance("i-web", ZONE_A, role="web"))
+        server = self.server(ZONE_A, loki=True)
+        self.publish(loki=True)
+        stamp = str(int(datetime.now(UTC).timestamp() * 1_000_000_000) - 1_000_000)
+        for node, unit, prefix, path, other in (
+            ("i-web", "nginx.access", "127.0.0.1 - - [17/Dec/2026:19:48:30 +0900]", "/healthz", "/nginx_status"),
+            ("i-a", "fastapi.service", "10.0.0.1:5000 - - [2026-12-17 19:48:30.123+09:00]",
+             "/api/v1/utils/health-check/", "/api/v1/utils/db-readiness/"),
+        ):
+            with self.subTest(unit=unit):
+                messages = [
+                    rf'{prefix} \"GET {path} HTTP/1.1\" 200 3 \"-\" \"Telegraf/1.41.0\"',
+                    rf'{prefix} \"HEAD {other}?probe=1 HTTP/2\" 204 -',
+                    rf'{prefix} \"GET {path} HTTP/1.1\" 301 redirect',
+                    rf'{prefix} \"GET {path} HTTP/1.1\" 401 unauthorized',
+                    rf'{prefix} \"HEAD {other} HTTP/2\" 503 unavailable',
+                    rf'{prefix} \"POST {path} HTTP/1.1\" 200 OK',
+                    rf'{prefix} \"GET /?from={path} HTTP/1.1\" 200 OK',
+                    rf'error while handling \"GET {path} HTTP/1.1\" 200',
+                ]
+                raw = [f'message="{line}" ' for line in messages]
+                server.streams = [{"stream": {"instance_id": node, "unit": unit, "collector": "albatross-telegraf"},
+                                   "values": [[stamp, line] for line in raw]}]
+                url = f"/api/stacks/amazon/nodes/{node}/logs"
+                full = self.client.get(url + "?include_health=true").json()["sources"][0]["lines"]
+                self.assertEqual([row["message"] for row in full], messages)
+                filtered = self.client.get(url + "?include_health=false").json()["sources"][0]["lines"]
+                self.assertEqual(filtered, full[2:])
+                # 모의 Loki는 모든 줄을 돌려주므로, 실제로 보낸 LogQL도 원본 수집 형식에 대조한다.
+                query = parse_qs(server.calls[-1].query)["query"][0]
+                exclude = re.compile(json.loads(query.split(" !~ ")[1]))
+                self.assertEqual([line for line in raw if not exclude.search(line)], raw[2:])
+
+    def test_telegraf_quotes_count_business_requests_and_exclude_probe_agents(self):
+        self.add_monitors()
+        self.inventory.return_value[1].append(instance("i-web", ZONE_A, role="web"))
+        a = self.server(ZONE_A, loki=True)
+        self.server(ZONE_C, loki=True)
+        self.publish(loki=True)
+        stamp = str(int(datetime.now(UTC).timestamp() * 1_000_000_000) - 1_000_000)
+
+        def stream(node, unit, requests):
+            return {"stream": {"instance_id": node, "unit": unit, "collector": "albatross-telegraf"},
+                    "values": [[stamp, rf'message="127.0.0.1 - - [now] \"{path} HTTP/1.1\" {code} 3 \"-\" \"{agent}\"" ']
+                               for path, code, agent in requests]}
+
+        a.streams = [
+            stream("i-web", "nginx.access", [
+                ("GET /", 200, "Mozilla/5.0"), ("GET /items?view=list", 304, "Mozilla/5.0"),
+                ("GET /", 200, "ELB-HealthChecker/2.0"), ("GET /", 200, "kube-probe/1.0"),
+                ("GET /", 200, "Amazon-Route53-Health-Check-Service/1.0"),
+                ("GET /healthz", 200, "curl"), ("GET /style.css", 200, "Mozilla/5.0"),
+            ]),
+            stream("i-a", "fastapi.service", [
+                ("GET /api/v1/items/?skip=0", 200, "Mozilla/5.0"), ("POST /api/v1/items/", 201, "Mozilla/5.0"),
+                ("POST /api/v1/login/access-token", 401, "Mozilla/5.0"),
+                ("GET /api/v1/utils/db-readiness/", 503, "curl"),
+            ]),
+        ]
+        response = self.client.get("/api/stacks/amazon/request-activity").json()
+        counts = {row["node_id"]: (row["succeeded"], row["total"]) for row in response["nodes"]}
+        self.assertEqual(counts["i-web"], (2, 2))
+        self.assertEqual(counts["i-a"], (2, 3))
+        query = parse_qs(a.calls[-1].query)["query"][0]
+        include, exclude = map(json.loads, query.split(" |~ ")[1].split(" !~ "))
+        for item, expected in zip(a.streams, (2, 3)):
+            raw = [line for _, line in item["values"]]
+            selected = [line for line in raw if re.search(include, line) and not re.search(exclude, line)]
+            self.assertEqual(selected, raw[:expected])
 
     def test_request_activity_separates_page_and_api_filters_node_and_returns_no_log_text(self):
         self.add_monitors()

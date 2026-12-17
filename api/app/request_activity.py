@@ -8,7 +8,9 @@ from pydantic import BaseModel  # pydantic에서 BaseModel을 가져온다
 
 from .az_monitoring import AzMonitoring, QUERY_ERRORS, query_error  # az_monitoring에서 AzMonitoring 등 3개 이름을 가져온다
 from .inventory import Instance  # inventory에서 Instance를 가져온다
-from .loki_logs import ACCESS_PREFIX, NANOSECONDS, LogStatus, loki_route, query_entries  # loki_logs에서 ACCESS_PREFIX 등 5개 이름을 가져온다
+from .loki_logs import (  # 필터와 요청 집계가 같은 접속 로그 형식을 사용한다.
+    ACCESS_PREFIX, ACCESS_QUOTE, ACCESS_STATUS_PREFIX, NANOSECONDS, LogStatus, loki_route, query_entries,
+)
 
 WINDOW_SECONDS = 300  # 사용자 요청 집계의 WINDOW_SECONDS을 정한다
 ZONE_LIMIT = 1000  # 사용자 요청 집계의 영역 한도를 정한다
@@ -18,14 +20,17 @@ PAGE = r'GET /((login|items|admin|signup|settings|recover-password|reset-passwor
 ITEM_ID = r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}'  # 사용자 요청 집계의 항목 ID를 정한다
 BUSINESS = (r'(POST /api/v1/(login/access-token|users/signup|items)|GET /api/v1/items'  # 사용자 요청 집계의 BUSINESS을 정한다
             r'|(GET|PUT|DELETE) /api/v1/items/' + ITEM_ID + r')/?')  # GET을 사용자 요청 집계 처리에 사용한다
-RESULT = r'(\?[^ "\s]*)? HTTP/[0-9.]+" (?P<status>[1-5][0-9]{2})(\s|$)'  # 사용자 요청 집계의 결과를 정한다
+RESULT = ACCESS_STATUS_PREFIX + r'(?P<status>[1-5][0-9]{2})(\s|$)'  # 성공과 실패를 모두 집계한다.
 REQUESTS = {  # 사용자 요청 집계의 요청 목록을 정한다
     ("web", "nginx.access"): re.compile(ACCESS_PREFIX + PAGE + RESULT),  # Web를 사용자 요청 집계 처리에 사용한다
     ("api", "fastapi.service"): re.compile(ACCESS_PREFIX + BUSINESS + RESULT),  # API를 사용자 요청 집계 처리에 사용한다
 }  # 사용자 요청 집계의 처리 범위를 닫는다
 # Filter before the Loki limit so frequent checks and static assets cannot crowd out business requests.
 # An ALB can also probe a page such as "/" if its health path has been customized.
-PROBE_AGENT = re.compile(r' "(ELB-HealthChecker|Amazon-Route53-Health-Check-Service|kube-probe)/[^"]*"(" )?$')  # PROBE_AGENT 검사에 쓸 정규식을 미리 컴파일한다
+PROBE_AGENT = re.compile(  # 검사 경로가 첫 페이지여도 모니터링 요청은 집계에서 뺀다.
+    ' ' + ACCESS_QUOTE + r'(ELB-HealthChecker|Amazon-Route53-Health-Check-Service|kube-probe)/[^"]*'  # 마지막 User-Agent 필드
+    + ACCESS_QUOTE + r'(" )?$'  # Telegraf의 바깥쪽 따옴표까지 고려한다.
+)
 ACTIVITY_FILTER = (" |~ " + json.dumps(ACCESS_PREFIX + "(" + PAGE + "|" + BUSINESS + ")" + RESULT)  # ACTIVITY_FILTER을 JSON 문자열로 직렬화한다
                    + " !~ " + json.dumps(PROBE_AGENT.pattern))  # json을 사용자 요청 집계 처리에 사용한다
 

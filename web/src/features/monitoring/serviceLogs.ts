@@ -44,7 +44,8 @@ export function mergeServiceLogHistory(history: ServiceLogHistory, sources: Serv
 } /* mergeServiceLogHistory의 처리 범위를 닫는다 */
 
 const probePaths = new Set(['/healthz', '/nginx_status', '/api/v1/utils/health-check', '/api/v1/utils/db-readiness']) /* 응답 검사 경로 목록 항목의 중복을 없앤다 */
-const probeAccessLine = /^(?:\S+ \S+ \S+ \[[^\]\r\n]+\] |(?:INFO:\s+)?\S+ - )"(?:GET|HEAD) (\S+) HTTP\/\d+(?:\.\d+)?" 2\d{2}(?=\s|$)/ /* 로그 필터의 응답 검사 접속 한 줄을 정한다 */
+// 구 API가 반환하는 일반 따옴표와 Telegraf의 \" 표기를 모두 인식하고 원문은 바꾸지 않는다.
+const probeAccessLine = /^(?:message=")?(?:\S+ \S+ \S+ \[[^\]\r\n]+\] |(?:INFO:\s+)?\S+ - )\\?"(?:GET|HEAD) (\S+) HTTP\/\d+(?:\.\d+)?\\?" 2\d{2}(?=\s|$)/
 
 export function withoutSuccessfulHealthChecks(sources: ServiceLogSource[]): ServiceLogSource[] { /* sources을 받아 로그 필터의 withoutSuccessfulHealthChecks 작업을 처리한다 */
   return sources.map((source) => ({ /* map 호출 결과를 반환한다 */
