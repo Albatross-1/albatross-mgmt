@@ -1,0 +1,137 @@
+/* 파일 편집창의 폭은 유지하고 기존 VPC를 고르는 창에만 적용한다. */
+.console-source-dialog.console-vpc-dialog {
+  inline-size: min(640px, calc(100% - 24px));
+  color-scheme: light;
+}
+
+.console-vpc-dialog .console-stack-fields { gap: 12px; }
+.console-vpc-dialog .console-stack-fields-identity { gap: 12px; }
+.console-vpc-dialog .console-stack-field { min-inline-size: 0; }
+.console-vpc-dialog .console-stack-field :is(input, select) {
+  inline-size: 100%;
+  min-block-size: 44px;
+  padding-inline: 12px;
+}
+
+.console-vpc-choices {
+  --list-height: clamp(10rem, 100dvh - 22rem, 22.5rem);
+  min-inline-size: 0;
+}
+
+.console-vpc-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 650;
+}
+
+.console-vpc-heading .ops-button { padding-inline: 8px; }
+
+/* 스크롤 영역이 좁아져도 각 행은 여러 줄의 내용과 여백을 모두 담아야 한다. */
+.console-vpc-results {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  gap: 8px;
+  max-block-size: var(--list-height);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 4px;
+}
+
+.console-vpc-option {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  grid-template-areas: "radio name state" "radio meta state";
+  align-items: center;
+  gap: 2px 12px;
+  min-block-size: 48px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.console-vpc-option input {
+  grid-area: radio;
+  margin: 0;
+  inline-size: 16px;
+  block-size: 16px;
+  accent-color: var(--blue);
+  cursor: inherit;
+}
+
+.console-vpc-option strong {
+  grid-area: name;
+  font-size: .9375rem;
+  line-height: 1.4;
+}
+
+.console-vpc-meta {
+  grid-area: meta;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
+  color: var(--muted);
+  font-size: .8125rem;
+  line-height: 1.4;
+}
+
+.console-vpc-linked {
+  grid-area: state;
+  white-space: nowrap;
+  font-size: .8125rem;
+  font-weight: 600;
+}
+
+@media (hover: hover) {
+  .console-vpc-option:has(input:enabled:not(:checked)):hover { border-color: var(--blue-border); }
+}
+.console-vpc-option:has(input:checked) { border-color: var(--blue); background: var(--blue-bg); }
+.console-vpc-option:has(input:focus-visible) { outline: 2px solid var(--blue); outline-offset: -2px; }
+.console-vpc-option:has(input[disabled]) { color: var(--muted); background: var(--surface-soft); cursor: default; }
+
+/* 조회가 끝날 때까지 기본 다섯 행의 공간을 확보한다. */
+.console-vpc-choices > .panel-loading-rows {
+  grid-auto-rows: calc(2.45rem + 24px);
+  align-content: start;
+  gap: 8px;
+  max-block-size: var(--list-height);
+  overflow: hidden;
+}
+
+.console-vpc-choices > p {
+  display: grid;
+  place-items: center;
+  min-block-size: min(var(--list-height), 12rem);
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.console-vpc-dialog .inventory-actions {
+  padding-block-start: 16px;
+  border-block-start: 1px solid var(--line);
+}
+
+@container (max-width: 480px) {
+  .console-vpc-dialog .console-stack-fields-identity { grid-template-columns: minmax(0, 1fr); }
+  .console-vpc-choices { --list-height: clamp(8rem, 100dvh - 27rem, 22.5rem); }
+  .console-vpc-option {
+    grid-template-areas: "radio name state" "radio meta meta";
+    column-gap: 8px;
+    padding-inline: 8px;
+  }
+}
+
+/* 가로로 돌린 휴대폰에서는 목록을 스크롤하는 동안 입력란과 연결 버튼을 남긴다. */
+@media (max-height: 500px) and (min-width: 544px) {
+  .console-vpc-choices { --list-height: clamp(4.25rem, 100dvh - 17.5rem, 12rem); }
+  .console-vpc-dialog .console-source-header { padding-block: 8px; }
+  .console-vpc-dialog .console-source-body { padding-block: 8px; gap: 8px; }
+  .console-vpc-dialog .console-stack-fields { gap: 4px; }
+  .console-vpc-dialog .inventory-actions { padding-block-start: 8px; }
+}
