@@ -26,11 +26,19 @@ def mask_ansible_fields(text: str) -> str:
     while field := SENSITIVE_FIELD.search(text, start):
         parts.append(text[start:field.end()])
         value = QUOTED.match(text, field.end())
-        if not value:  # 공백이 섞인 비밀번호나 잘린 값의 끝은 추측하지 않는다.
-            return "".join(parts) + MASK
-        quote = text[field.end()]
-        parts.append(quote + MASK + quote)
-        start = value.end()
+        if value:
+            quote = text[field.end()]
+            parts.append(quote + MASK + quote)
+            start = value.end()
+            continue
+        # "cmd": "실행 명령 --token 값"과 같은 결과에서 다음 필드까지 가리지 않는다.
+        parts.append(MASK)
+        outer = next((item for item in QUOTED.finditer(text, start)
+                      if item.start() < field.start() and field.end() < item.end()), None)
+        if not outer:  # 공백이 섞이거나 잘린 값은 끝을 추측하지 않는다.
+            return "".join(parts)
+        parts.append(text[outer.end() - 1])
+        start = outer.end()
     return "".join(parts) + text[start:]
 
 

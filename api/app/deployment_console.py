@@ -34,10 +34,11 @@ ANSIBLE_TOTALS = re.compile(r"([\w.-]{1,96})\s+: ((?:(?:ok|changed|unreachable|f
 SENSITIVE_FIELD = re.compile(  # 출력 형식에 따라 JSON, 셸 변수, 명령 옵션을 모두 확인한다.
     r"""\b[\w.-]*(?:password|passwd|secret|token|private[_-]?key|access[_-]?key|api[_-]?key|"""
     r"""auth[_-]?key|ansible_(?:ssh_|become_)?pass|authorization|credential|cookie)[\w.-]*"""
-    r"""(?:\\*["'])?\s*[:=]\s*|--(?:password|token|private-key|secret-key|api-key|auth-key|extra-vars)(?:\s+|=)""",
+    r"""(?:\\*["'])?\s*[:=]\s*|"""
+    r"""--(?:password|token|private-key|secret-key|api-key|auth-?key|extra-vars)(?:\s+|=|["']\s*,\s*)""",
     re.IGNORECASE,
 )
-CREDENTIAL_IN_URL = re.compile(r"(?<=://)[^/\s@]+@")  # CREDENTIAL_IN_URL 검사에 쓸 정규식을 미리 컴파일한다
+CREDENTIAL_IN_URL = re.compile(r"""(?<=://)[^/\s?#"\x27]+@""")  # 사용자 정보에 @가 있어도 호스트 앞까지 가린다.
 AWS_ACCESS_KEY = re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b")  # AWS 접속 키 검사에 쓸 정규식을 미리 컴파일한다
 BEARER = re.compile(r"(?i)\b(?:bearer|basic)\s+[a-zA-Z0-9._~+/=-]{8,}")  # BEARER 검사에 쓸 정규식을 미리 컴파일한다
 PRIVATE_KEY_START = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")  # 사설 키 시작 검사에 쓸 정규식을 미리 컴파일한다

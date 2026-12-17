@@ -130,6 +130,23 @@ class LocalExecConsoleTests(TestCase):
         self.assertNotIn("hidden", str(text))
         self.assertEqual(text[-3:], ["local-exec: exit status 3", "missing file", "permission denied"])
 
+    def test_ansible_command_arguments_and_inline_message_keep_other_result_fields(self):
+        prefix = "terraform_data.node (local-exec): "
+        text = self.emit(
+            prefix + "TASK [test] *****",
+            prefix + 'fatal: [node] => {"cmd": ["cloudflared", "--token", "hidden-cloud"], "rc": 1}',
+            prefix + "changed: [node] => {'cmd': ['tailscale', '--authkey', 'hidden-tail'], 'rc': 0}",
+            prefix + '    "msg": "password=hidden-word", "detail": "timeout", "token": "hidden-next"',
+            prefix + '    "msg": "https://user:hidden@hidden@example.test/log", "result": "ok"',
+            prefix + '    "cmd": "tailscale up --authkey hidden-key", "rc": 2',
+        )
+        self.assertNotIn("hidden", str(text))
+        self.assertIn('"rc": 1', text[1])
+        self.assertIn("'rc': 0", text[2])
+        self.assertIn('"detail": "timeout"', text[3])
+        self.assertIn('@example.test/log", "result": "ok"', text[4])
+        self.assertIn('"rc": 2', text[5])
+
     def test_wrapped_values_quotes_and_long_messages(self):
         prefix = 'module.db[0].terraform_data.setup (local-exec): '
         message = "설치 결과 " + "x" * 600
