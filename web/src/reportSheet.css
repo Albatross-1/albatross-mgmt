@@ -1,436 +1,436 @@
-.report-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  justify-content: space-between;
-  gap: 12px;
-}
-.report-toolbar .report-select { display: grid; gap: 5px; max-width: 100%; font-size: .8125rem; color: var(--muted); }
-.report-toolbar .form-control { min-height: 44px; width: min(100%, 460px); }
-.report-toolbar .ops-button { min-height: 44px; }
-.report-toolbar.report-controls {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px 20px;
-  padding: 16px 20px;
-}
-.report-controls .report-select { min-width: 0; gap: 8px; }
-.report-select-heading { display: flex; gap: 8px; align-items: center; font-weight: 620; color: var(--ink); font-size: .9375rem; }
-.report-select-heading svg { color: var(--blue-dark); }
-.report-select-heading small { color: var(--muted); font-weight: 450; font-variant-numeric: tabular-nums; }
-.report-controls select { text-overflow: ellipsis; }
-.report-options { display: grid; grid-template-columns: repeat(2, minmax(124px, auto)) minmax(156px, auto); gap: 8px; }
-.report-options > :nth-child(n+4) { grid-column: 1 / -1; }
-.report-options-loading i { display: block; min-height: 44px; background: var(--raised); border-radius: 99px; }
-.report-no-results { display: grid; min-height: 14rem; align-content: center; justify-items: center; gap: 10px; font-size: .9375rem; }
-.report-no-results svg { color: var(--muted); }
-.report-no-results a { padding: 10px; }
-.report-read-error { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: .875rem; color: var(--bad); overflow-wrap: anywhere; }
-@media (max-width: 860px) {
-  .report-toolbar.report-controls { grid-template-columns: minmax(0, 1fr); padding: 14px; }
-  .report-controls .form-control { width: 100%; }
-  .report-options { grid-template-columns: 1fr 1fr 1.3fr; }
-}
-@media (max-width: 530px) {
-  .report-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .report-options .ops-button { --bs-btn-padding-x: 6px; --bs-btn-gap: 5px; }
-  .report-options > :nth-child(3) { grid-column: 1 / -1; }
-}
-.report-file {
-  overflow: hidden;
-  min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--paper);
-}
-.report-cover {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: center;
-  gap: 16px 28px;
-  padding: 22px 24px;
-  border-bottom: 1px solid var(--line);
-  background: var(--surface-soft);
-}
-.report-cover-label, .report-cover-meta, .report-edition dt, .report-list-head span {
-  color: var(--muted);
-  font-size: .8125rem;
-}
-.report-cover-label, .report-cover-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
-.report-cover-label span { color: var(--blue-dark); }
-.report-cover h2 { margin: 5px 0 7px; font-size: clamp(1.4rem, 3vw, 2rem); font-weight: 600; overflow-wrap: anywhere; }
-.report-cover-meta span { padding-left: 10px; border-left: 1px solid var(--line); }
-.report-edition dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 0; }
-.report-edition dd { margin: 3px 0 0; font-size: .8125rem; }
-.report-counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.report-counts-with-na { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-.report-count {
-  display: grid;
-  justify-items: start;
-  align-content: center;
-  gap: 2px;
-  padding: 13px 24px;
-  min-height: 78px;
-  color: var(--muted);
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  border-right: 1px solid var(--light-line);
-  background: var(--paper);
-  text-align: left;
-  font-size: .8125rem;
-}
-.report-count:last-child { border-right: 0; }
-.report-count strong { color: var(--ink); font-size: 1.55rem; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.15; }
-.report-count-pass strong { color: var(--good); }
-.report-count-fail strong { color: var(--bad); }
-.report-count:hover, .report-count[aria-pressed="true"] { background: var(--surface-soft); }
-.report-count[aria-pressed="true"] span { color: var(--blue-dark); text-decoration: underline; text-underline-offset: 3px; }
-.report-count:focus-visible, .report-sheets button:focus-visible { outline-offset: -3px; }
-.report-balance { display: flex; height: 4px; background: var(--raised); }
-.report-balance span { min-width: 0; }
-.report-balance .balance-pass { background: var(--good); }
-.report-balance .balance-fail { background: var(--bad); }
-.report-balance .balance-unknown { background: var(--line); }
-.report-balance .balance-not_applicable { background: var(--raised); }
-.report-sheets {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  padding: 0 12px;
-  border-bottom: 1px solid var(--line);
-}
-.report-sheets button {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 6px 12px;
-  min-height: 45px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--muted);
-  font-size: .875rem;
-  font-weight: 500;
-}
-.report-sheets button:hover { color: var(--ink); background: var(--surface-soft); }
-.report-sheets button[aria-pressed="true"] { color: var(--blue-dark); border-bottom-color: var(--blue); }
-.report-table-scroll { overflow: auto; }
-.report-table-scroll table { width: 100%; min-width: 575px; border-collapse: collapse; font-size: .875rem; }
-.report-table-scroll :is(th, td) { padding: 11px 18px; border-bottom: 1px solid var(--light-line); text-align: start; }
-.report-table-scroll thead { background: var(--surface-soft); color: var(--muted); }
-.report-summary-table :is(th, td):nth-child(n+3) { text-align: end; font-variant-numeric: tabular-nums; }
-.report-table-scroll th { font-weight: 600; }
-.report-inspector { min-width: 0; }
-.report-open-detail { display: inline-flex; align-items: center; gap: 2px; color: var(--blue-dark); font-weight: 550; }
-.report-list { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); padding: 16px; gap: 10px; }
-.report-list-filters { display: flex; gap: 8px; flex-wrap: wrap; color-scheme: only light; }
-.report-list-filters :is(input, select) { min-height: 44px; }
-.report-list-filters :is(.form-control, .form-select) {
-  color: var(--ink);
-  background-color: var(--paper);
-  border-radius: 8px;
-  font-size: .875rem;
-}
-.report-list-filters :is(.form-control, .form-select):not(:focus) { border-color: var(--line); }
-.report-list-filters .form-control { padding-left: 35px; }
-.report-list-filters .form-control::placeholder { color: var(--muted); opacity: 1; }
-.report-search { flex: 1 0 170px; min-width: 0; position: relative; }
-.report-search svg { position: absolute; top: 14px; left: 12px; color: var(--muted); pointer-events: none; }
-.report-list-head { display: flex; gap: 8px; align-items: center; min-height: 44px; }
-.report-list-head h3, .report-detail h3 { font-size: 1rem; font-weight: 600; }
-.report-list-head button { margin-left: auto; }
-.report-desktop-grid { min-width: 0; }
-.report-desktop-grid .ag-row { cursor: pointer; }
-.report-desktop-grid .ag-row.report-grid-active { background: var(--blue-bg); }
-.report-mobile-results { display: none; }
-body:has(dialog.report-detail[open]) { overflow: hidden; }
-dialog.report-detail {
-  --detail-padding: clamp(16px, 3vw, 32px);
-  color-scheme: only light;
-  inline-size: min(1040px, calc(100% - 36px));
-  max-width: none;
-  max-block-size: min(90dvh, 960px);
-  padding: 0;
-  overscroll-behavior: contain;
-  overflow: auto;
-  border-radius: 16px;
-  background: var(--paper);
-  color: var(--ink);
-  overflow-wrap: anywhere;
-}
-.report-detail-head { padding: 14px var(--detail-padding) 18px; background: var(--paper); border-bottom: 1px solid var(--line); }
-@media (min-height: 600px) and (min-width: 701px) {
-  .report-detail-head { position: sticky; top: 0; z-index: 1; }
-  dialog.report-detail { scroll-padding-block-start: 10rem; }
-}
-.report-detail-close.ops-button { margin-inline-start: auto; min-width: 44px; min-height: 44px; padding: 6px; }
-.report-detail-top, .report-detail-meta, .report-detail-footer {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-}
-.report-detail-top, .report-detail-footer { justify-content: space-between; }
-.report-detail-meta { flex: 1 1 10rem; min-inline-size: 0; }
-.report-control { color: var(--blue-dark); font-size: .875rem; font-weight: 600; white-space: normal; }
-.report-detail-head h3 { margin: 4px 0; font-size: clamp(1.125rem, 2vw, 1.45rem); line-height: 1.4; text-wrap: pretty; }
-.report-severity, .report-detail-asset, .report-detail-footer time { color: var(--muted); font-size: .8125rem; }
-.report-detail-asset { display: block; margin-block-start: 4px; }
-.report-reading { padding: 22px var(--detail-padding) 4px; }
-.report-more { margin-block: 18px 10px; font-size: .875rem; }
-.report-more summary { padding-block: 8px; cursor: pointer; color: var(--blue-dark); font-weight: 600; }
-.report-facts, .report-extra { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0; }
-.report-facts { gap: 15px; }
-.report-facts dt { display: flex; align-items: center; gap: 7px; color: var(--ink); font-size: .875rem; font-weight: 650; }
-.report-facts dt svg { color: var(--blue-dark); flex: none; }
-.report-facts .report-finding.bad dt { color: var(--bad); }
-.report-facts .report-finding.good dt { color: var(--good); }
-.report-facts .report-finding svg { color: currentColor; }
-.report-facts dd {
-  margin: 6px 0 0;
-  padding-inline-start: 23px;
-  color: var(--ink);
-  font-size: .95rem;
-  line-height: 1.65;
-  white-space: pre-wrap;
-  word-break: keep-all;
-}
-.report-extra {
-  margin-block-start: 15px;
-  gap: 8px;
-  padding: 12px;
-  background: var(--surface-soft);
-  border-radius: 8px;
-  font-size: .8125rem;
-}
-.report-extra > div { display: grid; grid-template-columns: 5.25em minmax(0, 1fr); gap: 8px; }
-.report-facts-after:not(:empty) { margin-block-start: 15px; }
+.report-toolbar { /* 보고서에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: flex; /* 보고서의 배치 방식을 지정한다 */
+  flex-wrap: wrap; /* 보고서의 항목 줄바꿈을 지정한다 */
+  align-items: end; /* 보고서의 교차축 정렬을 지정한다 */
+  justify-content: space-between; /* 보고서의 주축 정렬을 지정한다 */
+  gap: 12px; /* 보고서의 항목 간격을 지정한다 */
+} /* 보고서 스타일 적용 범위를 닫는다 */
+.report-toolbar .report-select { display: grid; gap: 5px; max-width: 100%; font-size: .8125rem; color: var(--muted); } /* 보고서의 배치 방식, 항목 간격, 3가지 추가 속성을 지정한다 */
+.report-toolbar .form-control { min-height: 44px; width: min(100%, 460px); } /* 보고서의 최소 높이, 너비를 지정한다 */
+.report-toolbar .ops-button { min-height: 44px; } /* 보고서의 최소 높이를 지정한다 */
+.report-toolbar.report-controls { /* 보고서에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: grid; /* 보고서의 배치 방식을 지정한다 */
+  grid-template-columns: minmax(0, 1fr) auto; /* 보고서의 열 너비를 지정한다 */
+  align-items: center; /* 보고서의 교차축 정렬을 지정한다 */
+  gap: 12px 20px; /* 보고서의 항목 간격을 지정한다 */
+  padding: 16px 20px; /* 보고서의 안쪽 여백을 지정한다 */
+} /* 보고서 스타일 적용 범위를 닫는다 */
+.report-controls .report-select { min-width: 0; gap: 8px; } /* 보고서의 최소 너비, 항목 간격을 지정한다 */
+.report-select-heading { display: flex; gap: 8px; align-items: center; font-weight: 620; color: var(--ink); font-size: .9375rem; } /* 보고서의 배치 방식, 항목 간격, 4가지 추가 속성을 지정한다 */
+.report-select-heading svg { color: var(--blue-dark); } /* 보고서의 글자색을 지정한다 */
+.report-select-heading small { color: var(--muted); font-weight: 450; font-variant-numeric: tabular-nums; } /* 보고서의 글자색, 글자 굵기, font-variant-numeric를 지정한다 */
+.report-controls select { text-overflow: ellipsis; } /* 보고서의 text-overflow를 지정한다 */
+.report-options { display: grid; grid-template-columns: repeat(2, minmax(124px, auto)) minmax(156px, auto); gap: 8px; } /* 보고서의 배치 방식, 열 너비, 항목 간격을 지정한다 */
+.report-options > :nth-child(n+4) { grid-column: 1 / -1; } /* 보고서의 열 범위를 지정한다 */
+.report-options-loading i { display: block; min-height: 44px; background: var(--raised); border-radius: 99px; } /* 보고서의 배치 방식, 최소 높이, 2가지 추가 속성을 지정한다 */
+.report-no-results { display: grid; min-height: 14rem; align-content: center; justify-items: center; gap: 10px; font-size: .9375rem; } /* 보고서의 배치 방식, 최소 높이, 4가지 추가 속성을 지정한다 */
+.report-no-results svg { color: var(--muted); } /* 보고서의 글자색을 지정한다 */
+.report-no-results a { padding: 10px; } /* 보고서의 안쪽 여백을 지정한다 */
+.report-read-error { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: .875rem; color: var(--bad); overflow-wrap: anywhere; } /* 보고서의 배치 방식, 교차축 정렬, 5가지 추가 속성을 지정한다 */
+@media (max-width: 860px) { /* 보고서에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
+  .report-toolbar.report-controls { grid-template-columns: minmax(0, 1fr); padding: 14px; } /* 보고서의 열 너비, 안쪽 여백을 지정한다 */
+  .report-controls .form-control { width: 100%; } /* 보고서의 너비를 지정한다 */
+  .report-options { grid-template-columns: 1fr 1fr 1.3fr; } /* 보고서의 열 너비를 지정한다 */
+} /* 보고서 스타일 적용 범위를 닫는다 */
+@media (max-width: 530px) { /* 보고서에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
+  .report-options { grid-template-columns: repeat(2, minmax(0, 1fr)); } /* 보고서의 열 너비를 지정한다 */
+  .report-options .ops-button { --bs-btn-padding-x: 6px; --bs-btn-gap: 5px; } /* 보고서의 --bs-btn-padding-x, --bs-btn-gap을 지정한다 */
+  .report-options > :nth-child(3) { grid-column: 1 / -1; } /* 보고서의 열 범위를 지정한다 */
+} /* 보고서 스타일 적용 범위를 닫는다 */
+.report-file { /* 보고서에서 같은 스타일을 적용할 요소를 묶는다 */
+  overflow: hidden; /* 보고서의 넘친 내용 처리를 지정한다 */
+  min-width: 0; /* 보고서의 최소 너비를 지정한다 */
+  border: 1px solid var(--line); /* 보고서의 테두리를 지정한다 */
+  border-radius: 12px; /* 보고서의 모서리 반경을 지정한다 */
+  background: var(--paper); /* 보고서의 배경을 지정한다 */
+} /* 보고서 스타일 적용 범위를 닫는다 */
+.report-cover { /* 보고서에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: flex; /* 보고서의 배치 방식을 지정한다 */
+  flex-wrap: wrap; /* 보고서의 항목 줄바꿈을 지정한다 */
+  justify-content: space-between; /* 보고서의 주축 정렬을 지정한다 */
+  align-items: center; /* 보고서의 교차축 정렬을 지정한다 */
+  gap: 16px 28px; /* 보고서의 항목 간격을 지정한다 */
+  padding: 22px 24px; /* 보고서의 안쪽 여백을 지정한다 */
+  border-bottom: 1px solid var(--line); /* 보고서의 border-bottom을 지정한다 */
+  background: var(--surface-soft); /* 보고서의 배경을 지정한다 */
+} /* 보고서 스타일 적용 범위를 닫는다 */
+.report-cover-label, .report-cover-meta, .report-edition dt, .report-list-head span { /* 보고서에서 같은 스타일을 적용할 요소를 묶는다 */
+  color: var(--muted); /* 보고서의 글자색을 지정한다 */
+  font-size: .8125rem; /* 보고서의 글자 크기를 지정한다 */
+} /* 보고서 스타일 적용 범위를 닫는다 */
+.report-cover-label, .report-cover-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; } /* 보고서의 배치 방식, 교차축 정렬, 2가지 추가 속성을 지정한다 */
+.report-cover-label span { color: var(--blue-dark); } /* 보고서의 글자색을 지정한다 */
+.report-cover h2 { margin: 5px 0 7px; font-size: clamp(1.4rem, 3vw, 2rem); font-weight: 600; overflow-wrap: anywhere; } /* 보고서의 바깥 여백, 글자 크기, 2가지 추가 속성을 지정한다 */
+.report-cover-meta span { padding-left: 10px; border-left: 1px solid var(--line); } /* 보고서의 padding-left, border-left을 지정한다 */
+.report-edition dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin: 0; } /* 보고서의 배치 방식, 열 너비, 2가지 추가 속성을 지정한다 */
+.report-edition dd { margin: 3px 0 0; font-size: .8125rem; } /* 보고서의 바깥 여백, 글자 크기를 지정한다 */
+.report-counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); } /* 보고서의 배치 방식, 열 너비를 지정한다 */
+.report-counts-with-na { grid-template-columns: repeat(5, minmax(0, 1fr)); } /* 보고서의 열 너비를 지정한다 */
+.report-count { /* 보고서에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: grid; /* 보고서의 배치 방식을 지정한다 */
+  justify-items: start; /* 보고서의 justify-items을 지정한다 */
+  align-content: center; /* 보고서의 여러 줄의 정렬을 지정한다 */
+  gap: 2px; /* 보고서의 항목 간격을 지정한다 */
+  padding: 13px 24px; /* 보고서의 안쪽 여백을 지정한다 */
+  min-height: 78px; /* 보고서의 최소 높이를 지정한다 */
+  color: var(--muted); /* 보고서의 글자색을 지정한다 */
+  border: 0; /* 보고서의 테두리를 지정한다 */
+  border-bottom: 1px solid var(--line); /* 보고서의 border-bottom을 지정한다 */
+  border-right: 1px solid var(--light-line); /* 보고서의 border-right을 지정한다 */
+  background: var(--paper); /* 보고서의 배경을 지정한다 */
+  text-align: left; /* 보고서의 글자 정렬을 지정한다 */
+  font-size: .8125rem; /* 보고서의 글자 크기를 지정한다 */
+} /* 보고서 스타일 적용 범위를 닫는다 */
+.report-count:last-child { border-right: 0; } /* 보고서의 border-right을 지정한다 */
+.report-count strong { color: var(--ink); font-size: 1.55rem; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.15; } /* 보고서의 글자색, 글자 크기, 3가지 추가 속성을 지정한다 */
+.report-count-pass strong { color: var(--good); } /* 보고서의 글자색을 지정한다 */
+.report-count-fail strong { color: var(--bad); } /* 보고서의 글자색을 지정한다 */
+.report-count:hover, .report-count[aria-pressed="true"] { background: var(--surface-soft); } /* 보고서의 배경을 지정한다 */
+.report-count[aria-pressed="true"] span { color: var(--blue-dark); text-decoration: underline; text-underline-offset: 3px; } /* 보고서의 글자색, 글자 장식, text-underline-offset을 지정한다 */
+.report-count:focus-visible, .report-sheets button:focus-visible { outline-offset: -3px; } /* 보고서의 outline-offset을 지정한다 */
+.report-balance { display: flex; height: 4px; background: var(--raised); } /* 보고서의 배치 방식, 높이, 배경을 지정한다 */
+.report-balance span { min-width: 0; } /* 보고서의 최소 너비를 지정한다 */
+.report-balance .balance-pass { background: var(--good); } /* 보고서의 배경을 지정한다 */
+.report-balance .balance-fail { background: var(--bad); } /* 보고서의 배경을 지정한다 */
+.report-balance .balance-unknown { background: var(--line); } /* 보고서의 배경을 지정한다 */
+.report-balance .balance-not_applicable { background: var(--raised); } /* 보고서의 배경을 지정한다 */
+.report-sheets { /* 보고서에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: flex; /* 보고서의 배치 방식을 지정한다 */
+  flex-wrap: wrap; /* 보고서의 항목 줄바꿈을 지정한다 */
+  align-items: center; /* 보고서의 교차축 정렬을 지정한다 */
+  padding: 0 12px; /* 보고서의 안쪽 여백을 지정한다 */
+  border-bottom: 1px solid var(--line); /* 보고서의 border-bottom을 지정한다 */
+} /* 보고서 스타일 적용 범위를 닫는다 */
+.report-sheets button { /* 보고서에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: inline-flex; /* 보고서의 배치 방식을 지정한다 */
+  align-items: center; /* 보고서의 교차축 정렬을 지정한다 */
+  gap: 7px; /* 보고서의 항목 간격을 지정한다 */
+  padding: 6px 12px; /* 보고서의 안쪽 여백을 지정한다 */
+  min-height: 45px; /* 보고서의 최소 높이를 지정한다 */
+  border: 0; /* 보고서의 테두리를 지정한다 */
+  border-bottom: 2px solid transparent; /* 보고서의 border-bottom을 지정한다 */
+  background: transparent; /* 보고서의 배경을 지정한다 */
+  color: var(--muted); /* 보고서의 글자색을 지정한다 */
+  font-size: .875rem; /* 보고서의 글자 크기를 지정한다 */
+  font-weight: 500; /* 보고서의 글자 굵기를 지정한다 */
+} /* 보고서 스타일 적용 범위를 닫는다 */
+.report-sheets button:hover { color: var(--ink); background: var(--surface-soft); } /* 보고서의 글자색, 배경을 지정한다 */
+.report-sheets button[aria-pressed="true"] { color: var(--blue-dark); border-bottom-color: var(--blue); } /* 보고서의 글자색, border-bottom-color을 지정한다 */
+.report-table-scroll { overflow: auto; } /* 보고서의 넘친 내용 처리를 지정한다 */
+.report-table-scroll table { width: 100%; min-width: 575px; border-collapse: collapse; font-size: .875rem; } /* 보고서의 너비, 최소 너비, 2가지 추가 속성을 지정한다 */
+.report-table-scroll :is(th, td) { padding: 11px 18px; border-bottom: 1px solid var(--light-line); text-align: start; } /* 보고서의 안쪽 여백, border-bottom, 글자 정렬을 지정한다 */
+.report-table-scroll thead { background: var(--surface-soft); color: var(--muted); } /* 보고서의 배경, 글자색을 지정한다 */
+.report-summary-table :is(th, td):nth-child(n+3) { text-align: end; font-variant-numeric: tabular-nums; } /* 보고서의 글자 정렬, font-variant-numeric를 지정한다 */
+.report-table-scroll th { font-weight: 600; } /* 보고서의 글자 굵기를 지정한다 */
+.report-inspector { min-width: 0; } /* 보고서의 최소 너비를 지정한다 */
+.report-open-detail { display: inline-flex; align-items: center; gap: 2px; color: var(--blue-dark); font-weight: 550; } /* 보고서의 배치 방식, 교차축 정렬, 3가지 추가 속성을 지정한다 */
+.report-list { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); padding: 16px; gap: 10px; } /* 보고서의 배치 방식, 최소 너비, 3가지 추가 속성을 지정한다 */
+.report-list-filters { display: flex; gap: 8px; flex-wrap: wrap; color-scheme: only light; } /* 보고서의 배치 방식, 항목 간격, 2가지 추가 속성을 지정한다 */
+.report-list-filters :is(input, select) { min-height: 44px; } /* 보고서의 최소 높이를 지정한다 */
+.report-list-filters :is(.form-control, .form-select) { /* 보고서에서 같은 스타일을 적용할 요소를 묶는다 */
+  color: var(--ink); /* 보고서의 글자색을 지정한다 */
+  background-color: var(--paper); /* 보고서의 배경색을 지정한다 */
+  border-radius: 8px; /* 보고서의 모서리 반경을 지정한다 */
+  font-size: .875rem; /* 보고서의 글자 크기를 지정한다 */
+} /* 보고서 스타일 적용 범위를 닫는다 */
+.report-list-filters :is(.form-control, .form-select):not(:focus) { border-color: var(--line); } /* 보고서의 테두리 색상을 지정한다 */
+.report-list-filters .form-control { padding-left: 35px; } /* 보고서의 padding-left을 지정한다 */
+.report-list-filters .form-control::placeholder { color: var(--muted); opacity: 1; } /* 보고서의 글자색, 불투명도를 지정한다 */
+.report-search { flex: 1 0 170px; min-width: 0; position: relative; } /* 보고서의 가용 공간 배분, 최소 너비, 위치 기준을 지정한다 */
+.report-search svg { position: absolute; top: 14px; left: 12px; color: var(--muted); pointer-events: none; } /* 보고서의 위치 기준, top, 3가지 추가 속성을 지정한다 */
+.report-list-head { display: flex; gap: 8px; align-items: center; min-height: 44px; } /* 보고서의 배치 방식, 항목 간격, 2가지 추가 속성을 지정한다 */
+.report-list-head h3, .report-detail h3 { font-size: 1rem; font-weight: 600; } /* 보고서의 글자 크기, 글자 굵기를 지정한다 */
+.report-list-head button { margin-left: auto; } /* 보고서의 margin-left을 지정한다 */
+.report-desktop-grid { min-width: 0; } /* 보고서의 최소 너비를 지정한다 */
+.report-desktop-grid .ag-row { cursor: pointer; } /* 보고서의 포인터 모양을 지정한다 */
+.report-desktop-grid .ag-row.report-grid-active { background: var(--blue-bg); } /* 보고서의 배경을 지정한다 */
+.report-mobile-results { display: none; } /* 보고서의 배치 방식을 지정한다 */
+body:has(dialog.report-detail[open]) { overflow: hidden; } /* 보고서의 body, 넘친 내용 처리를 지정한다 */
+dialog.report-detail { /* 보고서에서 같은 스타일을 적용할 요소를 묶는다 */
+  --detail-padding: clamp(16px, 3vw, 32px); /* 보고서의 --detail-padding을 지정한다 */
+  color-scheme: only light; /* 보고서의 color-scheme를 지정한다 */
+  inline-size: min(1040px, calc(100% - 36px)); /* 보고서의 글 방향 크기를 지정한다 */
+  max-width: none; /* 보고서의 최대 너비를 지정한다 */
+  max-block-size: min(90dvh, 960px); /* 보고서의 max-block-size를 지정한다 */
+  padding: 0; /* 보고서의 안쪽 여백을 지정한다 */
+  overscroll-behavior: contain; /* 보고서의 overscroll-behavior을 지정한다 */
+  overflow: auto; /* 보고서의 넘친 내용 처리를 지정한다 */
+  border-radius: 16px; /* 보고서의 모서리 반경을 지정한다 */
+  background: var(--paper); /* 보고서의 배경을 지정한다 */
+  color: var(--ink); /* 보고서의 글자색을 지정한다 */
+  overflow-wrap: anywhere; /* 보고서의 긴 문장의 줄바꿈을 지정한다 */
+} /* 보고서 스타일 적용 범위를 닫는다 */
+.report-detail-head { padding: 14px var(--detail-padding) 18px; background: var(--paper); border-bottom: 1px solid var(--line); } /* 보고서의 안쪽 여백, 배경, border-bottom을 지정한다 */
+@media (min-height: 600px) and (min-width: 701px) { /* 보고서에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
+  .report-detail-head { position: sticky; top: 0; z-index: 1; } /* 보고서의 위치 기준, top, 겹침 순서를 지정한다 */
+  dialog.report-detail { scroll-padding-block-start: 10rem; } /* 보고서의 scroll-padding-block-start을 지정한다 */
+} /* 보고서 스타일 적용 범위를 닫는다 */
+.report-detail-close.ops-button { margin-inline-start: auto; min-width: 44px; min-height: 44px; padding: 6px; } /* 보고서의 margin-inline-start, 최소 너비, 2가지 추가 속성을 지정한다 */
+.report-detail-top, .report-detail-meta, .report-detail-footer { /* 보고서에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: flex; /* 보고서의 배치 방식을 지정한다 */
+  align-items: center; /* 보고서의 교차축 정렬을 지정한다 */
+  flex-wrap: wrap; /* 보고서의 항목 줄바꿈을 지정한다 */
+  gap: 4px 10px; /* 보고서의 항목 간격을 지정한다 */
+} /* 보고서 스타일 적용 범위를 닫는다 */
+.report-detail-top, .report-detail-footer { justify-content: space-between; } /* 보고서의 주축 정렬을 지정한다 */
+.report-detail-meta { flex: 1 1 10rem; min-inline-size: 0; } /* 보고서의 가용 공간 배분, min-inline-size를 지정한다 */
+.report-control { color: var(--blue-dark); font-size: .875rem; font-weight: 600; white-space: normal; } /* 보고서의 글자색, 글자 크기, 2가지 추가 속성을 지정한다 */
+.report-detail-head h3 { margin: 4px 0; font-size: clamp(1.125rem, 2vw, 1.45rem); line-height: 1.4; text-wrap: pretty; } /* 보고서의 바깥 여백, 글자 크기, 2가지 추가 속성을 지정한다 */
+.report-severity, .report-detail-asset, .report-detail-footer time { color: var(--muted); font-size: .8125rem; } /* 보고서의 글자색, 글자 크기를 지정한다 */
+.report-detail-asset { display: block; margin-block-start: 4px; } /* 보고서의 배치 방식, margin-block-start을 지정한다 */
+.report-reading { padding: 22px var(--detail-padding) 4px; } /* 보고서의 안쪽 여백을 지정한다 */
+.report-more { margin-block: 18px 10px; font-size: .875rem; } /* 보고서의 margin-block, 글자 크기를 지정한다 */
+.report-more summary { padding-block: 8px; cursor: pointer; color: var(--blue-dark); font-weight: 600; } /* 보고서의 padding-block, 포인터 모양, 2가지 추가 속성을 지정한다 */
+.report-facts, .report-extra { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0; } /* 보고서의 배치 방식, 열 너비, 바깥 여백을 지정한다 */
+.report-facts { gap: 15px; } /* 보고서의 항목 간격을 지정한다 */
+.report-facts dt { display: flex; align-items: center; gap: 7px; color: var(--ink); font-size: .875rem; font-weight: 650; } /* 보고서의 배치 방식, 교차축 정렬, 4가지 추가 속성을 지정한다 */
+.report-facts dt svg { color: var(--blue-dark); flex: none; } /* 보고서의 글자색, 가용 공간 배분을 지정한다 */
+.report-facts .report-finding.bad dt { color: var(--bad); } /* 보고서의 글자색을 지정한다 */
+.report-facts .report-finding.good dt { color: var(--good); } /* 보고서의 글자색을 지정한다 */
+.report-facts .report-finding svg { color: currentColor; } /* 보고서의 글자색을 지정한다 */
+.report-facts dd { /* 보고서에서 같은 스타일을 적용할 요소를 묶는다 */
+  margin: 6px 0 0; /* 보고서의 바깥 여백을 지정한다 */
+  padding-inline-start: 23px; /* 보고서의 padding-inline-start을 지정한다 */
+  color: var(--ink); /* 보고서의 글자색을 지정한다 */
+  font-size: .95rem; /* 보고서의 글자 크기를 지정한다 */
+  line-height: 1.65; /* 보고서의 줄 높이를 지정한다 */
+  white-space: pre-wrap; /* 보고서의 공백과 줄바꿈을 지정한다 */
+  word-break: keep-all; /* 보고서의 단어 줄바꿈을 지정한다 */
+} /* 보고서 스타일 적용 범위를 닫는다 */
+.report-extra { /* 보고서에서 같은 스타일을 적용할 요소를 묶는다 */
+  margin-block-start: 15px; /* 보고서의 margin-block-start을 지정한다 */
+  gap: 8px; /* 보고서의 항목 간격을 지정한다 */
+  padding: 12px; /* 보고서의 안쪽 여백을 지정한다 */
+  background: var(--surface-soft); /* 보고서의 배경을 지정한다 */
+  border-radius: 8px; /* 보고서의 모서리 반경을 지정한다 */
+  font-size: .8125rem; /* 보고서의 글자 크기를 지정한다 */
+} /* 보고서 스타일 적용 범위를 닫는다 */
+.report-extra > div { display: grid; grid-template-columns: 5.25em minmax(0, 1fr); gap: 8px; } /* 보고서의 배치 방식, 열 너비, 항목 간격을 지정한다 */
+.report-facts-after:not(:empty) { margin-block-start: 15px; } /* 보고서의 margin-block-start을 지정한다 */
 /* CCE-DBMS 현재 상태: 판정 이유와 대상별 현재값 표 */
-.check-state { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-block-start: 15px; }
-.check-state h4 { display: flex; align-items: baseline; gap: 8px; margin: 0; color: var(--ink); font-size: .875rem; font-weight: 650; }
-.check-state h4 small { color: var(--muted); font-size: .8125rem; font-weight: 500; }
-.check-node { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
-.check-node-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--ink); font-size: .8125rem; }
-.check-node-head svg { color: var(--blue-dark); }
-.check-node-head code { color: var(--muted); font-size: .78rem; }
-.check-node-head time { margin-inline-start: auto; color: var(--muted); }
-.check-role { padding: 1px 7px; border-radius: 999px; background: var(--surface-soft); color: var(--muted); font-size: .75rem; font-weight: 600; }
-.check-role.writer { background: var(--blue-bg); color: var(--blue-dark); }
-.check-reason { margin: 0; padding: 8px 10px; border-inline-start: 3px solid var(--muted); border-radius: 4px; background: var(--surface-soft);
-  color: var(--ink); font-size: 1rem; font-weight: 600; line-height: 1.5; word-break: keep-all; }
-.check-reason > span { display: block; margin-block-end: 2px; color: var(--muted); font-size: .8125rem; font-weight: 650; }
-.check-reason.bad { border-color: var(--bad); }
-.check-reason.bad > span { color: var(--bad); }
-.check-reason.good { border-color: var(--good); }
-.check-reason.good > span { color: var(--good); }
-.check-snippet { --snippet-caution: #b45309; display: grid; gap: 6px; }
-.check-snippet-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: .8125rem; }
-.check-snippet-head strong { color: var(--ink); font-weight: 650; }
-.check-snippet-head small { color: var(--muted); }
-.check-snippet-head button { margin-inline-start: auto; }
-.check-snippet-head .check-snippet-nocopy { margin-inline-start: auto; }
-.check-snippet-lang { padding: 1px 7px; border-radius: 999px; background: var(--surface-soft); color: var(--muted); font: 600 .72rem var(--mono); }
-.check-snippet-title { margin: 0; color: var(--muted); font-size: .8125rem; }
+.check-state { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-block-start: 15px; } /* 보고서의 배치 방식, 열 너비, 2가지 추가 속성을 지정한다 */
+.check-state h4 { display: flex; align-items: baseline; gap: 8px; margin: 0; color: var(--ink); font-size: .875rem; font-weight: 650; } /* 보고서의 배치 방식, 교차축 정렬, 5가지 추가 속성을 지정한다 */
+.check-state h4 small { color: var(--muted); font-size: .8125rem; font-weight: 500; } /* 보고서의 글자색, 글자 크기, 글자 굵기를 지정한다 */
+.check-node { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); } /* 보고서의 배치 방식, 열 너비, 5가지 추가 속성을 지정한다 */
+.check-node-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--ink); font-size: .8125rem; } /* 보고서의 배치 방식, 항목 줄바꿈, 4가지 추가 속성을 지정한다 */
+.check-node-head svg { color: var(--blue-dark); } /* 보고서의 글자색을 지정한다 */
+.check-node-head code { color: var(--muted); font-size: .78rem; } /* 보고서의 글자색, 글자 크기를 지정한다 */
+.check-node-head time { margin-inline-start: auto; color: var(--muted); } /* 보고서의 margin-inline-start, 글자색을 지정한다 */
+.check-role { padding: 1px 7px; border-radius: 999px; background: var(--surface-soft); color: var(--muted); font-size: .75rem; font-weight: 600; } /* 보고서의 안쪽 여백, 모서리 반경, 4가지 추가 속성을 지정한다 */
+.check-role.writer { background: var(--blue-bg); color: var(--blue-dark); } /* 보고서의 배경, 글자색을 지정한다 */
+.check-reason { margin: 0; padding: 8px 10px; border-inline-start: 3px solid var(--muted); border-radius: 4px; background: var(--surface-soft); /* 보고서의 바깥 여백, 안쪽 여백, 3가지 추가 속성을 지정한다 */
+  color: var(--ink); font-size: 1rem; font-weight: 600; line-height: 1.5; word-break: keep-all; } /* 보고서의 글자색, 글자 크기, 3가지 추가 속성을 지정한다 */
+.check-reason > span { display: block; margin-block-end: 2px; color: var(--muted); font-size: .8125rem; font-weight: 650; } /* 보고서의 배치 방식, margin-block-end, 3가지 추가 속성을 지정한다 */
+.check-reason.bad { border-color: var(--bad); } /* 보고서의 테두리 색상을 지정한다 */
+.check-reason.bad > span { color: var(--bad); } /* 보고서의 글자색을 지정한다 */
+.check-reason.good { border-color: var(--good); } /* 보고서의 테두리 색상을 지정한다 */
+.check-reason.good > span { color: var(--good); } /* 보고서의 글자색을 지정한다 */
+.check-snippet { --snippet-caution: #b45309; display: grid; gap: 6px; } /* 보고서의 --snippet-caution, 배치 방식, 항목 간격을 지정한다 */
+.check-snippet-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: .8125rem; } /* 보고서의 배치 방식, 항목 줄바꿈, 3가지 추가 속성을 지정한다 */
+.check-snippet-head strong { color: var(--ink); font-weight: 650; } /* 보고서의 글자색, 글자 굵기를 지정한다 */
+.check-snippet-head small { color: var(--muted); } /* 보고서의 글자색을 지정한다 */
+.check-snippet-head button { margin-inline-start: auto; } /* 보고서의 margin-inline-start을 지정한다 */
+.check-snippet-head .check-snippet-nocopy { margin-inline-start: auto; } /* 보고서의 margin-inline-start을 지정한다 */
+.check-snippet-lang { padding: 1px 7px; border-radius: 999px; background: var(--surface-soft); color: var(--muted); font: 600 .72rem var(--mono); } /* 보고서의 안쪽 여백, 모서리 반경, 3가지 추가 속성을 지정한다 */
+.check-snippet-title { margin: 0; color: var(--muted); font-size: .8125rem; } /* 보고서의 바깥 여백, 글자색, 글자 크기를 지정한다 */
 /* 상세 패널이 좁아 줄 끝의 '주의!'가 가로 스크롤 밖으로 숨지 않도록 줄을 감싸고, 이어진 줄은 들여 쓴다. */
-.check-snippet-code { margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-soft);
-  color: var(--ink); font: .78rem/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; }
-.check-snippet-code > code > span { display: block; padding-inline-start: 2ch; text-indent: -2ch; }
-.check-snippet-code .snippet-comment { color: var(--muted); opacity: .8; }
-.check-snippet-code .snippet-caution { color: var(--snippet-caution); font-weight: 650; }
-.check-snippet-copied { color: var(--good); font-size: .78rem; }
-.check-snippet-failed { color: var(--bad); font-size: .78rem; }
-.check-details > summary { display: flex; align-items: baseline; gap: 8px; cursor: pointer; color: var(--blue-dark); font-size: .8125rem; font-weight: 600; }
-.check-details > summary small { color: var(--muted); font-weight: 500; }
-.check-details > summary::-webkit-details-marker { display: none; }
-.check-details > summary::before { content: '▸'; color: var(--muted); }
-.check-details[open] > summary::before { content: '▾'; }
-.check-details[open] > summary { margin-block-end: 6px; }
-.check-details, .check-snippet { min-width: 0; }
-.check-table-scroll { min-width: 0; overflow-x: auto; }
-@media (max-width: 700px) {
-  .check-table-scroll::before { content: '표를 좌우로 밀어 확인하세요'; display: block; color: var(--muted); font-size: .75rem; }
-}
-.check-table { inline-size: 100%; min-inline-size: 615px; border-collapse: collapse; font-size: .8125rem; line-height: 1.45; }
-.check-table th, .check-table td { padding: 5px 6px; border-block-end: 1px solid var(--light-line); text-align: start; vertical-align: top; word-break: break-word; }
-.check-table thead th { color: var(--muted); font-weight: 600; white-space: nowrap; }
-.check-table tbody th { min-inline-size: 13ch; font-weight: 500; overflow-wrap: anywhere; word-break: normal; }
-.check-table .check-mark { text-align: center; white-space: nowrap; }
-.check-table td span { display: block; }
-.check-decisive th, .check-decisive td { font-weight: 700; }
-.check-cause { display: block; white-space: nowrap; color: var(--muted); }
-.check-cause.bad { color: var(--bad); }
-.check-cause.good { color: var(--good); }
-.check-empty { margin: 0; color: var(--muted); font-size: .8125rem; }
-.report-extra dt { font-weight: 550; color: var(--muted); }
-.report-extra dd { margin: 0; white-space: pre-wrap; }
-.report-detail-footer { margin-block-start: 16px; border-block-start: 1px solid var(--light-line); padding: 12px var(--detail-padding); gap: 10px; }
-.report-detail-footer:empty { display: none; }
-.report-detail-footer .web16-action { min-inline-size: 0; padding: 0; border: 0; }
-.report-detail-footer .web16-action .button-group { align-items: center; }
-.report-detail-footer time { font-variant-numeric: tabular-nums; }
-.report-command-row code { margin: 0; color: var(--muted); line-height: 1.55; overflow-wrap: anywhere; }
-.report-command { padding: 10px 18px; border-top: 1px solid var(--light-line); color: var(--blue-dark); font-size: .8125rem; }
-.report-command summary { min-height: 34px; padding: 6px 0; cursor: pointer; font-weight: 550; }
-.report-command-row { display: grid; gap: 4px; padding: 8px 0; }
-.report-command-row > div { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.report-command-row .ops-button { min-height: 36px; }
-.report-command-row strong { font-weight: 550; }
-.report-command-row code { display: block; padding: 8px; background: var(--surface-soft); font-size: .8125rem; }
-.report-empty { padding: 12px 18px; color: var(--muted); font-size: .8125rem; }
-.web16-action { display: grid; gap: 12px; padding: 14px 18px; border-top: 1px solid var(--line); }
-.web16-action .button-group { justify-content: start; }
-.web16-action p { margin: 0; }
-.web16-plan { padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft); }
-.web16-plan h4 { margin: 0 0 8px; font-size: .9375rem; font-weight: 600; }
-.web16-plan dl { display: grid; gap: 7px; margin: 0; }
-.web16-plan dl div { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 8px; font-size: .8125rem; }
-.web16-plan dt { color: var(--muted); font-weight: 500; }
-.web16-plan dd { margin: 0; overflow-wrap: anywhere; }
-.web16-plan p { margin-top: 8px; }
-.web16-action .web16-error { color: var(--bad); font-size: .875rem; }
-.web16-action dialog p { margin-bottom: 12px; overflow-wrap: anywhere; }
+.check-snippet-code { margin: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-soft); /* 보고서의 바깥 여백, 안쪽 여백, 3가지 추가 속성을 지정한다 */
+  color: var(--ink); font: .78rem/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; } /* 보고서의 글자색, 글꼴, 3가지 추가 속성을 지정한다 */
+.check-snippet-code > code > span { display: block; padding-inline-start: 2ch; text-indent: -2ch; } /* 보고서의 배치 방식, padding-inline-start, text-indent을 지정한다 */
+.check-snippet-code .snippet-comment { color: var(--muted); opacity: .8; } /* 보고서의 글자색, 불투명도를 지정한다 */
+.check-snippet-code .snippet-caution { color: var(--snippet-caution); font-weight: 650; } /* 보고서의 글자색, 글자 굵기를 지정한다 */
+.check-snippet-copied { color: var(--good); font-size: .78rem; } /* 보고서의 글자색, 글자 크기를 지정한다 */
+.check-snippet-failed { color: var(--bad); font-size: .78rem; } /* 보고서의 글자색, 글자 크기를 지정한다 */
+.check-details > summary { display: flex; align-items: baseline; gap: 8px; cursor: pointer; color: var(--blue-dark); font-size: .8125rem; font-weight: 600; } /* 보고서의 배치 방식, 교차축 정렬, 5가지 추가 속성을 지정한다 */
+.check-details > summary small { color: var(--muted); font-weight: 500; } /* 보고서의 글자색, 글자 굵기를 지정한다 */
+.check-details > summary::-webkit-details-marker { display: none; } /* 보고서의 배치 방식을 지정한다 */
+.check-details > summary::before { content: '▸'; color: var(--muted); } /* 보고서의 content, 글자색을 지정한다 */
+.check-details[open] > summary::before { content: '▾'; } /* 보고서의 content을 지정한다 */
+.check-details[open] > summary { margin-block-end: 6px; } /* 보고서의 margin-block-end를 지정한다 */
+.check-details, .check-snippet { min-width: 0; } /* 보고서의 최소 너비를 지정한다 */
+.check-table-scroll { min-width: 0; overflow-x: auto; } /* 보고서의 최소 너비, 가로 스크롤을 지정한다 */
+@media (max-width: 700px) { /* 보고서에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
+  .check-table-scroll::before { content: '표를 좌우로 밀어 확인하세요'; display: block; color: var(--muted); font-size: .75rem; } /* 보고서의 content, 배치 방식, 2가지 추가 속성을 지정한다 */
+} /* 보고서 스타일 적용 범위를 닫는다 */
+.check-table { inline-size: 100%; min-inline-size: 615px; border-collapse: collapse; font-size: .8125rem; line-height: 1.45; } /* 보고서의 글 방향 크기, min-inline-size, 3가지 추가 속성을 지정한다 */
+.check-table th, .check-table td { padding: 5px 6px; border-block-end: 1px solid var(--light-line); text-align: start; vertical-align: top; word-break: break-word; } /* 보고서의 안쪽 여백, border-block-end, 3가지 추가 속성을 지정한다 */
+.check-table thead th { color: var(--muted); font-weight: 600; white-space: nowrap; } /* 보고서의 글자색, 글자 굵기, 공백과 줄바꿈을 지정한다 */
+.check-table tbody th { min-inline-size: 13ch; font-weight: 500; overflow-wrap: anywhere; word-break: normal; } /* 보고서의 min-inline-size, 글자 굵기, 2가지 추가 속성을 지정한다 */
+.check-table .check-mark { text-align: center; white-space: nowrap; } /* 보고서의 글자 정렬, 공백과 줄바꿈을 지정한다 */
+.check-table td span { display: block; } /* 보고서의 배치 방식을 지정한다 */
+.check-decisive th, .check-decisive td { font-weight: 700; } /* 보고서의 글자 굵기를 지정한다 */
+.check-cause { display: block; white-space: nowrap; color: var(--muted); } /* 보고서의 배치 방식, 공백과 줄바꿈, 글자색을 지정한다 */
+.check-cause.bad { color: var(--bad); } /* 보고서의 글자색을 지정한다 */
+.check-cause.good { color: var(--good); } /* 보고서의 글자색을 지정한다 */
+.check-empty { margin: 0; color: var(--muted); font-size: .8125rem; } /* 보고서의 바깥 여백, 글자색, 글자 크기를 지정한다 */
+.report-extra dt { font-weight: 550; color: var(--muted); } /* 보고서의 글자 굵기, 글자색을 지정한다 */
+.report-extra dd { margin: 0; white-space: pre-wrap; } /* 보고서의 바깥 여백, 공백과 줄바꿈을 지정한다 */
+.report-detail-footer { margin-block-start: 16px; border-block-start: 1px solid var(--light-line); padding: 12px var(--detail-padding); gap: 10px; } /* 보고서의 margin-block-start, border-block-start, 2가지 추가 속성을 지정한다 */
+.report-detail-footer:empty { display: none; } /* 보고서의 배치 방식을 지정한다 */
+.report-detail-footer .web16-action { min-inline-size: 0; padding: 0; border: 0; } /* 보고서의 min-inline-size, 안쪽 여백, 테두리를 지정한다 */
+.report-detail-footer .web16-action .button-group { align-items: center; } /* 보고서의 교차축 정렬을 지정한다 */
+.report-detail-footer time { font-variant-numeric: tabular-nums; } /* 보고서의 font-variant-numeric를 지정한다 */
+.report-command-row code { margin: 0; color: var(--muted); line-height: 1.55; overflow-wrap: anywhere; } /* 보고서의 바깥 여백, 글자색, 2가지 추가 속성을 지정한다 */
+.report-command { padding: 10px 18px; border-top: 1px solid var(--light-line); color: var(--blue-dark); font-size: .8125rem; } /* 보고서의 안쪽 여백, border-top, 2가지 추가 속성을 지정한다 */
+.report-command summary { min-height: 34px; padding: 6px 0; cursor: pointer; font-weight: 550; } /* 보고서의 최소 높이, 안쪽 여백, 2가지 추가 속성을 지정한다 */
+.report-command-row { display: grid; gap: 4px; padding: 8px 0; } /* 보고서의 배치 방식, 항목 간격, 안쪽 여백을 지정한다 */
+.report-command-row > div { display: flex; align-items: center; justify-content: space-between; gap: 6px; } /* 보고서의 배치 방식, 교차축 정렬, 2가지 추가 속성을 지정한다 */
+.report-command-row .ops-button { min-height: 36px; } /* 보고서의 최소 높이를 지정한다 */
+.report-command-row strong { font-weight: 550; } /* 보고서의 글자 굵기를 지정한다 */
+.report-command-row code { display: block; padding: 8px; background: var(--surface-soft); font-size: .8125rem; } /* 보고서의 배치 방식, 안쪽 여백, 2가지 추가 속성을 지정한다 */
+.report-empty { padding: 12px 18px; color: var(--muted); font-size: .8125rem; } /* 보고서의 안쪽 여백, 글자색, 글자 크기를 지정한다 */
+.web16-action { display: grid; gap: 12px; padding: 14px 18px; border-top: 1px solid var(--line); } /* 보고서의 배치 방식, 항목 간격, 2가지 추가 속성을 지정한다 */
+.web16-action .button-group { justify-content: start; } /* 보고서의 주축 정렬을 지정한다 */
+.web16-action p { margin: 0; } /* 보고서의 바깥 여백을 지정한다 */
+.web16-plan { padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft); } /* 보고서의 안쪽 여백, 테두리, 2가지 추가 속성을 지정한다 */
+.web16-plan h4 { margin: 0 0 8px; font-size: .9375rem; font-weight: 600; } /* 보고서의 바깥 여백, 글자 크기, 글자 굵기를 지정한다 */
+.web16-plan dl { display: grid; gap: 7px; margin: 0; } /* 보고서의 배치 방식, 항목 간격, 바깥 여백을 지정한다 */
+.web16-plan dl div { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 8px; font-size: .8125rem; } /* 보고서의 배치 방식, 열 너비, 2가지 추가 속성을 지정한다 */
+.web16-plan dt { color: var(--muted); font-weight: 500; } /* 보고서의 글자색, 글자 굵기를 지정한다 */
+.web16-plan dd { margin: 0; overflow-wrap: anywhere; } /* 보고서의 바깥 여백, 긴 문장의 줄바꿈을 지정한다 */
+.web16-plan p { margin-top: 8px; } /* 보고서의 margin-top을 지정한다 */
+.web16-action .web16-error { color: var(--bad); font-size: .875rem; } /* 보고서의 글자색, 글자 크기를 지정한다 */
+.web16-action dialog p { margin-bottom: 12px; overflow-wrap: anywhere; } /* 보고서의 margin-bottom, 긴 문장의 줄바꿈을 지정한다 */
 
-@media (max-width: 700px) {
-  dialog.report-detail { inline-size: calc(100% - 16px); max-block-size: calc(100dvh - 24px); }
-  .report-detail .report-facts dd { padding-inline-start: 0; }
-  .report-mobile-list button > svg { flex: none; color: var(--muted); }
-  .report-counts-with-na { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .report-cover { padding: 16px; }
-  .report-cover-meta span { padding-left: 7px; }
-  .report-count { min-height: 68px; padding: 10px 9px; }
-  .report-count strong { font-size: 1.3rem; }
-  .report-sheets { padding: 0 3px; }
-  .report-sheets button { padding-inline: 8px; gap: 4px; }
-  .report-list { padding: 10px; }
-  .report-desktop-grid { display: none; }
-  .report-mobile-results { display: grid; gap: 8px; }
-  .report-mobile-results .record-pager { padding-block-start: 0; }
-  .report-mobile-list { list-style: none; padding: 0; margin: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-  .report-mobile-list li:last-child button { border-bottom: 0; }
-  .report-mobile-list .tag { flex: none; }
-  .report-list-filters label:not(.report-search) { flex: 1; min-width: 0; }
-  .report-list-filters .form-select { width: 100%; }
-  .report-mobile-list button {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 9px;
-    width: 100%;
-    min-height: 44px;
-    padding: 7px 9px;
-    border: 0;
-    border-bottom: 1px solid var(--light-line);
-    text-align: start;
-    background: var(--paper);
-    color: var(--ink);
-  }
-  .report-mobile-list button[data-current="true"] { background: var(--blue-bg); }
-  .report-mobile-list button:focus-visible { outline-offset: -3px; }
-  .report-mobile-list button > span:first-child { display: grid; gap: 1px; min-width: 0; overflow-wrap: anywhere; }
-  .report-mobile-list code { color: var(--muted); font-size: .75rem; }
-  .report-mobile-list strong { font-size: .8125rem; font-weight: 550; }
-}
-@media (max-width: 480px) {
-  .report-search { flex-basis: 100%; }
-  .report-sheets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .report-sheets button { justify-content: center; padding-inline: 2px; }
-}
-@media (max-width: 360px) {
-  .report-sheets button svg { display: none; }
-  .report-edition dl { gap: 6px; }
-}
-dialog:is(.fix-dialog, .report-action-dialog) {
-  color-scheme: only light;
-  color: var(--ink);
-  background-color: var(--paper);
-}
-dialog.fix-dialog {
-  width: min(540px, calc(100% - 32px));
-  max-width: none;
-  max-height: calc(100dvh - 32px);
-  padding: 0;
-  overflow-wrap: anywhere;
-}
-.fix-dialog-head, .fix-dialog-body, .fix-dialog-actions { padding: 16px 20px; }
-.fix-dialog-head { border-bottom: 1px solid var(--line); }
-.fix-dialog > h2, .fix-dialog > p, .fix-dialog > .fix-consent { margin-inline: 20px; }
-.fix-dialog > h2 { margin-top: 16px; }
-.fix-dialog > .button-group { padding: 16px 20px; }
-.fix-dialog-head p, .fix-dialog-body p { margin: 0; }
-.fix-dialog-head p { margin-top: 4px; }
-.fix-dialog-body { display: grid; gap: 12px; }
-.fix-dialog-body h3 { margin: 0 0 6px; font-size: .9375rem; font-weight: 650; }
-.fix-dialog-body .web16-plan p + p, .fix-impact p + p { margin-top: 5px; }
-.fix-dialog-actions { border-top: 1px solid var(--line); }
-.fix-status {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface-soft);
-  font-size: .875rem;
-}
-.fix-status.blue { color: var(--blue-dark); }
-.fix-status.good { color: var(--good); }
-.fix-status.bad, .fix-dialog .web16-error { color: var(--bad); }
-.fix-consent {
-  display: grid;
-  grid-template-columns: 18px minmax(0, 1fr);
-  align-items: start;
-  gap: 10px;
-  padding: 10px;
-  min-height: 44px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface-soft);
-  color: var(--ink);
-  font-size: .875rem;
-  line-height: 20px;
-  cursor: pointer;
-}
-.fix-consent input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--blue); }
-@media (prefers-reduced-motion: no-preference) {
-  .fix-dialog[open] { animation: fix-dialog-in 170ms ease-out both; }
-}
-@keyframes fix-dialog-in { from { opacity: 0; translate: 0 5px; } }
+@media (max-width: 700px) { /* 보고서에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
+  dialog.report-detail { inline-size: calc(100% - 16px); max-block-size: calc(100dvh - 24px); } /* 보고서의 글 방향 크기, max-block-size를 지정한다 */
+  .report-detail .report-facts dd { padding-inline-start: 0; } /* 보고서의 padding-inline-start을 지정한다 */
+  .report-mobile-list button > svg { flex: none; color: var(--muted); } /* 보고서의 가용 공간 배분, 글자색을 지정한다 */
+  .report-counts-with-na { grid-template-columns: repeat(3, minmax(0, 1fr)); } /* 보고서의 열 너비를 지정한다 */
+  .report-cover { padding: 16px; } /* 보고서의 안쪽 여백을 지정한다 */
+  .report-cover-meta span { padding-left: 7px; } /* 보고서의 padding-left을 지정한다 */
+  .report-count { min-height: 68px; padding: 10px 9px; } /* 보고서의 최소 높이, 안쪽 여백을 지정한다 */
+  .report-count strong { font-size: 1.3rem; } /* 보고서의 글자 크기를 지정한다 */
+  .report-sheets { padding: 0 3px; } /* 보고서의 안쪽 여백을 지정한다 */
+  .report-sheets button { padding-inline: 8px; gap: 4px; } /* 보고서의 padding-inline, 항목 간격을 지정한다 */
+  .report-list { padding: 10px; } /* 보고서의 안쪽 여백을 지정한다 */
+  .report-desktop-grid { display: none; } /* 보고서의 배치 방식을 지정한다 */
+  .report-mobile-results { display: grid; gap: 8px; } /* 보고서의 배치 방식, 항목 간격을 지정한다 */
+  .report-mobile-results .record-pager { padding-block-start: 0; } /* 보고서의 padding-block-start을 지정한다 */
+  .report-mobile-list { list-style: none; padding: 0; margin: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; } /* 보고서의 list-style, 안쪽 여백, 4가지 추가 속성을 지정한다 */
+  .report-mobile-list li:last-child button { border-bottom: 0; } /* 보고서의 border-bottom을 지정한다 */
+  .report-mobile-list .tag { flex: none; } /* 보고서의 가용 공간 배분을 지정한다 */
+  .report-list-filters label:not(.report-search) { flex: 1; min-width: 0; } /* 보고서의 가용 공간 배분, 최소 너비를 지정한다 */
+  .report-list-filters .form-select { width: 100%; } /* 보고서의 너비를 지정한다 */
+  .report-mobile-list button { /* 보고서에서 같은 스타일을 적용할 요소를 묶는다 */
+    display: flex; /* 보고서의 배치 방식을 지정한다 */
+    justify-content: space-between; /* 보고서의 주축 정렬을 지정한다 */
+    align-items: center; /* 보고서의 교차축 정렬을 지정한다 */
+    gap: 9px; /* 보고서의 항목 간격을 지정한다 */
+    width: 100%; /* 보고서의 너비를 지정한다 */
+    min-height: 44px; /* 보고서의 최소 높이를 지정한다 */
+    padding: 7px 9px; /* 보고서의 안쪽 여백을 지정한다 */
+    border: 0; /* 보고서의 테두리를 지정한다 */
+    border-bottom: 1px solid var(--light-line); /* 보고서의 border-bottom을 지정한다 */
+    text-align: start; /* 보고서의 글자 정렬을 지정한다 */
+    background: var(--paper); /* 보고서의 배경을 지정한다 */
+    color: var(--ink); /* 보고서의 글자색을 지정한다 */
+  } /* 보고서 스타일 적용 범위를 닫는다 */
+  .report-mobile-list button[data-current="true"] { background: var(--blue-bg); } /* 보고서의 배경을 지정한다 */
+  .report-mobile-list button:focus-visible { outline-offset: -3px; } /* 보고서의 outline-offset을 지정한다 */
+  .report-mobile-list button > span:first-child { display: grid; gap: 1px; min-width: 0; overflow-wrap: anywhere; } /* 보고서의 배치 방식, 항목 간격, 2가지 추가 속성을 지정한다 */
+  .report-mobile-list code { color: var(--muted); font-size: .75rem; } /* 보고서의 글자색, 글자 크기를 지정한다 */
+  .report-mobile-list strong { font-size: .8125rem; font-weight: 550; } /* 보고서의 글자 크기, 글자 굵기를 지정한다 */
+} /* 보고서 스타일 적용 범위를 닫는다 */
+@media (max-width: 480px) { /* 보고서에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
+  .report-search { flex-basis: 100%; } /* 보고서의 flex-basis을 지정한다 */
+  .report-sheets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); } /* 보고서의 배치 방식, 열 너비를 지정한다 */
+  .report-sheets button { justify-content: center; padding-inline: 2px; } /* 보고서의 주축 정렬, padding-inline를 지정한다 */
+} /* 보고서 스타일 적용 범위를 닫는다 */
+@media (max-width: 360px) { /* 보고서에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
+  .report-sheets button svg { display: none; } /* 보고서의 배치 방식을 지정한다 */
+  .report-edition dl { gap: 6px; } /* 보고서의 항목 간격을 지정한다 */
+} /* 보고서 스타일 적용 범위를 닫는다 */
+dialog:is(.fix-dialog, .report-action-dialog) { /* 보고서의 dialog을 지정한다 */
+  color-scheme: only light; /* 보고서의 color-scheme를 지정한다 */
+  color: var(--ink); /* 보고서의 글자색을 지정한다 */
+  background-color: var(--paper); /* 보고서의 배경색을 지정한다 */
+} /* 보고서 스타일 적용 범위를 닫는다 */
+dialog.fix-dialog { /* 보고서에서 같은 스타일을 적용할 요소를 묶는다 */
+  width: min(540px, calc(100% - 32px)); /* 보고서의 너비를 지정한다 */
+  max-width: none; /* 보고서의 최대 너비를 지정한다 */
+  max-height: calc(100dvh - 32px); /* 보고서의 최대 높이를 지정한다 */
+  padding: 0; /* 보고서의 안쪽 여백을 지정한다 */
+  overflow-wrap: anywhere; /* 보고서의 긴 문장의 줄바꿈을 지정한다 */
+} /* 보고서 스타일 적용 범위를 닫는다 */
+.fix-dialog-head, .fix-dialog-body, .fix-dialog-actions { padding: 16px 20px; } /* 보고서의 안쪽 여백을 지정한다 */
+.fix-dialog-head { border-bottom: 1px solid var(--line); } /* 보고서의 border-bottom을 지정한다 */
+.fix-dialog > h2, .fix-dialog > p, .fix-dialog > .fix-consent { margin-inline: 20px; } /* 보고서의 margin-inline를 지정한다 */
+.fix-dialog > h2 { margin-top: 16px; } /* 보고서의 margin-top을 지정한다 */
+.fix-dialog > .button-group { padding: 16px 20px; } /* 보고서의 안쪽 여백을 지정한다 */
+.fix-dialog-head p, .fix-dialog-body p { margin: 0; } /* 보고서의 바깥 여백을 지정한다 */
+.fix-dialog-head p { margin-top: 4px; } /* 보고서의 margin-top을 지정한다 */
+.fix-dialog-body { display: grid; gap: 12px; } /* 보고서의 배치 방식, 항목 간격을 지정한다 */
+.fix-dialog-body h3 { margin: 0 0 6px; font-size: .9375rem; font-weight: 650; } /* 보고서의 바깥 여백, 글자 크기, 글자 굵기를 지정한다 */
+.fix-dialog-body .web16-plan p + p, .fix-impact p + p { margin-top: 5px; } /* 보고서의 margin-top을 지정한다 */
+.fix-dialog-actions { border-top: 1px solid var(--line); } /* 보고서의 border-top을 지정한다 */
+.fix-status { /* 보고서에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: flex; /* 보고서의 배치 방식을 지정한다 */
+  align-items: center; /* 보고서의 교차축 정렬을 지정한다 */
+  gap: 8px; /* 보고서의 항목 간격을 지정한다 */
+  padding: 8px 10px; /* 보고서의 안쪽 여백을 지정한다 */
+  border: 1px solid var(--line); /* 보고서의 테두리를 지정한다 */
+  border-radius: 8px; /* 보고서의 모서리 반경을 지정한다 */
+  background: var(--surface-soft); /* 보고서의 배경을 지정한다 */
+  font-size: .875rem; /* 보고서의 글자 크기를 지정한다 */
+} /* 보고서 스타일 적용 범위를 닫는다 */
+.fix-status.blue { color: var(--blue-dark); } /* 보고서의 글자색을 지정한다 */
+.fix-status.good { color: var(--good); } /* 보고서의 글자색을 지정한다 */
+.fix-status.bad, .fix-dialog .web16-error { color: var(--bad); } /* 보고서의 글자색을 지정한다 */
+.fix-consent { /* 보고서에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: grid; /* 보고서의 배치 방식을 지정한다 */
+  grid-template-columns: 18px minmax(0, 1fr); /* 보고서의 열 너비를 지정한다 */
+  align-items: start; /* 보고서의 교차축 정렬을 지정한다 */
+  gap: 10px; /* 보고서의 항목 간격을 지정한다 */
+  padding: 10px; /* 보고서의 안쪽 여백을 지정한다 */
+  min-height: 44px; /* 보고서의 최소 높이를 지정한다 */
+  border: 1px solid var(--line); /* 보고서의 테두리를 지정한다 */
+  border-radius: 8px; /* 보고서의 모서리 반경을 지정한다 */
+  background: var(--surface-soft); /* 보고서의 배경을 지정한다 */
+  color: var(--ink); /* 보고서의 글자색을 지정한다 */
+  font-size: .875rem; /* 보고서의 글자 크기를 지정한다 */
+  line-height: 20px; /* 보고서의 줄 높이를 지정한다 */
+  cursor: pointer; /* 보고서의 포인터 모양을 지정한다 */
+} /* 보고서 스타일 적용 범위를 닫는다 */
+.fix-consent input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--blue); } /* 보고서의 너비, 높이, 2가지 추가 속성을 지정한다 */
+@media (prefers-reduced-motion: no-preference) { /* 보고서에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
+  .fix-dialog[open] { animation: fix-dialog-in 170ms ease-out both; } /* 보고서의 애니메이션을 지정한다 */
+} /* 보고서 스타일 적용 범위를 닫는다 */
+@keyframes fix-dialog-in { from { opacity: 0; translate: 0 5px; } } /* fix-dialog-in 애니메이션의 구간을 정의한다 */
 
-.fix-message-lines { white-space: pre-line; overflow-wrap: anywhere; }
-.web16-plan ul { padding-inline-start: 20px; margin-block: 8px; overflow-wrap: anywhere; }
-.fix-mode {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 9px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--surface-soft);
-  color: var(--ink);
-  font-size: .8125rem;
-  font-weight: 600;
-}
-.fix-dialog-body > * { min-width: 0; }
-.fix-dialog-body .report-command-row code { white-space: pre-wrap; }
-.fix-inputs { width: 100%; table-layout: fixed; font-size: .8125rem; overflow-wrap: anywhere; }
-.fix-inputs caption { caption-side: top; text-align: start; font-size: .9375rem; font-weight: 650; color: var(--ink); }
-.fix-inputs td, .fix-inputs th { padding: 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
-.fix-inputs th:last-child { width: 4rem; }
+.fix-message-lines { white-space: pre-line; overflow-wrap: anywhere; } /* 보고서의 공백과 줄바꿈, 긴 문장의 줄바꿈을 지정한다 */
+.web16-plan ul { padding-inline-start: 20px; margin-block: 8px; overflow-wrap: anywhere; } /* 보고서의 padding-inline-start, margin-block, 긴 문장의 줄바꿈을 지정한다 */
+.fix-mode { /* 보고서에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: inline-flex; /* 보고서의 배치 방식을 지정한다 */
+  align-items: center; /* 보고서의 교차축 정렬을 지정한다 */
+  padding: 3px 9px; /* 보고서의 안쪽 여백을 지정한다 */
+  border: 1px solid var(--line); /* 보고서의 테두리를 지정한다 */
+  border-radius: 999px; /* 보고서의 모서리 반경을 지정한다 */
+  background: var(--surface-soft); /* 보고서의 배경을 지정한다 */
+  color: var(--ink); /* 보고서의 글자색을 지정한다 */
+  font-size: .8125rem; /* 보고서의 글자 크기를 지정한다 */
+  font-weight: 600; /* 보고서의 글자 굵기를 지정한다 */
+} /* 보고서 스타일 적용 범위를 닫는다 */
+.fix-dialog-body > * { min-width: 0; } /* 보고서의 최소 너비를 지정한다 */
+.fix-dialog-body .report-command-row code { white-space: pre-wrap; } /* 보고서의 공백과 줄바꿈을 지정한다 */
+.fix-inputs { width: 100%; table-layout: fixed; font-size: .8125rem; overflow-wrap: anywhere; } /* 보고서의 너비, table-layout, 2가지 추가 속성을 지정한다 */
+.fix-inputs caption { caption-side: top; text-align: start; font-size: .9375rem; font-weight: 650; color: var(--ink); } /* 보고서의 caption-side, 글자 정렬, 3가지 추가 속성을 지정한다 */
+.fix-inputs td, .fix-inputs th { padding: 6px; border-bottom: 1px solid var(--line); vertical-align: top; } /* 보고서의 안쪽 여백, border-bottom, vertical-align을 지정한다 */
+.fix-inputs th:last-child { width: 4rem; } /* 보고서의 너비를 지정한다 */
 /* 다른 DB 노드 비교: 지금 노드 아래 접힌 한 줄. 펼치면 다른 노드 카드를 보여 준다. */
-.check-differs { padding: 1px 7px; border-radius: 999px; background: var(--bad-bg); color: var(--bad); font-size: .75rem; font-weight: 700; }
-.check-peers { min-width: 0; padding: 8px 12px; border: 1px dashed var(--line); border-radius: 8px; }
-.check-peers > summary { display: grid; gap: 4px; cursor: pointer; list-style: none; font-size: .8125rem; }
-.check-peers > summary::-webkit-details-marker { display: none; }
-.check-peers-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--blue-dark); font-weight: 600; }
-.check-peers-title::before { content: '▸'; color: var(--muted); }
-.check-peers[open] .check-peers-title::before { content: '▾'; }
-.check-peers-title small { color: var(--muted); font-weight: 500; }
-.check-peer-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding-inline-start: 1.1em; color: var(--ink); }
-.check-peer-row time, .check-peer-time { color: var(--muted); }
-.check-peer-result { margin-inline-start: auto; font-weight: 600; }
-.check-peer-result.same { color: var(--good); }
-.check-peer-result.differs { color: var(--bad); }
-.check-peer-result.failed { color: var(--muted); font-style: italic; }
-.check-peer-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-block-start: 10px; }
-.check-peers-pending { margin: 0; color: var(--muted); font-size: .8125rem; }
+.check-differs { padding: 1px 7px; border-radius: 999px; background: var(--bad-bg); color: var(--bad); font-size: .75rem; font-weight: 700; } /* 보고서의 안쪽 여백, 모서리 반경, 4가지 추가 속성을 지정한다 */
+.check-peers { min-width: 0; padding: 8px 12px; border: 1px dashed var(--line); border-radius: 8px; } /* 보고서의 최소 너비, 안쪽 여백, 2가지 추가 속성을 지정한다 */
+.check-peers > summary { display: grid; gap: 4px; cursor: pointer; list-style: none; font-size: .8125rem; } /* 보고서의 배치 방식, 항목 간격, 3가지 추가 속성을 지정한다 */
+.check-peers > summary::-webkit-details-marker { display: none; } /* 보고서의 배치 방식을 지정한다 */
+.check-peers-title { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: var(--blue-dark); font-weight: 600; } /* 보고서의 배치 방식, 항목 줄바꿈, 4가지 추가 속성을 지정한다 */
+.check-peers-title::before { content: '▸'; color: var(--muted); } /* 보고서의 content, 글자색을 지정한다 */
+.check-peers[open] .check-peers-title::before { content: '▾'; } /* 보고서의 content을 지정한다 */
+.check-peers-title small { color: var(--muted); font-weight: 500; } /* 보고서의 글자색, 글자 굵기를 지정한다 */
+.check-peer-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding-inline-start: 1.1em; color: var(--ink); } /* 보고서의 배치 방식, 항목 줄바꿈, 4가지 추가 속성을 지정한다 */
+.check-peer-row time, .check-peer-time { color: var(--muted); } /* 보고서의 글자색을 지정한다 */
+.check-peer-result { margin-inline-start: auto; font-weight: 600; } /* 보고서의 margin-inline-start, 글자 굵기를 지정한다 */
+.check-peer-result.same { color: var(--good); } /* 보고서의 글자색을 지정한다 */
+.check-peer-result.differs { color: var(--bad); } /* 보고서의 글자색을 지정한다 */
+.check-peer-result.failed { color: var(--muted); font-style: italic; } /* 보고서의 글자색, font-style를 지정한다 */
+.check-peer-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; margin-block-start: 10px; } /* 보고서의 배치 방식, 열 너비, 2가지 추가 속성을 지정한다 */
+.check-peers-pending { margin: 0; color: var(--muted); font-size: .8125rem; } /* 보고서의 바깥 여백, 글자색, 글자 크기를 지정한다 */

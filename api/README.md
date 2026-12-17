@@ -4,6 +4,14 @@ Albatross 관리 화면에 AWS 리소스, Prometheus 지표, Ansible 배포·점
 
 관리 화면까지 띄우려면 [팀 설치 가이드](../docs/operations/team-install.md)를 따릅니다. API만 확인하려면 아래 명령으로 시작합니다.
 
+## 코드를 찾을 때
+
+요청 경로는 `app/main.py`에 등록합니다. Terraform 실행 기록은 `app/terraform/controller.py`에서 요청을 받고 `repository.py`에서 PostgreSQL을 조회합니다. 계획 검증은 `plans.py`, 적용은 `apply.py`, 삭제는 `destroy.py`에서 처리합니다. 실행 잠금과 프로세스 관리는 `app/terraform_execution.py`에서 맡습니다.
+
+CCE 스크립트와 점검 대상은 각각 `app/audit/catalog.py`와 `targets.py`에서 확인하세요. 모의 장애의 AWS 요청은 `app/failover/provider.py`, 중지와 복구 판정은 `evidence.py`에 있습니다. 복구 정책과 접수 조건은 `app/recovery/service.py`에서 확인할 수 있습니다.
+
+구버전 관리 VM도 업데이트할 때 호스트 워커에 `app/ansible_workflow.py`를 복사합니다. 이 파일은 단독으로 불러올 수 있어야 하므로 배포와 복구 이력은 파일 안에서 클래스로 나눕니다.
+
 ## API만 실행하기
 
 Git과 Python 3.12 이상, `uv`를 준비하세요. 비공개 저장소를 내려받으려면 본인 GitHub 계정에 읽기 권한이 있어야 합니다. Linux나 WSL 터미널에서 실행하세요. 이미 `.env`가 있다면 복사 명령은 건너뛰세요.

@@ -1,164 +1,164 @@
-.panel-stack { display: grid; align-content: start; gap: 16px; min-width: 0; }
-.repository { overflow-wrap: anywhere; }
-.sync-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
-.sync-controls label { display: grid; gap: 4px; font-size: .8125rem; font-weight: 550; }
-.select-wrap { position: relative; display: inline-flex; min-width: 0; }
-.select-wrap svg { position: absolute; right: 12px; top: calc(50% - 8px); color: var(--muted); pointer-events: none; }
+.panel-stack { display: grid; align-content: start; gap: 16px; min-width: 0; } /* 실행 절차의 배치 방식, 여러 줄의 정렬, 2가지 추가 속성을 지정한다 */
+.repository { overflow-wrap: anywhere; } /* 실행 절차의 긴 문장의 줄바꿈을 지정한다 */
+.sync-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; } /* 실행 절차의 배치 방식, 교차축 정렬, 3가지 추가 속성을 지정한다 */
+.sync-controls label { display: grid; gap: 4px; font-size: .8125rem; font-weight: 550; } /* 실행 절차의 배치 방식, 항목 간격, 2가지 추가 속성을 지정한다 */
+.select-wrap { position: relative; display: inline-flex; min-width: 0; } /* 실행 절차의 위치 기준, 배치 방식, 최소 너비를 지정한다 */
+.select-wrap svg { position: absolute; right: 12px; top: calc(50% - 8px); color: var(--muted); pointer-events: none; } /* 실행 절차의 위치 기준, right, 3가지 추가 속성을 지정한다 */
 
-.select-wrap .form-control {
-  appearance: none;
-  min-height: 44px;
-  min-width: 0;
-  padding: 8px 36px 8px 12px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  color: var(--ink);
-  background: var(--paper);
-  font-size: .875rem;
-  cursor: pointer;
-}
+.select-wrap .form-control { /* 실행 절차에서 같은 스타일을 적용할 요소를 묶는다 */
+  appearance: none; /* 실행 절차의 appearance를 지정한다 */
+  min-height: 44px; /* 실행 절차의 최소 높이를 지정한다 */
+  min-width: 0; /* 실행 절차의 최소 너비를 지정한다 */
+  padding: 8px 36px 8px 12px; /* 실행 절차의 안쪽 여백을 지정한다 */
+  border: 1px solid var(--line); /* 실행 절차의 테두리를 지정한다 */
+  border-radius: 8px; /* 실행 절차의 모서리 반경을 지정한다 */
+  color: var(--ink); /* 실행 절차의 글자색을 지정한다 */
+  background: var(--paper); /* 실행 절차의 배경을 지정한다 */
+  font-size: .875rem; /* 실행 절차의 글자 크기를 지정한다 */
+  cursor: pointer; /* 실행 절차의 포인터 모양을 지정한다 */
+} /* 실행 절차 스타일 적용 범위를 닫는다 */
 
-.select-wrap .form-control:disabled { background: var(--raised); cursor: not-allowed; }
-.sync-ready { font-size: .875rem; color: var(--good); font-weight: 550; }
+.select-wrap .form-control:disabled { background: var(--raised); cursor: not-allowed; } /* 실행 절차의 배경, 포인터 모양을 지정한다 */
+.sync-ready { font-size: .875rem; color: var(--good); font-weight: 550; } /* 실행 절차의 글자 크기, 글자색, 글자 굵기를 지정한다 */
 
-.targets-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  padding: 8px 16px;
-}
+.targets-toolbar { /* 실행 절차에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: flex; /* 실행 절차의 배치 방식을 지정한다 */
+  align-items: center; /* 실행 절차의 교차축 정렬을 지정한다 */
+  justify-content: space-between; /* 실행 절차의 주축 정렬을 지정한다 */
+  flex-wrap: wrap; /* 실행 절차의 항목 줄바꿈을 지정한다 */
+  gap: 4px 8px; /* 실행 절차의 항목 간격을 지정한다 */
+  padding: 8px 16px; /* 실행 절차의 안쪽 여백을 지정한다 */
+} /* 실행 절차 스타일 적용 범위를 닫는다 */
 
-.segments { display: flex; gap: 4px; }
+.segments { display: flex; gap: 4px; } /* 실행 절차의 배치 방식, 항목 간격을 지정한다 */
 
-.segments button {
-  min-height: 44px;
-  min-width: 48px;
-  padding: 4px 8px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  color: var(--muted);
-  background: transparent;
-  font-size: .8125rem;
-  font-weight: 550;
-  cursor: pointer;
-}
+.segments button { /* 실행 절차에서 같은 스타일을 적용할 요소를 묶는다 */
+  min-height: 44px; /* 실행 절차의 최소 높이를 지정한다 */
+  min-width: 48px; /* 실행 절차의 최소 너비를 지정한다 */
+  padding: 4px 8px; /* 실행 절차의 안쪽 여백을 지정한다 */
+  border: 1px solid transparent; /* 실행 절차의 테두리를 지정한다 */
+  border-radius: 8px; /* 실행 절차의 모서리 반경을 지정한다 */
+  color: var(--muted); /* 실행 절차의 글자색을 지정한다 */
+  background: transparent; /* 실행 절차의 배경을 지정한다 */
+  font-size: .8125rem; /* 실행 절차의 글자 크기를 지정한다 */
+  font-weight: 550; /* 실행 절차의 글자 굵기를 지정한다 */
+  cursor: pointer; /* 실행 절차의 포인터 모양을 지정한다 */
+} /* 실행 절차 스타일 적용 범위를 닫는다 */
 
-.segments button:hover { background: var(--raised); color: var(--ink); }
-.segments button[aria-pressed='true'] { background: var(--blue-bg); color: var(--blue-dark); }
-.targets-list { padding-inline: 16px; }
-.targets-list li + li { margin-top: 4px; }
+.segments button:hover { background: var(--raised); color: var(--ink); } /* 실행 절차의 배경, 글자색을 지정한다 */
+.segments button[aria-pressed='true'] { background: var(--blue-bg); color: var(--blue-dark); } /* 실행 절차의 배경, 글자색을 지정한다 */
+.targets-list { padding-inline: 16px; } /* 실행 절차의 padding-inline를 지정한다 */
+.targets-list li + li { margin-top: 4px; } /* 실행 절차의 margin-top을 지정한다 */
 
-.target-row {
-  display: grid;
-  grid-template-columns: auto minmax(104px, .8fr) minmax(0, 1.25fr);
-  align-items: center;
-  min-height: 52px;
-  gap: 8px;
-  padding: 8px;
-  border: 1px solid var(--light-line);
-  border-radius: 8px;
-  cursor: pointer;
-  transition: border-color 160ms var(--ease), background-color 160ms var(--ease);
-}
+.target-row { /* 실행 절차에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: grid; /* 실행 절차의 배치 방식을 지정한다 */
+  grid-template-columns: auto minmax(104px, .8fr) minmax(0, 1.25fr); /* 실행 절차의 열 너비를 지정한다 */
+  align-items: center; /* 실행 절차의 교차축 정렬을 지정한다 */
+  min-height: 52px; /* 실행 절차의 최소 높이를 지정한다 */
+  gap: 8px; /* 실행 절차의 항목 간격을 지정한다 */
+  padding: 8px; /* 실행 절차의 안쪽 여백을 지정한다 */
+  border: 1px solid var(--light-line); /* 실행 절차의 테두리를 지정한다 */
+  border-radius: 8px; /* 실행 절차의 모서리 반경을 지정한다 */
+  cursor: pointer; /* 실행 절차의 포인터 모양을 지정한다 */
+  transition: border-color 160ms var(--ease), background-color 160ms var(--ease); /* 실행 절차의 상태 전환 효과를 지정한다 */
+} /* 실행 절차 스타일 적용 범위를 닫는다 */
 
-.target-row:hover { background: var(--surface-soft); border-color: var(--line); }
-.target-row.checked { background: var(--blue-bg); border-color: var(--blue-border); }
-.target-row input { width: 16px; height: 16px; accent-color: var(--blue); cursor: pointer; }
-.target-row:has(input:disabled), .target-row input:disabled { cursor: not-allowed; }
-.target-id strong, .target-id small { display: block; }
-.target-id strong { font-size: .875rem; font-weight: 600; }
-.target-id small { font-size: .75rem; color: var(--muted); }
-.target-row .tag { padding: 4px 6px; }
-.run-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 16px; }
-.run-controls p { font-size: .8125rem; color: var(--muted); }
+.target-row:hover { background: var(--surface-soft); border-color: var(--line); } /* 실행 절차의 배경, 테두리 색상을 지정한다 */
+.target-row.checked { background: var(--blue-bg); border-color: var(--blue-border); } /* 실행 절차의 배경, 테두리 색상을 지정한다 */
+.target-row input { width: 16px; height: 16px; accent-color: var(--blue); cursor: pointer; } /* 실행 절차의 너비, 높이, 2가지 추가 속성을 지정한다 */
+.target-row:has(input:disabled), .target-row input:disabled { cursor: not-allowed; } /* 실행 절차의 포인터 모양을 지정한다 */
+.target-id strong, .target-id small { display: block; } /* 실행 절차의 배치 방식을 지정한다 */
+.target-id strong { font-size: .875rem; font-weight: 600; } /* 실행 절차의 글자 크기, 글자 굵기를 지정한다 */
+.target-id small { font-size: .75rem; color: var(--muted); } /* 실행 절차의 글자 크기, 글자색을 지정한다 */
+.target-row .tag { padding: 4px 6px; } /* 실행 절차의 안쪽 여백을 지정한다 */
+.run-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 16px; } /* 실행 절차의 배치 방식, 교차축 정렬, 3가지 추가 속성을 지정한다 */
+.run-controls p { font-size: .8125rem; color: var(--muted); } /* 실행 절차의 글자 크기, 글자색을 지정한다 */
 
-.job-meta { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-bottom: 16px; font-size: .8125rem; color: var(--muted); }
-.job-meta .mono { color: var(--ink); }
+.job-meta { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-bottom: 16px; font-size: .8125rem; color: var(--muted); } /* 실행 절차의 배치 방식, 항목 줄바꿈, 4가지 추가 속성을 지정한다 */
+.job-meta .mono { color: var(--ink); } /* 실행 절차의 글자색을 지정한다 */
 
-.job-steps {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
-}
+.job-steps { /* 실행 절차에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: grid; /* 실행 절차의 배치 방식을 지정한다 */
+  grid-template-columns: repeat(4, minmax(0, 1fr)); /* 실행 절차의 열 너비를 지정한다 */
+  gap: 4px; /* 실행 절차의 항목 간격을 지정한다 */
+} /* 실행 절차 스타일 적용 범위를 닫는다 */
 
-.job-steps li {
-  position: relative;
-  display: grid;
-  justify-items: center;
-  align-content: start;
-  gap: 8px;
-  min-width: 0;
-  text-align: center;
-}
+.job-steps li { /* 실행 절차에서 같은 스타일을 적용할 요소를 묶는다 */
+  position: relative; /* 실행 절차의 위치 기준을 지정한다 */
+  display: grid; /* 실행 절차의 배치 방식을 지정한다 */
+  justify-items: center; /* 실행 절차의 justify-items을 지정한다 */
+  align-content: start; /* 실행 절차의 여러 줄의 정렬을 지정한다 */
+  gap: 8px; /* 실행 절차의 항목 간격을 지정한다 */
+  min-width: 0; /* 실행 절차의 최소 너비를 지정한다 */
+  text-align: center; /* 실행 절차의 글자 정렬을 지정한다 */
+} /* 실행 절차 스타일 적용 범위를 닫는다 */
 
-.job-steps li:not(:last-child)::after {
-  content: '';
-  position: absolute;
-  top: 20px;
-  left: calc(50% + 24px);
-  width: calc(100% - 44px);
-  height: 1px;
-  background: var(--line);
-}
+.job-steps li:not(:last-child)::after { /* 실행 절차에서 같은 스타일을 적용할 요소를 묶는다 */
+  content: ''; /* 실행 절차의 content을 지정한다 */
+  position: absolute; /* 실행 절차의 위치 기준을 지정한다 */
+  top: 20px; /* 실행 절차의 top을 지정한다 */
+  left: calc(50% + 24px); /* 실행 절차의 left을 지정한다 */
+  width: calc(100% - 44px); /* 실행 절차의 너비를 지정한다 */
+  height: 1px; /* 실행 절차의 높이를 지정한다 */
+  background: var(--line); /* 실행 절차의 배경을 지정한다 */
+} /* 실행 절차 스타일 적용 범위를 닫는다 */
 
-.step-number {
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  color: var(--muted);
-  background: var(--rail);
-}
+.step-number { /* 실행 절차에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: grid; /* 실행 절차의 배치 방식을 지정한다 */
+  place-items: center; /* 실행 절차의 place-items을 지정한다 */
+  width: 40px; /* 실행 절차의 너비를 지정한다 */
+  height: 40px; /* 실행 절차의 높이를 지정한다 */
+  border: 1px solid var(--line); /* 실행 절차의 테두리를 지정한다 */
+  border-radius: 10px; /* 실행 절차의 모서리 반경을 지정한다 */
+  color: var(--muted); /* 실행 절차의 글자색을 지정한다 */
+  background: var(--rail); /* 실행 절차의 배경을 지정한다 */
+} /* 실행 절차 스타일 적용 범위를 닫는다 */
 
-.job-steps li.active .step-number { color: var(--blue-dark); border-color: var(--blue-border); background: var(--blue-bg); }
-.job-steps li.complete .step-number { color: var(--good); border-color: var(--good-line); background: var(--good-bg); }
-.job-steps li strong { display: block; font-size: .75rem; font-weight: 550; }
-.job-message { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--light-line); color: var(--muted); font-size: .875rem; }
-.job-message + button { margin-top: 12px; }
+.job-steps li.active .step-number { color: var(--blue-dark); border-color: var(--blue-border); background: var(--blue-bg); } /* 실행 절차의 글자색, 테두리 색상, 배경을 지정한다 */
+.job-steps li.complete .step-number { color: var(--good); border-color: var(--good-line); background: var(--good-bg); } /* 실행 절차의 글자색, 테두리 색상, 배경을 지정한다 */
+.job-steps li strong { display: block; font-size: .75rem; font-weight: 550; } /* 실행 절차의 배치 방식, 글자 크기, 글자 굵기를 지정한다 */
+.job-message { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--light-line); color: var(--muted); font-size: .875rem; } /* 실행 절차의 margin-top, padding-top, 3가지 추가 속성을 지정한다 */
+.job-message + button { margin-top: 12px; } /* 실행 절차의 margin-top을 지정한다 */
 
-.report-select { display: inline-flex; min-width: 0; }
-.data-grid { width: 100%; min-width: 0; }
-.data-grid .ag-cell .badge { vertical-align: middle; }
+.report-select { display: inline-flex; min-width: 0; } /* 실행 절차의 배치 방식, 최소 너비를 지정한다 */
+.data-grid { width: 100%; min-width: 0; } /* 실행 절차의 너비, 최소 너비를 지정한다 */
+.data-grid .ag-cell .badge { vertical-align: middle; } /* 실행 절차의 vertical-align을 지정한다 */
 
-dialog {
-  max-width: min(464px, calc(100vw - 32px));
-  padding: 20px;
-  color: var(--ink);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  box-shadow: 0 16px 48px var(--shadow);
-}
+dialog { /* 실행 절차에서 같은 스타일을 적용할 요소를 묶는다 */
+  max-width: min(464px, calc(100vw - 32px)); /* 실행 절차의 최대 너비를 지정한다 */
+  padding: 20px; /* 실행 절차의 안쪽 여백을 지정한다 */
+  color: var(--ink); /* 실행 절차의 글자색을 지정한다 */
+  border: 1px solid var(--line); /* 실행 절차의 테두리를 지정한다 */
+  border-radius: 12px; /* 실행 절차의 모서리 반경을 지정한다 */
+  box-shadow: 0 16px 48px var(--shadow); /* 실행 절차의 그림자를 지정한다 */
+} /* 실행 절차 스타일 적용 범위를 닫는다 */
 
-dialog::backdrop { background: color-mix(in srgb, var(--ink) 50%, transparent); }
-dialog h2 { font-size: 1.2rem; font-weight: 600; }
-dialog p { margin-block: 8px 16px; font-size: .9375rem; line-height: 1.6; color: var(--muted); }
-dialog .button-group { justify-content: flex-end; }
+dialog::backdrop { background: color-mix(in srgb, var(--ink) 50%, transparent); } /* 실행 절차의 dialog, 배경을 지정한다 */
+dialog h2 { font-size: 1.2rem; font-weight: 600; } /* 실행 절차의 글자 크기, 글자 굵기를 지정한다 */
+dialog p { margin-block: 8px 16px; font-size: .9375rem; line-height: 1.6; color: var(--muted); } /* 실행 절차의 margin-block, 글자 크기, 2가지 추가 속성을 지정한다 */
+dialog .button-group { justify-content: flex-end; } /* 실행 절차의 주축 정렬을 지정한다 */
 
-@media (max-width: 500px) {
-  .target-row { grid-template-columns: auto 1fr; }
-  .target-row .tag-list { grid-column: 2; }
-  .targets-toolbar, .targets-list, .run-controls { padding-inline: 12px; }
-}
-.audit-branch-control { display: grid; flex: 1 1 12rem; min-width: 0; gap: 4px; }
-.audit-branch-control .select-wrap { width: 100%; }
-.audit-scope { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--light-line); font-size: .8125rem; }
-.audit-scope select { min-height: 44px; }
-.audit-scope-hint { margin: 0; padding: 9px 16px; font-size: .8125rem; }
-.audit-observed { margin-inline-start: auto; }
-.audit-check-plan { padding: 10px 16px; border-top: 1px solid var(--light-line); font-size: .8125rem; }
-.audit-check-plan summary, .audit-executed-checks summary { cursor: pointer; color: var(--blue-dark); }
-.audit-check-plan summary { padding: 7px 0; }
-.audit-check-plan summary span { margin-inline-start: 6px; }
-.audit-check-plan section { margin-top: 10px; }
-.audit-check-plan h3 { margin-bottom: 5px; font-size: .8125rem; }
-.audit-check-plan li { display: flex; flex-wrap: wrap; gap: 4px 8px; padding: 3px 0; }
-.audit-check-plan li code { min-width: 65px; }
-.audit-check-plan li small { color: var(--muted); }
-.audit-demo-targets { display: grid; gap: 7px; margin-top: 12px; }
-.audit-demo-targets li { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 10px; font-size: .8125rem; }
-.audit-executed-checks { font-size: .75rem; }
-.audit-executed-checks p { margin: 4px 0 0; }
+@media (max-width: 500px) { /* 실행 절차에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
+  .target-row { grid-template-columns: auto 1fr; } /* 실행 절차의 열 너비를 지정한다 */
+  .target-row .tag-list { grid-column: 2; } /* 실행 절차의 열 범위를 지정한다 */
+  .targets-toolbar, .targets-list, .run-controls { padding-inline: 12px; } /* 실행 절차의 padding-inline를 지정한다 */
+} /* 실행 절차 스타일 적용 범위를 닫는다 */
+.audit-branch-control { display: grid; flex: 1 1 12rem; min-width: 0; gap: 4px; } /* 실행 절차의 배치 방식, 가용 공간 배분, 2가지 추가 속성을 지정한다 */
+.audit-branch-control .select-wrap { width: 100%; } /* 실행 절차의 너비를 지정한다 */
+.audit-scope { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--light-line); font-size: .8125rem; } /* 실행 절차의 배치 방식, 열 너비, 5가지 추가 속성을 지정한다 */
+.audit-scope select { min-height: 44px; } /* 실행 절차의 최소 높이를 지정한다 */
+.audit-scope-hint { margin: 0; padding: 9px 16px; font-size: .8125rem; } /* 실행 절차의 바깥 여백, 안쪽 여백, 글자 크기를 지정한다 */
+.audit-observed { margin-inline-start: auto; } /* 실행 절차의 margin-inline-start을 지정한다 */
+.audit-check-plan { padding: 10px 16px; border-top: 1px solid var(--light-line); font-size: .8125rem; } /* 실행 절차의 안쪽 여백, border-top, 글자 크기를 지정한다 */
+.audit-check-plan summary, .audit-executed-checks summary { cursor: pointer; color: var(--blue-dark); } /* 실행 절차의 포인터 모양, 글자색을 지정한다 */
+.audit-check-plan summary { padding: 7px 0; } /* 실행 절차의 안쪽 여백을 지정한다 */
+.audit-check-plan summary span { margin-inline-start: 6px; } /* 실행 절차의 margin-inline-start을 지정한다 */
+.audit-check-plan section { margin-top: 10px; } /* 실행 절차의 margin-top을 지정한다 */
+.audit-check-plan h3 { margin-bottom: 5px; font-size: .8125rem; } /* 실행 절차의 margin-bottom, 글자 크기를 지정한다 */
+.audit-check-plan li { display: flex; flex-wrap: wrap; gap: 4px 8px; padding: 3px 0; } /* 실행 절차의 배치 방식, 항목 줄바꿈, 2가지 추가 속성을 지정한다 */
+.audit-check-plan li code { min-width: 65px; } /* 실행 절차의 최소 너비를 지정한다 */
+.audit-check-plan li small { color: var(--muted); } /* 실행 절차의 글자색을 지정한다 */
+.audit-demo-targets { display: grid; gap: 7px; margin-top: 12px; } /* 실행 절차의 배치 방식, 항목 간격, margin-top을 지정한다 */
+.audit-demo-targets li { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 10px; font-size: .8125rem; } /* 실행 절차의 배치 방식, 교차축 정렬, 3가지 추가 속성을 지정한다 */
+.audit-executed-checks { font-size: .75rem; } /* 실행 절차의 글자 크기를 지정한다 */
+.audit-executed-checks p { margin: 4px 0 0; } /* 실행 절차의 바깥 여백을 지정한다 */

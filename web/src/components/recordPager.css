@@ -1,3 +1,3 @@
-.record-pager { display: flex; align-items: center; justify-content: center; gap: 8px; padding-block-start: 7px; }
-.record-pager button { inline-size: 44px; min-block-size: 44px; padding-inline: 0; display: grid; place-items: center; }
-.record-pager > span { min-inline-size: 4.5rem; text-align: center; font-size: .8125rem; font-variant-numeric: tabular-nums; }
+.record-pager { display: flex; align-items: center; justify-content: center; gap: 8px; padding-block-start: 7px; } /* 기록 페이지의 배치 방식, 교차축 정렬, 3가지 추가 속성을 지정한다 */
+.record-pager button { inline-size: 44px; min-block-size: 44px; padding-inline: 0; display: grid; place-items: center; } /* 기록 페이지의 글 방향 크기, min-block-size, 3가지 추가 속성을 지정한다 */
+.record-pager > span { min-inline-size: 4.5rem; text-align: center; font-size: .8125rem; font-variant-numeric: tabular-nums; } /* 기록 페이지의 min-inline-size, 글자 정렬, 2가지 추가 속성을 지정한다 */

@@ -1,242 +1,242 @@
-import { Dialog } from '../../components/Dialog'
-import { FilePlus2, Save, X } from 'lucide-react'
-import { useEffect, useId, useRef, useState } from 'react'
-import { ResourceMark } from '../../components/visuals'
-import type { ManagedStack } from '../stacks/stackScope'
-import { putTerraform, readTerraform, TerraformRequestError } from './terraformActionApi'
-import { TerraformConfigurationSelect } from './TerraformConfigurationSelect'
-import { activeConfiguration } from './terraformPlanState'
-import type { TerraformConfigurations } from './terraformPlanState'
-import { validTerraformSourcePath } from './terraformSourceFiles'
-import type { TerraformFileDraft, TerraformSourceFile } from './terraformSourceFiles'
-import { TerraformSourceWorkspace } from './TerraformSourceWorkspace'
+import { Dialog } from '../../components/Dialog' /* Terraform 소스에 필요한 Dialog 모듈을 불러온다 */
+import { FilePlus2, Save, X } from 'lucide-react' /* Terraform 소스에 쓸 아이콘을 선택한다 */
+import { useEffect, useId, useRef, useState } from 'react' /* Terraform 소스에 필요한 React 기능을 불러온다 */
+import { ResourceMark } from '../../components/visuals' /* Terraform 소스에 필요한 visuals 모듈을 불러온다 */
+import type { ManagedStack } from '../stacks/stackScope' /* stackScope에서 타입 정보만 가져온다 */
+import { putTerraform, readTerraform, TerraformRequestError } from './terraformActionApi' /* Terraform 소스에 필요한 terraformActionApi 모듈을 불러온다 */
+import { TerraformConfigurationSelect } from './TerraformConfigurationSelect' /* Terraform 소스에 필요한 TerraformConfigurationSelect 모듈을 불러온다 */
+import { activeConfiguration } from './terraformPlanState' /* Terraform 소스에 필요한 terraformPlanState 모듈을 불러온다 */
+import type { TerraformConfigurations } from './terraformPlanState' /* terraformPlanState에서 타입 정보만 가져온다 */
+import { validTerraformSourcePath } from './terraformSourceFiles' /* Terraform 소스에 필요한 terraformSourceFiles 모듈을 불러온다 */
+import type { TerraformFileDraft, TerraformSourceFile } from './terraformSourceFiles' /* terraformSourceFiles에서 타입 정보만 가져온다 */
+import { TerraformSourceWorkspace } from './TerraformSourceWorkspace' /* Terraform 소스에 필요한 TerraformSourceWorkspace 모듈을 불러온다 */
 
-type TerraformSource = {
-  configuration_id: string; status: 'ready' | 'empty' | 'unavailable'; files: TerraformSourceFile[]
-  writable: boolean; error: string | null
-}
+type TerraformSource = { /* Terraform 소스에서 사용할 TerraformSource 타입을 정의한다 */
+  configuration_id: string; status: 'ready' | 'empty' | 'unavailable'; files: TerraformSourceFile[] /* 구성 ID 항목에 대응하는 값을 지정한다 */
+  writable: boolean; error: string | null /* writable 항목에 대응하는 값을 지정한다 */
+} /* TerraformSource의 처리 범위를 닫는다 */
 
-function requestMessage(error: unknown, fallback: string) {
-  return error instanceof TerraformRequestError ? error.message : fallback
-}
+function requestMessage(error: unknown, fallback: string) { /* 오류, fallback을 받아 Terraform 소스의 requestMessage 작업을 처리한다 */
+  return error instanceof TerraformRequestError ? error.message : fallback /* Terraform 소스 처리 결과를 호출부에 반환한다 */
+} /* requestMessage의 처리 범위를 닫는다 */
 
-export function TerraformSourceControl({ stack, active }: { stack: ManagedStack; active: boolean }) {
-  const root = '/api/stacks/' + encodeURIComponent(stack.stack_id) + '/terraform'
-  const titleId = useId()
-  const dialog = useRef<HTMLDialogElement>(null)
-  const trigger = useRef<HTMLButtonElement>(null)
-  const saveRequest = useRef<AbortController | null>(null)
-  const [open, setOpen] = useState(false)
-  const [catalog, setCatalog] = useState<TerraformConfigurations>()
-  const [catalogError, setCatalogError] = useState('')
-  const [catalogRetry, setCatalogRetry] = useState(0)
-  const [configurationId, setConfigurationId] = useState('')
-  const [pendingConfiguration, setPendingConfiguration] = useState<string>()
-  const [source, setSource] = useState<TerraformSource>()
-  const [sourceError, setSourceError] = useState('')
-  const [reload, setReload] = useState(0)
-  const [path, setPath] = useState<string>()
-  const [draft, setDraft] = useState<Record<string, string>>({})
-  const [newFile, setNewFile] = useState<TerraformFileDraft>()
-  const [saving, setSaving] = useState(false)
-  const [saveError, setSaveError] = useState('')
-  const [saved, setSaved] = useState('')
-  const hasDraft = Object.keys(draft).length > 0 || Boolean(newFile)
-  const configurationQuery = '?' + new URLSearchParams({ configuration_id: configurationId })
+export function TerraformSourceControl({ stack, active }: { stack: ManagedStack; active: boolean }) { /* Terraform 소스의 TerraformSourceControl을 화면에 구성한다 */
+  const root = '/api/stacks/' + encodeURIComponent(stack.stack_id) + '/terraform' /* 루트를 현재 값에 맞춰 구성한다 */
+  const titleId = useId() /* Terraform 소스에서 제목 ID를 관리할 훅을 호출한다 */
+  const dialog = useRef<HTMLDialogElement>(null) /* 렌더링 사이에 대화상자를 보관할 참조를 만든다 */
+  const trigger = useRef<HTMLButtonElement>(null) /* 렌더링 사이에 계기를 보관할 참조를 만든다 */
+  const saveRequest = useRef<AbortController | null>(null) /* 렌더링 사이에 saveRequest을 보관할 참조를 만든다 */
+  const [open, setOpen] = useState(false) /* 열림 여부를 화면 상태로 두고 갱신 함수를 받는다 */
+  const [catalog, setCatalog] = useState<TerraformConfigurations>() /* 카탈로그를 화면 상태로 두고 갱신 함수를 받는다 */
+  const [catalogError, setCatalogError] = useState('') /* 카탈로그 오류를 화면 상태로 두고 갱신 함수를 받는다 */
+  const [catalogRetry, setCatalogRetry] = useState(0) /* catalogRetry를 화면 상태로 두고 갱신 함수를 받는다 */
+  const [configurationId, setConfigurationId] = useState('') /* 구성 ID를 화면 상태로 두고 갱신 함수를 받는다 */
+  const [pendingConfiguration, setPendingConfiguration] = useState<string>() /* 대기 중인 구성을 화면 상태로 두고 갱신 함수를 받는다 */
+  const [source, setSource] = useState<TerraformSource>() /* 원본을 화면 상태로 두고 갱신 함수를 받는다 */
+  const [sourceError, setSourceError] = useState('') /* 원본 오류를 화면 상태로 두고 갱신 함수를 받는다 */
+  const [reload, setReload] = useState(0) /* reload를 화면 상태로 두고 갱신 함수를 받는다 */
+  const [path, setPath] = useState<string>() /* 경로를 화면 상태로 두고 갱신 함수를 받는다 */
+  const [draft, setDraft] = useState<Record<string, string>>({}) /* draft을 화면 상태로 두고 갱신 함수를 받는다 */
+  const [newFile, setNewFile] = useState<TerraformFileDraft>() /* 신규 파일을 화면 상태로 두고 갱신 함수를 받는다 */
+  const [saving, setSaving] = useState(false) /* saving을 화면 상태로 두고 갱신 함수를 받는다 */
+  const [saveError, setSaveError] = useState('') /* saveError을 화면 상태로 두고 갱신 함수를 받는다 */
+  const [saved, setSaved] = useState('') /* 저장된을 화면 상태로 두고 갱신 함수를 받는다 */
+  const hasDraft = Object.keys(draft).length > 0 || Boolean(newFile) /* hasDraft 값을 결정할 조건을 비교한다 */
+  const configurationQuery = '?' + new URLSearchParams({ configuration_id: configurationId }) /* Terraform 소스의 구성 조회를 정한다 */
 
-  useEffect(() => {
-    if (!open || !active) return
-    const controller = new AbortController()
-    void readTerraform<TerraformConfigurations>(root + '/configurations', { signal: controller.signal }).then((result) => {
-      if (controller.signal.aborted) return
-      const initial = activeConfiguration(result)
-      if (!initial) throw new Error('Invalid configuration list')
-      setCatalog(result)
-      setConfigurationId(initial)
-    }).catch((error: unknown) => {
-      if (!controller.signal.aborted) setCatalogError(requestMessage(error, 'Terraform 구성 목록을 불러오지 못했습니다.'))
-    })
-    return () => controller.abort()
-  }, [active, catalogRetry, open, root])
+  useEffect(() => { /* Terraform 소스 상태와 외부 동작을 동기화한다 */
+    if (!open || !active) return /* 열림 여부 조건이 성립하지 않는 경우를 처리한다 */
+    const controller = new AbortController() /* Terraform 소스 요청을 취소할 제어 객체를 만든다 */
+    void readTerraform<TerraformConfigurations>(root + '/configurations', { signal: controller.signal }).then((result) => { /* Terraform 소스 작업의 결과를 기다리지 않고 다음 처리를 계속한다 */
+      if (controller.signal.aborted) return /* 취소된 요청의 응답이 현재 화면을 바꾸지 않도록 확인한다 */
+      const initial = activeConfiguration(result) /* activeConfiguration 호출 결과를 초기 값으로 사용한다 */
+      if (!initial) throw new Error('Invalid configuration list') /* 초기 조건이 성립하지 않는 경우를 처리한다 */
+      setCatalog(result) /* 카탈로그를 새 상태로 갱신한다 */
+      setConfigurationId(initial) /* 구성 ID를 새 상태로 갱신한다 */
+    }).catch((error: unknown) => { /* Terraform 소스 비동기 요청이 실패한 경우를 처리한다 */
+      if (!controller.signal.aborted) setCatalogError(requestMessage(error, 'Terraform 구성 목록을 불러오지 못했습니다.')) /* 취소되지 않은 요청만 후속 처리를 진행한다 */
+    }) /* TerraformSourceControl의 처리 범위를 닫는다 */
+    return () => controller.abort() /* 이전 Terraform 소스 요청을 중단한다 */
+  }, [active, catalogRetry, open, root]) /* Terraform 소스에서 이 값들이 바뀔 때 동작을 다시 계산한다 */
 
-  useEffect(() => {
-    if (!open || !active || !configurationId) return
-    const controller = new AbortController()
-    void readTerraform<TerraformSource>(root + '/source' + configurationQuery, { signal: controller.signal }).then((result) => {
-      if (controller.signal.aborted) return
-      if (result.configuration_id !== configurationId) {
-        setSourceError('선택한 구성의 원본을 확인하지 못했습니다.')
-        return
-      }
-      if (!['ready', 'empty', 'unavailable'].includes(result.status) || !Array.isArray(result.files)) throw new Error('Invalid source response')
-      setSource(result)
-      setPath(result.files[0]?.path)
-    }).catch((error: unknown) => {
-      if (!controller.signal.aborted) setSourceError(requestMessage(error, 'Terraform 원본을 불러오지 못했습니다.'))
-    })
-    return () => controller.abort()
-  }, [active, configurationId, configurationQuery, open, reload, root])
+  useEffect(() => { /* Terraform 소스 상태와 외부 동작을 동기화한다 */
+    if (!open || !active || !configurationId) return /* 열림 여부 조건이 성립하지 않는 경우를 처리한다 */
+    const controller = new AbortController() /* Terraform 소스 요청을 취소할 제어 객체를 만든다 */
+    void readTerraform<TerraformSource>(root + '/source' + configurationQuery, { signal: controller.signal }).then((result) => { /* Terraform 소스 작업의 결과를 기다리지 않고 다음 처리를 계속한다 */
+      if (controller.signal.aborted) return /* 취소된 요청의 응답이 현재 화면을 바꾸지 않도록 확인한다 */
+      if (result.configuration_id !== configurationId) { /* result.configuration_id 값이 비교 기준과 일치하는지 확인한다 */
+        setSourceError('선택한 구성의 원본을 확인하지 못했습니다.') /* 원본 오류를 새 상태로 갱신한다 */
+        return /* Terraform 소스 처리를 여기서 끝낸다 */
+      } /* TerraformSourceControl의 처리 범위를 닫는다 */
+      if (!['ready', 'empty', 'unavailable'].includes(result.status) || !Array.isArray(result.files)) throw new Error('Invalid source response') /* 준비 여부 조건이 성립하지 않는 경우를 처리한다 */
+      setSource(result) /* 원본을 새 상태로 갱신한다 */
+      setPath(result.files[0]?.path) /* 경로를 새 상태로 갱신한다 */
+    }).catch((error: unknown) => { /* Terraform 소스 비동기 요청이 실패한 경우를 처리한다 */
+      if (!controller.signal.aborted) setSourceError(requestMessage(error, 'Terraform 원본을 불러오지 못했습니다.')) /* 취소되지 않은 요청만 후속 처리를 진행한다 */
+    }) /* TerraformSourceControl의 처리 범위를 닫는다 */
+    return () => controller.abort() /* 이전 Terraform 소스 요청을 중단한다 */
+  }, [active, configurationId, configurationQuery, open, reload, root]) /* Terraform 소스에서 이 값들이 바뀔 때 동작을 다시 계산한다 */
 
-  useEffect(() => {
-    if (!active) {
-      saveRequest.current?.abort()
-      dialog.current?.close()
-    }
-  }, [active])
-  useEffect(() => () => saveRequest.current?.abort(), [])
+  useEffect(() => { /* Terraform 소스 상태와 외부 동작을 동기화한다 */
+    if (!active) { /* 활성 조건이 성립하지 않는 경우를 처리한다 */
+      saveRequest.current?.abort() /* 이전 Terraform 소스 요청을 중단한다 */
+      dialog.current?.close() /* 대화상자를 TerraformSourceControl 처리에 사용한다 */
+    } /* TerraformSourceControl의 처리 범위를 닫는다 */
+  }, [active]) /* Terraform 소스에서 이 값들이 바뀔 때 동작을 다시 계산한다 */
+  useEffect(() => () => saveRequest.current?.abort(), []) /* Terraform 소스 상태와 외부 동작을 동기화한다 */
 
-  function loadSource() {
-    setSource(undefined)
-    setSourceError('')
-    setPath(undefined)
-    setDraft({})
-    setNewFile(undefined)
-    setSaveError('')
-    setSaved('')
-    setReload((previous) => previous + 1)
-  }
+  function loadSource() { /* Terraform 소스에서 원본을 불러온다 */
+    setSource(undefined) /* 원본을 새 상태로 갱신한다 */
+    setSourceError('') /* 원본 오류를 새 상태로 갱신한다 */
+    setPath(undefined) /* 경로를 새 상태로 갱신한다 */
+    setDraft({}) /* Draft을 새 상태로 갱신한다 */
+    setNewFile(undefined) /* 신규 파일을 새 상태로 갱신한다 */
+    setSaveError('') /* SaveError을 새 상태로 갱신한다 */
+    setSaved('') /* 저장된을 새 상태로 갱신한다 */
+    setReload((previous) => previous + 1) /* Reload를 새 상태로 갱신한다 */
+  } /* loadSource의 처리 범위를 닫는다 */
 
-  function switchConfiguration(id: string) {
-    setPendingConfiguration(undefined)
-    setConfigurationId(id)
-    loadSource()
-  }
+  function switchConfiguration(id: string) { /* ID를 받아 Terraform 소스의 switchConfiguration 작업을 처리한다 */
+    setPendingConfiguration(undefined) /* 대기 중인 구성을 새 상태로 갱신한다 */
+    setConfigurationId(id) /* 구성 ID를 새 상태로 갱신한다 */
+    loadSource() /* Terraform 소스에서 loadSource를 호출한다 */
+  } /* switchConfiguration의 처리 범위를 닫는다 */
 
-  const selected = source?.files.find((file) => file.path === path)
-  const canRead = source?.status === 'ready' || source?.status === 'empty'
-  const writable = canRead && source.writable === true
-  const newPath = newFile?.path.trim()
-  const newPathError = newPath && (!validTerraformSourcePath(newPath)
-    ? '구성 폴더 안의 .tf 또는 .tf.json 파일 경로를 입력하세요.'
-    : source?.files.some((file) => file.path === newPath) ? '이미 같은 경로에 파일이 있습니다.' : '')
-  const change = newFile && writable && newPath && !newPathError
-    ? { path: newPath, content: newFile.content, create: true }
-    : !newFile && writable && selected?.editable && Object.hasOwn(draft, selected.path)
-      ? { path: selected.path, content: draft[selected.path], create: false }
-      : undefined
+  const selected = source?.files.find((file) => file.path === path) /* 선택한 조건을 만족하는 항목을 찾는다 */
+  const canRead = source?.status === 'ready' || source?.status === 'empty' /* canRead 값을 결정할 조건을 비교한다 */
+  const writable = canRead && source.writable === true /* writable 값을 결정할 조건을 비교한다 */
+  const newPath = newFile?.path.trim() /* Terraform 소스의 신규 경로를 정한다 */
+  const newPathError = newPath && (!validTerraformSourcePath(newPath) /* 신규 경로 오류 값을 결정할 조건을 비교한다 */
+    ? '구성 폴더 안의 .tf 또는 .tf.json 파일 경로를 입력하세요.' /* Terraform 소스 조건이 참일 때 사용할 값을 정한다 */
+    : source?.files.some((file) => file.path === newPath) ? '이미 같은 경로에 파일이 있습니다.' : '') /* Terraform 소스 조건이 거짓일 때 사용할 값을 정한다 */
+  const change = newFile && writable && newPath && !newPathError /* 변경 값을 결정할 조건을 비교한다 */
+    ? { path: newPath, content: newFile.content, create: true } /* Terraform 소스 조건이 참일 때 사용할 값을 정한다 */
+    : !newFile && writable && selected?.editable && Object.hasOwn(draft, selected.path) /* Terraform 소스 조건이 거짓일 때 사용할 값을 정한다 */
+      ? { path: selected.path, content: draft[selected.path], create: false } /* Terraform 소스 조건이 참일 때 사용할 값을 정한다 */
+      : undefined /* Terraform 소스 조건이 거짓일 때 사용할 값을 정한다 */
 
-  async function save() {
-    if (!change || source?.configuration_id !== configurationId || !active || !open || pendingConfiguration || saveRequest.current) return
-    const controller = new AbortController()
-    saveRequest.current = controller
-    setSaving(true)
-    setSaveError('')
-    setSaved('')
-    try {
-      const result = await putTerraform<TerraformSource>(root + '/source', { configuration_id: configurationId, ...change }, controller.signal)
-      if (controller.signal.aborted) return
-      if (result.configuration_id !== configurationId || result.status !== 'ready' || !Array.isArray(result.files)
-        || !result.files.some((file) => file.path === change.path)) {
-        setSaveError('저장 응답을 확인하지 못했습니다. 같은 구성의 원본을 확인하세요.')
-        return
-      }
-      setSource(result)
-      setPath(change.path)
-      setNewFile(undefined)
-      setDraft((previous) => {
-        const next = { ...previous }
-        delete next[change.path]
-        return next
-      })
-      setSaved(change.path)
-    } catch (error) {
-      if (!controller.signal.aborted) setSaveError(requestMessage(error, '파일을 저장하지 못했습니다. 다시 시도하세요.'))
-    } finally {
-      if (saveRequest.current === controller) {
-        saveRequest.current = null
-        setSaving(false)
-      }
-    }
-  }
+  async function save() { /* Terraform 소스에서 save 작업을 처리한다 */
+    if (!change || source?.configuration_id !== configurationId || !active || !open || pendingConfiguration || saveRequest.current) return /* 변경 값이 비교 기준과 일치하는지 확인한다 */
+    const controller = new AbortController() /* Terraform 소스 요청을 취소할 제어 객체를 만든다 */
+    saveRequest.current = controller /* Terraform 소스의 saveRequest.current을 정한다 */
+    setSaving(true) /* Saving을 새 상태로 갱신한다 */
+    setSaveError('') /* SaveError을 새 상태로 갱신한다 */
+    setSaved('') /* 저장된을 새 상태로 갱신한다 */
+    try { /* Terraform 소스 작업 중 발생할 예외를 이 범위에서 처리한다 */
+      const result = await putTerraform<TerraformSource>(root + '/source', { configuration_id: configurationId, ...change }, controller.signal) /* 비동기 작업을 마친 뒤 결과를 받는다 */
+      if (controller.signal.aborted) return /* 취소된 요청의 응답이 현재 화면을 바꾸지 않도록 확인한다 */
+      if (result.configuration_id !== configurationId || result.status !== 'ready' || !Array.isArray(result.files) /* result.configuration_id 값이 비교 기준과 일치하는지 확인한다 */
+        || !result.files.some((file) => file.path === change.path)) { /* 앞 조건이 거짓이면 이 조건도 검사한다 */
+        setSaveError('저장 응답을 확인하지 못했습니다. 같은 구성의 원본을 확인하세요.') /* SaveError을 새 상태로 갱신한다 */
+        return /* Terraform 소스 처리를 여기서 끝낸다 */
+      } /* save의 처리 범위를 닫는다 */
+      setSource(result) /* 원본을 새 상태로 갱신한다 */
+      setPath(change.path) /* 경로를 새 상태로 갱신한다 */
+      setNewFile(undefined) /* 신규 파일을 새 상태로 갱신한다 */
+      setDraft((previous) => { /* Draft을 새 상태로 갱신한다 */
+        const next = { ...previous } /* Terraform 소스의 다음을 정한다 */
+        delete next[change.path] /* delete를 save 처리에 사용한다 */
+        return next /* 다음을 호출부에 반환한다 */
+      }) /* save의 처리 범위를 닫는다 */
+      setSaved(change.path) /* 저장된을 새 상태로 갱신한다 */
+    } catch (error) { /* Terraform 소스에서 처리 중 발생한 오류를 받아 처리한다 */
+      if (!controller.signal.aborted) setSaveError(requestMessage(error, '파일을 저장하지 못했습니다. 다시 시도하세요.')) /* 취소되지 않은 요청만 후속 처리를 진행한다 */
+    } finally { /* Terraform 소스 성공 여부와 관계없이 마무리한다 */
+      if (saveRequest.current === controller) { /* saveRequest.current 값이 비교 기준과 일치하는지 확인한다 */
+        saveRequest.current = null /* saveRequest.current 값이 아직 없음을 나타낸다 */
+        setSaving(false) /* Saving을 새 상태로 갱신한다 */
+      } /* save의 처리 범위를 닫는다 */
+    } /* save의 처리 범위를 닫는다 */
+  } /* save의 처리 범위를 닫는다 */
 
-  function edit(original: TerraformSourceFile, value: string) {
-    if (!writable || !original.editable || saving) return
-    setSaveError('')
-    setSaved('')
-    setDraft((previous) => {
-      const next = { ...previous }
-      if (value === original.content.replaceAll('\r\n', '\n')) delete next[original.path]
-      else next[original.path] = value
-      return next
-    })
-  }
+  function edit(original: TerraformSourceFile, value: string) { /* original, 값을 받아 Terraform 소스의 edit 작업을 처리한다 */
+    if (!writable || !original.editable || saving) return /* writable 조건이 성립하지 않는 경우를 처리한다 */
+    setSaveError('') /* SaveError을 새 상태로 갱신한다 */
+    setSaved('') /* 저장된을 새 상태로 갱신한다 */
+    setDraft((previous) => { /* Draft을 새 상태로 갱신한다 */
+      const next = { ...previous } /* Terraform 소스의 다음을 정한다 */
+      if (value === original.content.replaceAll('\r\n', '\n')) delete next[original.path] /* 값 값이 비교 기준과 일치하는지 확인한다 */
+      else next[original.path] = value /* 앞의 조건이 맞지 않을 때 적용할 값을 선택한다 */
+      return next /* 다음을 호출부에 반환한다 */
+    }) /* edit의 처리 범위를 닫는다 */
+  } /* edit의 처리 범위를 닫는다 */
 
-  function changeNewFile(file?: TerraformFileDraft) {
-    setSaveError('')
-    setSaved('')
-    setNewFile(file)
-  }
+  function changeNewFile(file?: TerraformFileDraft) { /* 파일을 받아 Terraform 소스의 changeNewFile 작업을 처리한다 */
+    setSaveError('') /* SaveError을 새 상태로 갱신한다 */
+    setSaved('') /* 저장된을 새 상태로 갱신한다 */
+    setNewFile(file) /* 신규 파일을 새 상태로 갱신한다 */
+  } /* changeNewFile의 처리 범위를 닫는다 */
 
-  const loading = !catalog && !catalogError ? 'Terraform 구성 불러오는 중'
-    : configurationId && !source && !sourceError ? '원본 파일 불러오는 중' : ''
-  const indicator = saving ? '파일 저장 중' : loading
+  const loading = !catalog && !catalogError ? 'Terraform 구성 불러오는 중' /* 로딩 여부 값을 결정할 조건을 비교한다 */
+    : configurationId && !source && !sourceError ? '원본 파일 불러오는 중' : '' /* Terraform 소스 조건이 거짓일 때 사용할 값을 정한다 */
+  const indicator = saving ? '파일 저장 중' : loading /* 조건에 맞춰 indicator을 선택한다 */
 
-  return <>
-    <button ref={trigger} type="button" className="btn btn-outline ops-button" aria-haspopup="dialog" onClick={() => {
-      setCatalog(undefined)
-      setCatalogError('')
-      setConfigurationId('')
-      setPendingConfiguration(undefined)
-      loadSource()
-      setOpen(true)
-      dialog.current?.showModal()
-    }}>Terraform 파일</button>
-    <Dialog ref={dialog} className="console-source-dialog" aria-labelledby={titleId}
-      dismissBlocked={saving}
-      onClose={() => {
-        setOpen(false)
-        if (active) trigger.current?.focus({ preventScroll: true })
-      }}>
-      <header className="console-source-header">
-        <div><h2 id={titleId}>Terraform 파일</h2><p className="subtle">{stack.display_name} · {stack.project} · {stack.region}</p></div>
-        <button type="button" className="console-close" aria-label="Terraform 파일 닫기" autoFocus disabled={saving}
-          onClick={() => dialog.current?.close()}><X size={19} aria-hidden="true" /></button>
-      </header>
-      <div className="console-source-body" aria-busy={saving}>
-        {catalog && <TerraformConfigurationSelect configurations={catalog.configurations} value={pendingConfiguration ?? configurationId}
-          disabled={saving} onChange={(id) => {
-            if (id === configurationId) setPendingConfiguration(undefined)
-            else if (hasDraft) setPendingConfiguration(id)
-            else switchConfiguration(id)
-          }} />}
-        {pendingConfiguration && <div className="console-source-switch">
-          <p role="status">구성을 바꾸면 저장하지 않은 편집 내용이 지워집니다.</p>
-          <div className="inventory-actions">
-            <button type="button" className="btn btn-outline ops-button" onClick={() => setPendingConfiguration(undefined)}>취소</button>
-            <button type="button" className="btn btn-solid ops-button" onClick={() => switchConfiguration(pendingConfiguration)}>구성 바꾸기</button>
-          </div>
-        </div>}
-        {catalogError && <p role="alert">{catalogError}</p>}
-        {(sourceError || source?.error) && <p role="alert">{sourceError || source?.error}</p>}
-        {source?.status === 'unavailable' && !source.error && <p>Terraform 원본을 불러올 수 없습니다.</p>}
-        {!pendingConfiguration && canRead && <>
-          {!writable && <p className="subtle">이 구성은 읽기 전용입니다.</p>}
-          <TerraformSourceWorkspace files={source.files} selected={selected} draft={draft}
-            onSelect={(filePath) => { setPath(filePath); setSaveError(''); setSaved('') }} onEdit={edit}
-            newFile={newFile} onNewFileChange={changeNewFile} saving={saving} writable={writable} />
-        </>}
-        {!pendingConfiguration && newPathError && <p role="status">{newPathError}</p>}
-        {!pendingConfiguration && saveError && <p role="alert">{saveError}</p>}
-        {!pendingConfiguration && <div className="console-source-toolbar">
-          <span role="status">{indicator
-            ? <><ResourceMark status={{ label: indicator, tone: 'blue' }} /><span className="visually-hidden">{indicator}</span></>
-            : saved && <><code>{saved}</code> 저장 완료. 인프라 구성에서 같은 구성의 계획을 확인하세요.</>}</span>
-          <div className="inventory-actions">
-            {catalogError && <button type="button" className="btn btn-outline ops-button" onClick={() => {
-              setCatalogError('')
-              setCatalogRetry((previous) => previous + 1)
-            }}>구성 다시 불러오기</button>}
-            {(source || sourceError) && !newFile && <button type="button" className="btn btn-outline ops-button"
-              disabled={saving} onClick={loadSource}>{hasDraft ? '초안 버리고 원본 다시 불러오기' : '원본 다시 불러오기'}</button>}
-            {writable && !newFile && <button type="button" className="btn btn-outline ops-button" disabled={saving}
-              onClick={() => changeNewFile({ path: '', content: '' })}><FilePlus2 size={16} aria-hidden="true" /> 파일 추가</button>}
-            {newFile && <button type="button" className="btn btn-outline ops-button" disabled={saving}
-              onClick={() => changeNewFile(undefined)}>추가 취소</button>}
-            {writable && (newFile || selected?.editable) && <button type="button" className="btn btn-solid ops-button"
-              disabled={!change || saving} onClick={() => void save()}><Save size={16} aria-hidden="true" /> 저장</button>}
-          </div>
-        </div>}
-      </div>
-    </Dialog>
-  </>
-}
+  return <>{/* Terraform 소스에 표시할 요소를 반환한다 */}
+    <button ref={trigger} type="button" className="btn btn-outline ops-button" aria-haspopup="dialog" onClick={() => { /* Terraform 소스 작업 버튼을 화면에 배치한다 */
+      setCatalog(undefined) /* 카탈로그를 새 상태로 갱신한다 */
+      setCatalogError('') /* 카탈로그 오류를 새 상태로 갱신한다 */
+      setConfigurationId('') /* 구성 ID를 새 상태로 갱신한다 */
+      setPendingConfiguration(undefined) /* 대기 중인 구성을 새 상태로 갱신한다 */
+      loadSource() /* Terraform 소스에서 loadSource를 호출한다 */
+      setOpen(true) /* 열림 여부를 새 상태로 갱신한다 */
+      dialog.current?.showModal() /* 대화상자를 TerraformSourceControl 처리에 사용한다 */
+    }}>Terraform 파일</button>{/* TerraformSourceControl의 처리 단계를 마친다 */}
+    <Dialog ref={dialog} className="console-source-dialog" aria-labelledby={titleId} /* Terraform 소스에서 Dialog을 렌더링한다 */
+      dismissBlocked={saving} /* dismissBlocked를 하위 컴포넌트에 전달한다 */
+      onClose={() => { /* onClose를 하위 컴포넌트에 전달한다 */
+        setOpen(false) /* 열림 여부를 새 상태로 갱신한다 */
+        if (active) trigger.current?.focus({ preventScroll: true }) /* 활성 조건에 따라 Terraform 소스 처리를 나눈다 */
+      }}>{/* TerraformSourceControl의 처리 범위를 닫는다 */}
+      <header className="console-source-header">{/* Terraform 소스 머리글을 배치한다 */}
+        <div><h2 id={titleId}>Terraform 파일</h2><p className="subtle">{stack.display_name} · {stack.project} · {stack.region}</p></div>{/* Terraform 소스 영역을 배치한다 */}
+        <button type="button" className="console-close" aria-label="Terraform 파일 닫기" autoFocus disabled={saving} /* Terraform 소스 작업 버튼을 화면에 배치한다 */
+          onClick={() => dialog.current?.close()}><X size={19} aria-hidden="true" /></button>{/* Terraform 소스에서 클릭할 때 처리할 작업을 연결한다 */}
+      </header>{/* Terraform 소스 머리글을 닫는다 */}
+      <div className="console-source-body" aria-busy={saving}>{/* Terraform 소스 영역을 배치한다 */}
+        {catalog && <TerraformConfigurationSelect configurations={catalog.configurations} value={pendingConfiguration ?? configurationId} /* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */
+          disabled={saving} onChange={(id) => { /* Terraform 소스에서 조작을 막을 조건을 지정한다 */
+            if (id === configurationId) setPendingConfiguration(undefined) /* ID 값이 있는지 확인한다 */
+            else if (hasDraft) setPendingConfiguration(id) /* hasDraft 조건에 따라 Terraform 소스 처리를 나눈다 */
+            else switchConfiguration(id) /* 앞의 조건이 맞지 않을 때 적용할 값을 선택한다 */
+          }} />}{/* TerraformSourceControl의 처리 범위를 닫는다 */}
+        {pendingConfiguration && <div className="console-source-switch">{/* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */}
+          <p role="status">구성을 바꾸면 저장하지 않은 편집 내용이 지워집니다.</p>{/* ‘구성을 바꾸면 저장하지 않은 편집 내용이 지워집니다.’ 문단을 표시한다 */}
+          <div className="inventory-actions">{/* Terraform 소스 영역을 배치한다 */}
+            <button type="button" className="btn btn-outline ops-button" onClick={() => setPendingConfiguration(undefined)}>취소</button>{/* ‘취소’ 버튼을 표시한다 */}
+            <button type="button" className="btn btn-solid ops-button" onClick={() => switchConfiguration(pendingConfiguration)}>구성 바꾸기</button>{/* ‘구성 바꾸기’ 버튼을 표시한다 */}
+          </div>{/* Terraform 소스 영역을 닫는다 */}
+        </div>}{/* Terraform 소스 영역을 닫는다 */}
+        {catalogError && <p role="alert">{catalogError}</p>}{/* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */}
+        {(sourceError || source?.error) && <p role="alert">{sourceError || source?.error}</p>}{/* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */}
+        {source?.status === 'unavailable' && !source.error && <p>Terraform 원본을 불러올 수 없습니다.</p>}{/* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */}
+        {!pendingConfiguration && canRead && <>{/* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */}
+          {!writable && <p className="subtle">이 구성은 읽기 전용입니다.</p>}{/* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */}
+          <TerraformSourceWorkspace files={source.files} selected={selected} draft={draft} /* Terraform 소스에서 TerraformSourceWorkspace를 렌더링한다 */
+            onSelect={(filePath) => { setPath(filePath); setSaveError(''); setSaved('') }} onEdit={edit} /* onSelect을 하위 컴포넌트에 전달한다 */
+            newFile={newFile} onNewFileChange={changeNewFile} saving={saving} writable={writable} />{/* 신규 파일을 하위 컴포넌트에 전달한다 */}
+        </>}{/* Terraform 소스에서 여러 요소를 추가 태그 없이 묶는다 */}
+        {!pendingConfiguration && newPathError && <p role="status">{newPathError}</p>}{/* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */}
+        {!pendingConfiguration && saveError && <p role="alert">{saveError}</p>}{/* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */}
+        {!pendingConfiguration && <div className="console-source-toolbar">{/* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */}
+          <span role="status">{indicator /* Terraform 소스 문구를 배치한다 */
+            ? <><ResourceMark status={{ label: indicator, tone: 'blue' }} /><span className="visually-hidden">{indicator}</span></> /* Terraform 소스 조건이 참일 때 사용할 값을 정한다 */
+            : saved && <><code>{saved}</code> 저장 완료. 인프라 구성에서 같은 구성의 계획을 확인하세요.</>}</span>{/* Terraform 소스 조건이 거짓일 때 사용할 값을 정한다 */}
+          <div className="inventory-actions">{/* Terraform 소스 영역을 배치한다 */}
+            {catalogError && <button type="button" className="btn btn-outline ops-button" onClick={() => { /* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */
+              setCatalogError('') /* 카탈로그 오류를 새 상태로 갱신한다 */
+              setCatalogRetry((previous) => previous + 1) /* CatalogRetry를 새 상태로 갱신한다 */
+            }}>구성 다시 불러오기</button>}{/* TerraformSourceControl의 처리 단계를 마친다 */}
+            {(source || sourceError) && !newFile && <button type="button" className="btn btn-outline ops-button" /* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */
+              disabled={saving} onClick={loadSource}>{hasDraft ? '초안 버리고 원본 다시 불러오기' : '원본 다시 불러오기'}</button>}{/* Terraform 소스에서 조작을 막을 조건을 지정한다 */}
+            {writable && !newFile && <button type="button" className="btn btn-outline ops-button" disabled={saving} /* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */
+              onClick={() => changeNewFile({ path: '', content: '' })}><FilePlus2 size={16} aria-hidden="true" /> 파일 추가</button>}{/* Terraform 소스에서 클릭할 때 처리할 작업을 연결한다 */}
+            {newFile && <button type="button" className="btn btn-outline ops-button" disabled={saving} /* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */
+              onClick={() => changeNewFile(undefined)}>추가 취소</button>}{/* Terraform 소스에서 클릭할 때 처리할 작업을 연결한다 */}
+            {writable && (newFile || selected?.editable) && <button type="button" className="btn btn-solid ops-button" /* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */
+              disabled={!change || saving} onClick={() => void save()}><Save size={16} aria-hidden="true" /> 저장</button>}{/* Terraform 소스에서 조작을 막을 조건을 지정한다 */}
+          </div>{/* Terraform 소스 영역을 닫는다 */}
+        </div>}{/* Terraform 소스 영역을 닫는다 */}
+      </div>{/* Terraform 소스 영역을 닫는다 */}
+    </Dialog>{/* Terraform 소스 Dialog을 닫는다 */}
+  </> /* Terraform 소스에서 여러 요소를 추가 태그 없이 묶는다 */
+} /* TerraformSourceControl의 처리 범위를 닫는다 */

@@ -1,147 +1,147 @@
-.infrastructure-console-heading {
-  flex-wrap: wrap;
-  padding-block: 6px;
-}
-.infrastructure-console:has(.infrastructure-console-toggle[aria-expanded='false']) .infrastructure-console-heading {
-  border-block-end: 0;
-}
-.infrastructure-console-heading h2 { flex: 1; }
-.infrastructure-console-toggle {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1;
-  min-block-size: 42px;
-  padding-inline: 8px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: start;
-}
-.infrastructure-console-toggle .console-disclosure-chevron { margin-inline-start: auto; }
-.infrastructure-console-toggle:hover { background: var(--surface-soft); }
-.console-disclosure-chevron { flex: none; color: var(--muted); }
-:is(.infrastructure-console-toggle[aria-expanded='true'], .deployment-disclosure[open] > summary) > .console-disclosure-chevron {
-  rotate: 180deg;
-}
-.infrastructure-console-toggle:focus-visible, .deployment-disclosure > summary:focus-visible {
-  outline: 2px solid var(--blue);
-  outline-offset: 2px;
-}
+.infrastructure-console-heading { /* 상세 열기에서 같은 스타일을 적용할 요소를 묶는다 */
+  flex-wrap: wrap; /* 상세 열기의 항목 줄바꿈을 지정한다 */
+  padding-block: 6px; /* 상세 열기의 padding-block을 지정한다 */
+} /* 상세 열기 스타일 적용 범위를 닫는다 */
+.infrastructure-console:has(.infrastructure-console-toggle[aria-expanded='false']) .infrastructure-console-heading { /* 상세 열기에서 같은 스타일을 적용할 요소를 묶는다 */
+  border-block-end: 0; /* 상세 열기의 border-block-end를 지정한다 */
+} /* 상세 열기 스타일 적용 범위를 닫는다 */
+.infrastructure-console-heading h2 { flex: 1; } /* 상세 열기의 가용 공간 배분을 지정한다 */
+.infrastructure-console-toggle { /* 상세 열기에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: flex; /* 상세 열기의 배치 방식을 지정한다 */
+  align-items: center; /* 상세 열기의 교차축 정렬을 지정한다 */
+  gap: 8px; /* 상세 열기의 항목 간격을 지정한다 */
+  flex: 1; /* 상세 열기의 가용 공간 배분을 지정한다 */
+  min-block-size: 42px; /* 상세 열기의 min-block-size를 지정한다 */
+  padding-inline: 8px; /* 상세 열기의 padding-inline를 지정한다 */
+  border: 0; /* 상세 열기의 테두리를 지정한다 */
+  border-radius: 8px; /* 상세 열기의 모서리 반경을 지정한다 */
+  background: transparent; /* 상세 열기의 배경을 지정한다 */
+  color: inherit; /* 상세 열기의 글자색을 지정한다 */
+  font: inherit; /* 상세 열기의 글꼴을 지정한다 */
+  text-align: start; /* 상세 열기의 글자 정렬을 지정한다 */
+} /* 상세 열기 스타일 적용 범위를 닫는다 */
+.infrastructure-console-toggle .console-disclosure-chevron { margin-inline-start: auto; } /* 상세 열기의 margin-inline-start을 지정한다 */
+.infrastructure-console-toggle:hover { background: var(--surface-soft); } /* 상세 열기의 배경을 지정한다 */
+.console-disclosure-chevron { flex: none; color: var(--muted); } /* 상세 열기의 가용 공간 배분, 글자색을 지정한다 */
+:is(.infrastructure-console-toggle[aria-expanded='true'], .deployment-disclosure[open] > summary) > .console-disclosure-chevron { /* 상세 열기에서 같은 스타일을 적용할 요소를 묶는다 */
+  rotate: 180deg; /* 상세 열기의 rotate를 지정한다 */
+} /* 상세 열기 스타일 적용 범위를 닫는다 */
+.infrastructure-console-toggle:focus-visible, .deployment-disclosure > summary:focus-visible { /* 상세 열기에서 같은 스타일을 적용할 요소를 묶는다 */
+  outline: 2px solid var(--blue); /* 상세 열기의 외곽선을 지정한다 */
+  outline-offset: 2px; /* 상세 열기의 outline-offset을 지정한다 */
+} /* 상세 열기 스타일 적용 범위를 닫는다 */
 
-.ansible-deployment { container: service-runs / inline-size; }
-.deployment-summary {
-  display: grid;
-  gap: 8px;
-  padding: 14px 16px;
-  min-inline-size: 0;
-  font-size: .84rem;
-}
-.deployment-summary p { margin: 0; }
-.deployment-latest {
-  display: grid;
-  gap: 10px;
-  padding: 12px;
-  min-inline-size: 0;
-  border: 1px solid var(--light-line);
-  border-radius: 12px;
-  background: var(--surface-soft);
-}
-.deployment-run-line {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-}
-.deployment-run-line > span, .deployment-history-run { display: inline-flex; align-items: center; gap: 7px; }
-.deployment-run-line time, .deployment-history-run time { color: var(--muted); font-size: .75rem; }
-.deployment-phases, .deployment-stages { list-style: none; margin: 0; padding: 0; }
-.deployment-phases {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 116px), 1fr));
-  gap: 6px;
-}
-.deployment-phases li {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  min-inline-size: 0;
-  padding: 6px 7px;
-  border: 1px solid var(--light-line);
-  border-radius: 8px;
-  background: var(--paper);
-  font-size: .78rem;
-}
-.deployment-phases li > svg { flex: none; color: var(--muted); }
-.deployment-phases li > .console-resource-mark { margin-inline-start: auto; flex: none; }
-.deployment-phases li[data-tone='blue'] { border-color: var(--blue-border); background: var(--blue-bg); }
-.deployment-phases li[data-tone='bad'] { border-color: var(--bad); background: var(--bad-bg); }
-.deployment-failure {
-  display: grid;
-  gap: 2px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: var(--bad-bg);
-  color: var(--bad);
-  overflow-wrap: anywhere;
-}
-.deployment-failure p { color: var(--ink); }
-.deployment-disclosure { min-inline-size: 0; }
-.deployment-disclosure > summary {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  min-block-size: 36px;
-  padding: 3px 8px;
-  border: 1px solid var(--light-line);
-  border-radius: 7px;
-  background: var(--paper);
-  cursor: pointer;
-  font-weight: 650;
-  list-style: none;
-}
-.deployment-disclosure > summary::-webkit-details-marker { display: none; }
-.deployment-disclosure > summary:hover { border-color: var(--blue-border); }
-.deployment-history > div { display: grid; gap: 6px; margin-block-start: 6px; padding-inline-start: 8px; }
-.deployment-details { display: grid; gap: 10px; margin-block-start: 8px; }
-.deployment-details dl {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr));
-  gap: 6px;
-  margin: 0;
-}
-.deployment-details dl > div {
-  display: grid;
-  align-content: start;
-  padding: 6px 8px;
-  border-radius: 7px;
-  background: var(--paper);
-}
-.deployment-details dt { color: var(--muted); font-size: .73rem; }
-.deployment-details dd { min-inline-size: 0; margin: 0; }
-.deployment-details code, .deployment-revision code { overflow-wrap: anywhere; }
-.deployment-revision { padding: 7px 8px; }
-.deployment-stages { display: grid; gap: 6px; }
-.deployment-stages li { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 8px; }
-.deployment-stages li p { color: var(--muted); }
+.ansible-deployment { container: service-runs / inline-size; } /* 상세 열기의 container을 지정한다 */
+.deployment-summary { /* 상세 열기에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: grid; /* 상세 열기의 배치 방식을 지정한다 */
+  gap: 8px; /* 상세 열기의 항목 간격을 지정한다 */
+  padding: 14px 16px; /* 상세 열기의 안쪽 여백을 지정한다 */
+  min-inline-size: 0; /* 상세 열기의 min-inline-size를 지정한다 */
+  font-size: .84rem; /* 상세 열기의 글자 크기를 지정한다 */
+} /* 상세 열기 스타일 적용 범위를 닫는다 */
+.deployment-summary p { margin: 0; } /* 상세 열기의 바깥 여백을 지정한다 */
+.deployment-latest { /* 상세 열기에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: grid; /* 상세 열기의 배치 방식을 지정한다 */
+  gap: 10px; /* 상세 열기의 항목 간격을 지정한다 */
+  padding: 12px; /* 상세 열기의 안쪽 여백을 지정한다 */
+  min-inline-size: 0; /* 상세 열기의 min-inline-size를 지정한다 */
+  border: 1px solid var(--light-line); /* 상세 열기의 테두리를 지정한다 */
+  border-radius: 12px; /* 상세 열기의 모서리 반경을 지정한다 */
+  background: var(--surface-soft); /* 상세 열기의 배경을 지정한다 */
+} /* 상세 열기 스타일 적용 범위를 닫는다 */
+.deployment-run-line { /* 상세 열기에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: flex; /* 상세 열기의 배치 방식을 지정한다 */
+  justify-content: space-between; /* 상세 열기의 주축 정렬을 지정한다 */
+  align-items: center; /* 상세 열기의 교차축 정렬을 지정한다 */
+  flex-wrap: wrap; /* 상세 열기의 항목 줄바꿈을 지정한다 */
+  gap: 4px 10px; /* 상세 열기의 항목 간격을 지정한다 */
+} /* 상세 열기 스타일 적용 범위를 닫는다 */
+.deployment-run-line > span, .deployment-history-run { display: inline-flex; align-items: center; gap: 7px; } /* 상세 열기의 배치 방식, 교차축 정렬, 항목 간격을 지정한다 */
+.deployment-run-line time, .deployment-history-run time { color: var(--muted); font-size: .75rem; } /* 상세 열기의 글자색, 글자 크기를 지정한다 */
+.deployment-phases, .deployment-stages { list-style: none; margin: 0; padding: 0; } /* 상세 열기의 list-style, 바깥 여백, 안쪽 여백을 지정한다 */
+.deployment-phases { /* 상세 열기에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: grid; /* 상세 열기의 배치 방식을 지정한다 */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 116px), 1fr)); /* 상세 열기의 열 너비를 지정한다 */
+  gap: 6px; /* 상세 열기의 항목 간격을 지정한다 */
+} /* 상세 열기 스타일 적용 범위를 닫는다 */
+.deployment-phases li { /* 상세 열기에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: flex; /* 상세 열기의 배치 방식을 지정한다 */
+  align-items: center; /* 상세 열기의 교차축 정렬을 지정한다 */
+  gap: 5px; /* 상세 열기의 항목 간격을 지정한다 */
+  min-inline-size: 0; /* 상세 열기의 min-inline-size를 지정한다 */
+  padding: 6px 7px; /* 상세 열기의 안쪽 여백을 지정한다 */
+  border: 1px solid var(--light-line); /* 상세 열기의 테두리를 지정한다 */
+  border-radius: 8px; /* 상세 열기의 모서리 반경을 지정한다 */
+  background: var(--paper); /* 상세 열기의 배경을 지정한다 */
+  font-size: .78rem; /* 상세 열기의 글자 크기를 지정한다 */
+} /* 상세 열기 스타일 적용 범위를 닫는다 */
+.deployment-phases li > svg { flex: none; color: var(--muted); } /* 상세 열기의 가용 공간 배분, 글자색을 지정한다 */
+.deployment-phases li > .console-resource-mark { margin-inline-start: auto; flex: none; } /* 상세 열기의 margin-inline-start, 가용 공간 배분을 지정한다 */
+.deployment-phases li[data-tone='blue'] { border-color: var(--blue-border); background: var(--blue-bg); } /* 상세 열기의 테두리 색상, 배경을 지정한다 */
+.deployment-phases li[data-tone='bad'] { border-color: var(--bad); background: var(--bad-bg); } /* 상세 열기의 테두리 색상, 배경을 지정한다 */
+.deployment-failure { /* 상세 열기에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: grid; /* 상세 열기의 배치 방식을 지정한다 */
+  gap: 2px; /* 상세 열기의 항목 간격을 지정한다 */
+  padding: 8px 10px; /* 상세 열기의 안쪽 여백을 지정한다 */
+  border-radius: 8px; /* 상세 열기의 모서리 반경을 지정한다 */
+  background: var(--bad-bg); /* 상세 열기의 배경을 지정한다 */
+  color: var(--bad); /* 상세 열기의 글자색을 지정한다 */
+  overflow-wrap: anywhere; /* 상세 열기의 긴 문장의 줄바꿈을 지정한다 */
+} /* 상세 열기 스타일 적용 범위를 닫는다 */
+.deployment-failure p { color: var(--ink); } /* 상세 열기의 글자색을 지정한다 */
+.deployment-disclosure { min-inline-size: 0; } /* 상세 열기의 min-inline-size를 지정한다 */
+.deployment-disclosure > summary { /* 상세 열기에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: flex; /* 상세 열기의 배치 방식을 지정한다 */
+  justify-content: space-between; /* 상세 열기의 주축 정렬을 지정한다 */
+  align-items: center; /* 상세 열기의 교차축 정렬을 지정한다 */
+  gap: 8px; /* 상세 열기의 항목 간격을 지정한다 */
+  min-block-size: 36px; /* 상세 열기의 min-block-size를 지정한다 */
+  padding: 3px 8px; /* 상세 열기의 안쪽 여백을 지정한다 */
+  border: 1px solid var(--light-line); /* 상세 열기의 테두리를 지정한다 */
+  border-radius: 7px; /* 상세 열기의 모서리 반경을 지정한다 */
+  background: var(--paper); /* 상세 열기의 배경을 지정한다 */
+  cursor: pointer; /* 상세 열기의 포인터 모양을 지정한다 */
+  font-weight: 650; /* 상세 열기의 글자 굵기를 지정한다 */
+  list-style: none; /* 상세 열기의 list-style를 지정한다 */
+} /* 상세 열기 스타일 적용 범위를 닫는다 */
+.deployment-disclosure > summary::-webkit-details-marker { display: none; } /* 상세 열기의 배치 방식을 지정한다 */
+.deployment-disclosure > summary:hover { border-color: var(--blue-border); } /* 상세 열기의 테두리 색상을 지정한다 */
+.deployment-history > div { display: grid; gap: 6px; margin-block-start: 6px; padding-inline-start: 8px; } /* 상세 열기의 배치 방식, 항목 간격, 2가지 추가 속성을 지정한다 */
+.deployment-details { display: grid; gap: 10px; margin-block-start: 8px; } /* 상세 열기의 배치 방식, 항목 간격, margin-block-start을 지정한다 */
+.deployment-details dl { /* 상세 열기에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: grid; /* 상세 열기의 배치 방식을 지정한다 */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr)); /* 상세 열기의 열 너비를 지정한다 */
+  gap: 6px; /* 상세 열기의 항목 간격을 지정한다 */
+  margin: 0; /* 상세 열기의 바깥 여백을 지정한다 */
+} /* 상세 열기 스타일 적용 범위를 닫는다 */
+.deployment-details dl > div { /* 상세 열기에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: grid; /* 상세 열기의 배치 방식을 지정한다 */
+  align-content: start; /* 상세 열기의 여러 줄의 정렬을 지정한다 */
+  padding: 6px 8px; /* 상세 열기의 안쪽 여백을 지정한다 */
+  border-radius: 7px; /* 상세 열기의 모서리 반경을 지정한다 */
+  background: var(--paper); /* 상세 열기의 배경을 지정한다 */
+} /* 상세 열기 스타일 적용 범위를 닫는다 */
+.deployment-details dt { color: var(--muted); font-size: .73rem; } /* 상세 열기의 글자색, 글자 크기를 지정한다 */
+.deployment-details dd { min-inline-size: 0; margin: 0; } /* 상세 열기의 min-inline-size, 바깥 여백을 지정한다 */
+.deployment-details code, .deployment-revision code { overflow-wrap: anywhere; } /* 상세 열기의 긴 문장의 줄바꿈을 지정한다 */
+.deployment-revision { padding: 7px 8px; } /* 상세 열기의 안쪽 여백을 지정한다 */
+.deployment-stages { display: grid; gap: 6px; } /* 상세 열기의 배치 방식, 항목 간격을 지정한다 */
+.deployment-stages li { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 8px; } /* 상세 열기의 배치 방식, 열 너비, 2가지 추가 속성을 지정한다 */
+.deployment-stages li p { color: var(--muted); } /* 상세 열기의 글자색을 지정한다 */
 
-@container service-runs (min-width: 46rem) {
-  .deployment-details:has(> .deployment-stages) {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-    align-items: start;
-    gap: 16px;
-  }
-  .deployment-details:has(> .deployment-stages) > dl { grid-template-columns: minmax(0, 1fr); }
-}
+@container service-runs (min-width: 46rem) { /* 상세 열기에서 같은 스타일을 적용할 요소를 묶는다 */
+  .deployment-details:has(> .deployment-stages) { /* 상세 열기에서 같은 스타일을 적용할 요소를 묶는다 */
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); /* 상세 열기의 열 너비를 지정한다 */
+    align-items: start; /* 상세 열기의 교차축 정렬을 지정한다 */
+    gap: 16px; /* 상세 열기의 항목 간격을 지정한다 */
+  } /* 상세 열기 스타일 적용 범위를 닫는다 */
+  .deployment-details:has(> .deployment-stages) > dl { grid-template-columns: minmax(0, 1fr); } /* 상세 열기의 열 너비를 지정한다 */
+} /* 상세 열기 스타일 적용 범위를 닫는다 */
 
-@container service-runs (min-width: 58rem) {
-  .deployment-stages { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; }
-}
+@container service-runs (min-width: 58rem) { /* 상세 열기에서 같은 스타일을 적용할 요소를 묶는다 */
+  .deployment-stages { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 14px; } /* 상세 열기의 열 너비, 항목 간격을 지정한다 */
+} /* 상세 열기 스타일 적용 범위를 닫는다 */
 
-@media (prefers-reduced-motion: no-preference) {
-  .console-disclosure-chevron { transition: rotate 150ms ease-out; }
-}
+@media (prefers-reduced-motion: no-preference) { /* 상세 열기에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
+  .console-disclosure-chevron { transition: rotate 150ms ease-out; } /* 상세 열기의 상태 전환 효과를 지정한다 */
+} /* 상세 열기 스타일 적용 범위를 닫는다 */

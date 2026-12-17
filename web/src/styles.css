@@ -1,375 +1,375 @@
-@font-face {
-  font-family: 'Pretendard Variable';
-  src: url('/fonts/PretendardVariable.woff2') format('woff2');
-  font-style: normal;
-  font-weight: 100 900;
-  font-display: swap;
-}
+@font-face { /* 공통 서식에서 같은 스타일을 적용할 요소를 묶는다 */
+  font-family: 'Pretendard Variable'; /* 공통 서식의 글꼴을 지정한다 */
+  src: url('/fonts/PretendardVariable.woff2') format('woff2'); /* 공통 서식의 src를 지정한다 */
+  font-style: normal; /* 공통 서식의 font-style를 지정한다 */
+  font-weight: 100 900; /* 공통 서식의 글자 굵기를 지정한다 */
+  font-display: swap; /* 공통 서식의 font-display를 지정한다 */
+} /* 공통 서식 스타일 적용 범위를 닫는다 */
 
-:root {
-  --page: #f4f6fa;
-  --paper: #ffffff;
-  --surface-soft: #f7f9fc;
-  --raised: #eaf0f7;
-  --ink: #162438;
-  --muted: #54647b;
-  --line: #dee5ef;
-  --light-line: #eaf0f7;
-  --blue: #245dd3;
-  --blue-dark: #194ba9;
-  --blue-bg: #eaf2ff;
-  --blue-border: #adc6f6;
-  --route: #91a5c7;
-  --good: #176346;
-  --good-bg: #eaf5ef;
-  --good-line: #c4decd;
-  --bad: #a3353f;
-  --bad-bg: #fbedef;
-  --bad-line: #e8bdc2;
-  --amber: #77521c;
-  --amber-bg: #fcf3e2;
-  --rail: var(--paper);
-  --shadow: color-mix(in srgb, var(--ink) 4%, transparent);
-  --wrap: 1240px;
-  --gutter: clamp(20px, 4vw, 48px);
-  --header-height: 68px;
-  --bottom-nav: 0px;
-  --radius-panel: 20px;
-  --radius-control: 12px;
-  --mono: 'Cascadia Mono', Consolas, 'Malgun Gothic', monospace;
-  --ease: cubic-bezier(.22, 1, .36, 1);
-  --ui-font: 'Pretendard Variable', 'Noto Sans KR', 'Segoe UI', 'Malgun Gothic', system-ui, sans-serif;
-  --scrollbar-thumb: color-mix(in srgb, var(--muted) 75%, var(--surface-soft));
-  --scrollbar-track: var(--raised);
-  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
-}
+:root { /* 공통 서식에서 같은 스타일을 적용할 요소를 묶는다 */
+  --page: #f4f6fa; /* 공통 서식의 --page를 지정한다 */
+  --paper: #ffffff; /* 공통 서식의 --paper을 지정한다 */
+  --surface-soft: #f7f9fc; /* 공통 서식의 --surface-soft을 지정한다 */
+  --raised: #eaf0f7; /* 공통 서식의 --raised를 지정한다 */
+  --ink: #162438; /* 공통 서식의 --ink을 지정한다 */
+  --muted: #54647b; /* 공통 서식의 --muted를 지정한다 */
+  --line: #dee5ef; /* 공통 서식의 --line를 지정한다 */
+  --light-line: #eaf0f7; /* 공통 서식의 --light-line를 지정한다 */
+  --blue: #245dd3; /* 공통 서식의 --blue를 지정한다 */
+  --blue-dark: #194ba9; /* 공통 서식의 --blue-dark을 지정한다 */
+  --blue-bg: #eaf2ff; /* 공통 서식의 --blue-bg을 지정한다 */
+  --blue-border: #adc6f6; /* 공통 서식의 --blue-border을 지정한다 */
+  --route: #91a5c7; /* 공통 서식의 --route를 지정한다 */
+  --good: #176346; /* 공통 서식의 --good를 지정한다 */
+  --good-bg: #eaf5ef; /* 공통 서식의 --good-bg을 지정한다 */
+  --good-line: #c4decd; /* 공통 서식의 --good-line를 지정한다 */
+  --bad: #a3353f; /* 공통 서식의 --bad를 지정한다 */
+  --bad-bg: #fbedef; /* 공통 서식의 --bad-bg을 지정한다 */
+  --bad-line: #e8bdc2; /* 공통 서식의 --bad-line를 지정한다 */
+  --amber: #77521c; /* 공통 서식의 --amber을 지정한다 */
+  --amber-bg: #fcf3e2; /* 공통 서식의 --amber-bg을 지정한다 */
+  --rail: var(--paper); /* 공통 서식의 --rail을 지정한다 */
+  --shadow: color-mix(in srgb, var(--ink) 4%, transparent); /* 공통 서식의 --shadow를 지정한다 */
+  --wrap: 1240px; /* 공통 서식의 --wrap을 지정한다 */
+  --gutter: clamp(20px, 4vw, 48px); /* 공통 서식의 --gutter을 지정한다 */
+  --header-height: 68px; /* 공통 서식의 --header-height을 지정한다 */
+  --bottom-nav: 0px; /* 공통 서식의 --bottom-nav를 지정한다 */
+  --radius-panel: 20px; /* 공통 서식의 --radius-panel을 지정한다 */
+  --radius-control: 12px; /* 공통 서식의 --radius-control을 지정한다 */
+  --mono: 'Cascadia Mono', Consolas, 'Malgun Gothic', monospace; /* 공통 서식의 --mono를 지정한다 */
+  --ease: cubic-bezier(.22, 1, .36, 1); /* 공통 서식의 --ease를 지정한다 */
+  --ui-font: 'Pretendard Variable', 'Noto Sans KR', 'Segoe UI', 'Malgun Gothic', system-ui, sans-serif; /* 공통 서식의 --ui-font을 지정한다 */
+  --scrollbar-thumb: color-mix(in srgb, var(--muted) 75%, var(--surface-soft)); /* 공통 서식의 --scrollbar-thumb를 지정한다 */
+  --scrollbar-track: var(--raised); /* 공통 서식의 --scrollbar-track을 지정한다 */
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track); /* 공통 서식의 scrollbar-color을 지정한다 */
+} /* 공통 서식 스타일 적용 범위를 닫는다 */
 
-html { scroll-padding-block: var(--header-height) var(--bottom-nav); }
+html { scroll-padding-block: var(--header-height) var(--bottom-nav); } /* 공통 서식의 scroll-padding-block을 지정한다 */
 
-@media (pointer: fine) and (not (forced-colors: active)) {
-  @supports (scrollbar-color: auto) {
-    :root, :root * { scrollbar-width: thin; }
-  }
-  @supports not (scrollbar-color: auto) {
-    ::-webkit-scrollbar { width: 10px; height: 10px; }
-    ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: var(--scrollbar-track); }
-    ::-webkit-scrollbar-thumb {
-      background: var(--scrollbar-thumb);
-      border: 2px solid var(--scrollbar-track);
-      border-radius: 999px;
-    }
-  }
-}
+@media (pointer: fine) and (not (forced-colors: active)) { /* 공통 서식에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
+  @supports (scrollbar-color: auto) { /* 공통 서식에서 같은 스타일을 적용할 요소를 묶는다 */
+    :root, :root * { scrollbar-width: thin; } /* 공통 서식의 scrollbar-width을 지정한다 */
+  } /* 공통 서식 스타일 적용 범위를 닫는다 */
+  @supports not (scrollbar-color: auto) { /* 공통 서식에서 같은 스타일을 적용할 요소를 묶는다 */
+    ::-webkit-scrollbar { width: 10px; height: 10px; } /* 공통 서식의 너비, 높이를 지정한다 */
+    ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: var(--scrollbar-track); } /* 공통 서식의 배경을 지정한다 */
+    ::-webkit-scrollbar-thumb { /* 공통 서식에서 같은 스타일을 적용할 요소를 묶는다 */
+      background: var(--scrollbar-thumb); /* 공통 서식의 배경을 지정한다 */
+      border: 2px solid var(--scrollbar-track); /* 공통 서식의 테두리를 지정한다 */
+      border-radius: 999px; /* 공통 서식의 모서리 반경을 지정한다 */
+    } /* 공통 서식 스타일 적용 범위를 닫는다 */
+  } /* 공통 서식 스타일 적용 범위를 닫는다 */
+} /* 공통 서식 스타일 적용 범위를 닫는다 */
 
-@media (forced-colors: active) {
-  :root { scrollbar-color: auto; }
-}
+@media (forced-colors: active) { /* 공통 서식에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
+  :root { scrollbar-color: auto; } /* 공통 서식의 scrollbar-color을 지정한다 */
+} /* 공통 서식 스타일 적용 범위를 닫는다 */
 
-body {
-  margin: 0;
-  min-width: 320px;
-  font-family: var(--ui-font);
-  color: var(--ink);
-  background: var(--page);
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-}
+body { /* 공통 서식에서 같은 스타일을 적용할 요소를 묶는다 */
+  margin: 0; /* 공통 서식의 바깥 여백을 지정한다 */
+  min-width: 320px; /* 공통 서식의 최소 너비를 지정한다 */
+  font-family: var(--ui-font); /* 공통 서식의 글꼴을 지정한다 */
+  color: var(--ink); /* 공통 서식의 글자색을 지정한다 */
+  background: var(--page); /* 공통 서식의 배경을 지정한다 */
+  text-rendering: optimizeLegibility; /* 공통 서식의 text-rendering을 지정한다 */
+  -webkit-font-smoothing: antialiased; /* 공통 서식의 -webkit-font-smoothing을 지정한다 */
+} /* 공통 서식 스타일 적용 범위를 닫는다 */
 
-button:disabled { cursor: not-allowed; }
-a { color: inherit; text-decoration: none; }
-h1, h2, h3, h4, p, ul, ol { margin: 0; }
-ul, ol { padding: 0; list-style: none; }
-:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
-h1:focus, main:focus { outline: none; }
-svg.lucide { flex-shrink: 0; stroke-width: 1.65; }
-.mono, code { font-family: var(--mono); font-variant-numeric: tabular-nums; }
-code { color: inherit; overflow-wrap: anywhere; }
+button:disabled { cursor: not-allowed; } /* 공통 서식의 button, 포인터 모양을 지정한다 */
+a { color: inherit; text-decoration: none; } /* 공통 서식의 글자색, 글자 장식을 지정한다 */
+h1, h2, h3, h4, p, ul, ol { margin: 0; } /* 공통 서식의 바깥 여백을 지정한다 */
+ul, ol { padding: 0; list-style: none; } /* 공통 서식의 안쪽 여백, list-style를 지정한다 */
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; } /* 공통 서식의 외곽선, outline-offset을 지정한다 */
+h1:focus, main:focus { outline: none; } /* 공통 서식의 h1, 외곽선을 지정한다 */
+svg.lucide { flex-shrink: 0; stroke-width: 1.65; } /* 공통 서식의 flex-shrink, stroke-width을 지정한다 */
+.mono, code { font-family: var(--mono); font-variant-numeric: tabular-nums; } /* 공통 서식의 글꼴, font-variant-numeric를 지정한다 */
+code { color: inherit; overflow-wrap: anywhere; } /* 공통 서식의 글자색, 긴 문장의 줄바꿈을 지정한다 */
 
-.skip-link {
-  position: fixed;
-  z-index: 10;
-  top: 8px;
-  left: 8px;
-  transform: translateY(-180%);
-  padding: 8px 12px;
-  background: var(--paper);
-  border-radius: 8px;
-}
+.skip-link { /* 공통 서식에서 같은 스타일을 적용할 요소를 묶는다 */
+  position: fixed; /* 공통 서식의 위치 기준을 지정한다 */
+  z-index: 10; /* 공통 서식의 겹침 순서를 지정한다 */
+  top: 8px; /* 공통 서식의 top을 지정한다 */
+  left: 8px; /* 공통 서식의 left을 지정한다 */
+  transform: translateY(-180%); /* 공통 서식의 위치와 크기 변환을 지정한다 */
+  padding: 8px 12px; /* 공통 서식의 안쪽 여백을 지정한다 */
+  background: var(--paper); /* 공통 서식의 배경을 지정한다 */
+  border-radius: 8px; /* 공통 서식의 모서리 반경을 지정한다 */
+} /* 공통 서식 스타일 적용 범위를 닫는다 */
 
-.skip-link:focus-visible { transform: translateY(0); }
+.skip-link:focus-visible { transform: translateY(0); } /* 공통 서식의 위치와 크기 변환을 지정한다 */
 
-.shell { min-height: 100dvh; }
+.shell { min-height: 100dvh; } /* 공통 서식의 최소 높이를 지정한다 */
 
-.sitebar {
-  position: sticky;
-  z-index: 5;
-  top: 0;
-  background: var(--paper);
-  border-bottom: 1px solid var(--light-line);
-}
+.sitebar { /* 공통 서식에서 같은 스타일을 적용할 요소를 묶는다 */
+  position: sticky; /* 공통 서식의 위치 기준을 지정한다 */
+  z-index: 5; /* 공통 서식의 겹침 순서를 지정한다 */
+  top: 0; /* 공통 서식의 top을 지정한다 */
+  background: var(--paper); /* 공통 서식의 배경을 지정한다 */
+  border-bottom: 1px solid var(--light-line); /* 공통 서식의 border-bottom을 지정한다 */
+} /* 공통 서식 스타일 적용 범위를 닫는다 */
 
-.sitebar-inner, .page { width: min(calc(100% - 2 * var(--gutter)), var(--wrap)); margin-inline: auto; }
+.sitebar-inner, .page { width: min(calc(100% - 2 * var(--gutter)), var(--wrap)); margin-inline: auto; } /* 공통 서식의 너비, margin-inline를 지정한다 */
 
-.sitebar-inner {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  align-items: center;
-  min-height: calc(var(--header-height) - 1px);
-  gap: 16px;
-}
+.sitebar-inner { /* 공통 서식에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: grid; /* 공통 서식의 배치 방식을 지정한다 */
+  grid-template-columns: 1fr auto 1fr; /* 공통 서식의 열 너비를 지정한다 */
+  align-items: center; /* 공통 서식의 교차축 정렬을 지정한다 */
+  min-height: calc(var(--header-height) - 1px); /* 공통 서식의 최소 높이를 지정한다 */
+  gap: 16px; /* 공통 서식의 항목 간격을 지정한다 */
+} /* 공통 서식 스타일 적용 범위를 닫는다 */
 
-.brand { display: inline-flex; gap: 10px; align-items: center; justify-self: start; min-height: 44px; }
-.brand img { flex: none; width: 32px; height: 32px; }
-.brand strong { font-size: 1.25rem; line-height: 1.2; font-weight: 720; letter-spacing: -.035em; }
-.app-environment {
-  display: inline-flex;
-  justify-self: end;
-  gap: 6px;
-  align-items: center;
-  padding: 5px 10px;
-  border-radius: 99px;
-  background: var(--good-bg);
-  color: var(--good);
-  font-size: .8125rem;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.app-environment.is-demo { background: var(--raised); color: var(--muted); }
-.sitebar-actions { display: flex; align-items: center; gap: 8px; justify-self: end; }
-.navigation { align-items: stretch; align-self: stretch; gap: 4px; }
+.brand { display: inline-flex; gap: 10px; align-items: center; justify-self: start; min-height: 44px; } /* 공통 서식의 배치 방식, 항목 간격, 3가지 추가 속성을 지정한다 */
+.brand img { flex: none; width: 32px; height: 32px; } /* 공통 서식의 가용 공간 배분, 너비, 높이를 지정한다 */
+.brand strong { font-size: 1.25rem; line-height: 1.2; font-weight: 720; letter-spacing: -.035em; } /* 공통 서식의 글자 크기, 줄 높이, 2가지 추가 속성을 지정한다 */
+.app-environment { /* 공통 서식에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: inline-flex; /* 공통 서식의 배치 방식을 지정한다 */
+  justify-self: end; /* 공통 서식의 justify-self을 지정한다 */
+  gap: 6px; /* 공통 서식의 항목 간격을 지정한다 */
+  align-items: center; /* 공통 서식의 교차축 정렬을 지정한다 */
+  padding: 5px 10px; /* 공통 서식의 안쪽 여백을 지정한다 */
+  border-radius: 99px; /* 공통 서식의 모서리 반경을 지정한다 */
+  background: var(--good-bg); /* 공통 서식의 배경을 지정한다 */
+  color: var(--good); /* 공통 서식의 글자색을 지정한다 */
+  font-size: .8125rem; /* 공통 서식의 글자 크기를 지정한다 */
+  font-weight: 600; /* 공통 서식의 글자 굵기를 지정한다 */
+  white-space: nowrap; /* 공통 서식의 공백과 줄바꿈을 지정한다 */
+} /* 공통 서식 스타일 적용 범위를 닫는다 */
+.app-environment.is-demo { background: var(--raised); color: var(--muted); } /* 공통 서식의 배경, 글자색을 지정한다 */
+.sitebar-actions { display: flex; align-items: center; gap: 8px; justify-self: end; } /* 공통 서식의 배치 방식, 교차축 정렬, 2가지 추가 속성을 지정한다 */
+.navigation { align-items: stretch; align-self: stretch; gap: 4px; } /* 공통 서식의 교차축 정렬, align-self, 항목 간격을 지정한다 */
 
-.navigation .nav-link {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 44px;
-  padding: 8px clamp(10px, 1.25vw, 18px);
-  color: var(--muted);
-  font-size: .9375rem;
-  font-weight: 550;
-  white-space: nowrap;
-  transition: background-color 160ms var(--ease), color 160ms var(--ease);
-}
+.navigation .nav-link { /* 공통 서식에서 같은 스타일을 적용할 요소를 묶는다 */
+  position: relative; /* 공통 서식의 위치 기준을 지정한다 */
+  display: flex; /* 공통 서식의 배치 방식을 지정한다 */
+  align-items: center; /* 공통 서식의 교차축 정렬을 지정한다 */
+  justify-content: center; /* 공통 서식의 주축 정렬을 지정한다 */
+  gap: 8px; /* 공통 서식의 항목 간격을 지정한다 */
+  min-height: 44px; /* 공통 서식의 최소 높이를 지정한다 */
+  padding: 8px clamp(10px, 1.25vw, 18px); /* 공통 서식의 안쪽 여백을 지정한다 */
+  color: var(--muted); /* 공통 서식의 글자색을 지정한다 */
+  font-size: .9375rem; /* 공통 서식의 글자 크기를 지정한다 */
+  font-weight: 550; /* 공통 서식의 글자 굵기를 지정한다 */
+  white-space: nowrap; /* 공통 서식의 공백과 줄바꿈을 지정한다 */
+  transition: background-color 160ms var(--ease), color 160ms var(--ease); /* 공통 서식의 상태 전환 효과를 지정한다 */
+} /* 공통 서식 스타일 적용 범위를 닫는다 */
 
-.navigation .nav-link:hover { background: var(--surface-soft); color: var(--ink); }
-.navigation .nav-link:focus-visible { outline-offset: -3px; }
-.navigation .nav-link[aria-current='page'] { color: var(--blue-dark); font-weight: 700; }
-.navigation .nav-link[aria-current='page']::after {
-  content: '';
-  position: absolute;
-  inset: auto 12px 0;
-  height: 3px;
-  border-radius: 3px 3px 0 0;
-  background: var(--blue);
-}
+.navigation .nav-link:hover { background: var(--surface-soft); color: var(--ink); } /* 공통 서식의 배경, 글자색을 지정한다 */
+.navigation .nav-link:focus-visible { outline-offset: -3px; } /* 공통 서식의 outline-offset을 지정한다 */
+.navigation .nav-link[aria-current='page'] { color: var(--blue-dark); font-weight: 700; } /* 공통 서식의 글자색, 글자 굵기를 지정한다 */
+.navigation .nav-link[aria-current='page']::after { /* 공통 서식에서 같은 스타일을 적용할 요소를 묶는다 */
+  content: ''; /* 공통 서식의 content을 지정한다 */
+  position: absolute; /* 공통 서식의 위치 기준을 지정한다 */
+  inset: auto 12px 0; /* 공통 서식의 inset을 지정한다 */
+  height: 3px; /* 공통 서식의 높이를 지정한다 */
+  border-radius: 3px 3px 0 0; /* 공통 서식의 모서리 반경을 지정한다 */
+  background: var(--blue); /* 공통 서식의 배경을 지정한다 */
+} /* 공통 서식 스타일 적용 범위를 닫는다 */
 
-.workspace { min-width: 0; padding-bottom: var(--bottom-nav); }
+.workspace { min-width: 0; padding-bottom: var(--bottom-nav); } /* 공통 서식의 최소 너비, padding-bottom을 지정한다 */
 
-.aws-login-notice {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding: 12px 16px;
-  color: var(--ink);
-  background: var(--blue-bg);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-}
+.aws-login-notice { /* 공통 서식에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: flex; /* 공통 서식의 배치 방식을 지정한다 */
+  align-items: center; /* 공통 서식의 교차축 정렬을 지정한다 */
+  flex-wrap: wrap; /* 공통 서식의 항목 줄바꿈을 지정한다 */
+  gap: 12px; /* 공통 서식의 항목 간격을 지정한다 */
+  padding: 12px 16px; /* 공통 서식의 안쪽 여백을 지정한다 */
+  color: var(--ink); /* 공통 서식의 글자색을 지정한다 */
+  background: var(--blue-bg); /* 공통 서식의 배경을 지정한다 */
+  border: 1px solid var(--line); /* 공통 서식의 테두리를 지정한다 */
+  border-radius: 8px; /* 공통 서식의 모서리 반경을 지정한다 */
+} /* 공통 서식 스타일 적용 범위를 닫는다 */
 
-.aws-login-notice p { flex: 1 1 240px; margin: 0; }
-.aws-login-notice > svg { flex: none; color: var(--blue); }
-.aws-login-notice p span { color: var(--muted); }
-.aws-login-dialog-state { display: flex; gap: 8px; align-items: center; min-height: 26px; }
-.aws-login-dialog-state svg { flex: none; color: var(--blue); }
-.aws-login-dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.aws-login-notice p { flex: 1 1 240px; margin: 0; } /* 공통 서식의 가용 공간 배분, 바깥 여백을 지정한다 */
+.aws-login-notice > svg { flex: none; color: var(--blue); } /* 공통 서식의 가용 공간 배분, 글자색을 지정한다 */
+.aws-login-notice p span { color: var(--muted); } /* 공통 서식의 글자색을 지정한다 */
+.aws-login-dialog-state { display: flex; gap: 8px; align-items: center; min-height: 26px; } /* 공통 서식의 배치 방식, 항목 간격, 2가지 추가 속성을 지정한다 */
+.aws-login-dialog-state svg { flex: none; color: var(--blue); } /* 공통 서식의 가용 공간 배분, 글자색을 지정한다 */
+.aws-login-dialog-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; } /* 공통 서식의 배치 방식, 항목 줄바꿈, 2가지 추가 속성을 지정한다 */
 
-@media (prefers-reduced-motion: no-preference) {
-  .aws-login-spinner { animation: aws-login-spin .85s linear infinite; }
-}
+@media (prefers-reduced-motion: no-preference) { /* 공통 서식에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
+  .aws-login-spinner { animation: aws-login-spin .85s linear infinite; } /* 공통 서식의 애니메이션을 지정한다 */
+} /* 공통 서식 스타일 적용 범위를 닫는다 */
 
-@keyframes aws-login-spin { to { transform: rotate(360deg); } }
+@keyframes aws-login-spin { to { transform: rotate(360deg); } } /* aws-login-spin 애니메이션의 구간을 정의한다 */
 
-.page {
-  display: grid;
-  gap: 20px;
-  padding-block: 32px 48px;
-}
+.page { /* 공통 서식에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: grid; /* 공통 서식의 배치 방식을 지정한다 */
+  gap: 20px; /* 공통 서식의 항목 간격을 지정한다 */
+  padding-block: 32px 48px; /* 공통 서식의 padding-block을 지정한다 */
+} /* 공통 서식 스타일 적용 범위를 닫는다 */
 
-.page-heading {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 16px 24px;
-  min-height: 56px;
-  animation: arrive 420ms var(--ease) backwards;
-}
+.page-heading { /* 공통 서식에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: flex; /* 공통 서식의 배치 방식을 지정한다 */
+  justify-content: space-between; /* 공통 서식의 주축 정렬을 지정한다 */
+  align-items: center; /* 공통 서식의 교차축 정렬을 지정한다 */
+  flex-wrap: wrap; /* 공통 서식의 항목 줄바꿈을 지정한다 */
+  gap: 16px 24px; /* 공통 서식의 항목 간격을 지정한다 */
+  min-height: 56px; /* 공통 서식의 최소 높이를 지정한다 */
+  animation: arrive 420ms var(--ease) backwards; /* 공통 서식의 애니메이션을 지정한다 */
+} /* 공통 서식 스타일 적용 범위를 닫는다 */
 
-.page-heading h1 { color: var(--ink); font-size: clamp(2rem, 3.4vw, 2.75rem); line-height: 1.12; font-weight: 720; letter-spacing: -.055em; }
-.page-heading p { color: var(--muted); font-size: .9375rem; line-height: 1.5; margin-top: 8px; overflow-wrap: anywhere; }
+.page-heading h1 { color: var(--ink); font-size: clamp(2rem, 3.4vw, 2.75rem); line-height: 1.12; font-weight: 720; letter-spacing: -.055em; } /* 공통 서식의 글자색, 글자 크기, 3가지 추가 속성을 지정한다 */
+.page-heading p { color: var(--muted); font-size: .9375rem; line-height: 1.5; margin-top: 8px; overflow-wrap: anywhere; } /* 공통 서식의 글자색, 글자 크기, 3가지 추가 속성을 지정한다 */
 
-@keyframes arrive {
-  from { opacity: 0; transform: translateY(7px); }
-  to { opacity: 1; transform: translateY(0); }
-}
+@keyframes arrive { /* arrive 애니메이션의 구간을 정의한다 */
+  from { opacity: 0; transform: translateY(7px); } /* 공통 서식의 불투명도, 위치와 크기 변환을 지정한다 */
+  to { opacity: 1; transform: translateY(0); } /* 공통 서식의 불투명도, 위치와 크기 변환을 지정한다 */
+} /* 공통 서식 스타일 적용 범위를 닫는다 */
 
-.ops-button {
-  --bs-btn-min-height: 44px;
-  --bs-btn-padding-x: 14px;
-  --bs-btn-gap: 8px;
-  --bs-btn-font-size: .875rem;
-  --bs-btn-font-weight: 600;
-  --bs-btn-border-radius: var(--radius-control);
-  --bs-btn-transition-duration: 160ms;
-  --bs-btn-transition-timing: var(--ease);
-  --bs-theme-bg: var(--blue);
-  --bs-theme-contrast: var(--paper);
-  --bs-theme-fg: var(--ink);
-  --bs-theme-border: var(--line);
-  --bs-theme-focus-ring: var(--blue);
-}
+.ops-button { /* 공통 서식에서 같은 스타일을 적용할 요소를 묶는다 */
+  --bs-btn-min-height: 44px; /* 공통 서식의 --bs-btn-min-height을 지정한다 */
+  --bs-btn-padding-x: 14px; /* 공통 서식의 --bs-btn-padding-x을 지정한다 */
+  --bs-btn-gap: 8px; /* 공통 서식의 --bs-btn-gap을 지정한다 */
+  --bs-btn-font-size: .875rem; /* 공통 서식의 --bs-btn-font-size를 지정한다 */
+  --bs-btn-font-weight: 600; /* 공통 서식의 --bs-btn-font-weight을 지정한다 */
+  --bs-btn-border-radius: var(--radius-control); /* 공통 서식의 --bs-btn-border-radius을 지정한다 */
+  --bs-btn-transition-duration: 160ms; /* 공통 서식의 --bs-btn-transition-duration을 지정한다 */
+  --bs-btn-transition-timing: var(--ease); /* 공통 서식의 --bs-btn-transition-timing을 지정한다 */
+  --bs-theme-bg: var(--blue); /* 공통 서식의 --bs-theme-bg을 지정한다 */
+  --bs-theme-contrast: var(--paper); /* 공통 서식의 --bs-theme-contrast을 지정한다 */
+  --bs-theme-fg: var(--ink); /* 공통 서식의 --bs-theme-fg을 지정한다 */
+  --bs-theme-border: var(--line); /* 공통 서식의 --bs-theme-border을 지정한다 */
+  --bs-theme-focus-ring: var(--blue); /* 공통 서식의 --bs-theme-focus-ring을 지정한다 */
+} /* 공통 서식 스타일 적용 범위를 닫는다 */
 
-.ops-button.btn-outline:hover {
-  --bs-btn-hover-bg: var(--raised);
-  --bs-btn-hover-color: var(--ink);
-  --bs-btn-hover-border-color: var(--blue-border);
-}
+.ops-button.btn-outline:hover { /* 공통 서식에서 같은 스타일을 적용할 요소를 묶는다 */
+  --bs-btn-hover-bg: var(--raised); /* 공통 서식의 --bs-btn-hover-bg을 지정한다 */
+  --bs-btn-hover-color: var(--ink); /* 공통 서식의 --bs-btn-hover-color을 지정한다 */
+  --bs-btn-hover-border-color: var(--blue-border); /* 공통 서식의 --bs-btn-hover-border-color을 지정한다 */
+} /* 공통 서식 스타일 적용 범위를 닫는다 */
 
-.ops-button.btn-text { --bs-theme-fg: var(--blue-dark); }
-.ops-button.btn-solid { color: var(--paper); }
-.ops-button:not(:disabled):active { transform: scale(.98); }
-.button-group, .node-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.full-button { width: 100%; }
+.ops-button.btn-text { --bs-theme-fg: var(--blue-dark); } /* 공통 서식의 --bs-theme-fg을 지정한다 */
+.ops-button.btn-solid { color: var(--paper); } /* 공통 서식의 글자색을 지정한다 */
+.ops-button:not(:disabled):active { transform: scale(.98); } /* 공통 서식의 위치와 크기 변환을 지정한다 */
+.button-group, .node-actions { display: flex; flex-wrap: wrap; gap: 8px; } /* 공통 서식의 배치 방식, 항목 줄바꿈, 항목 간격을 지정한다 */
+.full-button { width: 100%; } /* 공통 서식의 너비를 지정한다 */
 
-.panel {
-  min-width: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  background: var(--paper);
-  box-shadow: 0 1px 2px var(--shadow);
-  color: var(--ink);
-}
+.panel { /* 공통 서식에서 같은 스타일을 적용할 요소를 묶는다 */
+  min-width: 0; /* 공통 서식의 최소 너비를 지정한다 */
+  border: 1px solid var(--line); /* 공통 서식의 테두리를 지정한다 */
+  border-radius: var(--radius-panel); /* 공통 서식의 모서리 반경을 지정한다 */
+  background: var(--paper); /* 공통 서식의 배경을 지정한다 */
+  box-shadow: 0 1px 2px var(--shadow); /* 공통 서식의 그림자를 지정한다 */
+  color: var(--ink); /* 공통 서식의 글자색을 지정한다 */
+} /* 공통 서식 스타일 적용 범위를 닫는다 */
 
-.panel-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  min-height: 56px;
-  padding: 14px 20px;
-  border-bottom: 1px solid var(--light-line);
-}
+.panel-heading { /* 공통 서식에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: flex; /* 공통 서식의 배치 방식을 지정한다 */
+  align-items: center; /* 공통 서식의 교차축 정렬을 지정한다 */
+  justify-content: space-between; /* 공통 서식의 주축 정렬을 지정한다 */
+  flex-wrap: wrap; /* 공통 서식의 항목 줄바꿈을 지정한다 */
+  gap: 8px 12px; /* 공통 서식의 항목 간격을 지정한다 */
+  min-height: 56px; /* 공통 서식의 최소 높이를 지정한다 */
+  padding: 14px 20px; /* 공통 서식의 안쪽 여백을 지정한다 */
+  border-bottom: 1px solid var(--light-line); /* 공통 서식의 border-bottom을 지정한다 */
+} /* 공통 서식 스타일 적용 범위를 닫는다 */
 
-.panel-heading h2 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 1.125rem;
-  line-height: 1.3;
-  font-weight: 700;
-  letter-spacing: -.02em;
-}
+.panel-heading h2 { /* 공통 서식에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: flex; /* 공통 서식의 배치 방식을 지정한다 */
+  align-items: center; /* 공통 서식의 교차축 정렬을 지정한다 */
+  gap: 8px; /* 공통 서식의 항목 간격을 지정한다 */
+  font-size: 1.125rem; /* 공통 서식의 글자 크기를 지정한다 */
+  line-height: 1.3; /* 공통 서식의 줄 높이를 지정한다 */
+  font-weight: 700; /* 공통 서식의 글자 굵기를 지정한다 */
+  letter-spacing: -.02em; /* 공통 서식의 letter-spacing을 지정한다 */
+} /* 공통 서식 스타일 적용 범위를 닫는다 */
 
-.panel-heading h2 svg { color: var(--muted); }
-.panel-body { padding: 20px; }
-.subtle, .empty-inline { color: var(--muted); font-size: .875rem; line-height: 1.5; }
+.panel-heading h2 svg { color: var(--muted); } /* 공통 서식의 글자색을 지정한다 */
+.panel-body { padding: 20px; } /* 공통 서식의 안쪽 여백을 지정한다 */
+.subtle, .empty-inline { color: var(--muted); font-size: .875rem; line-height: 1.5; } /* 공통 서식의 글자색, 글자 크기, 줄 높이를 지정한다 */
 
-.tag {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  padding: 4px 8px;
-  border-radius: 6px;
-  font-size: .75rem;
-  font-weight: 550;
-  line-height: 1.3;
-}
+.tag { /* 공통 서식에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: inline-flex; /* 공통 서식의 배치 방식을 지정한다 */
+  align-items: center; /* 공통 서식의 교차축 정렬을 지정한다 */
+  justify-content: center; /* 공통 서식의 주축 정렬을 지정한다 */
+  gap: 4px; /* 공통 서식의 항목 간격을 지정한다 */
+  padding: 4px 8px; /* 공통 서식의 안쪽 여백을 지정한다 */
+  border-radius: 6px; /* 공통 서식의 모서리 반경을 지정한다 */
+  font-size: .75rem; /* 공통 서식의 글자 크기를 지정한다 */
+  font-weight: 550; /* 공통 서식의 글자 굵기를 지정한다 */
+  line-height: 1.3; /* 공통 서식의 줄 높이를 지정한다 */
+} /* 공통 서식 스타일 적용 범위를 닫는다 */
 
-.tag-list { display: flex; flex-wrap: wrap; gap: 4px; }
-.tag.muted { background: var(--raised); color: var(--muted); }
-.tag.good, .alert-icon.good { background: var(--good-bg); color: var(--good); }
-.tag.bad, .alert-icon.bad { background: var(--bad-bg); color: var(--bad); }
-.tag.blue { background: var(--blue-bg); color: var(--blue-dark); }
+.tag-list { display: flex; flex-wrap: wrap; gap: 4px; } /* 공통 서식의 배치 방식, 항목 줄바꿈, 항목 간격을 지정한다 */
+.tag.muted { background: var(--raised); color: var(--muted); } /* 공통 서식의 배경, 글자색을 지정한다 */
+.tag.good, .alert-icon.good { background: var(--good-bg); color: var(--good); } /* 공통 서식의 배경, 글자색을 지정한다 */
+.tag.bad, .alert-icon.bad { background: var(--bad-bg); color: var(--bad); } /* 공통 서식의 배경, 글자색을 지정한다 */
+.tag.blue { background: var(--blue-bg); color: var(--blue-dark); } /* 공통 서식의 배경, 글자색을 지정한다 */
 
-.status-dot {
-  display: inline-block;
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-}
+.status-dot { /* 공통 서식에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: inline-block; /* 공통 서식의 배치 방식을 지정한다 */
+  flex: none; /* 공통 서식의 가용 공간 배분을 지정한다 */
+  width: 6px; /* 공통 서식의 너비를 지정한다 */
+  height: 6px; /* 공통 서식의 높이를 지정한다 */
+  border-radius: 50%; /* 공통 서식의 모서리 반경을 지정한다 */
+  background: currentColor; /* 공통 서식의 배경을 지정한다 */
+} /* 공통 서식 스타일 적용 범위를 닫는다 */
 
-.status-mark {
-  display: inline-grid;
-  flex: none;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-}
+.status-mark { /* 공통 서식에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: inline-grid; /* 공통 서식의 배치 방식을 지정한다 */
+  flex: none; /* 공통 서식의 가용 공간 배분을 지정한다 */
+  place-items: center; /* 공통 서식의 place-items을 지정한다 */
+  width: 18px; /* 공통 서식의 너비를 지정한다 */
+  height: 18px; /* 공통 서식의 높이를 지정한다 */
+  border-radius: 50%; /* 공통 서식의 모서리 반경을 지정한다 */
+} /* 공통 서식 스타일 적용 범위를 닫는다 */
 
-.status-mark.good { background: var(--good-bg); color: var(--good); }
-.status-mark.bad { background: var(--bad-bg); color: var(--bad); }
-.status-mark.muted { background: var(--raised); color: var(--muted); }
-.status-mark.blue { background: var(--blue-bg); color: var(--blue-dark); }
-.tag .status-mark { background: transparent; }
+.status-mark.good { background: var(--good-bg); color: var(--good); } /* 공통 서식의 배경, 글자색을 지정한다 */
+.status-mark.bad { background: var(--bad-bg); color: var(--bad); } /* 공통 서식의 배경, 글자색을 지정한다 */
+.status-mark.muted { background: var(--raised); color: var(--muted); } /* 공통 서식의 배경, 글자색을 지정한다 */
+.status-mark.blue { background: var(--blue-bg); color: var(--blue-dark); } /* 공통 서식의 배경, 글자색을 지정한다 */
+.tag .status-mark { background: transparent; } /* 공통 서식의 배경을 지정한다 */
 
-.summary-strip {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  background: var(--paper);
-}
+.summary-strip { /* 공통 서식에서 같은 스타일을 적용할 요소를 묶는다 */
+  border: 1px solid var(--line); /* 공통 서식의 테두리를 지정한다 */
+  border-radius: var(--radius-panel); /* 공통 서식의 모서리 반경을 지정한다 */
+  background: var(--paper); /* 공통 서식의 배경을 지정한다 */
+} /* 공통 서식 스타일 적용 범위를 닫는다 */
 
-.stat {
-  min-width: 0;
-  padding: 12px 16px;
-  text-align: left;
-  color: var(--ink);
-}
+.stat { /* 공통 서식에서 같은 스타일을 적용할 요소를 묶는다 */
+  min-width: 0; /* 공통 서식의 최소 너비를 지정한다 */
+  padding: 12px 16px; /* 공통 서식의 안쪽 여백을 지정한다 */
+  text-align: left; /* 공통 서식의 글자 정렬을 지정한다 */
+  color: var(--ink); /* 공통 서식의 글자색을 지정한다 */
+} /* 공통 서식 스타일 적용 범위를 닫는다 */
 
-.stat + .stat { border-inline-start: 1px solid var(--light-line); }
-.stat h2, .stat-label { display: block; font-weight: 500; font-size: .875rem; color: var(--muted); }
-.stat-value { display: block; font-weight: 640; font-size: 1.875rem; line-height: 1.25; font-variant-numeric: tabular-nums; margin-block: 4px; }
-.stat-value span { font-size: .875rem; margin-inline-start: 4px; }
-.stat p, .stat-caption { display: block; font-size: .75rem; line-height: 1.4; color: var(--muted); }
-.stat-link { border: 0; background: transparent; border-start-end-radius: var(--radius-panel); border-end-end-radius: var(--radius-panel); }
-.stat-link:hover { background: var(--blue-bg); }
+.stat + .stat { border-inline-start: 1px solid var(--light-line); } /* 공통 서식의 border-inline-start을 지정한다 */
+.stat h2, .stat-label { display: block; font-weight: 500; font-size: .875rem; color: var(--muted); } /* 공통 서식의 배치 방식, 글자 굵기, 2가지 추가 속성을 지정한다 */
+.stat-value { display: block; font-weight: 640; font-size: 1.875rem; line-height: 1.25; font-variant-numeric: tabular-nums; margin-block: 4px; } /* 공통 서식의 배치 방식, 글자 굵기, 4가지 추가 속성을 지정한다 */
+.stat-value span { font-size: .875rem; margin-inline-start: 4px; } /* 공통 서식의 글자 크기, margin-inline-start을 지정한다 */
+.stat p, .stat-caption { display: block; font-size: .75rem; line-height: 1.4; color: var(--muted); } /* 공통 서식의 배치 방식, 글자 크기, 2가지 추가 속성을 지정한다 */
+.stat-link { border: 0; background: transparent; border-start-end-radius: var(--radius-panel); border-end-end-radius: var(--radius-panel); } /* 공통 서식의 테두리, 배경, 2가지 추가 속성을 지정한다 */
+.stat-link:hover { background: var(--blue-bg); } /* 공통 서식의 배경을 지정한다 */
 
-@media (max-width: 860px) {
-  :root { --header-height: 58px; --bottom-nav: calc(64px + env(safe-area-inset-bottom)); }
-  .sitebar-inner { grid-template-columns: 1fr auto; }
-  .navigation {
-    position: fixed;
-    inset: auto 0 0;
-    display: grid;
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
-    gap: 0;
-    min-height: var(--bottom-nav);
-    padding: 3px 6px env(safe-area-inset-bottom);
-    border-top: 1px solid var(--line);
-    background: var(--paper);
-  }
-  .navigation .nav-link { flex-direction: column; gap: 4px; padding: 4px 2px; font-size: .75rem; line-height: 1.2; text-align: center; white-space: normal; word-break: keep-all; }
-  .navigation .nav-link[aria-current='page'] { background: var(--blue-bg); border-radius: var(--radius-control); }
-  .navigation .nav-link[aria-current='page']::after { content: none; }
-  .page { padding-top: 24px; gap: 16px; }
-}
+@media (max-width: 860px) { /* 공통 서식에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
+  :root { --header-height: 58px; --bottom-nav: calc(64px + env(safe-area-inset-bottom)); } /* 공통 서식의 --header-height, --bottom-nav를 지정한다 */
+  .sitebar-inner { grid-template-columns: 1fr auto; } /* 공통 서식의 열 너비를 지정한다 */
+  .navigation { /* 공통 서식에서 같은 스타일을 적용할 요소를 묶는다 */
+    position: fixed; /* 공통 서식의 위치 기준을 지정한다 */
+    inset: auto 0 0; /* 공통 서식의 inset을 지정한다 */
+    display: grid; /* 공통 서식의 배치 방식을 지정한다 */
+    grid-auto-flow: column; /* 공통 서식의 grid-auto-flow를 지정한다 */
+    grid-auto-columns: minmax(0, 1fr); /* 공통 서식의 grid-auto-columns을 지정한다 */
+    gap: 0; /* 공통 서식의 항목 간격을 지정한다 */
+    min-height: var(--bottom-nav); /* 공통 서식의 최소 높이를 지정한다 */
+    padding: 3px 6px env(safe-area-inset-bottom); /* 공통 서식의 안쪽 여백을 지정한다 */
+    border-top: 1px solid var(--line); /* 공통 서식의 border-top을 지정한다 */
+    background: var(--paper); /* 공통 서식의 배경을 지정한다 */
+  } /* 공통 서식 스타일 적용 범위를 닫는다 */
+  .navigation .nav-link { flex-direction: column; gap: 4px; padding: 4px 2px; font-size: .75rem; line-height: 1.2; text-align: center; white-space: normal; word-break: keep-all; } /* 공통 서식의 배치 방향, 항목 간격, 6가지 추가 속성을 지정한다 */
+  .navigation .nav-link[aria-current='page'] { background: var(--blue-bg); border-radius: var(--radius-control); } /* 공통 서식의 배경, 모서리 반경을 지정한다 */
+  .navigation .nav-link[aria-current='page']::after { content: none; } /* 공통 서식의 content을 지정한다 */
+  .page { padding-top: 24px; gap: 16px; } /* 공통 서식의 padding-top, 항목 간격을 지정한다 */
+} /* 공통 서식 스타일 적용 범위를 닫는다 */
 
-@media (max-width: 500px) {
-  :root { --gutter: 16px; }
-  .panel-heading, .panel-body { padding-inline: 16px; }
-  .stat { padding: 8px; }
-  .stat h2, .stat-label { font-size: .8125rem; }
-  .stat-value { font-size: 1.5rem; }
-}
+@media (max-width: 500px) { /* 공통 서식에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
+  :root { --gutter: 16px; } /* 공통 서식의 --gutter을 지정한다 */
+  .panel-heading, .panel-body { padding-inline: 16px; } /* 공통 서식의 padding-inline를 지정한다 */
+  .stat { padding: 8px; } /* 공통 서식의 안쪽 여백을 지정한다 */
+  .stat h2, .stat-label { font-size: .8125rem; } /* 공통 서식의 글자 크기를 지정한다 */
+  .stat-value { font-size: 1.5rem; } /* 공통 서식의 글자 크기를 지정한다 */
+} /* 공통 서식 스타일 적용 범위를 닫는다 */
 
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; animation-delay: 0ms !important; }
-}
+@media (prefers-reduced-motion: reduce) { /* 공통 서식에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
+  *, *::before, *::after { transition-duration: .01ms !important; animation-duration: .01ms !important; animation-delay: 0ms !important; } /* 공통 서식의 transition-duration, animation-duration, animation-delay를 지정한다 */
+} /* 공통 서식 스타일 적용 범위를 닫는다 */

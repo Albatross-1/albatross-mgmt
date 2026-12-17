@@ -1,181 +1,181 @@
-.inventory-actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: end; gap: 8px; }
-.provisioning-log { max-height: 280px; overflow-y: auto; scrollbar-gutter: stable; }
-.provisioning-list li {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: 8px;
-  min-height: 48px;
-  padding: 8px 16px;
-  overflow-wrap: anywhere;
-}
-.provisioning-list li + li { border-top: 1px solid var(--light-line); }
-.provisioning-list strong, .provisioning-list small { display: block; }
-.provisioning-list strong { font-size: .875rem; font-weight: 550; }
-.provisioning-list small, .provisioning-list time { color: var(--muted); font-size: .75rem; }
-.incident-activity .panel-body { container-type: inline-size; }
-.availability-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.node-failover-demo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; padding-block: 12px; border-block: 1px solid var(--line); word-break: keep-all; overflow-wrap: anywhere; }
-.node-failover-demo .demo-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.node-failover-demo .demo-refresh { color: var(--blue-dark); border: 0; padding: 4px; font-size: .8125rem; background: transparent; }
-.node-failover-demo .demo-refresh:hover { text-decoration: underline; }
-.node-failover-demo .demo-heading h3 { margin: 0; font-size: .95rem; }
-.node-failover-demo .demo-block { font-size: .8125rem; line-height: 1.5; }
-.node-failover-demo .demo-promotion { padding: 10px 10px 0; color: var(--blue-dark); font-size: .8125rem; font-weight: 650; }
-.node-failover-demo .demo-actions { justify-content: start; }
-.node-failover-demo .demo-actions .ops-button { min-block-size: 40px; padding: 8px 14px; font-size: .875rem; }
-.node-failover-demo .ops-button[data-ready="true"] { color: var(--blue-dark); border-color: var(--blue); }
-.node-failover-demo p { margin: 0; }
-.availability-drill-result { font-size: .8125rem; background: var(--surface-soft); border-radius: 8px; }
-.availability-drill-result :is(summary, .demo-progress) { display: flex; align-items: center; gap: 8px; padding: 10px; list-style: none; }
-.availability-drill-result summary { cursor: pointer; }
-.availability-drill-result summary::-webkit-details-marker { display: none; }
-.demo-result-icon { color: var(--blue-dark); display: inline-flex; }
-.demo-result-icon svg { width: 16px; height: 16px; }
-.availability-drill-result[data-phase="completed"] .demo-result-icon { color: var(--good); }
-.availability-drill-result[data-phase="failed"] .demo-result-icon { color: var(--bad); }
-.availability-drill-result[data-phase="unverified"] .demo-result-icon { color: var(--amber); }
-.demo-result-title { display: flex; flex-wrap: wrap; gap: 2px 10px; }
-.demo-result-title > span { color: var(--muted); }
-.demo-toggle { display: inline-flex; gap: 3px; align-items: center; margin-inline-start: auto; white-space: nowrap; color: var(--blue-dark); }
-.availability-drill-result details[open] .demo-toggle svg { transform: rotate(180deg); }
-.demo-details { padding: 9px 12px 12px; border-top: 1px solid var(--line); }
-.demo-details ol { display: grid; gap: 8px; list-style: none; padding: 0; margin: 0; }
-.demo-details p + ol { margin-block-start: 10px; }
-.demo-details li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; }
-.demo-details time { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.demo-details li > span { flex: 1 1 8rem; min-width: 0; }
-.demo-details :is(time, small) { display: block; font-size: .75rem; color: var(--muted); }
-.node-failover-demo .demo-confirm { width: min(456px, calc(100% - 28px)); padding: clamp(16px, 4vw, 22px); }
-.demo-confirm-body { display: grid; gap: 8px; font-size: .9375rem; }
-.demo-confirm-target { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 9px; font-size: .8125rem; color: var(--muted); }
-.demo-confirm-target strong { font-size: .9375rem; color: var(--ink); }
-.demo-confirm-target code { font-size: .75rem; color: inherit; }
-.demo-confirm-target + .demo-confirm-target { margin-block-start: 4px; }
-.demo-confirm .demo-confirm-block[data-checking="true"]:not(:empty) { color: var(--muted); }
-.demo-confirm .demo-confirm-block:not(:empty) { margin-block-start: 8px; color: var(--bad); font-size: .875rem; }
-.demo-confirm .demo-confirm-block[data-ready="true"] { display: flex; align-items: center; gap: 6px; color: var(--good); font-weight: 600; }
-.availability-row {
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 5px 12px;
-  padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft);
-}
-.availability-row .alert-icon { border-radius: 50%; }
-.availability-row .alert-icon.blue { background: var(--blue-bg); color: var(--blue-dark); }
-.availability-event { display: grid; gap: 3px; min-inline-size: 0; overflow-wrap: anywhere; }
-.availability-event-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; font-size: .875rem; }
-.availability-event-title strong { font-weight: 650; }
-.availability-event-target { font-family: var(--mono); }
-.availability-event-target svg { margin-inline: 4px; vertical-align: middle; color: var(--muted); }
-.availability-event small, .availability-row time { color: var(--muted); font-size: .75rem; }
-.availability-row time { white-space: nowrap; }
-@container (max-width: 430px) {
-  .availability-row { grid-template-columns: auto minmax(0, 1fr); align-items: start; }
-  .availability-row time { grid-column: 2; white-space: normal; }
-}
-.inventory-updated { font-size: .8125rem; }
-.edge-node-link { text-align: left; border: 0; border-radius: 4px; background: transparent; color: var(--blue-dark); padding: 4px; font-weight: 550; overflow-wrap: anywhere; min-height: 36px; }
-.edge-node-link:hover { background: var(--blue-bg); text-decoration: underline; }
-.edge-node-link small { display: block; color: var(--muted); font-size: .75rem; font-weight: 400; }
+.inventory-actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: end; gap: 8px; } /* 운영 현황의 배치 방식, 교차축 정렬, 3가지 추가 속성을 지정한다 */
+.provisioning-log { max-height: 280px; overflow-y: auto; scrollbar-gutter: stable; } /* 운영 현황의 최대 높이, 세로 스크롤, scrollbar-gutter을 지정한다 */
+.provisioning-list li { /* 운영 현황에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: grid; /* 운영 현황의 배치 방식을 지정한다 */
+  grid-template-columns: auto minmax(0, 1fr) auto auto; /* 운영 현황의 열 너비를 지정한다 */
+  align-items: center; /* 운영 현황의 교차축 정렬을 지정한다 */
+  gap: 8px; /* 운영 현황의 항목 간격을 지정한다 */
+  min-height: 48px; /* 운영 현황의 최소 높이를 지정한다 */
+  padding: 8px 16px; /* 운영 현황의 안쪽 여백을 지정한다 */
+  overflow-wrap: anywhere; /* 운영 현황의 긴 문장의 줄바꿈을 지정한다 */
+} /* 운영 현황 스타일 적용 범위를 닫는다 */
+.provisioning-list li + li { border-top: 1px solid var(--light-line); } /* 운영 현황의 border-top을 지정한다 */
+.provisioning-list strong, .provisioning-list small { display: block; } /* 운영 현황의 배치 방식을 지정한다 */
+.provisioning-list strong { font-size: .875rem; font-weight: 550; } /* 운영 현황의 글자 크기, 글자 굵기를 지정한다 */
+.provisioning-list small, .provisioning-list time { color: var(--muted); font-size: .75rem; } /* 운영 현황의 글자색, 글자 크기를 지정한다 */
+.incident-activity .panel-body { container-type: inline-size; } /* 운영 현황의 container-type를 지정한다 */
+.availability-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; } /* 운영 현황의 배치 방식, 항목 간격, 3가지 추가 속성을 지정한다 */
+.node-failover-demo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; padding-block: 12px; border-block: 1px solid var(--line); word-break: keep-all; overflow-wrap: anywhere; } /* 운영 현황의 배치 방식, 열 너비, 6가지 추가 속성을 지정한다 */
+.node-failover-demo .demo-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; } /* 운영 현황의 배치 방식, 교차축 정렬, 2가지 추가 속성을 지정한다 */
+.node-failover-demo .demo-refresh { color: var(--blue-dark); border: 0; padding: 4px; font-size: .8125rem; background: transparent; } /* 운영 현황의 글자색, 테두리, 3가지 추가 속성을 지정한다 */
+.node-failover-demo .demo-refresh:hover { text-decoration: underline; } /* 운영 현황의 글자 장식을 지정한다 */
+.node-failover-demo .demo-heading h3 { margin: 0; font-size: .95rem; } /* 운영 현황의 바깥 여백, 글자 크기를 지정한다 */
+.node-failover-demo .demo-block { font-size: .8125rem; line-height: 1.5; } /* 운영 현황의 글자 크기, 줄 높이를 지정한다 */
+.node-failover-demo .demo-promotion { padding: 10px 10px 0; color: var(--blue-dark); font-size: .8125rem; font-weight: 650; } /* 운영 현황의 안쪽 여백, 글자색, 2가지 추가 속성을 지정한다 */
+.node-failover-demo .demo-actions { justify-content: start; } /* 운영 현황의 주축 정렬을 지정한다 */
+.node-failover-demo .demo-actions .ops-button { min-block-size: 40px; padding: 8px 14px; font-size: .875rem; } /* 운영 현황의 min-block-size, 안쪽 여백, 글자 크기를 지정한다 */
+.node-failover-demo .ops-button[data-ready="true"] { color: var(--blue-dark); border-color: var(--blue); } /* 운영 현황의 글자색, 테두리 색상을 지정한다 */
+.node-failover-demo p { margin: 0; } /* 운영 현황의 바깥 여백을 지정한다 */
+.availability-drill-result { font-size: .8125rem; background: var(--surface-soft); border-radius: 8px; } /* 운영 현황의 글자 크기, 배경, 모서리 반경을 지정한다 */
+.availability-drill-result :is(summary, .demo-progress) { display: flex; align-items: center; gap: 8px; padding: 10px; list-style: none; } /* 운영 현황의 배치 방식, 교차축 정렬, 3가지 추가 속성을 지정한다 */
+.availability-drill-result summary { cursor: pointer; } /* 운영 현황의 포인터 모양을 지정한다 */
+.availability-drill-result summary::-webkit-details-marker { display: none; } /* 운영 현황의 배치 방식을 지정한다 */
+.demo-result-icon { color: var(--blue-dark); display: inline-flex; } /* 운영 현황의 글자색, 배치 방식을 지정한다 */
+.demo-result-icon svg { width: 16px; height: 16px; } /* 운영 현황의 너비, 높이를 지정한다 */
+.availability-drill-result[data-phase="completed"] .demo-result-icon { color: var(--good); } /* 운영 현황의 글자색을 지정한다 */
+.availability-drill-result[data-phase="failed"] .demo-result-icon { color: var(--bad); } /* 운영 현황의 글자색을 지정한다 */
+.availability-drill-result[data-phase="unverified"] .demo-result-icon { color: var(--amber); } /* 운영 현황의 글자색을 지정한다 */
+.demo-result-title { display: flex; flex-wrap: wrap; gap: 2px 10px; } /* 운영 현황의 배치 방식, 항목 줄바꿈, 항목 간격을 지정한다 */
+.demo-result-title > span { color: var(--muted); } /* 운영 현황의 글자색을 지정한다 */
+.demo-toggle { display: inline-flex; gap: 3px; align-items: center; margin-inline-start: auto; white-space: nowrap; color: var(--blue-dark); } /* 운영 현황의 배치 방식, 항목 간격, 4가지 추가 속성을 지정한다 */
+.availability-drill-result details[open] .demo-toggle svg { transform: rotate(180deg); } /* 운영 현황의 위치와 크기 변환을 지정한다 */
+.demo-details { padding: 9px 12px 12px; border-top: 1px solid var(--line); } /* 운영 현황의 안쪽 여백, border-top을 지정한다 */
+.demo-details ol { display: grid; gap: 8px; list-style: none; padding: 0; margin: 0; } /* 운영 현황의 배치 방식, 항목 간격, 3가지 추가 속성을 지정한다 */
+.demo-details p + ol { margin-block-start: 10px; } /* 운영 현황의 margin-block-start을 지정한다 */
+.demo-details li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; } /* 운영 현황의 배치 방식, 교차축 정렬, 2가지 추가 속성을 지정한다 */
+.demo-details time { white-space: nowrap; font-variant-numeric: tabular-nums; } /* 운영 현황의 공백과 줄바꿈, font-variant-numeric를 지정한다 */
+.demo-details li > span { flex: 1 1 8rem; min-width: 0; } /* 운영 현황의 가용 공간 배분, 최소 너비를 지정한다 */
+.demo-details :is(time, small) { display: block; font-size: .75rem; color: var(--muted); } /* 운영 현황의 배치 방식, 글자 크기, 글자색을 지정한다 */
+.node-failover-demo .demo-confirm { width: min(456px, calc(100% - 28px)); padding: clamp(16px, 4vw, 22px); } /* 운영 현황의 너비, 안쪽 여백을 지정한다 */
+.demo-confirm-body { display: grid; gap: 8px; font-size: .9375rem; } /* 운영 현황의 배치 방식, 항목 간격, 글자 크기를 지정한다 */
+.demo-confirm-target { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 9px; font-size: .8125rem; color: var(--muted); } /* 운영 현황의 배치 방식, 항목 줄바꿈, 4가지 추가 속성을 지정한다 */
+.demo-confirm-target strong { font-size: .9375rem; color: var(--ink); } /* 운영 현황의 글자 크기, 글자색을 지정한다 */
+.demo-confirm-target code { font-size: .75rem; color: inherit; } /* 운영 현황의 글자 크기, 글자색을 지정한다 */
+.demo-confirm-target + .demo-confirm-target { margin-block-start: 4px; } /* 운영 현황의 margin-block-start을 지정한다 */
+.demo-confirm .demo-confirm-block[data-checking="true"]:not(:empty) { color: var(--muted); } /* 운영 현황의 글자색을 지정한다 */
+.demo-confirm .demo-confirm-block:not(:empty) { margin-block-start: 8px; color: var(--bad); font-size: .875rem; } /* 운영 현황의 margin-block-start, 글자색, 글자 크기를 지정한다 */
+.demo-confirm .demo-confirm-block[data-ready="true"] { display: flex; align-items: center; gap: 6px; color: var(--good); font-weight: 600; } /* 운영 현황의 배치 방식, 교차축 정렬, 3가지 추가 속성을 지정한다 */
+.availability-row { /* 운영 현황에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 5px 12px; /* 운영 현황의 배치 방식, 열 너비, 2가지 추가 속성을 지정한다 */
+  padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft); /* 운영 현황의 안쪽 여백, 테두리, 2가지 추가 속성을 지정한다 */
+} /* 운영 현황 스타일 적용 범위를 닫는다 */
+.availability-row .alert-icon { border-radius: 50%; } /* 운영 현황의 모서리 반경을 지정한다 */
+.availability-row .alert-icon.blue { background: var(--blue-bg); color: var(--blue-dark); } /* 운영 현황의 배경, 글자색을 지정한다 */
+.availability-event { display: grid; gap: 3px; min-inline-size: 0; overflow-wrap: anywhere; } /* 운영 현황의 배치 방식, 항목 간격, 2가지 추가 속성을 지정한다 */
+.availability-event-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; font-size: .875rem; } /* 운영 현황의 배치 방식, 항목 줄바꿈, 3가지 추가 속성을 지정한다 */
+.availability-event-title strong { font-weight: 650; } /* 운영 현황의 글자 굵기를 지정한다 */
+.availability-event-target { font-family: var(--mono); } /* 운영 현황의 글꼴을 지정한다 */
+.availability-event-target svg { margin-inline: 4px; vertical-align: middle; color: var(--muted); } /* 운영 현황의 margin-inline, vertical-align, 글자색을 지정한다 */
+.availability-event small, .availability-row time { color: var(--muted); font-size: .75rem; } /* 운영 현황의 글자색, 글자 크기를 지정한다 */
+.availability-row time { white-space: nowrap; } /* 운영 현황의 공백과 줄바꿈을 지정한다 */
+@container (max-width: 430px) { /* 운영 현황에서 같은 스타일을 적용할 요소를 묶는다 */
+  .availability-row { grid-template-columns: auto minmax(0, 1fr); align-items: start; } /* 운영 현황의 열 너비, 교차축 정렬을 지정한다 */
+  .availability-row time { grid-column: 2; white-space: normal; } /* 운영 현황의 열 범위, 공백과 줄바꿈을 지정한다 */
+} /* 운영 현황 스타일 적용 범위를 닫는다 */
+.inventory-updated { font-size: .8125rem; } /* 운영 현황의 글자 크기를 지정한다 */
+.edge-node-link { text-align: left; border: 0; border-radius: 4px; background: transparent; color: var(--blue-dark); padding: 4px; font-weight: 550; overflow-wrap: anywhere; min-height: 36px; } /* 운영 현황의 글자 정렬, 테두리, 7가지 추가 속성을 지정한다 */
+.edge-node-link:hover { background: var(--blue-bg); text-decoration: underline; } /* 운영 현황의 배경, 글자 장식을 지정한다 */
+.edge-node-link small { display: block; color: var(--muted); font-size: .75rem; font-weight: 400; } /* 운영 현황의 배치 방식, 글자색, 2가지 추가 속성을 지정한다 */
 
-.recovery-panel { display: grid; gap: 8px; margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
-.recovery-panel > header, .recovery-panel > footer { display: flex; align-items: center; justify-content: space-between; gap: 4px 8px; flex-wrap: wrap; }
-.recovery-panel h4 { display: flex; align-items: center; gap: 8px; color: var(--blue-dark); font-size: .875rem; font-weight: 600; }
-.recovery-watch { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
-.recovery-panel time, .recovery-panel footer, .recovery-node > span { color: var(--muted); font-size: .75rem; overflow-wrap: anywhere; }
-.recovery-route { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 8px; }
-.recovery-route > svg { color: var(--route); }
-.recovery-node { display: grid; align-content: start; gap: 2px; padding: 8px; min-width: 0; border-radius: 6px; background: var(--surface-soft); }
-.recovery-node > strong { font-size: .75rem; overflow-wrap: anywhere; }
-.recovery-node .edge-node-link { display: block; min-height: 44px; font-size: .8125rem; }
-.recovery-stages { display: grid; gap: 4px; }
-.recovery-stages li { display: flex; gap: 8px; align-items: center; justify-content: space-between; min-height: 32px; padding-top: 4px; border-top: 1px solid var(--light-line); font-size: .75rem; }
-.recovery-query { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; padding: 4px 8px; border-radius: 6px; background: var(--good-bg); }
-.recovery-query .edge-node-link { min-height: 44px; }
-.recovery-query > svg { color: var(--good); }
-.recovery-query time { margin-left: auto; }
+.recovery-panel { display: grid; gap: 8px; margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); } /* 운영 현황의 배치 방식, 항목 간격, 5가지 추가 속성을 지정한다 */
+.recovery-panel > header, .recovery-panel > footer { display: flex; align-items: center; justify-content: space-between; gap: 4px 8px; flex-wrap: wrap; } /* 운영 현황의 배치 방식, 교차축 정렬, 3가지 추가 속성을 지정한다 */
+.recovery-panel h4 { display: flex; align-items: center; gap: 8px; color: var(--blue-dark); font-size: .875rem; font-weight: 600; } /* 운영 현황의 배치 방식, 교차축 정렬, 4가지 추가 속성을 지정한다 */
+.recovery-watch { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; } /* 운영 현황의 배치 방식, 교차축 정렬, 2가지 추가 속성을 지정한다 */
+.recovery-panel time, .recovery-panel footer, .recovery-node > span { color: var(--muted); font-size: .75rem; overflow-wrap: anywhere; } /* 운영 현황의 글자색, 글자 크기, 긴 문장의 줄바꿈을 지정한다 */
+.recovery-route { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 8px; } /* 운영 현황의 배치 방식, 열 너비, 2가지 추가 속성을 지정한다 */
+.recovery-route > svg { color: var(--route); } /* 운영 현황의 글자색을 지정한다 */
+.recovery-node { display: grid; align-content: start; gap: 2px; padding: 8px; min-width: 0; border-radius: 6px; background: var(--surface-soft); } /* 운영 현황의 배치 방식, 여러 줄의 정렬, 5가지 추가 속성을 지정한다 */
+.recovery-node > strong { font-size: .75rem; overflow-wrap: anywhere; } /* 운영 현황의 글자 크기, 긴 문장의 줄바꿈을 지정한다 */
+.recovery-node .edge-node-link { display: block; min-height: 44px; font-size: .8125rem; } /* 운영 현황의 배치 방식, 최소 높이, 글자 크기를 지정한다 */
+.recovery-stages { display: grid; gap: 4px; } /* 운영 현황의 배치 방식, 항목 간격을 지정한다 */
+.recovery-stages li { display: flex; gap: 8px; align-items: center; justify-content: space-between; min-height: 32px; padding-top: 4px; border-top: 1px solid var(--light-line); font-size: .75rem; } /* 운영 현황의 배치 방식, 항목 간격, 6가지 추가 속성을 지정한다 */
+.recovery-query { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; padding: 4px 8px; border-radius: 6px; background: var(--good-bg); } /* 운영 현황의 배치 방식, 교차축 정렬, 5가지 추가 속성을 지정한다 */
+.recovery-query .edge-node-link { min-height: 44px; } /* 운영 현황의 최소 높이를 지정한다 */
+.recovery-query > svg { color: var(--good); } /* 운영 현황의 글자색을 지정한다 */
+.recovery-query time { margin-left: auto; } /* 운영 현황의 margin-left을 지정한다 */
 
-.live-empty { color: var(--muted); font-size: .8125rem; line-height: 1.5; }
-.live-instance-details dd { overflow-wrap: anywhere; }
-.live-instance-details dl { margin: 8px 0 0; }
+.live-empty { color: var(--muted); font-size: .8125rem; line-height: 1.5; } /* 운영 현황의 글자색, 글자 크기, 줄 높이를 지정한다 */
+.live-instance-details dd { overflow-wrap: anywhere; } /* 운영 현황의 긴 문장의 줄바꿈을 지정한다 */
+.live-instance-details dl { margin: 8px 0 0; } /* 운영 현황의 바깥 여백을 지정한다 */
 
-.live-instance-details dl > div {
-  display: grid;
-  grid-template-columns: minmax(88px, .65fr) minmax(0, 1fr);
-  gap: 8px;
-  padding-block: 8px;
-  border-top: 1px solid var(--light-line);
-  font-size: .8125rem;
-  line-height: 1.5;
-}
+.live-instance-details dl > div { /* 운영 현황에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: grid; /* 운영 현황의 배치 방식을 지정한다 */
+  grid-template-columns: minmax(88px, .65fr) minmax(0, 1fr); /* 운영 현황의 열 너비를 지정한다 */
+  gap: 8px; /* 운영 현황의 항목 간격을 지정한다 */
+  padding-block: 8px; /* 운영 현황의 padding-block을 지정한다 */
+  border-top: 1px solid var(--light-line); /* 운영 현황의 border-top을 지정한다 */
+  font-size: .8125rem; /* 운영 현황의 글자 크기를 지정한다 */
+  line-height: 1.5; /* 운영 현황의 줄 높이를 지정한다 */
+} /* 운영 현황 스타일 적용 범위를 닫는다 */
 
-.live-instance-details dt { color: var(--muted); font-weight: 500; }
-.live-instance-details dd { margin: 0; text-align: right; }
+.live-instance-details dt { color: var(--muted); font-weight: 500; } /* 운영 현황의 글자색, 글자 굵기를 지정한다 */
+.live-instance-details dd { margin: 0; text-align: right; } /* 운영 현황의 바깥 여백, 글자 정렬을 지정한다 */
 
-.live-services { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft); }
-.live-services header, .live-services li { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.live-services header { margin-bottom: 8px; flex-wrap: wrap; }
-.live-services h3, .live-services li { font-size: .8125rem; }
-.live-services h3 { font-weight: 600; }
-.live-services header > span { font-size: .75rem; }
-.live-services ul { display: grid; gap: 6px; }
-.live-services li > span:first-child { min-width: 0; overflow-wrap: anywhere; }
-.live-services .badge { flex: none; }
-.live-service-actions, .instance-audit-actions { display: flex; align-items: center; gap: 8px; }
-.live-service-actions { flex: none; }
-ul.console-monitoring-services { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.console-monitoring-services li {
-  display: flex; align-items: center; justify-content: flex-start; gap: 6px; max-width: 100%;
-  padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper);
-  font-size: .8125rem;
-}
-.console-monitoring-services strong { font-weight: 600; overflow-wrap: anywhere; }
-.console-monitoring-services .flow-service-mark { width: 16px; height: 16px; }
-.live-service-audit { min-width: 44px; }
-.instance-audit-actions { flex-wrap: wrap; }
+.live-services { padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft); } /* 운영 현황의 안쪽 여백, 테두리, 2가지 추가 속성을 지정한다 */
+.live-services header, .live-services li { display: flex; justify-content: space-between; align-items: center; gap: 8px; } /* 운영 현황의 배치 방식, 주축 정렬, 2가지 추가 속성을 지정한다 */
+.live-services header { margin-bottom: 8px; flex-wrap: wrap; } /* 운영 현황의 margin-bottom, 항목 줄바꿈을 지정한다 */
+.live-services h3, .live-services li { font-size: .8125rem; } /* 운영 현황의 글자 크기를 지정한다 */
+.live-services h3 { font-weight: 600; } /* 운영 현황의 글자 굵기를 지정한다 */
+.live-services header > span { font-size: .75rem; } /* 운영 현황의 글자 크기를 지정한다 */
+.live-services ul { display: grid; gap: 6px; } /* 운영 현황의 배치 방식, 항목 간격을 지정한다 */
+.live-services li > span:first-child { min-width: 0; overflow-wrap: anywhere; } /* 운영 현황의 최소 너비, 긴 문장의 줄바꿈을 지정한다 */
+.live-services .badge { flex: none; } /* 운영 현황의 가용 공간 배분을 지정한다 */
+.live-service-actions, .instance-audit-actions { display: flex; align-items: center; gap: 8px; } /* 운영 현황의 배치 방식, 교차축 정렬, 항목 간격을 지정한다 */
+.live-service-actions { flex: none; } /* 운영 현황의 가용 공간 배분을 지정한다 */
+ul.console-monitoring-services { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; } /* 운영 현황의 배치 방식, 항목 줄바꿈, 4가지 추가 속성을 지정한다 */
+.console-monitoring-services li { /* 운영 현황에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: flex; align-items: center; justify-content: flex-start; gap: 6px; max-width: 100%; /* 운영 현황의 배치 방식, 교차축 정렬, 3가지 추가 속성을 지정한다 */
+  padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); /* 운영 현황의 안쪽 여백, 테두리, 2가지 추가 속성을 지정한다 */
+  font-size: .8125rem; /* 운영 현황의 글자 크기를 지정한다 */
+} /* 운영 현황 스타일 적용 범위를 닫는다 */
+.console-monitoring-services strong { font-weight: 600; overflow-wrap: anywhere; } /* 운영 현황의 글자 굵기, 긴 문장의 줄바꿈을 지정한다 */
+.console-monitoring-services .flow-service-mark { width: 16px; height: 16px; } /* 운영 현황의 너비, 높이를 지정한다 */
+.live-service-audit { min-width: 44px; } /* 운영 현황의 최소 너비를 지정한다 */
+.instance-audit-actions { flex-wrap: wrap; } /* 운영 현황의 항목 줄바꿈을 지정한다 */
 
-.live-waiting {
-  display: grid;
-  justify-items: center;
-  gap: 8px;
-  padding: 40px 16px;
-  text-align: center;
-  overflow-wrap: anywhere;
-}
+.live-waiting { /* 운영 현황에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: grid; /* 운영 현황의 배치 방식을 지정한다 */
+  justify-items: center; /* 운영 현황의 justify-items을 지정한다 */
+  gap: 8px; /* 운영 현황의 항목 간격을 지정한다 */
+  padding: 40px 16px; /* 운영 현황의 안쪽 여백을 지정한다 */
+  text-align: center; /* 운영 현황의 글자 정렬을 지정한다 */
+  overflow-wrap: anywhere; /* 운영 현황의 긴 문장의 줄바꿈을 지정한다 */
+} /* 운영 현황 스타일 적용 범위를 닫는다 */
 
-.live-waiting h2 { font-size: 1.125rem; font-weight: 600; }
+.live-waiting h2 { font-size: 1.125rem; font-weight: 600; } /* 운영 현황의 글자 크기, 글자 굵기를 지정한다 */
 
-.live-notice {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 16px;
-  color: var(--bad);
-  background: var(--bad-bg);
-  border: 1px solid var(--bad-line);
-  border-radius: 8px;
-  overflow-wrap: anywhere;
-}
+.live-notice { /* 운영 현황에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: flex; /* 운영 현황의 배치 방식을 지정한다 */
+  align-items: flex-start; /* 운영 현황의 교차축 정렬을 지정한다 */
+  gap: 12px; /* 운영 현황의 항목 간격을 지정한다 */
+  padding: 16px; /* 운영 현황의 안쪽 여백을 지정한다 */
+  color: var(--bad); /* 운영 현황의 글자색을 지정한다 */
+  background: var(--bad-bg); /* 운영 현황의 배경을 지정한다 */
+  border: 1px solid var(--bad-line); /* 운영 현황의 테두리를 지정한다 */
+  border-radius: 8px; /* 운영 현황의 모서리 반경을 지정한다 */
+  overflow-wrap: anywhere; /* 운영 현황의 긴 문장의 줄바꿈을 지정한다 */
+} /* 운영 현황 스타일 적용 범위를 닫는다 */
 
-.live-notice p { font-size: .875rem; margin-top: 4px; line-height: 1.5; }
+.live-notice p { font-size: .875rem; margin-top: 4px; line-height: 1.5; } /* 운영 현황의 글자 크기, margin-top, 줄 높이를 지정한다 */
 
-@media (max-width: 500px) {
-  .inventory-actions { justify-content: start; }
-}
+@media (max-width: 500px) { /* 운영 현황에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
+  .inventory-actions { justify-content: start; } /* 운영 현황의 주축 정렬을 지정한다 */
+} /* 운영 현황 스타일 적용 범위를 닫는다 */
 
-.operation-run-list { display: grid; gap: 9px; padding: 10px 16px 14px; font-size: .82rem; min-width: 0; }
-.operation-feed { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 10px; color: var(--muted); }
-.operation-feed > span:empty { position: absolute; }
-.operation-feed strong { color: var(--bad); }
-.operation-runs, .operation-run-group { display: grid; gap: 7px; min-width: 0; }
-.operation-run-group h6 { margin: 0; color: var(--muted); font-size: .78rem; font-weight: 620; }
-.operation-run { display: grid; gap: 7px; padding: 9px; min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
-.operation-run > header, .operation-run-time { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 4px 8px; }
-.operation-run code, .operation-run time { font-size: .73rem; color: var(--muted); }
-.operation-run code { display: block; overflow-wrap: anywhere; }
-.operation-mark { display: inline-grid; place-items: center; min-width: 24px; min-height: 24px; padding: 2px; border-radius: 50%; flex: none; }
-.operation-steps li { display: grid; align-items: start; grid-template-columns: auto minmax(0, 1fr) auto; gap: 5px 8px; padding-block: 5px; border-top: 1px solid var(--light-line); }
-.operation-steps strong { font-weight: 620; }
-.operation-steps p { color: var(--muted); overflow-wrap: anywhere; }
-.recovery-operations { border-top: 1px solid var(--line); padding-top: 9px; }
-.recovery-operations h5 { font-size: .82rem; font-weight: 650; }
-.recovery-operations .operation-run-list { padding: 6px 0 2px; }
+.operation-run-list { display: grid; gap: 9px; padding: 10px 16px 14px; font-size: .82rem; min-width: 0; } /* 운영 현황의 배치 방식, 항목 간격, 3가지 추가 속성을 지정한다 */
+.operation-feed { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 10px; color: var(--muted); } /* 운영 현황의 배치 방식, 교차축 정렬, 3가지 추가 속성을 지정한다 */
+.operation-feed > span:empty { position: absolute; } /* 운영 현황의 위치 기준을 지정한다 */
+.operation-feed strong { color: var(--bad); } /* 운영 현황의 글자색을 지정한다 */
+.operation-runs, .operation-run-group { display: grid; gap: 7px; min-width: 0; } /* 운영 현황의 배치 방식, 항목 간격, 최소 너비를 지정한다 */
+.operation-run-group h6 { margin: 0; color: var(--muted); font-size: .78rem; font-weight: 620; } /* 운영 현황의 바깥 여백, 글자색, 2가지 추가 속성을 지정한다 */
+.operation-run { display: grid; gap: 7px; padding: 9px; min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); } /* 운영 현황의 배치 방식, 항목 간격, 5가지 추가 속성을 지정한다 */
+.operation-run > header, .operation-run-time { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 4px 8px; } /* 운영 현황의 배치 방식, 항목 줄바꿈, 3가지 추가 속성을 지정한다 */
+.operation-run code, .operation-run time { font-size: .73rem; color: var(--muted); } /* 운영 현황의 글자 크기, 글자색을 지정한다 */
+.operation-run code { display: block; overflow-wrap: anywhere; } /* 운영 현황의 배치 방식, 긴 문장의 줄바꿈을 지정한다 */
+.operation-mark { display: inline-grid; place-items: center; min-width: 24px; min-height: 24px; padding: 2px; border-radius: 50%; flex: none; } /* 운영 현황의 배치 방식, place-items, 5가지 추가 속성을 지정한다 */
+.operation-steps li { display: grid; align-items: start; grid-template-columns: auto minmax(0, 1fr) auto; gap: 5px 8px; padding-block: 5px; border-top: 1px solid var(--light-line); } /* 운영 현황의 배치 방식, 교차축 정렬, 4가지 추가 속성을 지정한다 */
+.operation-steps strong { font-weight: 620; } /* 운영 현황의 글자 굵기를 지정한다 */
+.operation-steps p { color: var(--muted); overflow-wrap: anywhere; } /* 운영 현황의 글자색, 긴 문장의 줄바꿈을 지정한다 */
+.recovery-operations { border-top: 1px solid var(--line); padding-top: 9px; } /* 운영 현황의 border-top, padding-top을 지정한다 */
+.recovery-operations h5 { font-size: .82rem; font-weight: 650; } /* 운영 현황의 글자 크기, 글자 굵기를 지정한다 */
+.recovery-operations .operation-run-list { padding: 6px 0 2px; } /* 운영 현황의 안쪽 여백을 지정한다 */

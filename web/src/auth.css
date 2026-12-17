@@ -1,95 +1,95 @@
-.auth-connection {
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: 12px;
-  min-height: 100svh;
-  padding: 24px;
-  text-align: center;
-  font-family: Salesforce-Sans, system-ui, -apple-system, sans-serif;
-}
+.auth-connection { /* 콘솔 인증에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: grid; /* 콘솔 인증의 배치 방식을 지정한다 */
+  place-content: center; /* 콘솔 인증의 place-content을 지정한다 */
+  justify-items: center; /* 콘솔 인증의 justify-items을 지정한다 */
+  gap: 12px; /* 콘솔 인증의 항목 간격을 지정한다 */
+  min-height: 100svh; /* 콘솔 인증의 최소 높이를 지정한다 */
+  padding: 24px; /* 콘솔 인증의 안쪽 여백을 지정한다 */
+  text-align: center; /* 콘솔 인증의 글자 정렬을 지정한다 */
+  font-family: Salesforce-Sans, system-ui, -apple-system, sans-serif; /* 콘솔 인증의 글꼴을 지정한다 */
+} /* 콘솔 인증 스타일 적용 범위를 닫는다 */
 
-.auth-connection p { margin: 0; }
-.auth-dashboard-enter { animation: auth-dashboard-fade-in 310ms ease-out; }
+.auth-connection p { margin: 0; } /* 콘솔 인증의 바깥 여백을 지정한다 */
+.auth-dashboard-enter { animation: auth-dashboard-fade-in 310ms ease-out; } /* 콘솔 인증의 애니메이션을 지정한다 */
 
-@keyframes auth-dashboard-fade-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
+@keyframes auth-dashboard-fade-in { /* auth-dashboard-fade-in 애니메이션의 구간을 정의한다 */
+  from { opacity: 0; } /* 콘솔 인증의 불투명도를 지정한다 */
+  to { opacity: 1; } /* 콘솔 인증의 불투명도를 지정한다 */
+} /* 콘솔 인증 스타일 적용 범위를 닫는다 */
 
-@media (prefers-reduced-motion: reduce) {
-  .auth-dashboard-enter { animation-duration: 90ms !important; }
-}
+@media (prefers-reduced-motion: reduce) { /* 콘솔 인증에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
+  .auth-dashboard-enter { animation-duration: 90ms !important; } /* 콘솔 인증의 animation-duration을 지정한다 */
+} /* 콘솔 인증 스타일 적용 범위를 닫는다 */
 
-.account-control { font-family: Salesforce-Sans, system-ui, -apple-system, sans-serif; }
+.account-control { font-family: Salesforce-Sans, system-ui, -apple-system, sans-serif; } /* 콘솔 인증의 글꼴을 지정한다 */
 
-.account-trigger, .account-close, .account-logout, .account-sound-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 44px;
-  padding: 0 10px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--ink);
-  font-size: .875rem;
-  font-weight: 650;
-}
+.account-trigger, .account-close, .account-logout, .account-sound-toggle { /* 콘솔 인증에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: inline-flex; /* 콘솔 인증의 배치 방식을 지정한다 */
+  align-items: center; /* 콘솔 인증의 교차축 정렬을 지정한다 */
+  gap: 7px; /* 콘솔 인증의 항목 간격을 지정한다 */
+  min-height: 44px; /* 콘솔 인증의 최소 높이를 지정한다 */
+  padding: 0 10px; /* 콘솔 인증의 안쪽 여백을 지정한다 */
+  border: 1px solid transparent; /* 콘솔 인증의 테두리를 지정한다 */
+  border-radius: 8px; /* 콘솔 인증의 모서리 반경을 지정한다 */
+  background: transparent; /* 콘솔 인증의 배경을 지정한다 */
+  color: var(--ink); /* 콘솔 인증의 글자색을 지정한다 */
+  font-size: .875rem; /* 콘솔 인증의 글자 크기를 지정한다 */
+  font-weight: 650; /* 콘솔 인증의 글자 굵기를 지정한다 */
+} /* 콘솔 인증 스타일 적용 범위를 닫는다 */
 
-.account-trigger:focus-visible, .account-close:focus-visible, .account-logout:focus-visible, .account-sound-toggle:focus-visible {
-  outline: 2px solid var(--blue);
-  outline-offset: 2px;
-}
+.account-trigger:focus-visible, .account-close:focus-visible, .account-logout:focus-visible, .account-sound-toggle:focus-visible { /* 콘솔 인증에서 같은 스타일을 적용할 요소를 묶는다 */
+  outline: 2px solid var(--blue); /* 콘솔 인증의 외곽선을 지정한다 */
+  outline-offset: 2px; /* 콘솔 인증의 outline-offset을 지정한다 */
+} /* 콘솔 인증 스타일 적용 범위를 닫는다 */
 
-@media (hover: hover) {
-  .account-trigger:hover, .account-close:hover, .account-logout:hover, .account-sound-toggle:hover { background: var(--blue-bg); }
-}
+@media (hover: hover) { /* 콘솔 인증에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
+  .account-trigger:hover, .account-close:hover, .account-logout:hover, .account-sound-toggle:hover { background: var(--blue-bg); } /* 콘솔 인증의 배경을 지정한다 */
+} /* 콘솔 인증 스타일 적용 범위를 닫는다 */
 
-.account-dialog {
-  width: min(440px, calc(100% - 32px));
-  max-height: calc(100svh - 32px);
-  padding: 24px;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: var(--paper);
-  color: var(--ink);
-  box-shadow: 0 18px 42px rgb(29 35 64 / .17);
-}
+.account-dialog { /* 콘솔 인증에서 같은 스타일을 적용할 요소를 묶는다 */
+  width: min(440px, calc(100% - 32px)); /* 콘솔 인증의 너비를 지정한다 */
+  max-height: calc(100svh - 32px); /* 콘솔 인증의 최대 높이를 지정한다 */
+  padding: 24px; /* 콘솔 인증의 안쪽 여백을 지정한다 */
+  border: 1px solid var(--line); /* 콘솔 인증의 테두리를 지정한다 */
+  border-radius: 16px; /* 콘솔 인증의 모서리 반경을 지정한다 */
+  background: var(--paper); /* 콘솔 인증의 배경을 지정한다 */
+  color: var(--ink); /* 콘솔 인증의 글자색을 지정한다 */
+  box-shadow: 0 18px 42px rgb(29 35 64 / .17); /* 콘솔 인증의 그림자를 지정한다 */
+} /* 콘솔 인증 스타일 적용 범위를 닫는다 */
 
-.account-dialog::backdrop { background: rgb(22 30 48 / .38); }
-.account-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-block-end: 20px; }
-.account-heading h2 { margin: 0; font: 700 1.5rem/1.33 Salesforce-Avant-Garde, system-ui, -apple-system, BlinkMacSystemFont, sans-serif; }
-.account-heading p { margin: 4px 0 0; color: var(--muted); overflow-wrap: anywhere; }
-.account-close { flex: none; justify-content: center; width: 44px; }
-.account-dialog form { display: grid; gap: 7px; }
-.account-dialog h3 { margin: 0 0 6px; font-size: 1rem; font-weight: 700; }
-.account-dialog label { font-size: .875rem; font-weight: 600; }
-.account-dialog input {
-  width: 100%;
-  min-height: 44px;
-  margin-bottom: 5px;
-  padding: 8px 10px;
-  border: 1px solid #78859a;
-  border-radius: 7px;
-  background: var(--paper);
-  color: var(--ink);
-}
-.account-dialog input:focus { outline: 2px solid var(--blue); outline-offset: 1px; }
-.account-password-length { margin: -4px 0 5px; color: var(--muted); font-size: .8rem; }
-.account-save { min-height: 44px; justify-self: start; margin-top: 4px; }
-.account-error, .account-notice { margin: 12px 0 0; font-size: .875rem; }
-.account-error { color: #a1292d; }
-.account-notice { color: var(--good); }
-.account-sound-toggle { display: flex; width: 100%; text-align: start; }
-.account-sound-toggle svg { flex: none; }
-.account-sound-toggle span { margin-inline-start: auto; color: var(--muted); font-size: .8rem; }
-.account-sound-toggle[aria-checked="true"] span { color: var(--blue-dark); }
-.account-dialog footer { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 16px; }
+.account-dialog::backdrop { background: rgb(22 30 48 / .38); } /* 콘솔 인증의 배경을 지정한다 */
+.account-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-block-end: 20px; } /* 콘솔 인증의 배치 방식, 주축 정렬, 3가지 추가 속성을 지정한다 */
+.account-heading h2 { margin: 0; font: 700 1.5rem/1.33 Salesforce-Avant-Garde, system-ui, -apple-system, BlinkMacSystemFont, sans-serif; } /* 콘솔 인증의 바깥 여백, 글꼴을 지정한다 */
+.account-heading p { margin: 4px 0 0; color: var(--muted); overflow-wrap: anywhere; } /* 콘솔 인증의 바깥 여백, 글자색, 긴 문장의 줄바꿈을 지정한다 */
+.account-close { flex: none; justify-content: center; width: 44px; } /* 콘솔 인증의 가용 공간 배분, 주축 정렬, 너비를 지정한다 */
+.account-dialog form { display: grid; gap: 7px; } /* 콘솔 인증의 배치 방식, 항목 간격을 지정한다 */
+.account-dialog h3 { margin: 0 0 6px; font-size: 1rem; font-weight: 700; } /* 콘솔 인증의 바깥 여백, 글자 크기, 글자 굵기를 지정한다 */
+.account-dialog label { font-size: .875rem; font-weight: 600; } /* 콘솔 인증의 글자 크기, 글자 굵기를 지정한다 */
+.account-dialog input { /* 콘솔 인증에서 같은 스타일을 적용할 요소를 묶는다 */
+  width: 100%; /* 콘솔 인증의 너비를 지정한다 */
+  min-height: 44px; /* 콘솔 인증의 최소 높이를 지정한다 */
+  margin-bottom: 5px; /* 콘솔 인증의 margin-bottom을 지정한다 */
+  padding: 8px 10px; /* 콘솔 인증의 안쪽 여백을 지정한다 */
+  border: 1px solid #78859a; /* 콘솔 인증의 테두리를 지정한다 */
+  border-radius: 7px; /* 콘솔 인증의 모서리 반경을 지정한다 */
+  background: var(--paper); /* 콘솔 인증의 배경을 지정한다 */
+  color: var(--ink); /* 콘솔 인증의 글자색을 지정한다 */
+} /* 콘솔 인증 스타일 적용 범위를 닫는다 */
+.account-dialog input:focus { outline: 2px solid var(--blue); outline-offset: 1px; } /* 콘솔 인증의 외곽선, outline-offset을 지정한다 */
+.account-password-length { margin: -4px 0 5px; color: var(--muted); font-size: .8rem; } /* 콘솔 인증의 바깥 여백, 글자색, 글자 크기를 지정한다 */
+.account-save { min-height: 44px; justify-self: start; margin-top: 4px; } /* 콘솔 인증의 최소 높이, justify-self, margin-top을 지정한다 */
+.account-error, .account-notice { margin: 12px 0 0; font-size: .875rem; } /* 콘솔 인증의 바깥 여백, 글자 크기를 지정한다 */
+.account-error { color: #a1292d; } /* 콘솔 인증의 글자색을 지정한다 */
+.account-notice { color: var(--good); } /* 콘솔 인증의 글자색을 지정한다 */
+.account-sound-toggle { display: flex; width: 100%; text-align: start; } /* 콘솔 인증의 배치 방식, 너비, 글자 정렬을 지정한다 */
+.account-sound-toggle svg { flex: none; } /* 콘솔 인증의 가용 공간 배분을 지정한다 */
+.account-sound-toggle span { margin-inline-start: auto; color: var(--muted); font-size: .8rem; } /* 콘솔 인증의 margin-inline-start, 글자색, 글자 크기를 지정한다 */
+.account-sound-toggle[aria-checked="true"] span { color: var(--blue-dark); } /* 콘솔 인증의 글자색을 지정한다 */
+.account-dialog footer { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 16px; } /* 콘솔 인증의 border-top, padding-top, margin-top을 지정한다 */
 
-.password-recovery-trigger {
-  justify-self: end;
-  margin-block-start: 8px;
-  padding-inline: 8px;
-  color: var(--blue-ink, var(--ink));
-}
+.password-recovery-trigger { /* 콘솔 인증에서 같은 스타일을 적용할 요소를 묶는다 */
+  justify-self: end; /* 콘솔 인증의 justify-self을 지정한다 */
+  margin-block-start: 8px; /* 콘솔 인증의 margin-block-start을 지정한다 */
+  padding-inline: 8px; /* 콘솔 인증의 padding-inline를 지정한다 */
+  color: var(--blue-ink, var(--ink)); /* 콘솔 인증의 글자색을 지정한다 */
+} /* 콘솔 인증 스타일 적용 범위를 닫는다 */

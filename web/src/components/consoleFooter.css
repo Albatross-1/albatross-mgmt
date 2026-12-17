@@ -1,85 +1,85 @@
-.shell { display: flex; flex-direction: column; }
-.shell > .workspace { flex: 1 0 auto; padding-bottom: 0; }
-.console-footer {
-  border-top: 1px solid var(--line);
-  background: var(--paper);
-  color: var(--muted);
-  font-size: .875rem;
-  padding-bottom: var(--bottom-nav);
-}
-.console-footer-inner, .console-footer-brand, .console-footer-inner nav, .console-footer-inner button,
-.console-footer-dialog header, .console-footer-dialog header button, .console-release-link, .console-release-list li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.console-footer-inner {
-  width: min(calc(100% - 2 * var(--gutter)), var(--wrap));
-  margin-inline: auto;
-  padding-block: 18px;
-  justify-content: space-between;
-  flex-wrap: wrap;
-}
-.console-footer-brand { min-width: 13rem; }
-.console-footer-brand strong { color: var(--ink); font-size: 1rem; }
-.console-footer-brand span, .console-release-list span {
-  padding: 3px 9px;
-  border-radius: 999px;
-  font-size: .8rem;
-  font-variant-numeric: tabular-nums;
-  background: var(--surface-soft);
-}
-.console-footer-inner nav { gap: 0 clamp(14px, 2vw, 28px); flex-wrap: wrap; }
-.console-footer-inner button, .console-footer-dialog header button {
-  appearance: none;
-  cursor: pointer;
-  border: 0;
-  padding: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  min-height: 42px;
-  border-radius: 6px;
-}
-.console-footer-inner button:hover, .console-footer-dialog header button:hover, .console-release-link:hover {
-  color: var(--blue-dark);
-  text-decoration: underline;
-  text-underline-offset: .25em;
-}
-.console-footer-dialog {
-  width: min(540px, calc(100% - 32px));
-  max-height: 85dvh;
-  padding: clamp(18px, 4vw, 28px);
-  border: 1px solid var(--line);
-  box-sizing: border-box;
-  border-radius: var(--radius-panel);
-  color: var(--ink);
-  background: var(--paper);
-  font: 1rem/1.65 var(--ui-font);
-  overflow: auto;
-  overscroll-behavior: contain;
-  word-break: keep-all;
-  overflow-wrap: anywhere;
-}
-.console-footer-dialog::backdrop { background: rgb(20 24 33 / 45%); }
-.console-footer-dialog header, .console-release-list li { justify-content: space-between; }
-.console-footer-dialog header { margin-block: -6px 14px; }
-.console-footer-dialog header button { width: 42px; justify-content: center; background: var(--surface-soft); }
-.console-footer-dialog h2 { font-size: 1.25rem; }
-.console-footer-dialog h3 { margin: 20px 0 4px; font-size: 1rem; }
-.console-footer-dialog p, .console-release-list time { color: var(--muted); }
-.console-footer-dialog summary { cursor: pointer; }
-.console-footer-dialog details p { margin-top: 8px; }
-.console-footer-dialog code { font-size: .8125rem; color: var(--muted); }
-.console-image-list, .console-release-list { margin-block: 18px; border-top: 1px solid var(--line); }
-.console-image-list div, .console-release-list li { padding-block: 12px; border-bottom: 1px solid var(--line); }
-.console-image-list dd { margin: 0; }
-.console-release-list span { margin-inline-start: 8px; background: var(--good-bg); color: var(--good); }
-.console-release-list time { display: block; font-size: .85rem; }
-.console-release-link { width: fit-content; flex-shrink: 0; font-size: .9rem; color: var(--blue-dark); }
-.console-footer-dialog > .console-release-link { margin-top: 18px; }
-@media (max-width: 640px) {
-  .console-footer-inner { align-items: flex-start; flex-direction: column; }
-  .console-footer-inner nav { width: 100%; display: grid; grid-template-columns: 1fr 1fr; }
-  .console-release-list li { flex-wrap: wrap; }
-}
+.shell { display: flex; flex-direction: column; } /* 하단 정보의 배치 방식, 배치 방향을 지정한다 */
+.shell > .workspace { flex: 1 0 auto; padding-bottom: 0; } /* 하단 정보의 가용 공간 배분, padding-bottom을 지정한다 */
+.console-footer { /* 하단 정보에서 같은 스타일을 적용할 요소를 묶는다 */
+  border-top: 1px solid var(--line); /* 하단 정보의 border-top을 지정한다 */
+  background: var(--paper); /* 하단 정보의 배경을 지정한다 */
+  color: var(--muted); /* 하단 정보의 글자색을 지정한다 */
+  font-size: .875rem; /* 하단 정보의 글자 크기를 지정한다 */
+  padding-bottom: var(--bottom-nav); /* 하단 정보의 padding-bottom을 지정한다 */
+} /* 하단 정보 스타일 적용 범위를 닫는다 */
+.console-footer-inner, .console-footer-brand, .console-footer-inner nav, .console-footer-inner button, /* 하단 정보에서 같은 스타일을 적용할 요소를 묶는다 */
+.console-footer-dialog header, .console-footer-dialog header button, .console-release-link, .console-release-list li { /* 하단 정보에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: flex; /* 하단 정보의 배치 방식을 지정한다 */
+  align-items: center; /* 하단 정보의 교차축 정렬을 지정한다 */
+  gap: 8px; /* 하단 정보의 항목 간격을 지정한다 */
+} /* 하단 정보 스타일 적용 범위를 닫는다 */
+.console-footer-inner { /* 하단 정보에서 같은 스타일을 적용할 요소를 묶는다 */
+  width: min(calc(100% - 2 * var(--gutter)), var(--wrap)); /* 하단 정보의 너비를 지정한다 */
+  margin-inline: auto; /* 하단 정보의 margin-inline를 지정한다 */
+  padding-block: 18px; /* 하단 정보의 padding-block을 지정한다 */
+  justify-content: space-between; /* 하단 정보의 주축 정렬을 지정한다 */
+  flex-wrap: wrap; /* 하단 정보의 항목 줄바꿈을 지정한다 */
+} /* 하단 정보 스타일 적용 범위를 닫는다 */
+.console-footer-brand { min-width: 13rem; } /* 하단 정보의 최소 너비를 지정한다 */
+.console-footer-brand strong { color: var(--ink); font-size: 1rem; } /* 하단 정보의 글자색, 글자 크기를 지정한다 */
+.console-footer-brand span, .console-release-list span { /* 하단 정보에서 같은 스타일을 적용할 요소를 묶는다 */
+  padding: 3px 9px; /* 하단 정보의 안쪽 여백을 지정한다 */
+  border-radius: 999px; /* 하단 정보의 모서리 반경을 지정한다 */
+  font-size: .8rem; /* 하단 정보의 글자 크기를 지정한다 */
+  font-variant-numeric: tabular-nums; /* 하단 정보의 font-variant-numeric를 지정한다 */
+  background: var(--surface-soft); /* 하단 정보의 배경을 지정한다 */
+} /* 하단 정보 스타일 적용 범위를 닫는다 */
+.console-footer-inner nav { gap: 0 clamp(14px, 2vw, 28px); flex-wrap: wrap; } /* 하단 정보의 항목 간격, 항목 줄바꿈을 지정한다 */
+.console-footer-inner button, .console-footer-dialog header button { /* 하단 정보에서 같은 스타일을 적용할 요소를 묶는다 */
+  appearance: none; /* 하단 정보의 appearance를 지정한다 */
+  cursor: pointer; /* 하단 정보의 포인터 모양을 지정한다 */
+  border: 0; /* 하단 정보의 테두리를 지정한다 */
+  padding: 0; /* 하단 정보의 안쪽 여백을 지정한다 */
+  background: none; /* 하단 정보의 배경을 지정한다 */
+  color: inherit; /* 하단 정보의 글자색을 지정한다 */
+  font: inherit; /* 하단 정보의 글꼴을 지정한다 */
+  min-height: 42px; /* 하단 정보의 최소 높이를 지정한다 */
+  border-radius: 6px; /* 하단 정보의 모서리 반경을 지정한다 */
+} /* 하단 정보 스타일 적용 범위를 닫는다 */
+.console-footer-inner button:hover, .console-footer-dialog header button:hover, .console-release-link:hover { /* 하단 정보에서 같은 스타일을 적용할 요소를 묶는다 */
+  color: var(--blue-dark); /* 하단 정보의 글자색을 지정한다 */
+  text-decoration: underline; /* 하단 정보의 글자 장식을 지정한다 */
+  text-underline-offset: .25em; /* 하단 정보의 text-underline-offset을 지정한다 */
+} /* 하단 정보 스타일 적용 범위를 닫는다 */
+.console-footer-dialog { /* 하단 정보에서 같은 스타일을 적용할 요소를 묶는다 */
+  width: min(540px, calc(100% - 32px)); /* 하단 정보의 너비를 지정한다 */
+  max-height: 85dvh; /* 하단 정보의 최대 높이를 지정한다 */
+  padding: clamp(18px, 4vw, 28px); /* 하단 정보의 안쪽 여백을 지정한다 */
+  border: 1px solid var(--line); /* 하단 정보의 테두리를 지정한다 */
+  box-sizing: border-box; /* 하단 정보의 box-sizing을 지정한다 */
+  border-radius: var(--radius-panel); /* 하단 정보의 모서리 반경을 지정한다 */
+  color: var(--ink); /* 하단 정보의 글자색을 지정한다 */
+  background: var(--paper); /* 하단 정보의 배경을 지정한다 */
+  font: 1rem/1.65 var(--ui-font); /* 하단 정보의 글꼴을 지정한다 */
+  overflow: auto; /* 하단 정보의 넘친 내용 처리를 지정한다 */
+  overscroll-behavior: contain; /* 하단 정보의 overscroll-behavior을 지정한다 */
+  word-break: keep-all; /* 하단 정보의 단어 줄바꿈을 지정한다 */
+  overflow-wrap: anywhere; /* 하단 정보의 긴 문장의 줄바꿈을 지정한다 */
+} /* 하단 정보 스타일 적용 범위를 닫는다 */
+.console-footer-dialog::backdrop { background: rgb(20 24 33 / 45%); } /* 하단 정보의 배경을 지정한다 */
+.console-footer-dialog header, .console-release-list li { justify-content: space-between; } /* 하단 정보의 주축 정렬을 지정한다 */
+.console-footer-dialog header { margin-block: -6px 14px; } /* 하단 정보의 margin-block을 지정한다 */
+.console-footer-dialog header button { width: 42px; justify-content: center; background: var(--surface-soft); } /* 하단 정보의 너비, 주축 정렬, 배경을 지정한다 */
+.console-footer-dialog h2 { font-size: 1.25rem; } /* 하단 정보의 글자 크기를 지정한다 */
+.console-footer-dialog h3 { margin: 20px 0 4px; font-size: 1rem; } /* 하단 정보의 바깥 여백, 글자 크기를 지정한다 */
+.console-footer-dialog p, .console-release-list time { color: var(--muted); } /* 하단 정보의 글자색을 지정한다 */
+.console-footer-dialog summary { cursor: pointer; } /* 하단 정보의 포인터 모양을 지정한다 */
+.console-footer-dialog details p { margin-top: 8px; } /* 하단 정보의 margin-top을 지정한다 */
+.console-footer-dialog code { font-size: .8125rem; color: var(--muted); } /* 하단 정보의 글자 크기, 글자색을 지정한다 */
+.console-image-list, .console-release-list { margin-block: 18px; border-top: 1px solid var(--line); } /* 하단 정보의 margin-block, border-top을 지정한다 */
+.console-image-list div, .console-release-list li { padding-block: 12px; border-bottom: 1px solid var(--line); } /* 하단 정보의 padding-block, border-bottom을 지정한다 */
+.console-image-list dd { margin: 0; } /* 하단 정보의 바깥 여백을 지정한다 */
+.console-release-list span { margin-inline-start: 8px; background: var(--good-bg); color: var(--good); } /* 하단 정보의 margin-inline-start, 배경, 글자색을 지정한다 */
+.console-release-list time { display: block; font-size: .85rem; } /* 하단 정보의 배치 방식, 글자 크기를 지정한다 */
+.console-release-link { width: fit-content; flex-shrink: 0; font-size: .9rem; color: var(--blue-dark); } /* 하단 정보의 너비, flex-shrink, 2가지 추가 속성을 지정한다 */
+.console-footer-dialog > .console-release-link { margin-top: 18px; } /* 하단 정보의 margin-top을 지정한다 */
+@media (max-width: 640px) { /* 하단 정보에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
+  .console-footer-inner { align-items: flex-start; flex-direction: column; } /* 하단 정보의 교차축 정렬, 배치 방향을 지정한다 */
+  .console-footer-inner nav { width: 100%; display: grid; grid-template-columns: 1fr 1fr; } /* 하단 정보의 너비, 배치 방식, 열 너비를 지정한다 */
+  .console-release-list li { flex-wrap: wrap; } /* 하단 정보의 항목 줄바꿈을 지정한다 */
+} /* 하단 정보 스타일 적용 범위를 닫는다 */

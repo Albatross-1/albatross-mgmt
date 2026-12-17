@@ -1,130 +1,130 @@
-.report-sections {
-  display: flex;
-  gap: 4px;
-  border-bottom: 1px solid var(--line);
-}
+.report-sections { /* 사고 기록에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: flex; /* 사고 기록의 배치 방식을 지정한다 */
+  gap: 4px; /* 사고 기록의 항목 간격을 지정한다 */
+  border-bottom: 1px solid var(--line); /* 사고 기록의 border-bottom을 지정한다 */
+} /* 사고 기록 스타일 적용 범위를 닫는다 */
 
-.report-sections a {
-  display: inline-flex;
-  min-height: 44px;
-  align-items: center;
-  padding: 8px 14px;
-  border-bottom: 3px solid transparent;
-  color: var(--muted);
-  font-size: .875rem;
-}
+.report-sections a { /* 사고 기록에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: inline-flex; /* 사고 기록의 배치 방식을 지정한다 */
+  min-height: 44px; /* 사고 기록의 최소 높이를 지정한다 */
+  align-items: center; /* 사고 기록의 교차축 정렬을 지정한다 */
+  padding: 8px 14px; /* 사고 기록의 안쪽 여백을 지정한다 */
+  border-bottom: 3px solid transparent; /* 사고 기록의 border-bottom을 지정한다 */
+  color: var(--muted); /* 사고 기록의 글자색을 지정한다 */
+  font-size: .875rem; /* 사고 기록의 글자 크기를 지정한다 */
+} /* 사고 기록 스타일 적용 범위를 닫는다 */
 
-.report-sections a:hover { background: var(--surface-soft); }
-.report-sections a[aria-current='page'] { border-color: var(--blue); color: var(--blue-dark); font-weight: 650; }
+.report-sections a:hover { background: var(--surface-soft); } /* 사고 기록의 배경을 지정한다 */
+.report-sections a[aria-current='page'] { border-color: var(--blue); color: var(--blue-dark); font-weight: 650; } /* 사고 기록의 테두리 색상, 글자색, 글자 굵기를 지정한다 */
 
-.incident-toolbar, .incident-route, .incident-objective, .incident-cce {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-}
+.incident-toolbar, .incident-route, .incident-objective, .incident-cce { /* 사고 기록에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: flex; /* 사고 기록의 배치 방식을 지정한다 */
+  align-items: center; /* 사고 기록의 교차축 정렬을 지정한다 */
+  flex-wrap: wrap; /* 사고 기록의 항목 줄바꿈을 지정한다 */
+  gap: 8px 12px; /* 사고 기록의 항목 간격을 지정한다 */
+} /* 사고 기록 스타일 적용 범위를 닫는다 */
 
-.incident-toolbar { justify-content: space-between; }
-.incident-toolbar h2 { font-size: 1rem; font-weight: 650; }
-.incident-categories { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
-.incident-categories button {
-  min-height: 40px; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  padding: 6px 13px; border: 1px solid var(--line); border-radius: 999px; font-size: .875rem;
-  background: var(--paper); color: var(--ink); cursor: pointer;
-}
-.incident-categories button:hover { background: var(--surface-soft); }
-.incident-categories button[aria-pressed=true] { background: var(--blue-bg); color: var(--blue-dark); border-color: var(--blue); font-weight: 650; }
-.incident-previous { display: inline-flex; align-items: center; gap: 7px; width: fit-content; min-height: 32px; font-size: .8125rem; color: var(--muted); cursor: pointer; }
-.incident-previous input { width: 16px; height: 16px; accent-color: var(--blue); }
-.incident-categories span { font-size: .8125rem; font-variant-numeric: tabular-nums; }
-@media (max-width: 600px) {
-  .incident-categories button { padding: 6px 10px; font-size: .8125rem; }
-}
-.incident-select { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: 100%; color: var(--muted); font-size: .8125rem; }
-.incident-select select { max-width: 100%; }
-.incident-route { font-size: .875rem; color: var(--muted); }
-.incident-route code { color: var(--ink); }
+.incident-toolbar { justify-content: space-between; } /* 사고 기록의 주축 정렬을 지정한다 */
+.incident-toolbar h2 { font-size: 1rem; font-weight: 650; } /* 사고 기록의 글자 크기, 글자 굵기를 지정한다 */
+.incident-categories { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; } /* 사고 기록의 배치 방식, 교차축 정렬, 2가지 추가 속성을 지정한다 */
+.incident-categories button { /* 사고 기록에서 같은 스타일을 적용할 요소를 묶는다 */
+  min-height: 40px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; /* 사고 기록의 최소 높이, 배치 방식, 3가지 추가 속성을 지정한다 */
+  padding: 6px 13px; border: 1px solid var(--line); border-radius: 999px; font-size: .875rem; /* 사고 기록의 안쪽 여백, 테두리, 2가지 추가 속성을 지정한다 */
+  background: var(--paper); color: var(--ink); cursor: pointer; /* 사고 기록의 배경, 글자색, 포인터 모양을 지정한다 */
+} /* 사고 기록 스타일 적용 범위를 닫는다 */
+.incident-categories button:hover { background: var(--surface-soft); } /* 사고 기록의 배경을 지정한다 */
+.incident-categories button[aria-pressed=true] { background: var(--blue-bg); color: var(--blue-dark); border-color: var(--blue); font-weight: 650; } /* 사고 기록의 배경, 글자색, 2가지 추가 속성을 지정한다 */
+.incident-previous { display: inline-flex; align-items: center; gap: 7px; width: fit-content; min-height: 32px; font-size: .8125rem; color: var(--muted); cursor: pointer; } /* 사고 기록의 배치 방식, 교차축 정렬, 6가지 추가 속성을 지정한다 */
+.incident-previous input { width: 16px; height: 16px; accent-color: var(--blue); } /* 사고 기록의 너비, 높이, accent-color을 지정한다 */
+.incident-categories span { font-size: .8125rem; font-variant-numeric: tabular-nums; } /* 사고 기록의 글자 크기, font-variant-numeric를 지정한다 */
+@media (max-width: 600px) { /* 사고 기록에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
+  .incident-categories button { padding: 6px 10px; font-size: .8125rem; } /* 사고 기록의 안쪽 여백, 글자 크기를 지정한다 */
+} /* 사고 기록 스타일 적용 범위를 닫는다 */
+.incident-select { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; max-width: 100%; color: var(--muted); font-size: .8125rem; } /* 사고 기록의 배치 방식, 항목 줄바꿈, 5가지 추가 속성을 지정한다 */
+.incident-select select { max-width: 100%; } /* 사고 기록의 최대 너비를 지정한다 */
+.incident-route { font-size: .875rem; color: var(--muted); } /* 사고 기록의 글자 크기, 글자색을 지정한다 */
+.incident-route code { color: var(--ink); } /* 사고 기록의 글자색을 지정한다 */
 
-.incident-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.incident-stats.has-cce { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.incident-stat { padding: 20px 24px; }
-.incident-stat + .incident-stat { border-inline-start: 1px solid var(--light-line); }
-.incident-stat h2 { color: var(--muted); font-size: .875rem; line-height: 1.4; }
-.incident-value { display: block; margin: 4px 0 8px; color: var(--ink); font-size: clamp(1.5rem, 3.4vw, 2.625rem); font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.2; letter-spacing: -.035em; }
-.incident-objective { gap: 4px 8px; margin-bottom: 6px; font-size: .875rem; }
-.incident-stat p { font-size: .8125rem; }
+.incident-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); } /* 사고 기록의 배치 방식, 열 너비를 지정한다 */
+.incident-stats.has-cce { grid-template-columns: repeat(3, minmax(0, 1fr)); } /* 사고 기록의 열 너비를 지정한다 */
+.incident-stat { padding: 20px 24px; } /* 사고 기록의 안쪽 여백을 지정한다 */
+.incident-stat + .incident-stat { border-inline-start: 1px solid var(--light-line); } /* 사고 기록의 border-inline-start을 지정한다 */
+.incident-stat h2 { color: var(--muted); font-size: .875rem; line-height: 1.4; } /* 사고 기록의 글자색, 글자 크기, 줄 높이를 지정한다 */
+.incident-value { display: block; margin: 4px 0 8px; color: var(--ink); font-size: clamp(1.5rem, 3.4vw, 2.625rem); font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.2; letter-spacing: -.035em; } /* 사고 기록의 배치 방식, 바깥 여백, 6가지 추가 속성을 지정한다 */
+.incident-objective { gap: 4px 8px; margin-bottom: 6px; font-size: .875rem; } /* 사고 기록의 항목 간격, margin-bottom, 글자 크기를 지정한다 */
+.incident-stat p { font-size: .8125rem; } /* 사고 기록의 글자 크기를 지정한다 */
 
-.incident-steps { display: flex; padding-block: 24px; }
-.incident-steps li { position: relative; flex: 1; display: grid; min-width: 0; justify-items: center; align-content: start; gap: 4px; text-align: center; }
-.incident-steps li::before { content: ''; position: absolute; top: 13px; left: -50%; width: 100%; height: 2px; background: var(--line); }
-.incident-steps li.good::before { background: var(--good-line); }
-.incident-steps li:first-child::before { display: none; }
-.incident-steps .status-mark { position: relative; z-index: 1; width: 28px; height: 28px; margin-bottom: 4px; box-shadow: 0 0 0 4px var(--paper); }
-.incident-steps strong { padding-inline: 2px; font-size: .875rem; line-height: 1.4; }
-.incident-steps time, .incident-steps li > span:last-child { color: var(--muted); font-size: .8125rem; font-variant-numeric: tabular-nums; }
+.incident-steps { display: flex; padding-block: 24px; } /* 사고 기록의 배치 방식, padding-block을 지정한다 */
+.incident-steps li { position: relative; flex: 1; display: grid; min-width: 0; justify-items: center; align-content: start; gap: 4px; text-align: center; } /* 사고 기록의 위치 기준, 가용 공간 배분, 6가지 추가 속성을 지정한다 */
+.incident-steps li::before { content: ''; position: absolute; top: 13px; left: -50%; width: 100%; height: 2px; background: var(--line); } /* 사고 기록의 content, 위치 기준, 5가지 추가 속성을 지정한다 */
+.incident-steps li.good::before { background: var(--good-line); } /* 사고 기록의 배경을 지정한다 */
+.incident-steps li:first-child::before { display: none; } /* 사고 기록의 배치 방식을 지정한다 */
+.incident-steps .status-mark { position: relative; z-index: 1; width: 28px; height: 28px; margin-bottom: 4px; box-shadow: 0 0 0 4px var(--paper); } /* 사고 기록의 위치 기준, 겹침 순서, 4가지 추가 속성을 지정한다 */
+.incident-steps strong { padding-inline: 2px; font-size: .875rem; line-height: 1.4; } /* 사고 기록의 padding-inline, 글자 크기, 줄 높이를 지정한다 */
+.incident-steps time, .incident-steps li > span:last-child { color: var(--muted); font-size: .8125rem; font-variant-numeric: tabular-nums; } /* 사고 기록의 글자색, 글자 크기, font-variant-numeric를 지정한다 */
 
-.incident-breakdown { display: grid; gap: 12px; margin-inline: 20px; padding-inline: 0; border-top: 1px solid var(--light-line); }
-.incident-breakdown h3 { font-size: .875rem; font-weight: 650; }
-.incident-duration-bar { display: flex; height: 16px; overflow: hidden; border-radius: 4px; background: var(--raised); }
-.incident-duration-bar span { flex-basis: 0; min-width: 0; }
-.incident-duration-bar span, .incident-legend i { background: var(--segment, var(--route)); }
-.incident-breakdown [data-stage='detected'], .incident-breakdown [data-stage='failed'] { --segment: var(--bad); }
-.incident-breakdown [data-stage='restore_started'] { --segment: var(--amber); }
-.incident-breakdown [data-stage='restore_verified'] { --segment: var(--blue); }
-.incident-breakdown [data-stage='dns_confirmed'] { --segment: var(--blue-dark); }
-.incident-breakdown [data-stage='app_verified'] { --segment: var(--good); }
-.incident-legend { display: flex; flex-wrap: wrap; gap: 8px 16px; color: var(--muted); font-size: .8125rem; }
-.incident-legend li { display: inline-flex; align-items: center; gap: 5px; }
-.incident-legend i { width: 9px; height: 9px; border-radius: 2px; }
+.incident-breakdown { display: grid; gap: 12px; margin-inline: 20px; padding-inline: 0; border-top: 1px solid var(--light-line); } /* 사고 기록의 배치 방식, 항목 간격, 3가지 추가 속성을 지정한다 */
+.incident-breakdown h3 { font-size: .875rem; font-weight: 650; } /* 사고 기록의 글자 크기, 글자 굵기를 지정한다 */
+.incident-duration-bar { display: flex; height: 16px; overflow: hidden; border-radius: 4px; background: var(--raised); } /* 사고 기록의 배치 방식, 높이, 3가지 추가 속성을 지정한다 */
+.incident-duration-bar span { flex-basis: 0; min-width: 0; } /* 사고 기록의 flex-basis, 최소 너비를 지정한다 */
+.incident-duration-bar span, .incident-legend i { background: var(--segment, var(--route)); } /* 사고 기록의 배경을 지정한다 */
+.incident-breakdown [data-stage='detected'], .incident-breakdown [data-stage='failed'] { --segment: var(--bad); } /* 사고 기록의 --segment을 지정한다 */
+.incident-breakdown [data-stage='restore_started'] { --segment: var(--amber); } /* 사고 기록의 --segment을 지정한다 */
+.incident-breakdown [data-stage='restore_verified'] { --segment: var(--blue); } /* 사고 기록의 --segment을 지정한다 */
+.incident-breakdown [data-stage='dns_confirmed'] { --segment: var(--blue-dark); } /* 사고 기록의 --segment을 지정한다 */
+.incident-breakdown [data-stage='app_verified'] { --segment: var(--good); } /* 사고 기록의 --segment을 지정한다 */
+.incident-legend { display: flex; flex-wrap: wrap; gap: 8px 16px; color: var(--muted); font-size: .8125rem; } /* 사고 기록의 배치 방식, 항목 줄바꿈, 3가지 추가 속성을 지정한다 */
+.incident-legend li { display: inline-flex; align-items: center; gap: 5px; } /* 사고 기록의 배치 방식, 교차축 정렬, 항목 간격을 지정한다 */
+.incident-legend i { width: 9px; height: 9px; border-radius: 2px; } /* 사고 기록의 너비, 높이, 모서리 반경을 지정한다 */
 
-.incident-event-log > summary { cursor: pointer; list-style: none; }
-.incident-event-log > summary::-webkit-details-marker { display: none; }
-.incident-event-log:not([open]) > summary { border-bottom: 0; }
-.incident-event-log > summary .subtle { display: inline-flex; align-items: center; gap: 8px; }
-.incident-event-log[open] > summary svg { transform: rotate(180deg); }
-.incident-table-wrap { overflow-x: auto; }
-.incident-table { width: 100%; min-width: 720px; border-collapse: collapse; text-align: left; font-size: .875rem; }
-.incident-table th, .incident-table td { padding: 11px 14px; vertical-align: top; border-bottom: 1px solid var(--light-line); overflow-wrap: anywhere; }
-.incident-table thead th { background: var(--surface-soft); color: var(--muted); font-weight: 600; }
-.incident-table tbody th { font-weight: 600; }
-.incident-table tbody tr:last-child > * { border-bottom: 0; }
-.incident-table time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.incident-event-log > summary { cursor: pointer; list-style: none; } /* 사고 기록의 포인터 모양, list-style를 지정한다 */
+.incident-event-log > summary::-webkit-details-marker { display: none; } /* 사고 기록의 배치 방식을 지정한다 */
+.incident-event-log:not([open]) > summary { border-bottom: 0; } /* 사고 기록의 border-bottom을 지정한다 */
+.incident-event-log > summary .subtle { display: inline-flex; align-items: center; gap: 8px; } /* 사고 기록의 배치 방식, 교차축 정렬, 항목 간격을 지정한다 */
+.incident-event-log[open] > summary svg { transform: rotate(180deg); } /* 사고 기록의 위치와 크기 변환을 지정한다 */
+.incident-table-wrap { overflow-x: auto; } /* 사고 기록의 가로 스크롤을 지정한다 */
+.incident-table { width: 100%; min-width: 720px; border-collapse: collapse; text-align: left; font-size: .875rem; } /* 사고 기록의 너비, 최소 너비, 3가지 추가 속성을 지정한다 */
+.incident-table th, .incident-table td { padding: 11px 14px; vertical-align: top; border-bottom: 1px solid var(--light-line); overflow-wrap: anywhere; } /* 사고 기록의 안쪽 여백, vertical-align, 2가지 추가 속성을 지정한다 */
+.incident-table thead th { background: var(--surface-soft); color: var(--muted); font-weight: 600; } /* 사고 기록의 배경, 글자색, 글자 굵기를 지정한다 */
+.incident-table tbody th { font-weight: 600; } /* 사고 기록의 글자 굵기를 지정한다 */
+.incident-table tbody tr:last-child > * { border-bottom: 0; } /* 사고 기록의 border-bottom을 지정한다 */
+.incident-table time { white-space: nowrap; font-variant-numeric: tabular-nums; } /* 사고 기록의 공백과 줄바꿈, font-variant-numeric를 지정한다 */
 
-.incident-report-facts { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 20px; }
-.incident-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; margin: 0; }
-.incident-facts dt { color: var(--muted); font-size: .8125rem; font-weight: 500; }
-.incident-facts dd { margin: 4px 0 0; font-size: .875rem; }
+.incident-report-facts { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 20px; } /* 사고 기록의 배치 방식, 열 너비, 항목 간격을 지정한다 */
+.incident-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; margin: 0; } /* 사고 기록의 배치 방식, 열 너비, 2가지 추가 속성을 지정한다 */
+.incident-facts dt { color: var(--muted); font-size: .8125rem; font-weight: 500; } /* 사고 기록의 글자색, 글자 크기, 글자 굵기를 지정한다 */
+.incident-facts dd { margin: 4px 0 0; font-size: .875rem; } /* 사고 기록의 바깥 여백, 글자 크기를 지정한다 */
 
-@media (max-width: 1000px) {
-  .incident-report-facts { grid-template-columns: minmax(0, 1fr); gap: 16px; }
-}
+@media (max-width: 1000px) { /* 사고 기록에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
+  .incident-report-facts { grid-template-columns: minmax(0, 1fr); gap: 16px; } /* 사고 기록의 열 너비, 항목 간격을 지정한다 */
+} /* 사고 기록 스타일 적용 범위를 닫는다 */
 
-@media (max-width: 590px) {
-  .incident-stats.has-cce { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .incident-stat { padding: 12px; }
-  .incident-stats.has-cce .incident-stat:last-child { grid-column: 1 / -1; border-inline-start: 0; border-top: 1px solid var(--light-line); }
-  .incident-breakdown { margin-inline: 12px; }
-  .incident-steps { display: grid; gap: 12px; }
-  .incident-steps li { grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; justify-items: start; column-gap: 10px; text-align: left; }
-  .incident-steps li::before { top: -14px; left: 13px; width: 2px; height: 18px; }
-  .incident-steps .status-mark { margin: 0; box-shadow: none; }
-}
+@media (max-width: 590px) { /* 사고 기록에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
+  .incident-stats.has-cce { grid-template-columns: repeat(2, minmax(0, 1fr)); } /* 사고 기록의 열 너비를 지정한다 */
+  .incident-stat { padding: 12px; } /* 사고 기록의 안쪽 여백을 지정한다 */
+  .incident-stats.has-cce .incident-stat:last-child { grid-column: 1 / -1; border-inline-start: 0; border-top: 1px solid var(--light-line); } /* 사고 기록의 열 범위, border-inline-start, border-top을 지정한다 */
+  .incident-breakdown { margin-inline: 12px; } /* 사고 기록의 margin-inline를 지정한다 */
+  .incident-steps { display: grid; gap: 12px; } /* 사고 기록의 배치 방식, 항목 간격을 지정한다 */
+  .incident-steps li { grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; justify-items: start; column-gap: 10px; text-align: left; } /* 사고 기록의 열 너비, 교차축 정렬, 3가지 추가 속성을 지정한다 */
+  .incident-steps li::before { top: -14px; left: 13px; width: 2px; height: 18px; } /* 사고 기록의 top, left, 2가지 추가 속성을 지정한다 */
+  .incident-steps .status-mark { margin: 0; box-shadow: none; } /* 사고 기록의 바깥 여백, 그림자를 지정한다 */
+} /* 사고 기록 스타일 적용 범위를 닫는다 */
 
-.incident-activity { min-block-size: 18rem; }
-.incident-activity .availability-list > li { min-block-size: 3.55rem; }
-.incident-activity .availability-list-paged { align-content: start; min-block-size: 28.4rem; }
-.incident-report-placeholder { min-block-size: 12rem; }
+.incident-activity { min-block-size: 18rem; } /* 사고 기록의 min-block-size를 지정한다 */
+.incident-activity .availability-list > li { min-block-size: 3.55rem; } /* 사고 기록의 min-block-size를 지정한다 */
+.incident-activity .availability-list-paged { align-content: start; min-block-size: 28.4rem; } /* 사고 기록의 여러 줄의 정렬, min-block-size를 지정한다 */
+.incident-report-placeholder { min-block-size: 12rem; } /* 사고 기록의 min-block-size를 지정한다 */
 
-.observed-row details { display: block; }
-.observed-row summary { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 4px 8px; cursor: pointer; }
-.observed-row summary::before { content: '▸'; color: var(--muted); grid-row: span 2; }
-.observed-row details[open] summary::before { content: '▾'; }
-.observed-row summary::-webkit-details-marker { display: none; }
-.observed-row .availability-event-title { align-items: center; }
-.observed-evidence { display: grid; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
-.observed-evidence > div { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; font-size: .8125rem; }
-.observed-row:has(details[open]) { align-items: start; }
-@media (max-width: 640px) {
-  .observed-row { grid-template-columns: auto minmax(0, 1fr); align-items: start; }
-  .observed-row > time { grid-column: 2; white-space: normal; }
-}
+.observed-row details { display: block; } /* 사고 기록의 배치 방식을 지정한다 */
+.observed-row summary { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 4px 8px; cursor: pointer; } /* 사고 기록의 배치 방식, 열 너비, 3가지 추가 속성을 지정한다 */
+.observed-row summary::before { content: '▸'; color: var(--muted); grid-row: span 2; } /* 사고 기록의 content, 글자색, 행 범위를 지정한다 */
+.observed-row details[open] summary::before { content: '▾'; } /* 사고 기록의 content을 지정한다 */
+.observed-row summary::-webkit-details-marker { display: none; } /* 사고 기록의 배치 방식을 지정한다 */
+.observed-row .availability-event-title { align-items: center; } /* 사고 기록의 교차축 정렬을 지정한다 */
+.observed-evidence { display: grid; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); } /* 사고 기록의 배치 방식, 항목 간격, 3가지 추가 속성을 지정한다 */
+.observed-evidence > div { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; font-size: .8125rem; } /* 사고 기록의 배치 방식, 교차축 정렬, 3가지 추가 속성을 지정한다 */
+.observed-row:has(details[open]) { align-items: start; } /* 사고 기록의 교차축 정렬을 지정한다 */
+@media (max-width: 640px) { /* 사고 기록에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
+  .observed-row { grid-template-columns: auto minmax(0, 1fr); align-items: start; } /* 사고 기록의 열 너비, 교차축 정렬을 지정한다 */
+  .observed-row > time { grid-column: 2; white-space: normal; } /* 사고 기록의 열 범위, 공백과 줄바꿈을 지정한다 */
+} /* 사고 기록 스타일 적용 범위를 닫는다 */

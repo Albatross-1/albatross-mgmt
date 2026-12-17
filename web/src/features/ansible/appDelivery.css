@@ -1,90 +1,90 @@
-.ansible-service-heading .ansible-service-headline { min-inline-size: 0; min-block-size: 2.75rem; display: grid; align-content: center; gap: 4px; }
-.ansible-service-title, .ansible-service-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 9px; }
-.ansible-service-title h2 { margin: 0; }
-.ansible-service-state { display: inline-flex; align-items: center; gap: 5px; font-size: .79rem; font-weight: 650; }
-.ansible-service-state.good { color: var(--good); }
-.ansible-service-state.bad { color: var(--bad); }
-.ansible-service-state.blue { color: var(--blue-dark); }
-.ansible-service-state.muted { color: var(--muted); }
-.ansible-service-meta { min-block-size: 1.125rem; margin: 0; color: var(--muted); font-size: .75rem; overflow-wrap: anywhere; }
-.ansible-service-meta time { font-variant-numeric: tabular-nums; }
-.ansible-service-heading > .inventory-actions { margin-inline-start: auto; }
-.ansible-deployment .deployment-summary .ansible-state-reason { color: var(--muted); overflow-wrap: anywhere; }
-.app-delivery-reserved { align-content: start; min-block-size: 16.25rem; }
-.app-delivery h3 { margin: 0; font-size: .9rem; font-weight: 700; }
-.app-delivery-apps, .app-delivery-placeholder .panel-loading-rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.app-delivery-app {
-  display: grid;
-  align-content: start;
-  gap: 4px;
-  min-inline-size: 0;
-  min-block-size: 5.5rem;
-  padding: 7px 9px;
-  border: 1px solid var(--light-line);
-  border-radius: 8px;
-  background: var(--paper);
-}
-.app-delivery-app header, .app-delivery-app h4 { display: flex; align-items: center; gap: 6px; }
-.app-delivery-app header { justify-content: space-between; }
-.app-delivery-app h4 { margin: 0; font-size: .85rem; font-weight: 650; }
-.app-delivery-versions, .app-delivery-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
-.app-delivery-versions { color: var(--muted); }
-.app-delivery-versions a, .app-delivery-history a { color: var(--blue-dark); }
-.app-delivery-actions:empty { display: none; }
-.app-delivery-actions .ops-button { min-block-size: 38px; padding: 4px 9px; font-size: .75rem; }
-.app-follow {
-  display: inline-flex;
-  gap: 6px;
-  align-items: center;
-  font-size: .8rem;
-  min-inline-size: 44px;
-  min-block-size: 44px;
-  padding: 2px;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-}
-.app-follow:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
-.app-follow > span { display: flex; width: 34px; background: var(--muted); border-radius: 12px; padding: 3px; }
-.app-follow > span::before { content: ''; background: var(--paper); width: 14px; height: 14px; border-radius: 50%; }
-.app-follow[aria-checked='true'] > span { background: var(--blue); justify-content: flex-end; }
-.app-follow:disabled { cursor: default; opacity: .65; }
-.app-delivery-placeholder { padding-block-end: 36px; }
-.app-delivery-placeholder .panel-loading-row { min-block-size: 5.5rem; background: var(--paper); }
-.app-delivery-history summary small { color: var(--muted); }
-.app-delivery-history table { inline-size: 100%; table-layout: fixed; margin-block-start: 6px; background: var(--paper); }
-.app-delivery-history th, .app-delivery-history td { padding: 7px 8px; text-align: start; border-block-end: 1px solid var(--light-line); overflow-wrap: anywhere; }
-.app-delivery-history th { color: var(--muted); font-size: .75rem; }
-.app-delivery-history th:first-child { inline-size: 33%; }
-.app-delivery-history th:nth-child(2), .app-delivery-history th:nth-child(3) { inline-size: 19%; }
-.app-delivery-history time, .app-delivery-job-status { display: flex; flex-wrap: wrap; align-items: center; gap: 0 5px; }
-.app-delivery-job-status { flex-wrap: nowrap; }
-.app-delivery-job-status .status-mark { flex: none; }
-.app-delivery-history .app-delivery-empty { padding: 8px 0 0; }
-@container service-runs (max-width: 35rem) {
-  .app-delivery-reserved { min-block-size: 22.625rem; }
-  .app-delivery-apps, .app-delivery-placeholder .panel-loading-rows { grid-template-columns: minmax(0, 1fr); }
-  .app-delivery-history th, .app-delivery-history td { padding: 6px 3px; font-size: .75rem; }
-  .app-delivery-actions .ops-button { min-block-size: 44px; }
-}
+.ansible-service-heading .ansible-service-headline { min-inline-size: 0; min-block-size: 2.75rem; display: grid; align-content: center; gap: 4px; } /* 앱 자동 배포의 min-inline-size, min-block-size, 3가지 추가 속성을 지정한다 */
+.ansible-service-title, .ansible-service-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 9px; } /* 앱 자동 배포의 배치 방식, 교차축 정렬, 2가지 추가 속성을 지정한다 */
+.ansible-service-title h2 { margin: 0; } /* 앱 자동 배포의 바깥 여백을 지정한다 */
+.ansible-service-state { display: inline-flex; align-items: center; gap: 5px; font-size: .79rem; font-weight: 650; } /* 앱 자동 배포의 배치 방식, 교차축 정렬, 3가지 추가 속성을 지정한다 */
+.ansible-service-state.good { color: var(--good); } /* 앱 자동 배포의 글자색을 지정한다 */
+.ansible-service-state.bad { color: var(--bad); } /* 앱 자동 배포의 글자색을 지정한다 */
+.ansible-service-state.blue { color: var(--blue-dark); } /* 앱 자동 배포의 글자색을 지정한다 */
+.ansible-service-state.muted { color: var(--muted); } /* 앱 자동 배포의 글자색을 지정한다 */
+.ansible-service-meta { min-block-size: 1.125rem; margin: 0; color: var(--muted); font-size: .75rem; overflow-wrap: anywhere; } /* 앱 자동 배포의 min-block-size, 바깥 여백, 3가지 추가 속성을 지정한다 */
+.ansible-service-meta time { font-variant-numeric: tabular-nums; } /* 앱 자동 배포의 font-variant-numeric를 지정한다 */
+.ansible-service-heading > .inventory-actions { margin-inline-start: auto; } /* 앱 자동 배포의 margin-inline-start을 지정한다 */
+.ansible-deployment .deployment-summary .ansible-state-reason { color: var(--muted); overflow-wrap: anywhere; } /* 앱 자동 배포의 글자색, 긴 문장의 줄바꿈을 지정한다 */
+.app-delivery-reserved { align-content: start; min-block-size: 16.25rem; } /* 앱 자동 배포의 여러 줄의 정렬, min-block-size를 지정한다 */
+.app-delivery h3 { margin: 0; font-size: .9rem; font-weight: 700; } /* 앱 자동 배포의 바깥 여백, 글자 크기, 글자 굵기를 지정한다 */
+.app-delivery-apps, .app-delivery-placeholder .panel-loading-rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } /* 앱 자동 배포의 배치 방식, 열 너비, 항목 간격을 지정한다 */
+.app-delivery-app { /* 앱 자동 배포에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: grid; /* 앱 자동 배포의 배치 방식을 지정한다 */
+  align-content: start; /* 앱 자동 배포의 여러 줄의 정렬을 지정한다 */
+  gap: 4px; /* 앱 자동 배포의 항목 간격을 지정한다 */
+  min-inline-size: 0; /* 앱 자동 배포의 min-inline-size를 지정한다 */
+  min-block-size: 5.5rem; /* 앱 자동 배포의 min-block-size를 지정한다 */
+  padding: 7px 9px; /* 앱 자동 배포의 안쪽 여백을 지정한다 */
+  border: 1px solid var(--light-line); /* 앱 자동 배포의 테두리를 지정한다 */
+  border-radius: 8px; /* 앱 자동 배포의 모서리 반경을 지정한다 */
+  background: var(--paper); /* 앱 자동 배포의 배경을 지정한다 */
+} /* 앱 자동 배포 스타일 적용 범위를 닫는다 */
+.app-delivery-app header, .app-delivery-app h4 { display: flex; align-items: center; gap: 6px; } /* 앱 자동 배포의 배치 방식, 교차축 정렬, 항목 간격을 지정한다 */
+.app-delivery-app header { justify-content: space-between; } /* 앱 자동 배포의 주축 정렬을 지정한다 */
+.app-delivery-app h4 { margin: 0; font-size: .85rem; font-weight: 650; } /* 앱 자동 배포의 바깥 여백, 글자 크기, 글자 굵기를 지정한다 */
+.app-delivery-versions, .app-delivery-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; } /* 앱 자동 배포의 배치 방식, 교차축 정렬, 2가지 추가 속성을 지정한다 */
+.app-delivery-versions { color: var(--muted); } /* 앱 자동 배포의 글자색을 지정한다 */
+.app-delivery-versions a, .app-delivery-history a { color: var(--blue-dark); } /* 앱 자동 배포의 글자색을 지정한다 */
+.app-delivery-actions:empty { display: none; } /* 앱 자동 배포의 배치 방식을 지정한다 */
+.app-delivery-actions .ops-button { min-block-size: 38px; padding: 4px 9px; font-size: .75rem; } /* 앱 자동 배포의 min-block-size, 안쪽 여백, 글자 크기를 지정한다 */
+.app-follow { /* 앱 자동 배포에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: inline-flex; /* 앱 자동 배포의 배치 방식을 지정한다 */
+  gap: 6px; /* 앱 자동 배포의 항목 간격을 지정한다 */
+  align-items: center; /* 앱 자동 배포의 교차축 정렬을 지정한다 */
+  font-size: .8rem; /* 앱 자동 배포의 글자 크기를 지정한다 */
+  min-inline-size: 44px; /* 앱 자동 배포의 min-inline-size를 지정한다 */
+  min-block-size: 44px; /* 앱 자동 배포의 min-block-size를 지정한다 */
+  padding: 2px; /* 앱 자동 배포의 안쪽 여백을 지정한다 */
+  border: none; /* 앱 자동 배포의 테두리를 지정한다 */
+  border-radius: 8px; /* 앱 자동 배포의 모서리 반경을 지정한다 */
+  background: transparent; /* 앱 자동 배포의 배경을 지정한다 */
+  color: var(--muted); /* 앱 자동 배포의 글자색을 지정한다 */
+  cursor: pointer; /* 앱 자동 배포의 포인터 모양을 지정한다 */
+} /* 앱 자동 배포 스타일 적용 범위를 닫는다 */
+.app-follow:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; } /* 앱 자동 배포의 외곽선, outline-offset을 지정한다 */
+.app-follow > span { display: flex; width: 34px; background: var(--muted); border-radius: 12px; padding: 3px; } /* 앱 자동 배포의 배치 방식, 너비, 3가지 추가 속성을 지정한다 */
+.app-follow > span::before { content: ''; background: var(--paper); width: 14px; height: 14px; border-radius: 50%; } /* 앱 자동 배포의 content, 배경, 3가지 추가 속성을 지정한다 */
+.app-follow[aria-checked='true'] > span { background: var(--blue); justify-content: flex-end; } /* 앱 자동 배포의 배경, 주축 정렬을 지정한다 */
+.app-follow:disabled { cursor: default; opacity: .65; } /* 앱 자동 배포의 포인터 모양, 불투명도를 지정한다 */
+.app-delivery-placeholder { padding-block-end: 36px; } /* 앱 자동 배포의 padding-block-end를 지정한다 */
+.app-delivery-placeholder .panel-loading-row { min-block-size: 5.5rem; background: var(--paper); } /* 앱 자동 배포의 min-block-size, 배경을 지정한다 */
+.app-delivery-history summary small { color: var(--muted); } /* 앱 자동 배포의 글자색을 지정한다 */
+.app-delivery-history table { inline-size: 100%; table-layout: fixed; margin-block-start: 6px; background: var(--paper); } /* 앱 자동 배포의 글 방향 크기, table-layout, 2가지 추가 속성을 지정한다 */
+.app-delivery-history th, .app-delivery-history td { padding: 7px 8px; text-align: start; border-block-end: 1px solid var(--light-line); overflow-wrap: anywhere; } /* 앱 자동 배포의 안쪽 여백, 글자 정렬, 2가지 추가 속성을 지정한다 */
+.app-delivery-history th { color: var(--muted); font-size: .75rem; } /* 앱 자동 배포의 글자색, 글자 크기를 지정한다 */
+.app-delivery-history th:first-child { inline-size: 33%; } /* 앱 자동 배포의 글 방향 크기를 지정한다 */
+.app-delivery-history th:nth-child(2), .app-delivery-history th:nth-child(3) { inline-size: 19%; } /* 앱 자동 배포의 글 방향 크기를 지정한다 */
+.app-delivery-history time, .app-delivery-job-status { display: flex; flex-wrap: wrap; align-items: center; gap: 0 5px; } /* 앱 자동 배포의 배치 방식, 항목 줄바꿈, 2가지 추가 속성을 지정한다 */
+.app-delivery-job-status { flex-wrap: nowrap; } /* 앱 자동 배포의 항목 줄바꿈을 지정한다 */
+.app-delivery-job-status .status-mark { flex: none; } /* 앱 자동 배포의 가용 공간 배분을 지정한다 */
+.app-delivery-history .app-delivery-empty { padding: 8px 0 0; } /* 앱 자동 배포의 안쪽 여백을 지정한다 */
+@container service-runs (max-width: 35rem) { /* 앱 자동 배포에서 같은 스타일을 적용할 요소를 묶는다 */
+  .app-delivery-reserved { min-block-size: 22.625rem; } /* 앱 자동 배포의 min-block-size를 지정한다 */
+  .app-delivery-apps, .app-delivery-placeholder .panel-loading-rows { grid-template-columns: minmax(0, 1fr); } /* 앱 자동 배포의 열 너비를 지정한다 */
+  .app-delivery-history th, .app-delivery-history td { padding: 6px 3px; font-size: .75rem; } /* 앱 자동 배포의 안쪽 여백, 글자 크기를 지정한다 */
+  .app-delivery-actions .ops-button { min-block-size: 44px; } /* 앱 자동 배포의 min-block-size를 지정한다 */
+} /* 앱 자동 배포 스타일 적용 범위를 닫는다 */
 
-.deployment-execution-card { min-block-size: 7.75rem; align-content: start; }
+.deployment-execution-card { min-block-size: 7.75rem; align-content: start; } /* 앱 자동 배포의 min-block-size, 여러 줄의 정렬을 지정한다 */
 
-@container service-runs (max-width: 20.5rem) {
-  .ansible-service-heading .ansible-service-headline { min-block-size: 4.125rem; }
-  .ansible-service-meta { display: grid; align-content: start; min-block-size: 2.5rem; gap: 2px; }
-  .app-delivery-history th:first-child { inline-size: 31%; }
-  .app-delivery-history th:nth-child(2) { inline-size: 23%; }
-  .app-delivery-history th:nth-child(3) { inline-size: 27%; }
-  .app-delivery-job-status { justify-content: center; }
-  .app-delivery-history th:last-child { text-align: center; }
-  .app-delivery-status-text {
-    position: absolute;
-    inline-size: 1px;
-    block-size: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-}
+@container service-runs (max-width: 20.5rem) { /* 앱 자동 배포에서 같은 스타일을 적용할 요소를 묶는다 */
+  .ansible-service-heading .ansible-service-headline { min-block-size: 4.125rem; } /* 앱 자동 배포의 min-block-size를 지정한다 */
+  .ansible-service-meta { display: grid; align-content: start; min-block-size: 2.5rem; gap: 2px; } /* 앱 자동 배포의 배치 방식, 여러 줄의 정렬, 2가지 추가 속성을 지정한다 */
+  .app-delivery-history th:first-child { inline-size: 31%; } /* 앱 자동 배포의 글 방향 크기를 지정한다 */
+  .app-delivery-history th:nth-child(2) { inline-size: 23%; } /* 앱 자동 배포의 글 방향 크기를 지정한다 */
+  .app-delivery-history th:nth-child(3) { inline-size: 27%; } /* 앱 자동 배포의 글 방향 크기를 지정한다 */
+  .app-delivery-job-status { justify-content: center; } /* 앱 자동 배포의 주축 정렬을 지정한다 */
+  .app-delivery-history th:last-child { text-align: center; } /* 앱 자동 배포의 글자 정렬을 지정한다 */
+  .app-delivery-status-text { /* 앱 자동 배포에서 같은 스타일을 적용할 요소를 묶는다 */
+    position: absolute; /* 앱 자동 배포의 위치 기준을 지정한다 */
+    inline-size: 1px; /* 앱 자동 배포의 글 방향 크기를 지정한다 */
+    block-size: 1px; /* 앱 자동 배포의 블록 방향 크기를 지정한다 */
+    overflow: hidden; /* 앱 자동 배포의 넘친 내용 처리를 지정한다 */
+    clip-path: inset(50%); /* 앱 자동 배포의 clip-path을 지정한다 */
+  } /* 앱 자동 배포 스타일 적용 범위를 닫는다 */
+} /* 앱 자동 배포 스타일 적용 범위를 닫는다 */
