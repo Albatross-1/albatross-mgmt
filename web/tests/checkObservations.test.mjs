@@ -112,20 +112,21 @@ test('peers that failed to load are listed as not loaded', () => {
   assert.deepEqual(db.peers.map(({ name }) => name), ['auto-1', 'db-a', 'old-1'])
 })
 
-test('UNIX shows shell guidance without a role and compares Linux and automatic scans', () => {
+test('UNIX shows shell guidance without a role or peer comparison', () => {
   const snippet = { language: 'shell', title: '파일 권한 설정', lines: ['chmod 0644 -- /etc/passwd   # 현재: 666'] }
   const item = finding({ code: 'U-16', scope: 'Linux', verdict_reason: '권한 초과', fix_snippet: snippet,
     observations: [{ target: '/etc/passwd', current: '666', expected: '0644', ok: false, decisive: true }] })
   const server = { id: 'a', name: 'web-a', findings: [item] }
   const runs = ['linux', 'auto', 'postgresql', 'nginx'].map((audit_scope) =>
     ({ id: audit_scope, node_id: audit_scope, node_name: audit_scope, audit_scope }))
-  const scope = observationScope(server, 'U-16', 'Linux', [writer, { ...server, id: 'b', name: 'web-b' }], failedDbPeers(runs, []))
-  assert.equal(scope.comparisonTitle, '다른 서버 비교')
+  const scope = observationScope(server, 'U-16', 'Linux', [writer, { ...server, id: 'b', name: 'web-b' }], failedDbPeers(runs, []), true)
+  assert.equal(scope.pending, false)
   assert.equal(nodeHeading(scope.node), 'web-a · EC2 ID 없음')
   assert.equal(scope.node.reason, item.verdict_reason)
   assert.equal(scope.node.rows[0].mark, '❌')
   assert.deepEqual(scope.node.snippet, snippet)
-  assert.deepEqual(scope.peers.map((peer) => peer.kind === 'failed' ? peer.name : peer.node.name), ['auto', 'linux', 'web-b'])
+  assert.deepEqual(scope.peers, [])
+  assert.deepEqual(scopeSummary(scope), { sharedCount: 0, differs: [], differsLabel: '', failed: 0 })
 })
 
 test('the particle follows the last sound of the node name', () => {

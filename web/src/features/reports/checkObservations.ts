@@ -77,7 +77,7 @@ export type PeerComparison =
 
 // 상세 화면은 지금 연 보고서의 노드(node)만 펼쳐 보여 주고, 같은 항목을 점검한 다른 서버는 peers로 접어 둔다.
 export type NodeScope = {
-  comparisonTitle: string
+  comparisonTitle?: string
   node: ObservationNode
   peers: PeerComparison[]
   /** 다른 노드의 보고서를 아직 불러오는 중이다. */
@@ -112,6 +112,9 @@ export function observationScope(selected: NodeReport, code: string, scope: stri
   const own = selected.findings.find(same)
   if (!own || !hasCheckObservations(own)) return
   const node = toNode(selected, own, true)
+  const itemScope = scope.toLowerCase()
+  if (itemScope !== 'postgresql') return { node, peers: [], pending: false }
+
   const unique = new Map(peers.filter(({ id }) => id !== selected.id).map((report) => [report.id, report]))
   const loaded = [...unique.values()].flatMap((report): PeerComparison[] => {
     const item = report.findings.find(same)
@@ -120,15 +123,13 @@ export function observationScope(selected: NodeReport, code: string, scope: stri
     const diffs = compareNodes(node, other)
     return [{ kind: 'loaded', node: other, same: !diffs.length, diffs }]
   })
-  const itemScope = scope.toLowerCase()
   const missing = failed.filter(({ id, auditScope }) => id !== selected.id && !unique.has(id)
     && (!auditScope || auditScope === 'auto' || auditScope === itemScope))
     .map(({ id, name }): PeerComparison => ({ kind: 'failed', id, name }))
   const name = (item: PeerComparison) => item.kind === 'loaded' ? item.node.name : item.name
   const id = (item: PeerComparison) => item.kind === 'loaded' ? item.node.id : item.id
   const sorted = [...loaded, ...missing].sort((a, b) => name(a).localeCompare(name(b), 'ko') || id(a).localeCompare(id(b)))
-  const comparisonTitle = itemScope === 'postgresql' ? '다른 DB 노드 비교' : '다른 서버 비교'
-  return { node, peers: sorted, pending, comparisonTitle }
+  return { node, peers: sorted, pending, comparisonTitle: '다른 DB 노드 비교' }
 }
 
 // 한글 받침이나 받침으로 읽는 숫자(0·1·3·6·7·8)로 끝나면 '과', 그 밖에는 '와'를 붙인다.
