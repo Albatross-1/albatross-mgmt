@@ -211,6 +211,21 @@ async function checkReadErrors(page, meta, path) {
   console.log(JSON.stringify({ lokiFailure: 'passed', expiredLogin: 'passed' }))
 }
 
+async function checkHomePricing(page) {
+  // The pricing and billing links must work even when the public feeds are offline.
+  await page.route(/^https:\/\/(status\.aws\.amazon\.com|pricing\.us-east-1\.amazonaws\.com)\//, route => route.abort())
+  const menu = page.getByRole('navigation', { name: '관리 메뉴' })
+  const home = menu.getByRole('link', { name: '홈', exact: true })
+  await home.click()
+  await page.getByRole('heading', { name: '이번 달 무료 한도 사용량' }).waitFor()
+  await page.getByRole('link', { name: 'AWS 요금 보기' }).click()
+  await page.waitForFunction(() => document.activeElement?.id === 'home-prices')
+  assert.equal(await home.getAttribute('aria-current'), 'page')
+  assert.equal(await menu.getByRole('link', { name: 'AWS 비용' }).count(), 0)
+  const bill = page.getByRole('link', { name: 'AWS 청구서 열기' })
+  assert.equal(await bill.getAttribute('href'), 'https://console.aws.amazon.com/billing/home#/bills')
+}
+
 // Exercise only the isolated API. Abort any accidental mutation before it can run.
 async function checkReadBudget(page, meta, path) {
   const reads = []
@@ -256,7 +271,13 @@ async function checkReadBudget(page, meta, path) {
   await overview(page, meta.first)
   const history = page.locator(section + ' .deployment-history')
   await history.locator('summary').first().waitFor()
-  assert.equal(count('/inventory/vmware'), 1, 'Resolving AWS stack must not restart VMware polling')
+  assert.equal(count('/inventory/vmware'), 0)
+  const summary = page.locator('.console-live-summary')
+  assert.deepEqual(await summary.locator('h2').allTextContents(), ['AWS 인스턴스', 'AWS EC2 검사', '서비스 응답'])
+  assert.doesNotMatch(await summary.innerText(), /VMware/)
+  const instances = await page.locator('.flow-node[id^="topology-node:"]').count()
+  assert.ok(instances > 0)
+  assert.equal(await summary.locator('strong').first().innerText(), instances + '대')
   assert.equal(count('/ansible/deployments'), 1)
   assert.equal(reads.find(url => url.pathname.endsWith('/ansible/deployments')).search, '?latest_only=true')
   await history.locator('summary').first().click()
@@ -304,9 +325,13 @@ async function checkReadBudget(page, meta, path) {
   assert.equal(count('/ansible/deployments'), 3)
   await page.route('**/api/stacks', route => route.fulfill({ json: { stacks: [], default_stack_id: null } }))
   await page.route('**/api/team-setup/aws', route => route.fulfill({ json: { connected: false } }))
-  const vmware = page.waitForResponse(response => response.url().endsWith('/inventory/vmware'))
+  const setup = page.waitForResponse(response => response.url().endsWith('/team-setup/aws'))
   await page.reload()
-  assert.ok((await vmware).ok(), 'VMware status must work without a registered AWS stack')
+  await setup
+  await page.getByRole('heading', { name: '운영 현황', exact: true }).first().waitFor()
+  assert.equal(count('/inventory/vmware'), 0)
+  assert.equal(await summary.count(), 0)
+  await checkHomePricing(page)
   assert.equal(writes, 0)
   console.log(JSON.stringify({ idleReads: 'passed', tabResume: 'passed', history: 'passed', executionLock: 'passed', absentVpc: 'passed', writes }))
 }

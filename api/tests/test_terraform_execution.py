@@ -586,6 +586,7 @@ class TerraformExecutionTests(TestCase):
         catalog = self.root / "catalog"
         source = catalog / "fixture-new"
         source.mkdir(parents=True)
+        (source / "albatross-stack.json").write_text('{"vpc_modes":["new"]}')
         (source / "main.tf").write_text(
             'variable "project" { type = string }\n'
             'variable "aws_region" { type = string }\n'

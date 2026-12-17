@@ -1,4 +1,5 @@
 from unittest import TestCase
+from unittest.mock import patch
 
 from app.terraform_topology import topology_from_state
 
@@ -61,3 +62,85 @@ class TerraformTopologyTests(TestCase):
     def test_malformed_resource_ids_fail_closed(self):
         with self.assertRaises(ValueError):
             topology_from_state("ubuntu", "revision", {"resources": [resource("aws_subnet", {"id": "not-an-id"})]})
+
+
+class NginxAccessTests(TestCase):
+    def setUp(self):
+        arn = "arn:aws:elasticloadbalancing:ap-northeast-2:111111111111:"
+        self.edge = arn + "loadbalancer/app/shared/1111"
+        self.web = arn + "targetgroup/frontend/2222"
+        self.api = arn + "targetgroup/backend/3333"
+        self.url = "https://example.test"
+        self.nodes = resource("aws_instance", {"id": "i-11111111"}, {"id": "i-22222222"})
+        self.alias = {"type": "A", "fqdn": "example.test.", "alias": [{"name": "entry.elb.amazonaws.com."}]}
+        self.listener = {"load_balancer_arn": self.edge, "protocol": "HTTPS", "port": 443,
+                         "certificate_arn": "arn:aws:acm:ap-northeast-2:111111111111:certificate/test",
+                         "default_action": [{"type": "forward", "target_group_arn": self.web}]}
+        self.state = {
+            "outputs": {"public_url": {"value": self.url}, "alb": {"value": {"target_groups": {"web": self.web}}}},
+            "resources": [
+                self.nodes, resource("aws_route53_record", self.alias),
+                resource("aws_lb", {"id": self.edge, "vpc_id": "vpc-01234567", "internal": False,
+                                    "load_balancer_type": "application", "dns_name": "entry.elb.amazonaws.com"}),
+                resource("aws_lb_listener", self.listener),
+                resource("aws_lb_target_group", {"id": self.web}, {"id": self.api}),
+                resource("aws_lb_target_group_attachment",
+                         {"target_group_arn": self.web, "target_id": "i-11111111"},
+                         {"target_group_arn": self.api, "target_id": "i-22222222"}),
+            ],
+        }
+
+    def test_only_the_registered_web_target_gets_the_public_tls_origin(self):
+        access = topology_from_state("example", "rev", self.state).nginx_access
+        self.assertEqual(set(access), {"i-11111111"})
+        self.assertEqual(access["i-11111111"].model_dump(), {
+            "url": self.url, "edge_arn": self.edge, "group_arn": self.web, "vpc_id": "vpc-01234567",
+        })
+
+    def test_registered_target_must_still_belong_to_a_managed_http_group(self):
+        group = next(r for r in self.state["resources"] if r["type"] == "aws_lb_target_group")
+        group["instances"][0]["attributes"]["protocol"] = "TCP"
+        self.assertFalse(topology_from_state("example", "rev", self.state).nginx_access)
+
+    def test_missing_tls_or_mismatched_target_and_dns_do_not_affect_progress(self):
+        for item, key, value in [
+            (self.listener, "port", 80), (self.listener, "certificate_arn", None),
+            (self.listener, "default_action", [{"type": "forward", "target_group_arn": self.api}]),
+            (self.alias, "fqdn", "unrelated.test"), (self.alias, "alias", [None]),
+            (self.state["outputs"]["public_url"], "sensitive", True),
+        ]:
+            with self.subTest(key=key), patch.dict(item, {key: value}):
+                topology = topology_from_state("example", "rev", self.state)
+                self.assertFalse(topology.nginx_access)
+                self.assertEqual(len(topology.resources), 5)
+
+    def test_folder_links_are_explicit_per_live_state_instance_and_never_include_secrets(self):
+        self.nodes["instances"].append({"deposed": "previous", "attributes": {"id": "i-44444444"}})
+        addresses = {"i-11111111": self.url, "i-22222222": "https://second.example.test/",
+                     "i-33333333": "https://other.test", "i-44444444": "https://old.test"}
+        state = {"resources": [self.nodes], "outputs": {"nginx_https_urls": {"value": addresses},
+                                                        "unrelated": {"value": "do-not-expose"}}}
+        topology = topology_from_state("folder", "r", state, terraform_only=True)
+        self.assertEqual({i: v.url for i, v in topology.nginx_access.items()},
+                         {"i-11111111": self.url, "i-22222222": "https://second.example.test"})
+        self.assertNotIn("do-not-expose", topology.model_dump_json())
+        self.assertFalse(topology_from_state("normal", "r", state).nginx_access)
+        state["outputs"]["nginx_https_urls"]["sensitive"] = True
+        self.assertFalse(topology_from_state("folder", "r", state, terraform_only=True).nginx_access)
+
+    def test_single_server_url_never_fans_out_to_another_instance(self):
+        output = {"value": self.url}
+        state = {"resources": [self.nodes], "outputs": {"public_url": output}}
+
+        def links():
+            return topology_from_state("folder", "r", state, terraform_only=True).nginx_access
+
+        self.assertFalse(links())
+        self.nodes["instances"].pop()
+        self.assertEqual(links()["i-11111111"].url, self.url)
+        for url in ("https://xn--0.example.test", "http://example.test", "https://127.0.0.1", "https://albatross.lab", "https://a.localhost",
+                    "https://example.test:9443", "https://user@example.test", "https://example.test/?secret=1",
+                    "https://example.test/path", "https://example.test\\@other.test", "javascript:alert(1)", None):
+            with self.subTest(url=url):
+                output["value"] = url
+                self.assertFalse(links())

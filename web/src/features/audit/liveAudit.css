@@ -1,92 +1,92 @@
-.cce-panel { --cce-inset: 14px; min-inline-size: 0; }
-.cce-panel .cce-heading { padding-block: 5px; gap: 6px 12px; flex-wrap: wrap; }
-.cce-heading h2 { display: flex; align-items: center; gap: 8px; text-wrap: balance; }
-.cce-heading h2 > svg { flex: none; color: var(--blue-dark); }
-.cce-count, .cce-run time { font-variant-numeric: tabular-nums; }
+.cce-panel { --cce-inset: 14px; min-inline-size: 0; } /* CCE 점검의 --cce-inset, min-inline-size를 지정한다 */
+.cce-panel .cce-heading { padding-block: 5px; gap: 6px 12px; flex-wrap: wrap; } /* CCE 점검의 padding-block, 항목 간격, 항목 줄바꿈을 지정한다 */
+.cce-heading h2 { display: flex; align-items: center; gap: 8px; text-wrap: balance; } /* CCE 점검의 배치 방식, 교차축 정렬, 2가지 추가 속성을 지정한다 */
+.cce-heading h2 > svg { flex: none; color: var(--blue-dark); } /* CCE 점검의 가용 공간 배분, 글자색을 지정한다 */
+.cce-count, .cce-run time { font-variant-numeric: tabular-nums; } /* CCE 점검의 font-variant-numeric를 지정한다 */
 
-.cce-catalog {
-  display: grid;
-  align-content: start;
-  gap: 12px;
-  min-block-size: 12rem;
-}
-.cce-source {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 12px;
-  min-block-size: 42px;
-}
-.cce-source-info { flex: 1 1 9rem; min-inline-size: 0; overflow-wrap: anywhere; font-size: .875rem; }
-.cce-source-info code { color: var(--muted); margin-inline-start: 4px; }
-.cce-source .badge { max-inline-size: 100%; white-space: normal; }
-.cce-source-note { flex-basis: 100%; margin: 0; font-size: .8125rem; }
-.cce-catalog-controls {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
-  align-items: end;
-  gap: 10px;
-}
-.cce-catalog-controls button { grid-column: -2 / -1; justify-self: end; white-space: nowrap; }
-.cce-catalog-controls label, .cce-scope label { font-size: .8125rem; font-weight: 600; }
+.cce-catalog { /* CCE 점검에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: grid; /* CCE 점검의 배치 방식을 지정한다 */
+  align-content: start; /* CCE 점검의 여러 줄의 정렬을 지정한다 */
+  gap: 12px; /* CCE 점검의 항목 간격을 지정한다 */
+  min-block-size: 12rem; /* CCE 점검의 min-block-size를 지정한다 */
+} /* CCE 점검 스타일 적용 범위를 닫는다 */
+.cce-source { /* CCE 점검에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: flex; /* CCE 점검의 배치 방식을 지정한다 */
+  align-items: center; /* CCE 점검의 교차축 정렬을 지정한다 */
+  flex-wrap: wrap; /* CCE 점검의 항목 줄바꿈을 지정한다 */
+  gap: 6px 12px; /* CCE 점검의 항목 간격을 지정한다 */
+  min-block-size: 42px; /* CCE 점검의 min-block-size를 지정한다 */
+} /* CCE 점검 스타일 적용 범위를 닫는다 */
+.cce-source-info { flex: 1 1 9rem; min-inline-size: 0; overflow-wrap: anywhere; font-size: .875rem; } /* CCE 점검의 가용 공간 배분, min-inline-size, 2가지 추가 속성을 지정한다 */
+.cce-source-info code { color: var(--muted); margin-inline-start: 4px; } /* CCE 점검의 글자색, margin-inline-start을 지정한다 */
+.cce-source .badge { max-inline-size: 100%; white-space: normal; } /* CCE 점검의 max-inline-size, 공백과 줄바꿈을 지정한다 */
+.cce-source-note { flex-basis: 100%; margin: 0; font-size: .8125rem; } /* CCE 점검의 flex-basis, 바깥 여백, 글자 크기를 지정한다 */
+.cce-catalog-controls { /* CCE 점검에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: grid; /* CCE 점검의 배치 방식을 지정한다 */
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto; /* CCE 점검의 열 너비를 지정한다 */
+  align-items: end; /* CCE 점검의 교차축 정렬을 지정한다 */
+  gap: 10px; /* CCE 점검의 항목 간격을 지정한다 */
+} /* CCE 점검 스타일 적용 범위를 닫는다 */
+.cce-catalog-controls button { grid-column: -2 / -1; justify-self: end; white-space: nowrap; } /* CCE 점검의 열 범위, justify-self, 공백과 줄바꿈을 지정한다 */
+.cce-catalog-controls label, .cce-scope label { font-size: .8125rem; font-weight: 600; } /* CCE 점검의 글자 크기, 글자 굵기를 지정한다 */
 
-.cce-state { margin: 0; padding: 12px var(--cce-inset); font-size: .875rem; }
-.cce-scope { margin: 0 var(--cce-inset); padding: 12px 0; }
-.cce-target-toolbar { padding: 4px var(--cce-inset); font-size: .8125rem; }
-.cce-targets { padding-inline: var(--cce-inset); }
-.cce-target.target-row { grid-template-columns: auto minmax(0, 1fr) auto; min-block-size: 54px; background: var(--surface-soft); }
-.cce-target.target-row:hover { border-color: var(--blue-border); }
-.cce-target.target-row.checked { background: var(--blue-bg); }
-.cce-target:focus-within { outline: 2px solid var(--blue); outline-offset: 1px; }
-.cce-target .target-id { overflow-wrap: anywhere; }
-.cce-target-tags { display: flex; flex-wrap: wrap; justify-content: end; align-items: center; gap: 4px; }
-.cce-target-tags:empty { display: none; }
-.cce-target-tags .audit-observed { margin: 0; }
-.cce-panel .record-pager { padding: 8px var(--cce-inset); }
-.cce-panel .audit-check-plan { margin-block-start: 8px; }
-.cce-run-controls { justify-content: end; padding: 12px var(--cce-inset); }
-.cce-run-controls p { flex: 1 1 13rem; text-wrap: pretty; }
-.cce-target-loading { min-block-size: 44.5rem; padding-block-start: 96px; }
+.cce-state { margin: 0; padding: 12px var(--cce-inset); font-size: .875rem; } /* CCE 점검의 바깥 여백, 안쪽 여백, 글자 크기를 지정한다 */
+.cce-scope { margin: 0 var(--cce-inset); padding: 12px 0; } /* CCE 점검의 바깥 여백, 안쪽 여백을 지정한다 */
+.cce-target-toolbar { padding: 4px var(--cce-inset); font-size: .8125rem; } /* CCE 점검의 안쪽 여백, 글자 크기를 지정한다 */
+.cce-targets { padding-inline: var(--cce-inset); } /* CCE 점검의 padding-inline를 지정한다 */
+.cce-target.target-row { grid-template-columns: auto minmax(0, 1fr) auto; min-block-size: 54px; background: var(--surface-soft); } /* CCE 점검의 열 너비, min-block-size, 배경을 지정한다 */
+.cce-target.target-row:hover { border-color: var(--blue-border); } /* CCE 점검의 테두리 색상을 지정한다 */
+.cce-target.target-row.checked { background: var(--blue-bg); } /* CCE 점검의 배경을 지정한다 */
+.cce-target:focus-within { outline: 2px solid var(--blue); outline-offset: 1px; } /* CCE 점검의 외곽선, outline-offset을 지정한다 */
+.cce-target .target-id { overflow-wrap: anywhere; } /* CCE 점검의 긴 문장의 줄바꿈을 지정한다 */
+.cce-target-tags { display: flex; flex-wrap: wrap; justify-content: end; align-items: center; gap: 4px; } /* CCE 점검의 배치 방식, 항목 줄바꿈, 3가지 추가 속성을 지정한다 */
+.cce-target-tags:empty { display: none; } /* CCE 점검의 배치 방식을 지정한다 */
+.cce-target-tags .audit-observed { margin: 0; } /* CCE 점검의 바깥 여백을 지정한다 */
+.cce-panel .record-pager { padding: 8px var(--cce-inset); } /* CCE 점검의 안쪽 여백을 지정한다 */
+.cce-panel .audit-check-plan { margin-block-start: 8px; } /* CCE 점검의 margin-block-start을 지정한다 */
+.cce-run-controls { justify-content: end; padding: 12px var(--cce-inset); } /* CCE 점검의 주축 정렬, 안쪽 여백을 지정한다 */
+.cce-run-controls p { flex: 1 1 13rem; text-wrap: pretty; } /* CCE 점검의 가용 공간 배분, text-wrap을 지정한다 */
+.cce-target-loading { min-block-size: 44.5rem; padding-block-start: 96px; } /* CCE 점검의 min-block-size, padding-block-start을 지정한다 */
 
-.cce-runs { display: grid; gap: 7px; padding: 10px var(--cce-inset); }
-.cce-run {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  column-gap: 8px;
-  min-block-size: 74px;
-  padding: 8px 10px;
-  border: 1px solid var(--light-line);
-  border-radius: 8px;
-  background: var(--surface-soft);
-  overflow-wrap: anywhere;
-}
-.cce-run:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
-.cce-run-heading { grid-column: 1 / -1; display: flex; align-items: start; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; }
-.cce-run-heading strong { min-inline-size: 0; font-size: .875rem; }
-.cce-run-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: .75rem; color: var(--muted); }
-.cce-run-detail { grid-column: 1 / -1; display: grid; gap: 4px; min-inline-size: 0; font-size: .8125rem; }
-.cce-run-detail:empty { display: none; }
-.cce-run-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; font-size: .8125rem; color: var(--muted); }
-.cce-run-summary .audit-observed { margin: 0; }
-.cce-run-summary details[open] { flex-basis: 100%; }
-.cce-run-summary summary { padding-block: 5px; }
-.cce-run .console-audit-steps { grid-template-columns: repeat(auto-fit, minmax(min(108px, 100%), 1fr)); }
-.cce-run .audit-job-error { font-size: .8125rem; }
-.cce-run-detail .audit-job-error { color: var(--bad); }
-.cce-run .cce-report-link { grid-column: 2; grid-row: 2; }
-.cce-runs-loading { min-block-size: 41rem; }
-.cce-runs-loading .panel-loading-row { min-block-size: 112px; }
+.cce-runs { display: grid; gap: 7px; padding: 10px var(--cce-inset); } /* CCE 점검의 배치 방식, 항목 간격, 안쪽 여백을 지정한다 */
+.cce-run { /* CCE 점검에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: grid; /* CCE 점검의 배치 방식을 지정한다 */
+  grid-template-columns: minmax(0, 1fr) auto; /* CCE 점검의 열 너비를 지정한다 */
+  align-items: center; /* CCE 점검의 교차축 정렬을 지정한다 */
+  column-gap: 8px; /* CCE 점검의 column-gap을 지정한다 */
+  min-block-size: 74px; /* CCE 점검의 min-block-size를 지정한다 */
+  padding: 8px 10px; /* CCE 점검의 안쪽 여백을 지정한다 */
+  border: 1px solid var(--light-line); /* CCE 점검의 테두리를 지정한다 */
+  border-radius: 8px; /* CCE 점검의 모서리 반경을 지정한다 */
+  background: var(--surface-soft); /* CCE 점검의 배경을 지정한다 */
+  overflow-wrap: anywhere; /* CCE 점검의 긴 문장의 줄바꿈을 지정한다 */
+} /* CCE 점검 스타일 적용 범위를 닫는다 */
+.cce-run:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; } /* CCE 점검의 외곽선, outline-offset을 지정한다 */
+.cce-run-heading { grid-column: 1 / -1; display: flex; align-items: start; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; } /* CCE 점검의 열 범위, 배치 방식, 4가지 추가 속성을 지정한다 */
+.cce-run-heading strong { min-inline-size: 0; font-size: .875rem; } /* CCE 점검의 min-inline-size, 글자 크기를 지정한다 */
+.cce-run-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; font-size: .75rem; color: var(--muted); } /* CCE 점검의 배치 방식, 항목 줄바꿈, 4가지 추가 속성을 지정한다 */
+.cce-run-detail { grid-column: 1 / -1; display: grid; gap: 4px; min-inline-size: 0; font-size: .8125rem; } /* CCE 점검의 열 범위, 배치 방식, 3가지 추가 속성을 지정한다 */
+.cce-run-detail:empty { display: none; } /* CCE 점검의 배치 방식을 지정한다 */
+.cce-run-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; font-size: .8125rem; color: var(--muted); } /* CCE 점검의 배치 방식, 교차축 정렬, 4가지 추가 속성을 지정한다 */
+.cce-run-summary .audit-observed { margin: 0; } /* CCE 점검의 바깥 여백을 지정한다 */
+.cce-run-summary details[open] { flex-basis: 100%; } /* CCE 점검의 flex-basis을 지정한다 */
+.cce-run-summary summary { padding-block: 5px; } /* CCE 점검의 padding-block을 지정한다 */
+.cce-run .console-audit-steps { grid-template-columns: repeat(auto-fit, minmax(min(108px, 100%), 1fr)); } /* CCE 점검의 열 너비를 지정한다 */
+.cce-run .audit-job-error { font-size: .8125rem; } /* CCE 점검의 글자 크기를 지정한다 */
+.cce-run-detail .audit-job-error { color: var(--bad); } /* CCE 점검의 글자색을 지정한다 */
+.cce-run .cce-report-link { grid-column: 2; grid-row: 2; } /* CCE 점검의 열 범위, 행 범위를 지정한다 */
+.cce-runs-loading { min-block-size: 41rem; } /* CCE 점검의 min-block-size를 지정한다 */
+.cce-runs-loading .panel-loading-row { min-block-size: 112px; } /* CCE 점검의 min-block-size를 지정한다 */
 
-@media (max-width: 1090px) and (min-width: 861px), (max-width: 500px) {
-  .cce-catalog { min-block-size: 13.5rem; }
-  .cce-catalog-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .cce-catalog-controls button { grid-column: 1 / -1; }
-}
-@media (max-width: 500px) {
-  .cce-panel { --cce-inset: 12px; }
-  .cce-target-loading { min-block-size: 48rem; }
-  .cce-target.target-row { grid-template-columns: auto minmax(0, 1fr); }
-  .cce-target-tags { grid-column: 2; justify-content: start; }
-  .cce-target-tags .tag-list { justify-content: start; }
-}
+@media (max-width: 1090px) and (min-width: 861px), (max-width: 500px) { /* CCE 점검에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
+  .cce-catalog { min-block-size: 13.5rem; } /* CCE 점검의 min-block-size를 지정한다 */
+  .cce-catalog-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); } /* CCE 점검의 열 너비를 지정한다 */
+  .cce-catalog-controls button { grid-column: 1 / -1; } /* CCE 점검의 열 범위를 지정한다 */
+} /* CCE 점검 스타일 적용 범위를 닫는다 */
+@media (max-width: 500px) { /* CCE 점검에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
+  .cce-panel { --cce-inset: 12px; } /* CCE 점검의 --cce-inset을 지정한다 */
+  .cce-target-loading { min-block-size: 48rem; } /* CCE 점검의 min-block-size를 지정한다 */
+  .cce-target.target-row { grid-template-columns: auto minmax(0, 1fr); } /* CCE 점검의 열 너비를 지정한다 */
+  .cce-target-tags { grid-column: 2; justify-content: start; } /* CCE 점검의 열 범위, 주축 정렬을 지정한다 */
+  .cce-target-tags .tag-list { justify-content: start; } /* CCE 점검의 주축 정렬을 지정한다 */
+} /* CCE 점검 스타일 적용 범위를 닫는다 */

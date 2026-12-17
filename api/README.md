@@ -4,6 +4,14 @@ Albatross 관리 화면에 AWS 리소스, Prometheus 지표, Ansible 배포·점
 
 관리 화면까지 띄우려면 [팀 설치 가이드](../docs/operations/team-install.md)를 따릅니다. API만 확인하려면 아래 명령으로 시작합니다.
 
+## 코드를 찾을 때
+
+요청 경로는 `app/main.py`에 등록합니다. Terraform 실행 기록은 `app/terraform/controller.py`에서 요청을 받고 `repository.py`에서 PostgreSQL을 조회합니다. 계획 검증은 `plans.py`, 적용은 `apply.py`, 삭제는 `destroy.py`에서 처리합니다. 실행 잠금과 프로세스 관리는 `app/terraform_execution.py`에서 맡습니다.
+
+CCE 스크립트와 점검 대상은 각각 `app/audit/catalog.py`와 `targets.py`에서 확인하세요. 모의 장애의 AWS 요청은 `app/failover/provider.py`, 중지와 복구 판정은 `evidence.py`에 있습니다. 복구 정책과 접수 조건은 `app/recovery/service.py`에서 확인할 수 있습니다.
+
+구버전 관리 VM도 업데이트할 때 호스트 워커에 `app/ansible_workflow.py`를 복사합니다. 이 파일은 단독으로 불러올 수 있어야 하므로 배포와 복구 이력은 파일 안에서 클래스로 나눕니다.
+
 ## API만 실행하기
 
 Git과 Python 3.12 이상, `uv`를 준비하세요. 비공개 저장소를 내려받으려면 본인 GitHub 계정에 읽기 권한이 있어야 합니다. Linux나 WSL 터미널에서 실행하세요. 이미 `.env`가 있다면 복사 명령은 건너뛰세요.
@@ -51,7 +59,15 @@ V2 모니터링 서버를 새로 만들 때 승인한 계획에 `telegram_sync`�
 
 Terraform 통합 테스트는 Linux에서 Terraform과 Bubblewrap이 PATH에 있으면 임시 디렉터리에 격리 실행기를 띄웁니다. PostgreSQL이 필요한 테스트를 함께 실행하려면 운영과 분리된 DB의 DSN을 `ALBATROSS_TERRAFORM_TEST_DSN`으로 지정하세요.
 
+## 일반 Terraform 스택
+
+`GET /api/stacks/templates`는 `terraform/` 바로 아래에서 루트 모듈을 찾습니다. 별도 설정 파일이 없는 폴더는 `vpc_modes: ["terraform"]`으로 반환합니다. `POST /api/stacks`에 `vpc_mode: "terraform"`, `configuration_id`, `display_name`, `region`을 보내면 해당 폴더만 사용하는 스택과 빈 state를 만듭니다.
+
+일반 스택도 기존 `configuration-plans`와 `confirm`을 사용합니다. 승인할 때 Plan 만료와 state 변경 여부를 다시 확인합니다. `destroy`는 저장된 적용본을 사용합니다. [입력 파일과 실행 범위](../terraform/README.md#일반-terraform-폴더-실행)를 확인하세요.
+
 ## 운영 현황과 관측 API
+
+`GET /api/stacks/{stack_id}/expected-topology`의 `nginx_access`에는 스택의 EC2 ID별 HTTPS 주소가 들어갑니다. 공개 ALB를 쓰면 DNS 별칭과 인증서가 연결된 443 리스너, Web 대상 그룹과 EC2 등록을 대조합니다. 일반 스택에서 [서버별 주소](../terraform/README.md#nginx-접속-버튼)를 지정할 때는 `nginx_https_urls` 출력을 씁니다. API가 이 주소로 직접 요청을 보내지는 않습니다.
 
 `GET /api/stacks/{stack_id}/ansible/deployments?latest_only=true`는 서비스 상태와 최근 실행 한 건을 반환합니다. `previous_count`는 펼쳐 볼 수 있는 이전 실행 건수입니다. 전체 이력이 필요하면 `latest_only`를 빼세요. 최근 실행을 포함해 최대 20건을 받습니다.
 
@@ -76,6 +92,8 @@ DB를 선택하면 `workloads.db.primary`에 Writer의 `/primary` 상태 검사�
 `GET /api/stacks/{stack_id}/observed-incidents`로 최근 관측 기록을 읽습니다. `vpc_id`를 지정하면 해당 VPC로 좁혀집니다. 자세한 기준은 [장애 감지와 복구](../docs/operations/service-recovery.md)를 참고하세요.
 
 ## 서비스 복구 API
+
+서비스 복구 시연을 복구 작업과 연결할 때 워커의 중지 확인 결과와 시연 요청 시각을 함께 저장합니다. `GET /api/stacks/{stack_id}/recovery/runs`의 `evidence`에서 `service_stop_confirmed`와 `drill_requested_at`을 확인하세요. 이전 기록에는 두 필드가 없을 수 있습니다.
 
 로그인한 사용자는 `/api/stacks/{stack_id}/recovery`에서 대상과 이력을 조회합니다. 설정 변경과 실행 요청에는 동일 출처 검사를 적용합니다. 자동 감지는 운영 환경의 관리 API가 맡고 호스트 워커가 대상 한 대를 다시 검증한 뒤 작업을 실행합니다. [요청 경로와 복구 조건](../docs/operations/service-recovery.md)
 

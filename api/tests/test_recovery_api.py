@@ -13,6 +13,7 @@ from uuid import uuid4
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from app.recovery import service as recovery_service
 from app import auth, recovery_api, failover_demo as demo, failover_demo_recovery as monitors
 from botocore.exceptions import ClientError
 from app.ansible_workflow import DeploymentStore
@@ -63,11 +64,12 @@ class RecoveryApiTests(TestCase):
             "MGMT_ANSIBLE_WEB_STATE_DIR": str(root),
         }))
         self.enterContext(patch.object(auth, "session_is_active", return_value=True))
-        self.enterContext(patch.object(recovery_api, "selected_stack",
+        self.enterContext(patch.object(recovery_service, "selected_stack",
                                       side_effect=lambda stack_id: self.stack if stack_id == self.stack.stack_id else None))
-        self.enterContext(patch.object(recovery_api, "service_store", return_value=self.store))
+        self.enterContext(patch.object(recovery_service, "service_store", return_value=self.store))
         self.load_runner = self.enterContext(patch.object(recovery_api, "load_runner", return_value=self.runner))
-        self.enterContext(patch.object(recovery_api, "demo_active", return_value=False))
+        self.enterContext(patch.object(recovery_service, "load_runner", self.load_runner))
+        self.enterContext(patch.object(recovery_service, "demo_active", return_value=False))
         app = FastAPI()
         app.include_router(recovery_api.make_router(lambda _: self.ec2, self.monitoring, self.traffic))
         self.client = self.enterContext(TestClient(app))
@@ -116,7 +118,7 @@ class RecoveryApiTests(TestCase):
 
         policy = self.status().json()["policy"]
         self.expect(switch("automatic", "http://elsewhere"), 403)
-        with patch.object(recovery_api, "demo_active", return_value=True):
+        with patch.object(recovery_service, "demo_active", return_value=True):
             self.expect(switch("automatic"), 409)
         self.ec2.create_tags.assert_not_called()
         self.assertEqual(self.expect(switch("automatic"), 200)["server_mode"], "manual")
@@ -134,7 +136,7 @@ class RecoveryApiTests(TestCase):
         run = SimpleNamespace(stack_id="fixture", vpc_id=VPC, target=SimpleNamespace(id=OTHER),
                               manual_start=True, kind="ec2", outage_at=datetime.now(UTC), provider_id="fis",
                               run_id=uuid4())
-        with patch.object(recovery_api, "demo_active", return_value=True), patch.object(recovery_api, "DemoStore") as demos:
+        with patch.object(recovery_service, "demo_active", return_value=True), patch.object(recovery_service, "DemoStore") as demos:
             demos.return_value.active_for.return_value = run
             self.expect(self.submit(), 409)
             run.target.id = INSTANCE
@@ -151,8 +153,8 @@ class RecoveryApiTests(TestCase):
             self.assertEqual(accepted["evidence"]["drill_id"], str(run.run_id))
             self.expect(self.submit(key=key, demo_id=str(uuid4())), 409)
             self.expect(self.submit(), 409)
-            with patch.object(demo, "selected_stack", return_value=self.stack), patch.object(
-                    demo, "service_store", return_value=self.store):
+            with patch("app.failover.evidence.selected_stack", return_value=self.stack), patch(
+                    "app.failover.evidence.service_store", return_value=self.store):
                 linked = demo.with_manual_request(self.manual_run(run.outage_at, run.run_id))
                 self.assertEqual(linked.restore_requested_at.isoformat(), accepted["created_at"])
                 self.assertIsNone(demo.with_manual_request(self.manual_run(run.outage_at)).restore_requested_at)
@@ -169,7 +171,7 @@ class RecoveryApiTests(TestCase):
     def test_expired_or_changed_demo_cannot_fall_back_to_an_unlinked_start(self):
         run = self.manual_run(datetime.now(UTC) - timedelta(minutes=16))
         self.expect(self.submit(demo_id=str(run.run_id)), 409)
-        with patch.object(recovery_api, "demo_active", return_value=True), patch.object(recovery_api, "DemoStore") as demos:
+        with patch.object(recovery_service, "demo_active", return_value=True), patch.object(recovery_service, "DemoStore") as demos:
             demos.return_value.active_for.return_value = run
             self.assertIsNone(self.status().json()["action"])
             self.expect(self.submit(demo_id=str(run.run_id)), 409)
@@ -305,7 +307,7 @@ class RecoveryApiTests(TestCase):
             self.ec2.describe_instance_status.return_value = checks(instance)
             self.expect(self.set_policy(0, instance=instance), 200)
             self.assertEqual(self.status(instance).json()["reason"], "already_healthy")
-            self.assertEqual(recovery_api.evidence_for(self.stack, instance, role, self.monitoring, self.traffic),
+            self.assertEqual(recovery_service.evidence_for(self.stack, instance, role, self.monitoring, self.traffic),
                              ("healthy", [], 1234.0))
             states[instance] = "unhealthy"
             self.assertEqual(self.status(instance).json()["action"], "start_patroni")
@@ -354,7 +356,7 @@ class RecoveryApiTests(TestCase):
         self.store.drill_result(claimed["run_id"], "service_down", "waiting", incident=datetime.now(UTC).isoformat())
         row.state = "unhealthy"
         def poll(previous):
-            return recovery_api.poll_automatic_recovery(previous, lambda _: self.ec2, self.monitoring, self.traffic)
+            return recovery_service.poll_automatic_recovery(previous, lambda _: self.ec2, self.monitoring, self.traffic)
         samples = poll(poll({}))
         self.assertFalse(self.status().json()["runs"])
         row.sample_at += 10
@@ -566,7 +568,7 @@ class RecoveryApiTests(TestCase):
         self.assertEqual(self.store.claim_drill("fixture")["run_id"], job["run_id"])
         self.assertIsNone(self.store.claim_drill("fixture"))
         at = datetime.now(UTC).isoformat()
-        self.store.drill_result(job["run_id"], "service_down", "waiting", incident=at)
+        self.store.drill_result(job["run_id"], "service_down", "waiting", sample={"at": at, "service": False}, incident=at)
         self.assertTrue(self.store.recovery_busy("fixture", waiting_vpc=VPC))
         self.assertFalse(self.store.recovery_busy("fixture"))
         self.service_failure("api", "unhealthy")
@@ -575,6 +577,9 @@ class RecoveryApiTests(TestCase):
         self.assertEqual(result["evidence"]["origin"], "simulation")
         self.assertEqual(result["evidence"]["incident_at"], at)
         self.assertEqual(result["evidence"]["drill_id"], job["run_id"])
+        self.assertEqual(result["evidence"]["drill_requested_at"], job["created_at"])
+        self.assertIs(result["evidence"]["service_stop_confirmed"], True)
+        self.assertNotIn("samples", result["evidence"])
         self.store.claim_recovery("fixture")
         for _ in range(2):
             self.store.record_recovery(result["run_id"], "service_recovered", "succeeded")
@@ -589,7 +594,7 @@ class RecoveryApiTests(TestCase):
         self.store.drill_result(job["run_id"], "service_down", "waiting", incident=datetime.now(UTC).isoformat())
         self.service_failure("web", "unhealthy")
         def poll(previous):
-            return recovery_api.poll_automatic_recovery(previous, lambda _: self.ec2, self.monitoring, self.traffic)
+            return recovery_service.poll_automatic_recovery(previous, lambda _: self.ec2, self.monitoring, self.traffic)
         previous = poll({})
         self.assertFalse(self.store.claim_recovery("fixture"))
         self.monitoring.return_value.services[0].sample_at += 15
@@ -597,6 +602,7 @@ class RecoveryApiTests(TestCase):
         run = self.store.claim_recovery("fixture")
         self.assertEqual(run["trigger_kind"], "automatic")
         self.assertEqual(json.loads(run["evidence"])["drill_id"], job["run_id"])
+        self.assertIs(json.loads(run["evidence"])["service_stop_confirmed"], False)
         self.store.record_recovery(run["run_id"], "service_recovered", "succeeded")
         self.assertEqual(self.store.restart_counts("fixture", VPC, INSTANCE)["automatic"], 1)
 
@@ -650,7 +656,7 @@ class RecoveryApiTests(TestCase):
     def test_auto_recovery_requires_consecutive_failures_and_a_compatible_worker(self):
         self.service_failure("web", "unhealthy")
         self.expect(self.set_policy(0), 200)
-        poll = lambda previous: recovery_api.poll_automatic_recovery(previous, lambda _: self.ec2, self.monitoring, self.traffic)
+        poll = lambda previous: recovery_service.poll_automatic_recovery(previous, lambda _: self.ec2, self.monitoring, self.traffic)
         self.assertEqual(poll({}), {})
         self.store.recovery_heartbeat(["fixture"], automatic=True)
         self.ec2.describe_instances.return_value = aws_instance(state="running", tags={"Name": "web-a"})
@@ -677,7 +683,7 @@ class RecoveryApiTests(TestCase):
         self.store.recovery_heartbeat(["fixture"], automatic=True)
         self.service_failure("api", "healthy")
         self.expect(self.set_policy(0), 200)
-        poll = lambda previous: recovery_api.poll_automatic_recovery(previous, lambda _: self.ec2, self.monitoring, self.traffic)
+        poll = lambda previous: recovery_service.poll_automatic_recovery(previous, lambda _: self.ec2, self.monitoring, self.traffic)
         self.assertEqual(poll(poll({})), {})
         self.assertEqual(self.store.recent_recovery("fixture"), [])
         self.service_failure("api", "unhealthy")
@@ -692,7 +698,7 @@ class RecoveryApiTests(TestCase):
         self.service_failure("web", "unhealthy")
         self.expect(self.set_policy(0), 200)
         def poll(previous):
-            return recovery_api.poll_automatic_recovery(previous, lambda _: self.ec2, self.monitoring, self.traffic)
+            return recovery_service.poll_automatic_recovery(previous, lambda _: self.ec2, self.monitoring, self.traffic)
 
         previous = poll({})
         service = self.monitoring.return_value.services[0]
@@ -715,7 +721,7 @@ class RecoveryApiTests(TestCase):
         self.service_failure("web", "unhealthy")
         self.expect(self.set_policy(0), 200)
         def poll(previous):
-            return recovery_api.poll_automatic_recovery(previous, lambda _: self.ec2, self.monitoring, self.traffic)
+            return recovery_service.poll_automatic_recovery(previous, lambda _: self.ec2, self.monitoring, self.traffic)
 
         first = poll({})
         service = self.monitoring.return_value.services[0]
@@ -763,10 +769,10 @@ class RecoveryApiTests(TestCase):
         self.service_failure("web", "unhealthy")
         self.store.recovery_heartbeat(["fixture"], automatic=True)
         self.expect(self.set_policy(0), 200)
-        with patch.object(recovery_api, "demo_active", return_value=True):
+        with patch.object(recovery_service, "demo_active", return_value=True):
             self.assertEqual(self.expect(self.status(), 200)["reason"], "failover_demo_busy")
             self.expect(self.submit("restart_nginx"), 409)
-            poll = recovery_api.poll_automatic_recovery
+            poll = recovery_service.poll_automatic_recovery
             self.assertEqual(poll({}, lambda _: self.ec2, self.monitoring, self.traffic), {})
             self.assertEqual(self.store.recent_recovery("fixture"), [])
 

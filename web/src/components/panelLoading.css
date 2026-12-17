@@ -1,17 +1,17 @@
-.panel-loading-rows { display: grid; gap: 7px; }
-.panel-loading-row {
-  display: grid;
-  align-content: center;
-  gap: 6px;
-  min-block-size: 46px;
-  padding: 8px 10px;
-  background: var(--surface-soft);
-  border: 1px solid var(--light-line);
-  border-radius: 8px;
-}
-.panel-loading-row i { inline-size: 54%; block-size: 8px; background: var(--raised); border-radius: 6px; }
-.panel-loading-row i + i { inline-size: 32%; block-size: 6px; }
-@media (prefers-reduced-motion: no-preference) {
-  .panel-loading-row i { animation: panel-loading-pulse 1.25s ease-in-out infinite alternate; }
-  @keyframes panel-loading-pulse { from { opacity: .45; } to { opacity: 1; } }
-}
+.panel-loading-rows { display: grid; gap: 7px; } /* 로딩 영역의 배치 방식, 항목 간격을 지정한다 */
+.panel-loading-row { /* 로딩 영역에서 같은 스타일을 적용할 요소를 묶는다 */
+  display: grid; /* 로딩 영역의 배치 방식을 지정한다 */
+  align-content: center; /* 로딩 영역의 여러 줄의 정렬을 지정한다 */
+  gap: 6px; /* 로딩 영역의 항목 간격을 지정한다 */
+  min-block-size: 46px; /* 로딩 영역의 min-block-size를 지정한다 */
+  padding: 8px 10px; /* 로딩 영역의 안쪽 여백을 지정한다 */
+  background: var(--surface-soft); /* 로딩 영역의 배경을 지정한다 */
+  border: 1px solid var(--light-line); /* 로딩 영역의 테두리를 지정한다 */
+  border-radius: 8px; /* 로딩 영역의 모서리 반경을 지정한다 */
+} /* 로딩 영역 스타일 적용 범위를 닫는다 */
+.panel-loading-row i { inline-size: 54%; block-size: 8px; background: var(--raised); border-radius: 6px; } /* 로딩 영역의 글 방향 크기, 블록 방향 크기, 2가지 추가 속성을 지정한다 */
+.panel-loading-row i + i { inline-size: 32%; block-size: 6px; } /* 로딩 영역의 글 방향 크기, 블록 방향 크기를 지정한다 */
+@media (prefers-reduced-motion: no-preference) { /* 로딩 영역에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
+  .panel-loading-row i { animation: panel-loading-pulse 1.25s ease-in-out infinite alternate; } /* 로딩 영역의 애니메이션을 지정한다 */
+  @keyframes panel-loading-pulse { from { opacity: .45; } to { opacity: 1; } } /* panel-loading-pulse 애니메이션의 구간을 정의한다 */
+} /* 로딩 영역 스타일 적용 범위를 닫는다 */

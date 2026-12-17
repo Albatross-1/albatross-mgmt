@@ -41,8 +41,8 @@ class StackRegistrationTests(TestCase):
             source = catalog / name
             source.mkdir(parents=True)
             (source / "main.tf").touch()
-            if name.startswith("existing"):
-                (source / "albatross-stack.json").write_text('{"vpc_modes":["existing"]}')
+            mode = "existing" if name.startswith("existing") else "new"
+            (source / "albatross-stack.json").write_text(json.dumps({"vpc_modes": [mode]}))
         self.enterContext(patch.dict(os.environ, {
             "MGMT_ENV": "prod", "MGMT_AUTH_ORIGIN": ORIGIN, "AWS_REGION": REGION,
             "HOME": str(self.root),

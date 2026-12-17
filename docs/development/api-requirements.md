@@ -21,11 +21,11 @@ Ansible 배포 목록은 요청마다 한 번 읽는다. 실행 직전에는 스
 | `GET /api/aws/resources/summary` | 등록 리전별로 관리 계정의 VPC·서브넷·EC2·NAT·ELBv2 개수를 반환한다. |
 | `GET /api/aws/free-tier-usage`, `POST /api/aws/free-tier-usage/refresh` | 현재 청구월의 무료 한도 사용량과 선택적 Free Tier 크레딧 잔액을 읽고 운영자의 명시적 요청으로만 갱신한다. |
 | `GET /api/stacks/{stack_id}/console/stream` | 운영 배포 화면 하단의 읽기 전용 콘솔에 기존 실행의 시작·종료와 공개 가능한 콘솔 출력을 SSE로 제공한다. |
-| `GET /api/stacks/{stack_id}/expected-topology` | 공개용 Terraform 기대 구성과 논리 키·AWS ID 매핑을 반환한다. |
+| `GET /api/stacks/{stack_id}/expected-topology` | 공개용 Terraform 기대 구성과 논리 키·AWS ID 매핑을 반환한다. 검증한 state에서 공개 HTTPS 주소를 연결할 수 있으면 `nginx_access`에 EC2 ID별 `url`과 해당하는 `edge_arn`, `group_arn`, `vpc_id`를 담는다. 민감 출력과 정적 기대 구성의 주소는 제외한다. |
 | `GET /api/stacks/{stack_id}/database-backup` | 검증한 Terraform 상태로 스택 VPC와 백업 대상 버킷을 확인한다. S3 매니페스트의 원본 EC2·프로젝트·백업 ID와 실제 덤프 크기가 일치하면 최신 백업 시각과 원본 EC2를 제공한다. 등록된 타이머 관측이 같은 VPC와 운영 DB EC2에 속하면 `schedule`도 제공한다. 미구성·백업 없음·조회 불가를 구분한다. |
 | `GET /api/stacks/{stack_id}/terraform/runs`, `GET /api/stacks/{stack_id}/terraform/runs/{run_id}` | 관리 DB에 적재한 Terraform 실행과 순서가 보존된 이벤트를 조회한다. |
 | `GET`, `PUT /api/stacks/{stack_id}/terraform/source` | 같은 구성 목록의 VM 작업 트리에서 Terraform 원문을 조회하고 생성 또는 저장한다. |
-| `POST /api/stacks/{stack_id}/terraform/destroy` | 등록 DB 백업 S3를 보존하며 별도 계획·승인 없이 나머지 관리 리소스의 삭제를 예약한다. Patroni 스택은 삭제 직전에 DB를 S3에 백업한다. DB가 모두 꺼져 있으면 중지 시점 백업을 확인해 사용하고, 확인된 백업이 없으면 삭제하지 않는다. |
+| `POST /api/stacks/{stack_id}/terraform/destroy` | 일반 Terraform은 마지막 적용본으로 해당 state의 리소스를 삭제한다. Albatross 구성은 등록 DB 백업 S3를 보존하며 별도 계획·승인 없이 나머지 관리 리소스의 삭제를 예약한다. Patroni 스택은 삭제 직전에 DB를 S3에 백업한다. DB가 모두 꺼져 있으면 중지 시점 백업을 확인해 사용하고, 확인된 백업이 없으면 삭제하지 않는다. |
 | `GET /api/stacks/{stack_id}/terraform/variables`, `POST .../plans`, `GET .../plans/{plan_id}`, `POST .../plans/{plan_id}/confirm` | 허용 변수 값을 편집하고 서버가 저장한 계획을 검토·승인한다. |
 | `GET /api/stacks/{stack_id}/service-logs?service=web\|api\|db\|proxy` | 인증된 운영자가 등록 스택의 서비스별 로그 스냅샷을 조회한다. |
 | `GET /api/stacks/{stack_id}/request-activity` | 선택한 VPC에서 Web·FastAPI 노드별로 최근 5분 요청 건수와 마지막 응답 상태를 조회한다. |
@@ -55,6 +55,7 @@ Ansible 배포 목록은 요청마다 한 번 읽는다. 실행 직전에는 스
 - AWS에 연결한 운영 세션은 `GET /api/stacks/vpc-regions`, `GET /api/stacks/vpcs?region=…`, `GET /api/stacks/templates`를 호출한다. VPC 후보는 ID, 이름, CIDR, 등록 여부를 포함한다. 조회 오류와 정상 빈 목록을 구분한다.
 - 동일 출처 `POST /api/stacks`는 `display_name`, `region`, `vpc_mode` 및 모드에 따른 `configuration_id`·`vpc_id`를 받아 등록하고 201로 요약을 반환한다. `PATCH /api/stacks/{stack_id}`는 `display_name` 또는 관측 전용 VPC의 호환 `configuration_id`를 받는다. 요약에 `vpc_mode`, `configuration_id`, `terraform_available`을 제공한다. 이미 연결된 VPC나 호환되지 않는 구성은 409다.
 - VPC 카드에서 설정을 저장할 때는 해당 카드의 `stack_id`로 요청한다. 표시 이름과 허용된 구성 연결을 한 요청으로 저장할 수 있다. 이름만 바꾸면 카드의 `display_name`만 갱신한다. Terraform state, AWS Project·VPC ID, Ansible 대상 및 S3 백업 연결은 같은 식별자를 사용한다. 저장 응답은 해당 스택을 가리키며 프런트는 목록을 다시 읽고 열어 둔 VPC 선택을 유지한다.
+- 일반 Terraform 스택은 `vpc_mode=terraform`과 등록한 폴더 ID를 사용한다. `vpc_id` 없이 등록하고 `GET /api/stacks/vpc-regions?terraform_only=true`는 SDK의 로컬 리전 목록을 반환한다. 일반 구성에는 VPC 태그와 Albatross 입력을 강제하지 않는다. 다른 폴더와 state를 공유하지 않으며 승인한 Plan과 스택 잠금, 격리 실행기는 VPC 스택과 동일하게 사용한다. 적용 직후와 부분 실패 시 저장한 구성으로 삭제한다.
 - 기존 VPC의 관측용 연결은 AWS 조회만 한다. 호환 구성에는 운영자가 `albatross-stack.json`의 `vpc_modes`에 `existing`을 표시한다. 웹 등록 스택은 별도 state를 사용한다. 구성은 `project`와 `aws_region`을 받고 기존 VPC 구성은 `existing_vpc_id`를 추가로 받는다. 기존 VPC와 주요 기본 리소스의 관리·삭제는 차단한다.
 - 기존 VPC 등록과 웹 스택 목록 조회에서 AWS의 VPC ID·소유 계정·리전·Project와 작업 폴더의 state를 대조한다. 일치하는 승인 경로가 하나이고 이전 웹 state가 비어 있을 때 원본 lineage를 같은 스택 ID에 연결한다. `configuration_id=worktree`의 계획·파일 조회는 연결한 원본 폴더를 사용하고, 계획과 승인 실행 시 스코프를 다시 검사한다. 후보가 중복되면 자동 연결하지 않으며 이 경로에서 웹 전체 삭제 권한을 부여하지 않는다.
 - 홈 리소스 요약은 등록 리전에서 계정 단위로 EC2·ELBv2 Describe만 사용한다. 리전별 응답은 60초 동안 재사용하고, 조회 실패를 0건으로 표시하지 않는다.
@@ -174,6 +175,8 @@ Ansible 배포 목록은 요청마다 한 번 읽는다. 실행 직전에는 스
 
 ## 사고와 복구 판정
 
+- 서비스 복구 시연과 연결한 실행은 `evidence`에 `drill_id`, `incident_at`, `origin=simulation`과 함께 요청 시각 `drill_requested_at`을 저장한다. 워커가 기록한 같은 중지 시각의 표본에 `service=false`가 있어야 `service_stop_confirmed`가 참이다. 이 값은 EC2 중지, 부하 점검, 일반 장애의 근거로 사용하지 않는다. 이전 버전은 두 필드를 생략할 수 있다.
+
 - 종료·중지 감지, 복원 시작과 검증, DNS 전환, 앱 정상화를 같은 사고에 기록한다. 최종 앱 정상화는 전환 이후 FastAPI 요청이 실제 복구 DB를 읽은 증거에 근거한다.
 - 실제 복구 시간은 장애 시각에서 앱 정상화까지 계산한다. 장애 시각이 확인되지 않은 경우 감지 시각을 시작점으로 쓴다.
 - 백업 기준 손실 추정치는 복구에 사용한 백업 시각에서 장애 또는 감지 시각까지의 차이다. 목표 RTO와 RPO는 사고 생성 시 저장된 설정값을 응답에 포함한다.
@@ -185,7 +188,6 @@ Ansible 배포 목록은 요청마다 한 번 읽는다. 실행 직전에는 스
 - `prod`는 AWS, Prometheus, 실제 등록 인벤토리와 운영 관리 DB 기록을 읽는다. 연결·권한·등록 오류가 생겼을 때 프런트가 대기 또는 오류를 구체적으로 표시할 수 있어야 한다.
 - 같은 이름의 새 EC2, 수집기 단절, 재점검 전후, 잘못된 복구 대상 ID, 전환 이전 DB 응답으로 각각 확인한다. 등록 ID가 바뀐 경우 이전 판정이 묶이지 않고 전환 이후 증거를 확인했을 때 사고가 정상화로 끝나야 한다.
 - 배포와 복원 중 같은 실행 ID에서 관측 이벤트가 늘어나는지 확인한다. 두 OS 프로젝트의 VPC, 동일 VPC의 여러 실행, 진행 파일이 없는 VPC를 조회해 범위를 검증한다. 복원 진행 성공 뒤에도 DNS와 앱 검증이 기존 API의 증거에 따라 갱신되어야 한다.
-- AWS 비용 실데이터 연동의 완료 기준은 지정한 계정·기간의 서비스별 집계를 조회 권한으로 받아 출처, 집계일과 함께 반환하는 것이다. 개발 비용 표는 시드 데이터를 사용한다.
 
 실행과 요청 예시는 [README](../../api/README.md), CCE 작업 인터페이스는 [audit_api.py](../../api/app/audit_api.py), 사고 시각 계산과 저장은 [incidents.py](../../api/app/incidents.py)에 있다.
 

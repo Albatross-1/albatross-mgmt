@@ -173,7 +173,7 @@ python3 /path/to/albatross-mgmt/api/app/deployment_console.py --directory "$CONS
 
 | 메서드 | 경로 | 반환 내용 |
 | --- | --- | --- |
-| GET | `/api/demo/environment` | 데모 구성도, 노드, 서비스, CCE 기준과 예시 비용 |
+| GET | `/api/demo/environment` | 데모 구성도, 노드, 서비스, CCE 기준 |
 | GET | `/api/demo/metrics/{node_id}` | 선택한 데모 노드의 지표 시계열 |
 
 두 경로는 `dev`에서 열립니다. 등록되지 않은 데모 노드의 지표는 `404`, DB 접속 또는 시드 오류는 `503`, 운영 환경의 데모 요청은 `409`를 반환합니다.

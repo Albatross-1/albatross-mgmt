@@ -26,6 +26,15 @@ test('only sustained high load suggests overload and EC2 termination is never at
   assert.match(describe(stopped).state, /재구성/)
 })
 
+test('a failed service probe is not evidence of a process exit or simulated stop', () => {
+  const down = { ...incident, signal: 'FastAPI', role: 'api', events: [{ ...event, code: 'down', source: 'Telegraf' }] }
+  const result = Object.fromEntries(observedRows(down))
+  assert.match(result['중단 원인'], /원인 미확정/)
+  assert.doesNotMatch(result['중단 원인'], /모의|과부하|강제 종료/)
+  assert.equal(describe({ ...down, category: 'planned' }).cause, undefined)
+  assert.equal(describe({ ...down, category: 'telemetry' }).cause, undefined)
+})
+
 test('stale stack or VPC responses cannot leak into selected records', () => {
   const result = { stack_id: 'lab', vpc_id: incident.vpc_id, records: [incident] }
   assert.ok(validHistory(result, 'lab', incident.vpc_id))

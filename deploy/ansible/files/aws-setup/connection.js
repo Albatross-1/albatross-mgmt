@@ -18,7 +18,7 @@ export async function request(path = "", payload) {
 }
 
 export function returnPath(value) {
-  return value && /^\/(?:\?[^#]*)?#(?:home|costs|overview)$/.test(value) ? value : "/";
+  return value && /^\/(?:\?[^#]*)?#(?:home|overview)$/.test(value) ? value : "/";
 }
 
 export const popupKey = "albatross.aws.popup";

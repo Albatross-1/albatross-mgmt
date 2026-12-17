@@ -1,0 +1,14 @@
+# 일반 Terraform 폴더에 nginx-https.tf로 복사하세요.
+# EC2 리소스 이름이 다르면 aws_instance.my_ec2를 바꾸세요.
+variable "nginx_https_urls" {
+  type        = list(string)
+  description = "EC2 순서에 맞춘 공개 HTTPS 주소 목록. 접속 버튼을 생략할 자리는 빈 문자열로 둡니다."
+  default     = []
+}
+
+output "nginx_https_urls" {
+  value = {
+    for i, node in flatten([aws_instance.my_ec2]) :
+    node.id => var.nginx_https_urls[i] if i < length(var.nginx_https_urls)
+  }
+}
