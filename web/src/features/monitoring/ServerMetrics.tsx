@@ -3,6 +3,8 @@ import type { MetricsLoader, MetricsSnapshot, ProcessMetric } from '../../observ
 import { formatMetric } from './metricFormat' /* 서버 지표에 필요한 metricFormat 모듈을 불러온다 */
 import { startPolling } from '../../observations/polling' /* 서버 지표에 필요한 polling 모듈을 불러온다 */
 import { ResourceMark } from '../../components/visuals' /* 서버 지표에 필요한 visuals 모듈을 불러온다 */
+import { IntervalBadge } from './IntervalBadge'
+import type { MonitoringIntervals } from './monitoringIntervals'
 import { monitoringStatus } from './monitoringStatus' /* 서버 지표에 필요한 monitoringStatus 모듈을 불러온다 */
 import type { ResourceStatus } from '../../components/visuals' /* visuals에서 타입 정보만 가져온다 */
 
@@ -24,7 +26,8 @@ function formatProcessMetric({ latest, unit }: ProcessMetric) { /* 서버 지표
     ? formatMetric(Number((latest / 2 ** 20).toFixed(2)), 'MiB') : formatMetric(latest, unit) /* 서버 지표 조건이 참일 때 사용할 값을 정한다 */
 } /* formatProcessMetric의 처리 범위를 닫는다 */
 
-export function ServerMetrics({ nodeId, load, refreshMs, paused, availabilityZone, monitoringNode, collectorStatus }: { /* 서버 지표의 ServerMetrics을 화면에 구성한다 */
+export function ServerMetrics({ nodeId, load, refreshMs, paused, availabilityZone, monitoringNode, collectorStatus, intervals }: {
+  intervals?: MonitoringIntervals /* 서버 지표의 ServerMetrics을 화면에 구성한다 */
   collectorStatus?: ResourceStatus /* 선택한 서버에서 실제로 확인한 수집기 상태만 받는다 */
   nodeId: string; load: MetricsLoader; refreshMs?: number; paused?: boolean; availabilityZone?: string | null; monitoringNode?: boolean /* 노드 ID 항목에 대응하는 값을 지정한다 */
 }) { /* ServerMetrics의 처리 단계를 마친다 */
@@ -55,7 +58,7 @@ export function ServerMetrics({ nodeId, load, refreshMs, paused, availabilityZon
     ? { ...monitoringStatus.not_monitored, label: '호스트 지표 수집 대상 아님' } : state && monitoringStatus[state] /* 서버 지표 조건이 참일 때 사용할 값을 정한다 */
   return <section className="console-node-metrics" aria-label="선택한 서버 지표">{/* 서버 지표 구역을 배치한다 */}
     <header className="inspector-metric-heading">{/* 지표 제목과 수집기 상태를 한 줄에 배치한다 */}
-      <h3>{monitoringNode ? '호스트 지표' : '서버 지표'}{availabilityZone && <code className="console-metric-zone">{availabilityZone}</code>}</h3>{/* 지표가 수집된 가용 영역을 표시한다 */}
+      <h3>{monitoringNode ? '호스트 지표' : '서버 지표'}<IntervalBadge kind="metrics" intervals={intervals} />{availabilityZone && <code className="console-metric-zone">{availabilityZone}</code>}</h3>{/* 지표가 수집된 가용 영역을 표시한다 */}
       {collectorStatus && <span className="inspector-collector">지표 수집기<ResourceMark status={collectorStatus} /></span>}{/* 차트에 값이 남아 있어도 실제 응답 상태를 표시한다 */}
     </header>{/* 차트가 로드되기 전에도 수집기 상태를 확인할 수 있다 */}
     {paused ? <p className="console-inline-empty">수집된 지표 없음</p> /* 표시 조건에 맞는 서버 지표 내용만 렌더링한다 */

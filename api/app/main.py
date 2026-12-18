@@ -33,6 +33,7 @@ from .console_releases import router as console_release_router  # console_releas
 from .aws_resource_summary import ResourceSummary, region_summary, resource_regions  # aws_resource_summary에서 ResourceSummary 등 3개 이름을 가져온다
 from .compatibility.standalone import legacy_probe_settings  # compatibility.standalone에서 legacy_probe_settings을 가져온다
 from .core.aws_errors import aws_read_errors  # core.aws_errors에서 aws_read_errors을 가져온다
+from .observations.monitoring_intervals import applied_monitoring_intervals
 from .core.http import error, mode  # core.http에서 error, mode를 가져온다
 from .database_backup import DatabaseBackup, read_database_backup  # database_backup에서 DatabaseBackup, read_database_backup을 가져온다
 from .demo_data import DemoDataUnavailable, read_demo_data  # demo_data에서 DemoDataUnavailable, read_demo_data를 가져온다
@@ -470,6 +471,7 @@ def aws_inventory(response: Response, stack: StackSelection) -> AwsInventory:  #
     response.headers["Cache-Control"] = "no-store"  # 사용자별 응답을 브라우저와 프록시 캐시에 남기지 않는다
     if stack:  # 스택 조건에 따라 관리 API 처리를 나눈다
         inventory.stack_id = stack.stack_id  # 관리 API의 inventory.stack_id를 정한다
+        inventory.monitoring_intervals = applied_monitoring_intervals(stack)  # 인벤토리와 함께 최신 적용본을 읽는다.
         inventory.database_endpoint = stack.database_endpoint  # 관리 API의 inventory.database_endpoint을 정한다
     return inventory  # 인벤토리를 호출부에 반환한다
 

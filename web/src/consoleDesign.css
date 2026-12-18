@@ -471,6 +471,27 @@ html:has(.console-overview) { scrollbar-gutter: stable; } /* 관리 콘솔의 ht
   border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft); color: var(--ink); /* 관리 콘솔의 테두리, 모서리 반경, 2가지 추가 속성을 지정한다 */
   font: .82rem/1.55 var(--mono); tab-size: 2; /* 관리 콘솔의 글꼴, tab-size를 지정한다 */
 } /* 관리 콘솔 스타일 적용 범위를 닫는다 */
+.console-source-files summary[aria-current="true"] { border-color: var(--blue-border); background: var(--blue-bg); }
+.console-source-empty { display: block; padding: 6px 8px 6px 24px; font-size: .8rem; }
+.console-source-folder-info { display: grid; gap: 8px; justify-items: center; padding-block: 32px; text-align: center; }
+.console-source-folder-info svg { color: var(--blue); }
+.console-source-location { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.console-source-location label { display: grid; align-content: start; gap: 4px; min-inline-size: 0; font-weight: 600; }
+.console-source-location :is(select, input) { block-size: 44px; }
+.console-source-editor p { font-size: .82rem; line-height: 1.6; }
+.console-source-hint { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; font-size: .82rem; }
+.console-source-hint summary { cursor: pointer; color: var(--blue); }
+.console-source-hint details[open] { flex-basis: 100%; }
+.console-source-editor .console-source-location ~ textarea {
+  min-block-size: 144px; block-size: max(144px, calc(var(--source-pane-height) - 124px));
+}
+.console-source-toolbar > [role="status"] { min-inline-size: 0; overflow-wrap: anywhere; }
+.console-source-toolbar .inventory-actions { flex-wrap: wrap; margin-inline-start: auto; }
+.console-source-workspace { min-block-size: var(--source-pane-height); }
+@container (max-width: 720px) {
+  .console-source-location { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .console-source-editor .console-source-location ~ textarea { block-size: max(144px, calc(var(--source-pane-height) - 224px)); }
+}
 .console-source-editor textarea { min-block-size: 240px; block-size: var(--source-pane-height); resize: vertical; } /* 관리 콘솔의 min-block-size, 블록 방향 크기, resize를 지정한다 */
 @container (max-width: 540px) { /* 관리 콘솔에서 같은 스타일을 적용할 요소를 묶는다 */
   .console-source-header, .console-source-body { padding-inline: 12px; } /* 관리 콘솔의 padding-inline를 지정한다 */
@@ -606,3 +627,17 @@ html:has(.console-overview) { scrollbar-gutter: stable; } /* 관리 콘솔의 ht
   .flow-nodes { grid-template-columns: minmax(0, 1fr); } /* 관리 콘솔의 열 너비를 지정한다 */
   .console-terraform-steps li > svg { display: none; } /* 관리 콘솔의 배치 방식을 지정한다 */
 } /* 관리 콘솔 스타일 적용 범위를 닫는다 */
+
+/* 서버 지표와 Loki 로그에 적용된 수집·전송 주기 */
+.monitoring-interval {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: .75rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.console-service-log-heading h3 .monitoring-interval,
+.console-service-log-dialog-header h2 .monitoring-interval { margin-inline-start: 8px; }

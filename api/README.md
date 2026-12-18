@@ -65,6 +65,8 @@ Terraform 통합 테스트는 Linux에서 PATH에 Terraform이 있으면 임시 
 
 ## 일반 Terraform 스택
 
+`GET /api/stacks/{stack_id}/terraform/source?configuration_id=...`는 선택한 구성의 `directories`와 `files`를 돌려줍니다. 같은 경로의 `PUT`에 `configuration_id`, `path`, `content`, `create`를 보내면 원본을 저장합니다. 빈 폴더를 만들 때만 `kind`를 `directory`, `create`를 `true`, `content`를 빈 문자열로 보내세요. 상위 폴더는 미리 만들어야 합니다. 첫 Plan 전에도 해당 스택에서 고를 수 있는 구성을 편집할 수 있습니다. 저장만으로 스택에 폴더를 연결하거나 Terraform을 실행하지 않습니다.
+
 새 화면은 `POST /api/stacks`에 `display_name`과 `region`만 보냅니다. 서버는 스택 ID와 빈 state를 만들고 `vpc_mode`를 `pending`으로 저장합니다. **인프라 구성**을 열면 `GET /api/stacks/{stack_id}/terraform/configurations`에서 선택 가능한 폴더를 읽습니다. 계획을 다시 만들면 이전 계획은 만료됩니다. 첫 계획을 승인할 때 폴더를 연결하고 같은 state를 사용합니다.
 
 `GET /api/stacks/templates`는 `terraform/` 바로 아래에서 루트 모듈을 찾습니다. 별도 설정 파일이 없는 폴더는 `vpc_modes: ["terraform"]`으로 반환합니다. 기존 클라이언트에서 `POST /api/stacks`에 `vpc_mode: "terraform"`, `configuration_id`, `display_name`, `region`을 보내면 해당 폴더만 사용하는 스택과 빈 state를 만듭니다.
@@ -124,3 +126,7 @@ DB를 선택하면 `workloads.db.primary`에 Writer의 `/primary` 상태 검사�
 `GET /api/management/releases`는 이 VM의 호스트 워커가 확인한 팀 릴리스 최대 20건을 최신순으로 반환합니다. [조회 기준](../docs/operations/api.md#관리-콘솔-업데이트-이력)
 
 Web·API·이중화 DB의 서버 자동 복구는 `PUT /api/stacks/{stack_id}/recovery/targets/{instance_id}/server-policy`로 설정합니다. 서비스 복구 시연과 부하 점검은 `/recovery/drills`로 요청합니다. 서버 복구 시연은 `/failover-demo`로 요청합니다. 수동 시작이 가능한 시연에서는 대상 조회가 `manual_demo_id`와 `manual_until`을 반환합니다. `POST /recovery/runs`에 `demo_id`를 함께 보내면 시연이 바뀌거나 종료됐을 때 요청을 거절합니다. 복구 대상 조회의 `counts`는 서비스, `server_counts`는 EC2의 자동·수동 성공 횟수입니다. 점검 중에도 긴급 중지 요청을 받을 수 있습니다. [실행 조건과 기록](../docs/operations/service-recovery.md#복구-시연과-부하-점검)
+
+### 서버 지표와 Loki 로그의 주기
+
+`GET /api/inventory/aws`는 선택한 스택의 `monitoring_intervals`를 함께 반환합니다. `collection`은 Telegraf의 수집 주기, `loki_flush`는 Loki 전송 주기, `prometheus_scrape`는 Prometheus가 Telegraf를 읽는 주기입니다. 마지막 Apply가 남긴 설정 사본을 읽으므로 편집하거나 Plan만 만든 값은 표시되지 않습니다. EC2 안에서 직접 바꾼 값은 이 사본에 반영되지 않습니다.

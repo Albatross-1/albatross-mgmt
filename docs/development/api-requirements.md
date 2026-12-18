@@ -80,7 +80,7 @@ Ansible 배포 목록은 요청마다 한 번 읽는다. 실행 직전에는 스
 - 허용 변수는 `ingress_desired_count` 정수 2~4이며 기본값은 2다. 등록된 루트와 state로 계획한다. 5분 안에 승인한 같은 저장 Plan을 적용한다. 확인 요청을 재전송하면 같은 실행이 반환된다. 성공한 변수 값은 기존 스택 실행 디렉터리에 남긴다.
 - 구성 계획은 `planning`, `ready`, `failed`를 구분한다. 준비된 계획에는 만료 시각과 공개 가능한 리소스 주소·동작 목록을 제공한다. 변경 없는 계획은 빈 목록이며 명시적으로 확인할 수 있다. 계획 생성은 인프라 수정이나 실행 성공을 의미하지 않는다. 승인 후에는 반환된 실행 UUID로 기존 실행 이력과 콘솔을 조회한다.
 - 구성 계획에 삭제, 교체, 리소스 이전이나 가져오기가 포함되면 실행을 막는다. 승인한 저장 Plan은 같은 스택의 상태를 확인한 뒤 적용한다. 삭제는 UI에서 스택 확인 후 바로 삭제를 요청한다. 실행 경로와 계획 원문은 API에서 제공하지 않는다.
-- 원본 조회는 등록한 루트와 하위 폴더의 `.tf`·`.tf.json` 원문과 루트 기준 상대경로를 제공한다. 루트 파일에만 `editable: true`를 반환하며 편집 기준 리비전과 초안 계획은 해당 파일을 기준으로 구성한다. 하위 파일만 있는 스택은 원문을 읽을 수 있다. 로컬 소스가 없을 때만 고정 원격과 운영자가 등록한 ref를 임시 디렉터리에서 조회한다. 숨김 디렉터리와 심볼릭 링크를 따라가지 않으며 운영 state, 실제 tfvars, SSH 키와 인증서 파일은 원본 목록 밖에 둔다.
+- 원본 조회는 선택한 루트 아래의 `directories`와 `files`를 상대 경로로 반환한다. 일반 폴더와 기본 구성의 [지원 형식](../../terraform/README.md#웹에서-하위-폴더와-파일-편집)에 같은 읽기·쓰기 규칙을 적용한다. 숨김 경로, 링크, 개인 입력, state, Plan, 스택 연결 설정과 인증 정보는 제외한다. 첫 Plan 전에는 `initial_folders()` 범위로 제한하며 조회나 저장으로 바인딩을 바꾸지 않는다.
 
 ### 관리 VM과 AWS AZ별 모니터링
 
@@ -99,7 +99,7 @@ Ansible 배포 목록은 요청마다 한 번 읽는다. 실행 직전에는 스
 
 ### 호스트 Terraform 구성 폴더와 재실행 결과
 
-- `GET .../terraform/configurations`는 VM의 `terraform/` 아래 구성과 기본 선택 ID를 반환한다. 파일 창과 인프라 구성에서 같은 선택지를 쓴다. 원문 GET은 `configuration_id` 쿼리를 받는다. PUT은 `{configuration_id,path,content,create}`를 받고 같은 원문 응답을 돌려준다. `create: true`는 새 파일만, `false`는 기존 파일만 저장한다. 기존 폴더의 `.tf`와 `.tf.json`만 허용한다. 등록 state와 자격 증명 및 비밀 입력은 파일 창의 범위 밖이다.
+- `GET .../terraform/configurations`는 VM의 `terraform/` 아래 구성과 기본 선택 ID를 반환한다. 파일 창과 인프라 구성에서 같은 선택지를 쓴다. 원문 GET은 `configuration_id` 쿼리를 받는다. PUT은 `{configuration_id,path,content,create}`를 받고 같은 원문 응답을 돌려준다. 기본 `kind`는 `file`이며 `create: true`는 새 파일, `false`는 기존 파일에만 허용한다. `kind: directory`는 `create: true`와 빈 `content`로 기존 부모 아래에 폴더 하나를 만든다. 파일을 쓰거나 폴더를 만들 때 같은 출처와 스택 실행 잠금을 확인한다. 등록 state와 자격 증명 및 비밀 입력은 파일 창의 범위 밖이다.
 - `POST .../configuration-plans`는 `{configuration_id}`로 해당 스택의 현재 state와 AWS를 읽는 Plan을 만들고, `GET .../configuration-plans/{plan_id}`는 `planning`, `ready`, `no_changes`, `failed`와 공개용 주소·동작을 반환한다. `ready` 계획은 `POST .../configuration-plans/{plan_id}/confirm`에서 승인하며 같은 요청은 동일 실행을 반환한다.
 - `failed/apply_destructive`인 구성 Plan은 `blocked_changes`에 차단한 리소스 주소와 `delete`, `replace`, `move`, `import`, `unsupported` 중 해당 동작을 반환한다. Terraform 문자열 인덱스는 `[*]`로 가리고 계획 값과 원문은 응답에서 제외한다. 한 리소스의 동작이 겹치면 삭제·교체, 이동, 가져오기 순서로 표시한다. 실패한 저장 Plan의 승인은 409로 거부한다.
 - 서버가 Plan을 만든 구성 스냅샷과 등록 state 및 공유 잠금을 사용한다. 승인 요청은 같은 UUID의 저장 Plan을 적용한다. state 변경 충돌, 계획 만료, 구성 작업에서의 삭제·교체·가져오기·이동 차단을 유지한다. 삭제는 마지막 적용 구성과 등록 state로 `terraform destroy -auto-approve`를 실행한다. 마지막 웹 적용 구성이 없으면 해당 스택의 등록 루트에서 기존 의존성 잠금 파일을 읽고, 별도의 Terraform 데이터 디렉터리에서 공급자와 모듈을 초기화한다. 초기화 실패는 `configuration_init_failed`로 기록하며 DB 백업을 state에서 분리하기 전에 중단한다.
@@ -233,3 +233,7 @@ Ansible 배포 목록은 요청마다 한 번 읽는다. 실행 직전에는 스
 ### EC2와 서비스 장애 관측
 
 등록된 스택에서 관리 API가 EC2 상태와 두 상태 검사를 직접 읽는다. 모니터링 서버에 접근하지 못해도 EC2 관측을 저장한다. 서비스와 부하 표본은 같은 VPC의 AZ별 수집 경로에서 읽는다. 복구 여부와 관계없이 장애를 먼저 저장하고 같은 대상에서 정상 상태를 확인하면 기존 사건을 갱신한다. GET `/api/stacks/{stack_id}/observed-incidents`는 스택과 선택한 `vpc_id`의 최근 200건, 마지막 조회 시각과 이전 기록 존재 여부를 반환한다.
+
+### 워크로드 수집·전송 설정
+
+AWS 인벤토리의 선택 필드 `monitoring_intervals`는 스택의 Terraform 계보와 구성 ID가 일치하는 마지막 적용본만 읽는다. `collection`은 Telegraf의 `agent.interval`을 쓴다. `loki_flush`는 Loki 출력의 `flush_interval`이 없을 때만 에이전트 설정을 따른다. `prometheus_scrape`는 Telegraf 작업의 `scrape_interval`을 우선하고 없으면 전역 설정을 따른다. 값을 읽지 못하면 해당 필드를 비워 두고 인벤토리를 반환한다. 추가 AWS 호출은 하지 않는다.

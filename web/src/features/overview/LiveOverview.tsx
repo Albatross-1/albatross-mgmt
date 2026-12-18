@@ -16,6 +16,7 @@ import { useDatabaseBackup } from '../../observations/databaseBackup' /* 운영 
 import { ArchitectureMap, NetworkInspector } from './ArchitectureMap' /* 운영 현황에 필요한 ArchitectureMap 모듈을 불러온다 */
 import type { ResourceSelection } from './ArchitectureMap' /* ArchitectureMap에서 타입 정보만 가져온다 */
 import { OverviewWorkbench } from './OverviewWorkbench' /* 운영 현황에 필요한 OverviewWorkbench 모듈을 불러온다 */
+import { nodeIntervals } from '../monitoring/monitoringIntervals'
 import { ServerMetrics } from '../monitoring/ServerMetrics' /* 운영 현황에 필요한 ServerMetrics 모듈을 불러온다 */
 import { TerraformProgress, terraformProgressStatus, useExpectedTopology, useTerraformRun, useTerraformVerificationDeadline } from '../terraform/TerraformProgress' /* 운영 현황에 필요한 TerraformProgress 모듈을 불러온다 */
 import { applyProgress, terraformFinishedAt, terraformOperation, terraformRunActive, terraformVerificationWindow } from '../terraform/terraformProgressState' /* 운영 현황에 필요한 terraformProgressState 모듈을 불러온다 */
@@ -323,6 +324,7 @@ function LiveOverviewContent({ onStackConfigured, active, stack, onAudit, awsAva
   const instance = inventory?.instances.find(({ id }) => id === selectedId) /* 인스턴스 조건을 만족하는 항목을 찾는다 */
   const recoveryAction = instance && recoveryActionForDetails(instance.role, instance.state) /* 복구 작업 값을 결정할 조건을 비교한다 */
   const witness = instance && isMonitoringWitness(instance) /* witness 값을 결정할 조건을 비교한다 */
+  const intervals = nodeIntervals(inventory, stackId, instance?.role)
   const role = instance?.role /* 운영 현황의 역할을 정한다 */
   const demoWorkload: Workload | undefined = role === 'web' || role === 'api' || role === 'db' ? role /* 모의 장애 워크로드 값을 결정할 조건을 비교한다 */
     : role === 'db_standby' ? 'db' : undefined /* 운영 현황 조건이 거짓일 때 사용할 값을 정한다 */
@@ -390,7 +392,7 @@ function LiveOverviewContent({ onStackConfigured, active, stack, onAudit, awsAva
       <TerraformProgress inventory={inventory} run={terraform.run} progress={progress} status={terraformAvailable ? progressStatus : undefined} /* 운영 현황에서 TerraformProgress을 렌더링한다 */
         working={working} albObservationError={Boolean(albStructure.error)} /* working을 하위 컴포넌트에 전달한다 */
         showStages={!terraformOnly && awsAvailable && terraformAvailable && Boolean(stack || inventory && (!inventory.vpc || provisioning))} /* showStages을 하위 컴포넌트에 전달한다 */
-        controls={awsAvailable && terraformAvailable && stack && stack.vpc_mode !== 'pending' && <TerraformSourceControl key={stack.stack_id} stack={stack} active={active} />} /* controls을 하위 컴포넌트에 전달한다 */
+        controls={awsAvailable && terraformAvailable && stack && <TerraformSourceControl key={stack.stack_id} stack={stack} active={active} />} /* controls을 하위 컴포넌트에 전달한다 */
         actions={<TerraformActions key={stack?.stack_id} stack={stack} refresh={refreshRequest} active={active} run={terraform.run} serviceBusy={serviceBusy} /* 작업 목록을 하위 컴포넌트에 전달한다 */
           prerequisite={operationPrerequisite ?? (terraformAvailable ? undefined : operationGuidance('stack_observation_only'))} /* prerequisite를 하위 컴포넌트에 전달한다 */
           onRun={acceptTerraform} onApplyPending={setApplyPending} onPlanningChange={setPlanPending} onBusyChange={onTerraformBusy} /* onRun을 하위 컴포넌트에 전달한다 */
@@ -439,10 +441,10 @@ function LiveOverviewContent({ onStackConfigured, active, stack, onAudit, awsAva
               {!recoveryAction && demoControl()}{/* 표시 조건에 맞는 운영 현황 내용만 렌더링한다 */}
             </InstanceDetails>{/* 운영 현황 InstanceDetails을 닫는다 */}
             {active && instance && !witness && <Fragment key={instance.id}>{/* 표시 조건에 맞는 운영 현황 내용만 렌더링한다 */}
-              <ServerMetrics nodeId={instance.id} load={loadNodeOverview} refreshMs={healthPollInterval} /* 운영 현황에서 ServerMetrics을 렌더링한다 */
+              <ServerMetrics intervals={intervals} nodeId={instance.id} load={loadNodeOverview} refreshMs={healthPollInterval} /* 운영 현황에서 ServerMetrics을 렌더링한다 */
                 collectorStatus={instance.role === 'monitoring' ? undefined : collectorHealthStatus(nodeServices)} /* 호스트 지표에는 별도의 수집기 판정을 붙이지 않는다 */
                 availabilityZone={instance.availability_zone} monitoringNode={instance.role === 'monitoring'} />{/* 가용 영역을 하위 컴포넌트에 전달한다 */}
-              {stackId && <NodeLogsPanel stackId={stackId} /* 표시 조건에 맞는 운영 현황 내용만 렌더링한다 */
+              {stackId && <NodeLogsPanel intervals={intervals} stackId={stackId} /* 표시 조건에 맞는 운영 현황 내용만 렌더링한다 */
                 node={{ id: instance.id, name: instance.name, database: role === 'db' || role === 'db_standby' }} availabilityZone={instance.availability_zone} />}{/* 노드를 하위 컴포넌트에 전달한다 */}
             </Fragment>}{/* 운영 현황 Fragment을 닫는다 */}
           </> : selection && <>{/* 운영 현황에서 여러 요소를 추가 태그 없이 묶는다 */}
