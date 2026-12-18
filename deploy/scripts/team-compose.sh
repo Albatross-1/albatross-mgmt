@@ -65,11 +65,11 @@ check_project() {
     printf '%s\n' "$config" | jq -e '
         (.services.gateway.ports | length == 1 and all(.[]; .host_ip == "127.0.0.1"))
         and ((.services.api.ports // []) | length == 0)
-        and (.services["personal-recovery-ingress"] as $recovery |
-             $recovery == null or
-             ($recovery.environment.MGMT_RECOVERY_BACKEND_PORT != $recovery.environment.MGMT_RECOVERY_PORT))
+        and (.services["personal-recovery-ingress"] as $ingress |
+             $ingress == null or $ingress.deploy.replicas == 0 or
+             ($ingress.environment.MGMT_RECOVERY_BACKEND_PORT != $ingress.environment.MGMT_RECOVERY_PORT))
     ' >/dev/null || {
-        printf '%s\n' '게이트웨이는 루프백을 사용하고 API는 내부 포트만 사용해야 합니다. 개인 복구 포트와 게이트웨이 포트는 서로 달라야 합니다.' >&2
+        printf '%s\n' '게이트웨이는 루프백을 사용하고 API는 내부 포트만 사용해야 합니다. 구버전 복구 프록시의 포트가 겹치지 않는지 확인하세요.' >&2
         exit 1
     }
 

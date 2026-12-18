@@ -172,6 +172,22 @@ class ComposeSettingsTests(unittest.TestCase):
             self.assertEqual(result["MGMT_PROMETHEUS_SSM_HOST"], "/srv/custom-ssm")
             self.assertEqual(settings.update(env, args), 0)
 
+    def test_personal_console_needs_no_second_port_and_preserves_legacy_values(self):
+        with TemporaryDirectory() as folder:
+            env = Path(folder) / ".env"
+            env.write_text("MGMT_IMAGE_TAG=stable\nMGMT_HTTP_PORT=8181\n", encoding="utf-8")
+            args = SimpleNamespace(legacy_images=None, legacy_ansible=None,
+                                   legacy_terraform=None, personal_recovery="true", check=False)
+            settings.update(env, args)
+            self.assertEqual(settings.read(env)["COMPOSE_PROFILES"], "personal-recovery")
+            self.assertNotIn("MGMT_GATEWAY_PORT", settings.read(env))
+            with env.open("a", encoding="utf-8") as stream:
+                stream.write("MGMT_GATEWAY_PORT=18094\n")
+            before = env.read_bytes()
+            args.personal_recovery = None
+            self.assertEqual(settings.update(env, args), 0)
+            self.assertEqual(env.read_bytes(), before)
+
     def test_explicitly_disabling_recovery_returns_gateway_to_public_loopback_port(self):
         with TemporaryDirectory() as folder:
             env = Path(folder) / ".env"

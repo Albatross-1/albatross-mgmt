@@ -18,6 +18,19 @@ ops=$(cd deploy && python3.12 scripts/compose_settings.py --ops-path)
 installed_version=$(jq -er '.version' "$ops/releases/active-compose.json")
 database=$(compose ps -q postgres)
 test -n "$database"
+console_services() {
+  sudo docker ps --filter label=com.docker.compose.project=albatross-mgmt \
+    --format '{{.Label "com.docker.compose.service"}}' | LC_ALL=C sort | paste -sd, -
+}
+expected=api,gateway,postgres,worker
+initial=$(console_services)
+printf 'Installed %s: %s\n' "$installed_version" "$initial"
+if [[ -n "${VERIFY_TARGET_VERSION:-}" && "$installed_version" != "$VERIFY_TARGET_VERSION" ]] &&
+   [[ "$(compose config --format json | jq '.services["personal-recovery-ingress"].deploy.replicas // 1')" != 0 ]]; then
+  test "$initial" = api,gateway,personal-recovery,personal-recovery-ingress,postgres,worker
+else
+  test "$initial" = "$expected"
+fi
 branch=$(git symbolic-ref -q HEAD || true)
 terraform_source=terraform/target-v2-amazon/terraform.tfvars
 terraform_state=$ops/terraform/ubuntu/terraform.tfstate
@@ -83,13 +96,26 @@ printf '%s\n' 'resource "terraform_data" "working_tree" {}' > terraform/release-
 sed -i '/^AWS_PROFILE=/d' "$env_file"
 cp "$env_file" "$fixture/expected-env"
 printf 'AWS_PROFILE=albatross-team\n' >> "$fixture/expected-env"
-if [[ -n "${VERIFY_TARGET_VERSION:-}" ]]; then
-  compose update "$VERIFY_TARGET_VERSION"
-else
-  compose update
-fi
-assert_expected_env
-assert_protected_files
+# 구버전 체크아웃과 그 안의 update 스크립트를 그대로 사용한다.
+for attempt in 1 2; do
+  if [[ -n "${VERIFY_TARGET_VERSION:-}" ]]; then
+    compose update "$VERIFY_TARGET_VERSION"
+  else
+    compose update
+  fi
+  current=$(console_services)
+  printf 'Update %s: %s\n' "$attempt" "$current"
+  test "$current" = "$expected"
+  for old in personal-recovery personal-recovery-ingress; do
+    test -z "$(sudo docker ps -aq --filter label=com.docker.compose.project=albatross-mgmt \
+      --filter "label=com.docker.compose.service=$old")"
+  done
+  test "$(compose ps -q postgres)" = "$database"
+  test "$(sudo docker port "$(compose ps -q gateway)" 80/tcp)" = '127.0.0.1:8080'
+  curl -fsS http://127.0.0.1:8080/api/auth/password/recovery | jq -e '.enabled == true'
+  assert_expected_env
+  assert_protected_files
+done
 test "$(jq -er '.version' "$ops/releases/active-compose.json")" = "${VERIFY_TARGET_VERSION:-$installed_version}"
 test "$(git symbolic-ref -q HEAD || true)" = "$branch"
 test -f terraform/release-update-test/main.tf

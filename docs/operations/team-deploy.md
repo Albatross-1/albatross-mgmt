@@ -58,7 +58,7 @@ sh deploy/scripts/remove-local-monitoring.sh "<기존_프로젝트명>" sudo "$(
 
 ## 옵션
 
-- 개인용 비밀번호 복구는 `COMPOSE_PROFILES=personal-recovery`와 `MGMT_GATEWAY_PORT=18087`을 함께 지정합니다. 게이트웨이 내부 포트는 `MGMT_HTTP_PORT`와 달라야 합니다. 접속은 루프백 또는 SSH 포워딩을 사용합니다.
+- 개인 VM은 `COMPOSE_PROFILES=personal-recovery`를 유지합니다. `gateway`가 VM의 `127.0.0.1`에서 `MGMT_HTTP_PORT` 하나만 엽니다. 이전 프록시가 쓰던 `MGMT_GATEWAY_PORT`는 설정 파일에 남아 있어도 사용하지 않습니다. Windows SSH 포워딩은 기존 콘솔 주소로 연결하세요.
 - AZ별 Prometheus·Loki는 호스트 서비스가 준비된 VM의 `MGMT_PROMETHEUS_SSM_HOST=/run/albatross-prometheus-ssm`으로 연결합니다.
 - 호스트 Ansible 배포는 `MGMT_ANSIBLE_WEB_STATE_HOST`에 기존 워커 작업 공간을 지정합니다. Terraform 외부 작업 루트와 사용자 구성 디렉터리도 같은 `.env`에서 지정합니다. [실습 스택 등록](lifecycle.md)
 - CCE에서 승인된 점검 소스의 Git SHA, 인벤토리, 점검 키 준비는 [CCE 점검 준비](cce-audit.md)를 사용합니다.

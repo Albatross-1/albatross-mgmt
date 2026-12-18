@@ -31,5 +31,11 @@ if [ "$(id -u albatross)" -ne "$uid" ]; then
     usermod --uid "$uid" albatross
 fi
 
+# 이 볼륨은 관리 API와 gateway만 공유한다. 새 소켓은 Nginx 그룹을 상속한다.
+if [ -n "${ALBATROSS_NGINX_GID:-}" ]; then
+    case "$ALBATROSS_NGINX_GID" in 0*|*[!0-9]*) exit 2 ;; esac
+    install -d -m 2710 -o "$uid" -g "$ALBATROSS_NGINX_GID" /run/albatross-recovery
+fi
+
 export HOME=/home/albatross
 exec gosu albatross "$@"

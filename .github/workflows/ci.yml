@@ -32,6 +32,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       ALBATROSS_FAILOVER_TEST_DSN: postgresql://albatross_test:integration_fixture@127.0.0.1:5432/failover_test
+      ALBATROSS_AUTH_TEST_DSN: postgresql://albatross_test:integration_fixture@127.0.0.1:5432/failover_test
     services:
       failover-postgres:
         image: postgres:18.6
