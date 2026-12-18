@@ -1,3 +1,4 @@
+import type { MonitoringIntervals } from '../features/monitoring/monitoringIntervals.ts'
 import { requestJson } from '../api/client.ts' /* AWS 인벤토리에 필요한 client.ts 모듈을 불러온다 */
 import { scopedApi } from '../features/stacks/stackScope' /* AWS 인벤토리에 필요한 stackScope 모듈을 불러온다 */
 export type AwsRoute = { /* AWS 인벤토리에서 사용할 AwsRoute 타입을 정의한다 */
@@ -43,6 +44,7 @@ export type AwsInventory = { /* AWS 인벤토리에서 사용할 AwsInventory �
   vpc: { id: string; name: string | null; cidrs: string[]; state: string } | null /* VPC 항목에 대응하는 값을 지정한다 */
   subnets: AwsSubnet[] /* subnets 항목에 대응하는 값을 지정한다 */
   instances: AwsInstance[] /* 인스턴스 목록 항목에 대응하는 값을 지정한다 */
+  monitoring_intervals?: MonitoringIntervals | null
   stack_id?: string | null /* 스택 ID 항목에 대응하는 값을 지정한다 */
   internet_gateways?: AwsInternetGateway[] /* internet_gateways 항목에 대응하는 값을 지정한다 */
   nat_gateways?: AwsNatGateway[] /* nat_gateways 항목에 대응하는 값을 지정한다 */

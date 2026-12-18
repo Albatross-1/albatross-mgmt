@@ -627,3 +627,17 @@ html:has(.console-overview) { scrollbar-gutter: stable; } /* 관리 콘솔의 ht
   .flow-nodes { grid-template-columns: minmax(0, 1fr); } /* 관리 콘솔의 열 너비를 지정한다 */
   .console-terraform-steps li > svg { display: none; } /* 관리 콘솔의 배치 방식을 지정한다 */
 } /* 관리 콘솔 스타일 적용 범위를 닫는다 */
+
+/* 서버 지표와 Loki 로그에 적용된 수집·전송 주기 */
+.monitoring-interval {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--muted);
+  font-size: .75rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.console-service-log-heading h3 .monitoring-interval,
+.console-service-log-dialog-header h2 .monitoring-interval { margin-inline-start: 8px; }

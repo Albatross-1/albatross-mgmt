@@ -3,6 +3,8 @@ import { databaseRows } from './databaseActivity'
 import { usePageVisible } from '../../observations/visibility' /* Loki 로그에 필요한 visibility 모듈을 불러온다 */
 import { requestJson } from '../../api/client.ts' /* Loki 로그에 필요한 client.ts 모듈을 불러온다 */
 import { Dialog } from '../../components/Dialog' /* Loki 로그에 필요한 Dialog 모듈을 불러온다 */
+import { IntervalBadge } from './IntervalBadge'
+import type { MonitoringIntervals } from './monitoringIntervals'
 import { ArrowDownToLine, Maximize2, RefreshCw, X } from 'lucide-react' /* Loki 로그에 쓸 아이콘을 선택한다 */
 import { memo, useMemo, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react' /* Loki 로그에 필요한 React 기능을 불러온다 */
 import { ResourceMark } from '../../components/visuals' /* Loki 로그에 필요한 visuals 모듈을 불러온다 */
@@ -17,9 +19,9 @@ const lokiMessages = { /* Loki 로그의 lokiMessages을 정한다 */
   not_monitored: '로그 수집 대상이 아닙니다.', /* not_monitored 값에 표시할 문구를 연결한다 */
 } /* Loki 로그의 처리 범위를 닫는다 */
 
-export function NodeLogsPanel({ stackId, node, availabilityZone }: { stackId: string; node: ServiceLogNode; availabilityZone: string | null }) { /* Loki 로그의 NodeLogsPanel을 화면에 구성한다 */
+export function NodeLogsPanel({ stackId, node, availabilityZone, intervals }: LogViewerProps) { /* Loki 로그의 NodeLogsPanel을 화면에 구성한다 */
   return <section className="console-service-logs" aria-label="Loki 로그">{/* Loki 로그 구역을 배치한다 */}
-    <ServiceLogViewer key={JSON.stringify([stackId, node.id, availabilityZone])} stackId={stackId} node={node} availabilityZone={availabilityZone} />{/* Loki 로그에서 ServiceLogViewer을 렌더링한다 */}
+    <ServiceLogViewer intervals={intervals} key={JSON.stringify([stackId, node.id, availabilityZone])} stackId={stackId} node={node} availabilityZone={availabilityZone} />{/* Loki 로그에서 ServiceLogViewer을 렌더링한다 */}
   </section> /* Loki 로그 구역을 닫는다 */
 } /* NodeLogsPanel의 처리 범위를 닫는다 */
 
@@ -97,9 +99,9 @@ function LogContent({ label, snapshot, rows, boundary, warning, lokiStatus, incl
   </> /* Loki 로그에서 여러 요소를 추가 태그 없이 묶는다 */
 } /* LogContent의 처리 범위를 닫는다 */
 
-type LogViewerProps = { stackId: string; node: ServiceLogNode; availabilityZone: string | null }
+type LogViewerProps = { intervals?: MonitoringIntervals; stackId: string; node: ServiceLogNode; availabilityZone: string | null }
 
-function ServiceLogViewer({ stackId, node, availabilityZone }: LogViewerProps) { /* Loki 로그의 ServiceLogViewer을 화면에 구성한다 */
+function ServiceLogViewer({ stackId, node, availabilityZone, intervals }: LogViewerProps) { /* Loki 로그의 ServiceLogViewer을 화면에 구성한다 */
   const [includeHealth, setIncludeHealth] = useState(false) /* includeHealth을 화면 상태로 두고 갱신 함수를 받는다 */
   const [views, setViews] = useState<Partial<Record<'all' | 'withoutHealth', LogView>>>({}) /* views을 화면 상태로 두고 갱신 함수를 받는다 */
   const [staleTimestamp, setStaleTimestamp] = useState<string>() /* 오래된 기록 시각을 화면 상태로 두고 갱신 함수를 받는다 */
@@ -222,7 +224,7 @@ function ServiceLogViewer({ stackId, node, availabilityZone }: LogViewerProps) {
 
   return <>{/* Loki 로그에 표시할 요소를 반환한다 */}
     <div className="console-service-log-heading">{/* Loki 로그 영역을 배치한다 */}
-      <h3>{label} 로그</h3>{/* Loki 로그 항목 제목을 배치한다 */}
+      <h3>{label} 로그<IntervalBadge kind="logs" intervals={intervals} /></h3>{/* Loki 로그 항목 제목을 배치한다 */}
       <div className="inventory-actions">{/* Loki 로그 영역을 배치한다 */}
         {actions}{/* 작업 목록을 화면에 표시한다 */}
         <button type="button" className="btn btn-outline ops-button" ref={expandButton} aria-controls={dialogId} /* Loki 로그 작업 버튼을 화면에 배치한다 */
@@ -234,7 +236,7 @@ function ServiceLogViewer({ stackId, node, availabilityZone }: LogViewerProps) {
       onClose={() => { setExpanded(false); expandButton.current?.focus({ preventScroll: true }) }}>{/* onClose를 하위 컴포넌트에 전달한다 */}
       <header className="console-service-log-dialog-header">{/* Loki 로그 머리글을 배치한다 */}
         <div>{/* Loki 로그 영역을 배치한다 */}
-          <h2 id={dialogId + '-title'}>{label} 로그 전체보기</h2>{/* Loki 로그 구역 제목을 배치한다 */}
+          <h2 id={dialogId + '-title'}>{label} 로그 전체보기<IntervalBadge kind="logs" intervals={intervals} /></h2>{/* Loki 로그 구역 제목을 배치한다 */}
           <p className="subtle"><span>{stackId}</span>{node && <> · <span className="mono">{node.name || node.id}</span></>}</p>{/* 스택 ID를 문단에 표시한다 */}
         </div>{/* Loki 로그 영역을 닫는다 */}
         <button className="console-close" type="button" aria-label="로그 전체보기 닫기" /* Loki 로그 작업 버튼을 화면에 배치한다 */

@@ -11,6 +11,7 @@ from botocore.exceptions import (  # botocore.exceptions 모듈에서 AWS 인벤
 )  # AWS 인벤토리의 인수 구성을 마친다
 from pydantic import BaseModel, Field  # pydantic에서 BaseModel, Field를 가져온다
 
+from .observations.monitoring_intervals import MonitoringIntervals
 from .stacks import DatabaseEndpoint  # stacks에서 DatabaseEndpoint을 가져온다
 
 Exposure = Literal["public", "private", "unknown"]  # 지정한 위치에서 Exposure를 읽는다
@@ -92,6 +93,7 @@ class AwsInventory(BaseModel):  # AWS 인벤토리 요청이나 응답에서 Aws
     vpc: Vpc | None  # VPC 필드의 자료형을 지정한다
     subnets: list[Subnet]  # subnets 필드의 자료형을 지정한다
     instances: list[Instance]  # 인스턴스 목록 필드의 자료형을 지정한다
+    monitoring_intervals: MonitoringIntervals | None = None  # 스택에 적용된 수집·전송 주기
     stack_id: str | None = None  # 스택 ID 값이 아직 없음을 나타낸다
     route_tables: list[RouteTable] = Field(default_factory=list)  # route_tables 필드의 허용값과 기본 동작을 지정한다
     internet_gateways: list[InternetGateway] = Field(default_factory=list)  # internet_gateways 필드의 허용값과 기본 동작을 지정한다

@@ -233,3 +233,7 @@ Ansible 배포 목록은 요청마다 한 번 읽는다. 실행 직전에는 스
 ### EC2와 서비스 장애 관측
 
 등록된 스택에서 관리 API가 EC2 상태와 두 상태 검사를 직접 읽는다. 모니터링 서버에 접근하지 못해도 EC2 관측을 저장한다. 서비스와 부하 표본은 같은 VPC의 AZ별 수집 경로에서 읽는다. 복구 여부와 관계없이 장애를 먼저 저장하고 같은 대상에서 정상 상태를 확인하면 기존 사건을 갱신한다. GET `/api/stacks/{stack_id}/observed-incidents`는 스택과 선택한 `vpc_id`의 최근 200건, 마지막 조회 시각과 이전 기록 존재 여부를 반환한다.
+
+### 워크로드 수집·전송 설정
+
+AWS 인벤토리의 선택 필드 `monitoring_intervals`는 스택의 Terraform 계보와 구성 ID가 일치하는 마지막 적용본만 읽는다. `collection`은 Telegraf의 `agent.interval`을 쓴다. `loki_flush`는 Loki 출력의 `flush_interval`이 없을 때만 에이전트 설정을 따른다. `prometheus_scrape`는 Telegraf 작업의 `scrape_interval`을 우선하고 없으면 전역 설정을 따른다. 값을 읽지 못하면 해당 필드를 비워 두고 인벤토리를 반환한다. 추가 AWS 호출은 하지 않는다.
