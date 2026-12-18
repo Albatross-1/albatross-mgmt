@@ -10,7 +10,7 @@ from typing import Any  # typing에서 Any를 가져온다
 
 import psycopg  # 관리 API에 필요한 psycopg 모듈을 불러온다
 from botocore.session import get_session  # botocore.session에서 get_session을 가져온다
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response  # fastapi에서 Depends 등 6개 이름을 가져온다
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse  # fastapi.responses에서 JSONResponse를 가져온다
 
 from .terraform.topology import router as topology_router  # terraform.topology에서 router as topology_router을 가져온다
@@ -40,7 +40,7 @@ from .demo_data import DemoDataUnavailable, read_demo_data  # demo_data에서 De
 from .example_web import example_path, read_example_page  # example_web에서 example_path, read_example_page를 가져온다
 from .failover_demo import make_router as make_failover_demo_router, observe_failover_demos  # failover_demo에서 make_router 등 2개 이름을 가져온다
 from .inventory import (  # inventory 모듈에서 관리 API에 필요한 이름을 가져온다
-    AwsInventory, describe_vpc, find_vpc, instances_in_vpc, query_inventory, tag,  # AWS 인벤토리를 관련 항목에 포함한다
+    AwsInventory, describe_vpc, find_vpc, instances_in_vpc, query_inventory,  # AWS 인벤토리를 관련 항목에 포함한다
 )  # 관리 API의 인수 구성을 마친다
 from .management_host import ManagementHostMetrics, ManagementHostSampler  # management_host에서 ManagementHostMetrics 등 2개 이름을 가져온다
 from .observations.aws_inventory import observe_vpc_inventory  # observations.aws_inventory에서 observe_vpc_inventory를 가져온다
@@ -50,8 +50,8 @@ from .recovery_api import make_router as make_recovery_router, observe_service_r
 from .observations.settings import monitoring_directory  # observations.settings에서 monitoring_directory를 가져온다
 from .service_logs import router as service_logs_router  # service_logs에서 router as service_logs_router을 가져온다
 from .stack_registration import (  # stack_registration 모듈에서 관리 API에 필요한 이름을 가져온다
-    StackCreate, StackUpdate, StackVisibility, current_stacks, hidden_stack_ids, link_existing_states, register_stack,  # StackCreate를 관련 항목에 포함한다
-    set_stack_hidden, update_stack, vpc_registered,  # set_stack_hidden을 관련 항목에 포함한다
+    StackCreate, StackUpdate, StackVisibility, hidden_stack_ids, link_existing_states, register_stack,  # StackCreate를 관련 항목에 포함한다
+    set_stack_hidden, update_stack,  # set_stack_hidden을 관련 항목에 포함한다
 )  # 관리 API의 인수 구성을 마친다
 from .stack_removal import ConfirmRemoval, ReviewRemoval, preview_or_remove
 from .stacks import (  # stacks 모듈에서 관리 API에 필요한 이름을 가져온다
@@ -304,7 +304,7 @@ def require_stack_registration(response: Response):  # 응답을 받아 관리 A
     if mode() != "prod" or web_registry_path() is None:  # 실행 모드 값이 있는지 확인한다
         raise error(503, "STACK_REGISTRATION_DISABLED", "이 관리 VM의 웹 스택 등록 설정을 확인하세요.")  # 관리 API 처리를 중단하고 STACK_REGISTRATION_DISABLED 오류를 알린다
     if not os.getenv("MGMT_STACKS_FILE", "").strip() and legacy_stack():  # os.getenv 조건이 성립하지 않는 경우를 처리한다
-        raise error(409, "STACK_REGISTRY_REQUIRED", "기존 단일 환경을 스택 목록에 등록한 뒤 VPC를 추가하세요.")  # 관리 API 처리를 중단하고 STACK_REGISTRY_REQUIRED 오류를 알린다
+        raise error(409, "STACK_REGISTRY_REQUIRED", "기존 단일 환경을 스택 목록에 등록한 뒤 스택을 추가하세요.")  # 관리 API 처리를 중단하고 STACK_REGISTRY_REQUIRED 오류를 알린다
 
 
 @lru_cache(maxsize=8)  # 같은 인수로 호출하면 최근 결과를 재사용한다
@@ -338,22 +338,6 @@ def stack_regions(terraform_only: bool = False):  # 관리 API에서 vpc-regions
     return {"regions": registration_regions(terraform_only)}  # 관리 API 처리 결과를 호출부에 반환한다
 
 
-@app.get("/api/stacks/vpcs", dependencies=[Depends(require_stack_registration)])  # 관리 API의 GET 요청을 아래 함수에 연결한다
-def stack_vpcs(region: str = Query(pattern=r"^[a-z][a-z0-9-]{1,31}$")):  # 관리 API에서 vpcs 경로의 GET 요청을 처리한다
-    if region not in vpc_regions():  # 리전 조건이 성립하지 않는 경우를 처리한다
-        raise error(422, "REGION_UNAVAILABLE", "이 계정에서 사용할 수 있는 리전을 선택하세요.")  # 관리 API 처리를 중단하고 REGION_UNAVAILABLE 오류를 알린다
-    registered = current_stacks()  # current_stacks 호출 결과를 등록된 값으로 사용한다
-    with aws_read_errors("관리 AWS 자격 증명의 VPC 조회 권한을 확인하세요.", "VPC 목록"):  # 관리 API 처리 후 자원을 정리할 수 있게 범위를 정한다
-        pages = ec2_client(region).get_paginator("describe_vpcs").paginate(  # ec2_client 호출 결과를 페이지 목록 값으로 사용한다
-            Filters=[{"Name": "state", "Values": ["available"]}],  # 관리 API의 Filters을 정한다
-        )  # stack_vpcs의 인수 구성을 마친다
-        choices = [{  # 관리 API의 choices을 정한다
-            "vpc_id": item["VpcId"], "name": tag(item, "Name"), "cidr_block": item.get("CidrBlock"),  # VPC ID 항목에 대응하는 값을 지정한다
-            "already_registered": vpc_registered(registered, region, item["VpcId"], tag(item, "Project")),  # already_registered 항목에 대응하는 값을 지정한다
-        } for page in pages for item in page["Vpcs"] if item["State"] == "available"]  # 관리 API 값과 기대값을 비교한다
-    return {"vpcs": sorted(choices, key=lambda item: (item["name"] or "", item["vpc_id"]))}  # 관리 API 처리 결과를 호출부에 반환한다
-
-
 @app.get("/api/stacks/templates", dependencies=[Depends(require_stack_registration)])  # 관리 API의 GET 요청을 아래 함수에 연결한다
 def stack_templates():  # 관리 API에서 templates 경로의 GET 요청을 처리한다
     return {"configurations": [  # 관리 API 처리 결과를 호출부에 반환한다
@@ -367,16 +351,9 @@ def stack_templates():  # 관리 API에서 templates 경로의 GET 요청을 처
 def create_stack(body: StackCreate) -> StackSummary:  # 관리 API에서 스택을 만든다
     if body.region not in registration_regions(body.vpc_mode in ("pending", "terraform")):  # 미구성 스택과 일반 폴더는 로컬 SDK에서 지원하는 리전을 검증한다
         raise error(422, "REGION_UNAVAILABLE", "이 계정에서 사용할 수 있는 리전을 선택하세요.")  # 관리 API 처리를 중단하고 REGION_UNAVAILABLE 오류를 알린다
-    project, resource = None, None  # 프로젝트, 리소스를 결과에서 나누어 받는다
-    if body.vpc_id:  # 관리 API의 VPC 식별자 조건을 검사한다
-        with aws_read_errors("관리 AWS 자격 증명의 VPC 조회 권한을 확인하세요.", "VPC"):  # 관리 API 처리 후 자원을 정리할 수 있게 범위를 정한다
-            resource = describe_vpc(ec2_client(body.region), body.vpc_id)  # describe_vpc 호출 결과를 리소스 값으로 사용한다
-        if not resource or resource["State"] != "available":  # 상태 값이 비교 기준과 일치하는지 확인한다
-            raise error(404, "VPC_NOT_FOUND", "선택한 리전에 연결할 수 있는 VPC가 없습니다.")  # 관리 API 처리를 중단하고 VPC_NOT_FOUND 오류를 알린다
-        project = tag(resource, "Project")  # tag 호출 결과를 프로젝트 값으로 사용한다
-    summary = stack_summary(register_stack(body, project, resource), observe=False)  # stack_summary 호출 결과를 요약 값으로 사용한다
-    if body.vpc_mode not in ("pending", "terraform"):  # VPC가 있는 유형에만 생성 또는 관측 상태를 표시한다
-        summary.vpc_status = "observed" if body.vpc_id else "not_created"  # 조건에 맞춰 summary.vpc_status을 선택한다
+    summary = stack_summary(register_stack(body), observe=False)
+    if body.vpc_mode == "new":  # 구 클라이언트가 Terraform 구성을 지정해 등록한 스택
+        summary.vpc_status = "not_created"
     return summary  # 요약을 호출부에 반환한다
 
 

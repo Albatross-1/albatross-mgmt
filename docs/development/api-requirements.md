@@ -55,14 +55,14 @@ Ansible 배포 목록은 요청마다 한 번 읽는다. 실행 직전에는 스
 
 - 기존 `MGMT_STACKS_FILE`과 웹 등록 목록을 같은 스택 디렉터리에서 제공한다. 새 VM의 `GET /api/stacks`는 `{"stacks":[],"default_stack_id":null}`을 반환한다. 등록하면 VPC 생성 전에도 고정 `stack_id`로 선택한다. 미등록 ID는 `404`다. 기존 단일 프로젝트 환경변수와 Ansible의 `vpc_id` 전용 조회는 그대로 지원한다.
 - 새 VPC는 리전과 `Project` 태그로 확인한다. 기존 VPC는 등록된 리전과 VPC ID를 사용해 인벤토리와 ALB를 조회한다. 관측 성공은 `observed`, 아직 생성되지 않으면 `not_created`, 권한·연결 오류 또는 연결한 VPC를 찾을 수 없으면 `unavailable`이다.
-- AWS에 연결한 운영 세션은 `GET /api/stacks/vpc-regions`, `GET /api/stacks/vpcs?region=…`, `GET /api/stacks/templates`를 호출한다. VPC 후보는 ID, 이름, CIDR, 등록 여부를 포함한다. 조회 오류와 정상 빈 목록을 구분한다.
-- 동일 출처 `POST /api/stacks`는 `display_name`, `region`을 받으면 새 ID와 빈 state를 준비하고 201로 `vpc_mode=pending` 요약을 반환한다. 기존 클라이언트의 명시적 `vpc_mode` 및 모드에 따른 `configuration_id`·`vpc_id`도 지원한다.
+- 스택 추가 화면은 `GET /api/stacks/vpc-regions?terraform_only=true`로 리전을 조회한다. 이전에 등록한 관측 전용 스택의 설정 화면은 `GET /api/stacks/templates`로 호환 구성을 찾는다.
+- 동일 출처 `POST /api/stacks`는 `display_name`과 `region`을 받아 새 ID와 빈 state를 준비하고 201로 `vpc_mode=pending` 요약을 반환한다. 이전 클라이언트가 보내는 `new`와 `terraform`은 `configuration_id`와 함께 받는다. `vpc_mode=existing` 또는 `vpc_id`가 포함된 새 등록 요청은 AWS 조회나 파일 생성 전에 422로 거절한다.
 - 미구성 스택의 `terraform/configurations` 응답은 `active_configuration_id=null`이다. 새 VPC와 일반 폴더만 나열한다. Plan 요청과 재선택은 등록부를 바꾸지 않는다. 첫 승인 때 서버가 저장한 폴더, 구성 유형, 계획 만료, 상태와 스택 소유권을 다시 확인하고 같은 ID에 폴더를 연결한다. 첫 승인 전에는 직접 적용과 삭제를 거절한다.
 - `PATCH /api/stacks/{stack_id}`는 `display_name` 또는 관측 전용 VPC의 호환 `configuration_id`를 받는다. 요약에 `vpc_mode`, `configuration_id`, `terraform_available`을 제공한다. 이미 연결된 VPC나 호환되지 않는 구성은 409다.
 - VPC 카드에서 설정을 저장할 때는 해당 카드의 `stack_id`로 요청한다. 표시 이름과 허용된 구성 연결을 한 요청으로 저장할 수 있다. 이름만 바꾸면 카드의 `display_name`만 갱신한다. Terraform state, AWS Project·VPC ID, Ansible 대상 및 S3 백업 연결은 같은 식별자를 사용한다. 저장 응답은 해당 스택을 가리키며 프런트는 목록을 다시 읽고 열어 둔 VPC 선택을 유지한다.
 - 일반 Terraform 스택은 `vpc_mode=terraform`과 등록한 폴더 ID를 사용한다. `vpc_id` 없이 등록하고 `GET /api/stacks/vpc-regions?terraform_only=true`는 SDK의 로컬 리전 목록을 반환한다. 일반 구성에는 VPC 태그와 Albatross 입력을 강제하지 않는다. 다른 폴더와 state를 공유하지 않으며 승인한 Plan과 스택 잠금, 호스트 실행기는 VPC 스택과 동일하게 사용한다. 적용 직후와 부분 실패 시 저장한 구성으로 삭제한다.
-- 기존 VPC의 관측용 연결은 AWS 조회만 한다. 호환 구성에는 운영자가 `albatross-stack.json`의 `vpc_modes`에 `existing`을 표시한다. 웹 등록 스택은 별도 state를 사용한다. 구성은 `project`와 `aws_region`을 받고 기존 VPC 구성은 `existing_vpc_id`를 추가로 받는다. 기존 VPC와 주요 기본 리소스의 관리·삭제는 차단한다.
-- 기존 VPC 등록과 웹 스택 목록 조회에서 AWS의 VPC ID·소유 계정·리전·Project와 작업 폴더의 state를 대조한다. 일치하는 승인 경로가 하나이고 이전 웹 state가 비어 있을 때 원본 lineage를 같은 스택 ID에 연결한다. `configuration_id=worktree`의 계획·파일 조회는 연결한 원본 폴더를 사용하고, 계획과 승인 실행 시 스코프를 다시 검사한다. 후보가 중복되면 자동 연결하지 않으며 이 경로에서 웹 전체 삭제 권한을 부여하지 않는다.
+- 이전에 등록한 관측 전용 VPC는 AWS 조회만 허용한다. 호환 구성에는 운영자가 `albatross-stack.json`의 `vpc_modes`에 `existing`을 표시한다. 웹 등록 스택은 별도 state를 사용한다. 구성은 `project`와 `aws_region`을 받고 기존 VPC 구성은 `existing_vpc_id`를 추가로 받는다. 기존 VPC와 주요 기본 리소스의 관리·삭제는 차단한다.
+- 웹 스택 목록에서 이전에 등록한 VPC를 조회할 때 AWS의 VPC ID·소유 계정·리전·Project와 작업 폴더의 state를 대조한다. 일치하는 승인 경로가 하나이고 이전 웹 state가 비어 있을 때 원본 lineage를 같은 스택 ID에 연결한다. `configuration_id=worktree`의 계획·파일 조회는 연결한 원본 폴더를 사용하고, 계획과 승인 실행 시 스코프를 다시 검사한다. 후보가 중복되면 자동 연결하지 않으며 이 경로에서 웹 전체 삭제 권한을 부여하지 않는다.
 - 홈 리소스 요약은 등록 리전에서 계정 단위로 EC2·ELBv2 Describe만 사용한다. 리전별 응답은 60초 동안 재사용하고, 조회 실패를 0건으로 표시하지 않는다.
 - 운영 설치와 업데이트는 기존 무료 한도 스냅샷을 보존하며 테이블과 credit 열을 준비한다. 팀 로그인은 로컬 활성 프로필의 계정을 사용한다. 계정 확인에 실패하면 다른 계정으로 대체하지 않는다.
 - 홈 무료 한도 GET은 AWS 호출 없이 관리 PostgreSQL의 등록 계정·UTC 현재 청구월 스냅샷을 읽는다. 새로고침 POST만 무료 AWS API로 계정과 모든 사용량 페이지를 확인한다. 같은 계정의 요청을 직렬화하며, 전체 페이지와 DB 저장이 성공한 경우에만 마지막 정상 자료를 갱신한다. 0건 성공과 미조회를 구분하고 이전 청구월은 현재 월로 표시하지 않는다.

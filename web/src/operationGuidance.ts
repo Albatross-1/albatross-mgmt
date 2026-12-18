@@ -9,7 +9,7 @@ const register: OperationGuidance = { reason: '선택한 스택이 없습니다.
 
 const guidance: Record<string, OperationGuidance> = { /* 작업 안내의 guidance를 정한다 */
   loading: wait, /* 로딩 여부 항목에 대응하는 값을 지정한다 */
-  directory_unavailable: { reason: '등록된 VPC 목록을 불러오지 못했습니다.', next: '화면 위쪽에서 다시 불러오기를 누르세요.' }, /* directory_unavailable 값에 표시할 문구를 연결한다 */
+  directory_unavailable: { reason: '스택 목록을 불러오지 못했습니다.', next: '화면 위쪽에서 다시 불러오기를 누르세요.' }, /* directory_unavailable 값에 표시할 문구를 연결한다 */
   stack_unselected: register, /* stack_unselected 항목에 대응하는 값을 지정한다 */
   aws_login_required: login, /* aws_login_required 항목에 대응하는 값을 지정한다 */
   aws_check_failed: { reason: 'AWS 연결 상태를 확인하지 못했습니다.', next: '화면 위쪽에서 AWS 연결을 다시 확인하세요.' }, /* AWS 검사 실패 값에 표시할 문구를 연결한다 */

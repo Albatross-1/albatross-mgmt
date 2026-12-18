@@ -45,7 +45,7 @@ Windows의 8080 포트를 이미 쓰고 있다면 포워딩의 첫 번째 포트
 
 홈이나 운영 현황에서 **AWS 로그인**을 누릅니다. 연결 팝업에서 공식 AWS 로그인과 필요한 MFA를 마치면 원래 보고 있던 화면의 AWS 정보가 갱신됩니다. 팝업을 차단한 브라우저에서는 같은 탭으로 진행할 수 있습니다. 연결이 만료되면 같은 버튼으로 다시 로그인합니다.
 
-AWS 로그인 기본 리전은 `us-east-1`입니다. 인프라 리전은 VPC를 등록할 때 선택합니다. 이 화면에는 연결한 AWS 계정의 `ec2:DescribeRegions`와 `ec2:DescribeVpcs` 권한이 필요합니다.
+AWS 로그인 기본 리전은 `us-east-1`입니다. 인프라 리전은 스택을 추가할 때 선택합니다. 리전 목록은 관리 VM의 AWS SDK에서 읽습니다. 인프라 구성 후 VPC를 조회하려면 `ec2:DescribeVpcs` 권한이 필요합니다.
 
 ### 4. 같은 웹에서 AWS 인프라 구성
 
@@ -57,7 +57,7 @@ Amazon v2를 쓰려면 **인프라 구성**에서 `target-v2-amazon`을 선택�
 
 스택당 EC2 5대와 NAT 게이트웨이, ALB 등을 사용하므로 AWS 요금이 발생합니다. 허용할 ALB 클라이언트 IP가 있으면 첫 AWS 연결 전에 `.env`에 `MGMT_TEAM_EDGE_IPV4_CIDRS`를 쉼표로 구분하여 지정합니다. 기본값은 문서 예제 주소만 허용합니다.
 
-AWS에 이미 VPC가 있으면 **기존 VPC 연결**에서 실제 VPC를 고릅니다. 관측용 VPC에 Terraform 구성을 연결하려면 스택 카드의 연필을 누르고 호환 구성을 선택합니다. 예시 `existing-vpc-security-group`은 기존 VPC에 보안 그룹 하나를 둡니다. 기존 Terraform state 등록과 **서비스 가동·중지** 워커 설정은 [실습 스택 등록](lifecycle.md)을 참고합니다.
+이전에 등록한 관측 전용 VPC에 Terraform 구성을 연결하려면 스택 카드의 연필을 누르고 호환 구성을 선택합니다. 예시 `existing-vpc-security-group`은 기존 VPC에 보안 그룹 하나를 둡니다. 기존 Terraform state 등록과 **서비스 가동·중지** 워커 설정은 [실습 스택 등록](lifecycle.md)을 참고합니다.
 
 웹 등록 목록과 이름은 운영 디렉터리의 `terraform/web-stacks.json`에, 새 스택 상태는 같은 디렉터리 아래 스택별 폴더에 보관합니다. 기존 설치의 `inventory/stacks.json`도 백업에 포함합니다.
 

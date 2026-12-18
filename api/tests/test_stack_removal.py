@@ -46,8 +46,8 @@ class StackRemovalTests(TestCase):
         self.store.connect.return_value.__enter__.return_value.execute.return_value.fetchone.return_value = None
         self.enterContext(patch("app.service_lifecycle.demo_active", return_value=False))
         self.client = TestClient(app, base_url=ORIGIN)
-        self.stack = register_stack(StackCreate(display_name="첫 스택", region="ap-northeast-2"), None)
-        self.other = register_stack(StackCreate(display_name="다른 스택", region="ap-northeast-2"), None)
+        self.stack = register_stack(StackCreate(display_name="첫 스택", region="ap-northeast-2"))
+        self.other = register_stack(StackCreate(display_name="다른 스택", region="ap-northeast-2"))
         self.sid = self.stack.stack_id
         self.url = "/api/stacks/" + self.sid + "/deletion"
         self.root = self.base / self.sid

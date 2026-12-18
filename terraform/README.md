@@ -74,7 +74,7 @@
 
 실행기는 각 스택의 리전을 `AWS_REGION`과 `AWS_DEFAULT_REGION`에 넣습니다. 일반 폴더에서 AWS 공급자에 리전을 직접 지정했다면 스택 리전과 일치하는지 확인하세요. `target-v2-amazon`과 `target-v2-ubuntu`는 `aws_region` 변수로도 이 값을 받습니다. 두 구성 모두 `zones` 기본값은 서울의 A·C 가용 영역입니다. 다른 리전을 쓸 때는 `zones`의 `availability_zone`도 해당 리전에 맞춰 주세요.
 
-새 스택의 **인프라 구성**에서 팀 폴더를 선택하세요. 팀 폴더는 `albatross-stack.json`에 `"vpc_modes": ["new"]`를 지정합니다. 새 VPC 구성은 `project`와 `aws_region`을 받으며 새 VPC에는 `Project` 태그를 붙입니다. 기존 VPC용 구성은 `albatross-stack.json`에 `"vpc_modes": ["existing"]`을 명시하고 `existing_vpc_id`를 받습니다. [기존 VPC 연결 예시](existing-vpc-security-group/main.tf) · [팀 설치 가이드](../docs/operations/team-install.md#4-같은-웹에서-aws-인프라-구성)
+새 스택의 **인프라 구성**에서 팀 폴더를 선택하세요. 팀 폴더는 `albatross-stack.json`에 `"vpc_modes": ["new"]`를 지정합니다. 새 VPC 구성은 `project`와 `aws_region`을 받으며 새 VPC에는 `Project` 태그를 붙입니다. 이전에 등록한 관측 전용 VPC에 쓸 구성은 `albatross-stack.json`에 `"vpc_modes": ["existing"]`을 명시하고 `existing_vpc_id`를 받습니다. [관측 전용 VPC의 보안 그룹 예시](existing-vpc-security-group/main.tf) · [팀 설치 가이드](../docs/operations/team-install.md#4-같은-웹에서-aws-인프라-구성)
 
 ## 구성별 팀 공통 입력
 

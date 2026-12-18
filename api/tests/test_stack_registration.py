@@ -81,22 +81,37 @@ class StackRegistrationTests(TestCase):
         }))
         return state, lineage
 
-    def linked_request(self, *, project="lab", account="123456789012", configuration=None):
-        vpc = {**self.aws_vpc(project=project), "OwnerId": account}
-        self.regions()
-        self.stub.add_response("describe_vpcs", {"Vpcs": [vpc]}, {"VpcIds": [VPC]})
-        fields = {"display_name": "Imported VPC", "region": REGION, "vpc_mode": "existing", "vpc_id": VPC}
-        if configuration:
-            fields["configuration_id"] = configuration
-        result = self.client.post("/api/stacks", headers=HEADERS, json=fields)
-        self.assertEqual(result.status_code, 201, result.text)
-        return result.json()
+    def legacy_stack(self, *, with_configuration=False):
+        # 이전 버전의 등록부를 재현한다. 새 스택 등록 API에는 VPC ID를 보내지 않는다.
+        stack_id = "stack-0123456789ab"
+        self.web.write_text(json.dumps({"stacks": [{
+            "stack_id": stack_id, "display_name": "Shared", "region": REGION, "project": stack_id,
+            "vpc_mode": "existing", "vpc_id": VPC, "terraform_lineage": str(uuid4()),
+        }]}))
+        if with_configuration:
+            updated = self.client.patch(f"/api/stacks/{stack_id}", headers=HEADERS,
+                                        json={"configuration_id": "existing-base"})
+            self.assertEqual(updated.status_code, 200, updated.text)
+        return stack_id
+
+    def list_legacy_workspace(self):
+        self.legacy_stack()
+        runtime = self.root / "runs"
+        runtime.mkdir()
+        vpc = {**self.aws_vpc(project="lab"), "OwnerId": "123456789012"}
+        for _ in range(2):  # 원본 state 대조와 목록 관측
+            self.stub.add_response("describe_vpcs", {"Vpcs": [vpc]}, {"VpcIds": [VPC]})
+        with patch.dict(os.environ, MGMT_TERRAFORM_RUN_DIR=str(runtime)):
+            listed = self.client.get("/api/stacks")
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.stub.assert_no_pending_responses()
+        return listed.json()["stacks"][0]
 
     def test_existing_vpc_reuses_the_only_matching_original_state(self):
         state, lineage = self.owned_workspace("cli-workspace")
         self.owned_workspace("different-account", account="987654321012")
         before = state.read_bytes()
-        result = self.linked_request()
+        result = self.list_legacy_workspace()
         stack = selected_stack(result["stack_id"])
         self.assertTrue(result["terraform_available"])
         self.assertEqual(result["configuration_id"], "worktree")
@@ -106,7 +121,6 @@ class StackRegistrationTests(TestCase):
         self.assertEqual(state.read_bytes(), before)
         self.stub.assert_no_pending_responses()
         runs = self.root / "runs"
-        runs.mkdir()
         with (patch.dict(os.environ, MGMT_TERRAFORM_RUN_DIR=str(runs), MGMT_TERRAFORM_ORIGIN=ORIGIN),
               patch("app.terraform_execution.shutil.which", return_value="/bin/terraform")):
             runner = load_runner(stack)
@@ -129,18 +143,17 @@ class StackRegistrationTests(TestCase):
     def test_ambiguous_states_keep_an_existing_vpc_in_observation_mode(self):
         self.owned_workspace("one")
         self.owned_workspace("two")
-        result = self.linked_request()
+        result = self.list_legacy_workspace()
         self.assertFalse(result["terraform_available"])
         self.assertIsNone(selected_stack(result["stack_id"]).state_source)
 
     def test_deployment_uses_matching_state_and_worker_even_without_a_named_stack_allowlist(self):
         state, lineage = self.owned_workspace("deployment")
-        result = self.linked_request()
+        result = self.list_legacy_workspace()
         stack_id = result["stack_id"]
         workspace = self.root / "ansible"
         runs = self.root / "runs"
         workspace.mkdir()
-        runs.mkdir()
         self.enterContext(patch.dict(os.environ, {
             "MGMT_TERRAFORM_RUN_DIR": str(runs), "MGMT_TERRAFORM_ORIGIN": ORIGIN,
             "MGMT_ANSIBLE_WEB_STATE_DIR": str(workspace),
@@ -195,8 +208,7 @@ class StackRegistrationTests(TestCase):
         self.assertEqual(self.client.get(route).status_code, 503)
 
     def test_old_web_card_can_acquire_the_original_state_without_replacing_its_placeholder(self):
-        result = self.linked_request(configuration="existing-base")
-        stack_id = result["stack_id"]
+        stack_id = self.legacy_stack(with_configuration=True)
         placeholder = self.root / stack_id / "terraform.tfstate"
         empty = placeholder.read_bytes()
         state, lineage = self.owned_workspace("later")
@@ -257,25 +269,34 @@ class StackRegistrationTests(TestCase):
             with self.subTest(source=source), self.assertRaises(UnsupportedSource):
                 validate_execution_source(source, directory, directory, protect_vpc=True)
 
-    def test_paged_listing_registration_observation_and_opt_in_by_exact_vpc_id(self):
-        self.regions()
-        first = {"Filters": [{"Name": "state", "Values": ["available"]}]}
-        other = "vpc-0123456789abcdef1"
-        self.stub.add_response("describe_vpcs", {"Vpcs": [self.aws_vpc()], "NextToken": "page-2"}, first)
-        self.stub.add_response("describe_vpcs", {"Vpcs": [self.aws_vpc(vpc_id=other)]}, {**first, "NextToken": "page-2"})
-        listing = self.client.get("/api/stacks/vpcs", params={"region": REGION})
-        self.assertEqual(listing.status_code, 200, listing.text)
-        self.assertEqual({item["vpc_id"] for item in listing.json()["vpcs"]}, {VPC, other})
-        self.stub.add_response("describe_vpcs", {"Vpcs": [self.aws_vpc()]}, {"VpcIds": [VPC]})
-        fields = {"display_name": "Shared", "region": REGION, "vpc_mode": "existing", "vpc_id": VPC}
-        created = self.client.post("/api/stacks", json=fields, headers=HEADERS)
-        self.assertEqual(created.status_code, 201, created.text)
-        stack_id = created.json()["stack_id"]
-        self.assertFalse(created.json()["terraform_available"])
+    def test_vpc_discovery_and_registration_are_removed(self):
+        fields = {"display_name": "Shared", "region": REGION}
+        with patch("app.main.ec2_client") as ec2:
+            listing = self.client.get("/api/stacks/vpcs", params={"region": REGION})
+            self.assertIn(listing.status_code, (404, 405))
+            for extra in ({"vpc_mode": "existing", "vpc_id": VPC}, {"vpc_mode": "existing"}, {"vpc_id": VPC},
+                          {"vpc_mode": "new", "configuration_id": "new-base", "vpc_id": VPC}):
+                with self.subTest(extra=extra):
+                    response = self.client.post("/api/stacks", headers=HEADERS, json={**fields, **extra})
+                    self.assertEqual(response.status_code, 422, response.text)
+            ec2.assert_not_called()
+        self.assertFalse(self.web.exists())
+        self.assertFalse(list(self.root.glob("stack-*")))
+
+    def test_new_stack_needs_only_name_and_region_without_aws_discovery(self):
+        with patch("app.main.ec2_client") as ec2:
+            regions = self.client.get("/api/stacks/vpc-regions?terraform_only=true")
+            self.assertIn(REGION, regions.json()["regions"])
+            response = self.client.post("/api/stacks", headers=HEADERS, json={"display_name": "운영", "region": REGION})
+            self.assertEqual(response.status_code, 201, response.text)
+            ec2.assert_not_called()
+        stack = selected_stack(response.json()["stack_id"])
+        self.assertEqual((stack.vpc_mode, stack.vpc_id, stack.configuration_id), ("pending", None, None))
+        self.assertEqual(json.loads((self.root / stack.stack_id / "terraform.tfstate").read_text())["resources"], [])
+
+    def test_legacy_vpc_supports_inventory_and_compatible_terraform_settings(self):
+        stack_id = self.legacy_stack()
         self.assertFalse((self.root / stack_id).exists())
-        self.stub.add_response("describe_vpcs", {"Vpcs": [self.aws_vpc()]}, {"VpcIds": [VPC]})
-        duplicate = self.client.post("/api/stacks", json=fields, headers=HEADERS)
-        self.assertEqual((duplicate.status_code, duplicate.json()["detail"]["code"]), (409, "VPC_ALREADY_REGISTERED"))
         self.stub.add_response("describe_vpcs", {"Vpcs": [self.aws_vpc()]}, {"VpcIds": [VPC]})
         empty = {"Filters": [{"Name": "vpc-id", "Values": [VPC]}]}
         self.stub.add_response("describe_instances", {"Reservations": []}, {"Filters": [
@@ -338,11 +359,12 @@ class StackRegistrationTests(TestCase):
         self.stub.assert_no_pending_responses()
 
     def test_hiding_a_card_preserves_its_registration_and_state(self):
-        hidden = self.linked_request(configuration="existing-base")["stack_id"]
+        hidden = self.legacy_stack(with_configuration=True)
         self.stub.add_response("describe_vpcs", {"Vpcs": [self.aws_vpc()]}, {"VpcIds": [VPC]})
         self.assertEqual(self.client.get("/api/stacks").json()["default_stack_id"], hidden)
         resource = self.root / hidden / "terraform.tfstate"
         previous_state, previous_registry = resource.read_bytes(), self.web.read_bytes()
+        self.regions()
         created = self.client.post("/api/stacks", headers=HEADERS, json={
             "display_name": "Current", "vpc_mode": "new", "region": REGION, "configuration_id": "new-base",
         })
@@ -386,10 +408,9 @@ class StackRegistrationTests(TestCase):
         )
         state.write_text(json.dumps(contents))
         before = state.read_bytes()
-        stack_id = self.linked_request()["stack_id"]
+        stack_id = self.list_legacy_workspace()["stack_id"]
         original = selected_stack(stack_id)
         runs = self.root / "runs"
-        runs.mkdir()
         manifest = BackupManifest.model_validate({
             "schema": 1, "project": "lab", "source_instance_id": instance, "database": "app",
             "backup_id": "0" * 32, "archive_sha256": "f" * 64,
@@ -415,7 +436,7 @@ class StackRegistrationTests(TestCase):
         self.assertEqual(latest_backup.call_args_list[0].args[1], latest_backup.call_args_list[1].args[1])
         self.stub.assert_no_pending_responses()
 
-    def test_existing_registry_is_read_only_and_permission_error_is_not_empty_list(self):
+    def test_existing_registry_is_read_only_and_permission_error_preserves_the_stack(self):
         self.seed.write_text(json.dumps({"default_stack_id": "amazon", "stacks": [
             {"stack_id": "amazon", "display_name": "Amazon Linux 2023", "region": REGION, "project": "albatross-amazon"},
         ]}))
@@ -425,9 +446,8 @@ class StackRegistrationTests(TestCase):
         self.assertEqual(selected_stack("amazon").display_name, "Amazon project")
         self.assertEqual(selected_stack("amazon").project, "albatross-amazon")
         self.assertEqual(self.seed.read_bytes(), before)
-        self.regions()
-        self.stub.add_client_error("describe_vpcs", service_error_code="UnauthorizedOperation",
-                                   expected_params={"Filters": [{"Name": "state", "Values": ["available"]}]})
-        response = self.client.get("/api/stacks/vpcs", params={"region": REGION})
-        self.assertEqual((response.status_code, response.json()["detail"]["code"]), (503, "AWS_DESCRIBE_FORBIDDEN"))
+        self.stub.add_client_error("describe_vpcs", service_error_code="UnauthorizedOperation")
+        listed = self.client.get("/api/stacks")
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertEqual(listed.json()["stacks"][0]["vpc_status"], "unavailable")
         self.stub.assert_no_pending_responses()
