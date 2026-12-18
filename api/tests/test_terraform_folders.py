@@ -17,7 +17,7 @@ from app.main import app
 from app.stack_state import web_rows
 from app.stacks import selected_stack
 from app.terraform_api import CONFIGURATION_APPROVAL, schedule_run  # 실행기를 시작하지 않고 승인 접수만 검증한다
-from app.terraform_configurations import configuration_modes, validate_sandbox_root
+from app.terraform_configurations import configuration_modes, snapshot_source, validate_sandbox_root
 from app.terraform_execution import ExecutionError, TerraformExecutor, load_runner
 from app.terraform_source_policy import UnsupportedSource
 from tests import isolate_management_endpoint, start_terraform_sandbox
@@ -80,8 +80,93 @@ class FolderStackTests(TestCase):
         self.assertTrue(item["terraform_available"])  # 첫 계획을 열 수 있어야 한다
         return item["stack_id"]  # 이후 요청은 같은 ID를 사용한다
 
+    def expect_no_terraform_command(self):
+        # 파일 편집과 Plan 결과 검사에는 CLI가 필요 없다. 실제 호출이 발생하면 테스트를 실패시킨다.
+        self.enterContext(patch("app.terraform_execution.shutil.which", return_value="/bin/false"))
+        self.enterContext(patch.object(TerraformExecutor, "command", side_effect=AssertionError("CLI 실행 금지")))
+
+    def test_root_creation_is_exclusive_and_confined_to_the_pending_catalog(self):
+        self.expect_no_terraform_command()
+        stack = self.new_stack()
+        endpoint = f"/api/stacks/{stack}/terraform/source"
+        body = {"configuration_id": "demo-v1"}
+        self.assertEqual(self.client.post(endpoint, json=body, headers={"Origin": "https://other.invalid"}).status_code, 403)
+        self.assertEqual(self.client.post(f"/api/stacks/{self.register()}/terraform/source", json=body).status_code, 409)
+        with load_runner(selected_stack(stack), allow_pending=True).reserve():
+            self.assertEqual(self.client.post(endpoint, json=body).status_code, 409)
+        for name in ["../outside", "my/test", ".git", "", "a" * 65, "/tmp", "bad\n"]:
+            self.assertEqual(self.client.post(endpoint, json={"configuration_id": name}).status_code, 422, name)
+        for name in ["persistent", "DEFAULT", "worktree", "PERSISTENT", "secrets", "vault", "foo.tfstate", "end."]:
+            self.assertEqual(self.client.post(endpoint, json={"configuration_id": name}).status_code, 400, name)
+        self.assertEqual(self.client.post(endpoint, json={**body, "content": "resource"}).status_code, 422)
+        (self.catalog / "alias").symlink_to(self.root)
+        (self.catalog / "blank").mkdir()
+        (self.catalog / "plain").touch()
+        for name in ["alias", "blank", "plain", "team", self.folder.name]:
+            result = self.client.post(endpoint, json={"configuration_id": name})
+            self.assertEqual(result.status_code, 409, result.text)
+        self.assertFalse((self.root / "main.tf").exists())
+        self.assertFalse((self.catalog / "blank/main.tf").exists())
+        self.assertFalse((self.catalog / "demo-v1").exists())
+        for failures in [[PermissionError()], [None, PermissionError()]]:
+            with patch("app.terraform_source_api.inherit_owner", side_effect=failures):
+                self.assertEqual(self.client.post(endpoint, json=body).status_code, 503)
+            self.assertFalse((self.catalog / "demo-v1").exists())
+        with patch.dict(os.environ, {"MGMT_TERRAFORM_CONFIGURATIONS_DIR": str(self.catalog / "alias")}):
+            self.assertEqual(self.client.post(endpoint, json=body).status_code, 503)
+
+    def test_empty_catalog_accepts_first_folder_and_preserves_files_and_state(self):
+        self.expect_no_terraform_command()
+        stack = self.new_stack()
+        catalog = self.root / "empty"
+        catalog.mkdir()
+        self.enterContext(patch.dict(os.environ, {"MGMT_TERRAFORM_CONFIGURATIONS_DIR": str(catalog)}))
+        api = f"/api/stacks/{stack}/terraform"
+        state = self.workspace / stack / "terraform.tfstate"
+        before = state.read_bytes()
+        body = {"configuration_id": "test11_dynamoDB"}
+        self.assertEqual(self.client.get(api + "/configurations").json()["configurations"], [])
+        created = self.client.post(api + "/source", json=body)
+        self.assertEqual(created.status_code, 201, created.text)
+        self.assertEqual(created.json(), {"id": "test11_dynamoDB", "label": "test11_dynamoDB"})
+        self.assertEqual(self.client.get(api + "/configurations").json(), {
+            "configurations": [created.json()], "active_configuration_id": None})
+        doc = self.client.get(api + "/source", params=body).json()
+        self.assertTrue(doc["writable"])
+        self.assertEqual(doc["files"], [{"path": "main.tf", "content": "", "editable": True}])
+        for path in ["main.tf", "outputs.tf"]:
+            entry = dict(**body, path=path, content="# 변경 보존", create=path != "main.tf")
+            self.assertEqual(self.client.put(api + "/source", json=entry).status_code, 200)
+        self.assertEqual(self.client.post(api + "/source", json=body).status_code, 409)
+        self.assertEqual((catalog / "test11_dynamoDB/main.tf").read_text(), "# 변경 보존")
+        self.assertIsNone(selected_stack(stack).configuration_id)
+        self.assertEqual(state.read_bytes(), before)
+
     @skipUnless(sys.platform == "linux" and shutil.which("terraform"), "Linux and Terraform required")
+    def test_new_source_files_plan_without_binding_or_applying(self):
+        start_terraform_sandbox(self, self.root)
+        self.enterContext(patch.object(TerraformExecutor, "aws_session", side_effect=AssertionError("AWS 금지")))
+        stack = self.new_stack()
+        state = self.workspace / stack / "terraform.tfstate"
+        before = state.read_bytes()
+        api = f"/api/stacks/{stack}/terraform"
+        body = {"configuration_id": "web-folder"}
+        self.assertEqual(self.client.post(api + "/source", json=body).status_code, 201)
+        for path, content in [("main.tf", 'resource "terraform_data" "demo" { input = local.label }'),
+                              ("locals.tf", 'locals { label = "test" }')]:
+            reply = self.client.put(api + "/source", json=dict(**body, path=path, content=content, create=path != "main.tf"))
+            self.assertEqual(reply.status_code, 200, reply.text)
+        plans = api + "/configuration-plans"
+        response = self.client.post(plans, json=body)
+        self.assertEqual(response.status_code, 202, response.text)
+        preview = self.client.get(plans + "/" + response.json()["plan_id"]).json()
+        self.assertEqual(preview["status"], "ready", preview)
+        self.assertEqual([item["address"] for item in preview["changes"]], ["terraform_data.demo"])
+        self.assertIsNone(selected_stack(stack).configuration_id)
+        self.assertEqual(state.read_bytes(), before)
+
     def test_source_editor_keeps_empty_folders_and_updates_the_generic_checkout(self):
+        self.expect_no_terraform_command()
         stack = self.register()
         url = f"/api/stacks/{stack}/terraform/source"
         state = self.workspace / stack / "terraform.tfstate"
@@ -112,8 +197,8 @@ class FolderStackTests(TestCase):
         with load_runner(selected_stack(stack)).reserve():
             self.assertEqual(self.client.put(url, json=entry).status_code, 409)
 
-    @skipUnless(sys.platform == "linux" and shutil.which("terraform"), "Linux and Terraform required")
     def test_pending_editor_uses_only_first_plan_choices_and_never_binds_a_stack(self):
+        self.expect_no_terraform_command()
         stack = self.new_stack()
         url = f"/api/stacks/{stack}/terraform/source"
         state = (self.workspace / stack / "terraform.tfstate").read_bytes()
@@ -131,15 +216,15 @@ class FolderStackTests(TestCase):
         self.assertEqual(selected_stack(stack).vpc_mode, "pending")
         self.assertEqual((self.workspace / stack / "terraform.tfstate").read_bytes(), state)
 
-    @skipUnless(sys.platform == "linux" and shutil.which("terraform"), "Linux and Terraform required")
     def test_protected_source_is_excluded_from_reads_creates_and_overwrites(self):
+        self.expect_no_terraform_command()
         url = f"/api/stacks/{self.register()}/terraform/source"
         entry = {"configuration_id": self.folder.name, "content": "safe", "create": True}
         for name in [".terraform", "secrets", "credentials", ".pki", "vault", "keys"]:
             (self.folder / name).mkdir()
             (self.folder / name / "hidden.tf").write_text("never expose")
         for name in ["dev.auto.tfvars.json", "terraform.tfstate.json", "prod.tfplan.json", "secrets.yml", "id_rsa.conf",
-                     "test.pem.json", "api_key.ini", "kubeconfig.yaml", ".env.json"]:
+                     "test.pem.json", "api_key.ini", "kubeconfig.yaml", ".env.json", "project.multipass", "tls.p12", "data.dump", "main.tf.bak"]:
             (self.folder / name).write_text("never expose")
         (self.folder / "settings.json").write_text('{"password":"never expose"}')
         (self.folder / "dump.yaml").write_text("-----BEGIN PRIVATE KEY-----")
@@ -315,8 +400,7 @@ class FolderStackTests(TestCase):
     @skipUnless(sys.platform == "linux", "Requires a Linux runner")
     def test_persistent_is_not_a_stack_or_an_editable_root(self):
         # CLI 설치 여부와 관계없이 폴더 접근을 실행 전에 거부해야 한다.
-        self.enterContext(patch("app.terraform_execution.shutil.which", return_value="/bin/false"))
-        self.enterContext(patch.object(TerraformExecutor, "command", side_effect=AssertionError("CLI 실행 금지")))
+        self.expect_no_terraform_command()
         shared = self.catalog / "persistent"
         shared.mkdir()
         (shared / "main.tf").write_text('resource "terraform_data" "unexpected" {}')
@@ -349,13 +433,13 @@ class FolderStackTests(TestCase):
         self.assertEqual(configuration_modes(self.folder), ["terraform"])
 
     @skipUnless(sys.platform == "linux" and shutil.which("terraform"), "Linux and Terraform required")
-    def test_backend_and_remote_exec_stop_before_init(self):
+    def test_backend_and_escaped_output_stop_before_init(self):
         stack = self.register()
         plans = "/api/stacks/" + stack + "/terraform/configuration-plans"
         self.enterContext(patch.object(TerraformExecutor, "command", side_effect=AssertionError))
         for content, error in (
             ('terraform { backend "s3" {} }', "external_backend_unsupported"),
-            ('resource "null_resource" "x" { provisioner "remote-exec" { inline = ["false"] } }',
+            ('resource "local_file" "bad" { filename = "../outside.py" }',
              "folder_source_unsupported"),
         ):
             with self.subTest(error=error):
@@ -378,7 +462,47 @@ class FolderStackTests(TestCase):
         lock.write_text('provider "registry.terraform.io/hashicorp/aws" {\n  version = "6.0.0"\n}\n')
         self.assertTrue(runner.requires_aws(self.root))
 
-    def test_custom_providers_and_local_exec_only_in_generic_folders(self):
+    def test_folder_editor_and_plan_skip_environments_but_keep_sources(self):
+        self.expect_no_terraform_command()
+        # 배포 폴더와 같은 위치에 가상환경, 설치된 라이브러리, 사용자가 쓴 코드가 섞인 경우.
+        url = f"/api/stacks/{self.register()}/terraform/source"
+        app = self.folder / "backend"
+        env = app / "venv"
+        env.mkdir(parents=True)
+        (env / "pyvenv.cfg").write_text("home = /usr/bin")
+        (env / "python").symlink_to(sys.executable)
+        (env / "vendor.py").write_text("skip")
+        for generated in ["node_modules", "__pycache__"]:
+            (app / generated).mkdir()
+            (app / generated / "example.js").write_text("skip")
+        (app / "handler.py").write_text("print(1)")
+        # 가상환경과 이름만 같은 모듈은 보존한다.
+        (self.folder / "venv").mkdir()
+        (self.folder / "venv" / "main.tf").write_text("locals { ok = true }")
+        for filename in ("index.js", "Dockerfile", "assets.css"):
+            entry = {"configuration_id": self.folder.name, "content": "test", "create": True,
+                     "path": "backend/" + filename}
+            self.assertEqual(self.client.put(url, json=entry).status_code, 200, filename)
+        result = self.client.get(url).json()
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(result["directories"], ["backend", "venv"])
+        paths = {item["path"] for item in result["files"]}
+        self.assertEqual(paths, {"main.tf", "venv/main.tf", "backend/handler.py", "backend/index.js",
+                                 "backend/Dockerfile", "backend/assets.css"})
+        copy = self.root / "copy"
+        snapshot_source(self.folder, copy)
+        for name in paths:
+            self.assertEqual((copy / name).read_bytes(), (self.folder / name).read_bytes())
+        self.assertFalse((copy / "backend/venv").exists())
+        self.assertFalse((copy / "backend/node_modules").exists())
+        self.assertFalse((copy / "terraform.tfstate").exists())
+        self.assertTrue((env / "python").is_symlink())
+        for name in ("backend/venv/injected.py", "backend/node_modules/injected.js"):
+            result = self.client.put(url, json={**entry, "path": name})
+            self.assertEqual(result.status_code, 400)
+            self.assertFalse((self.folder / name).exists())
+
+    def test_generic_features_do_not_expand_the_team_template_policy(self):
         for text in (
             'terraform { required_providers { edge = { source = "cloudflare/cloudflare" } } }',
             'provider "tailscale" { api_key = var.api_key }',
@@ -389,6 +513,15 @@ class FolderStackTests(TestCase):
             'resource "local_file" "x" { filename = "${path.module}/inventory.yml" }',
             'resource "local_file" "x" { filename = "inventory.ini" }',
             'resource "local_file" "x" { filename = "ansible.cfg" }',
+            'resource "local_file" "x" { filename = "${path.module}/hello_lambda.py" }',
+            'resource "local_file" "x" { filename = "${path.root}/src_node/index.js" }',
+            'resource "local_sensitive_file" "x" { filename = "Dockerfile" source = "./template" }',
+            'resource "local_file" "x" { filename = "src/${var.name}.custom" }',
+            'resource "terraform_data" "x" { provisioner "remote-exec" { inline = ["true"] } }',
+            'resource "terraform_data" "x" { provisioner "file" { source = "a" destination = "b" } }',
+            'resource "terraform_data" "x" { connection { type = "ssh" host = "example.invalid" } }',
+            'module "x" { source = "terraform-aws-modules/vpc/aws" }',
+            'module "x" { source = "git::https://example.invalid/modules.git//db" }',
         ):
             with self.subTest(text=text):
                 (self.folder / "main.tf").write_text(text)
@@ -405,6 +538,9 @@ class FolderStackTests(TestCase):
         marker = self.root / "must-not-exist"
         (self.folder / "main.tf").write_text(
             'variable "label" { type = string }\nresource "terraform_data" "item" {\n'
+            '  connection {\n    type = "ssh"\n    host = "example.invalid"\n  }\n'
+            '  provisioner "file" {\n    content = "payload"\n    destination = "test.js"\n  }\n'
+            '  provisioner "remote-exec" {\n    inline = ["true"]\n  }\n'
             '  input = var.label\n  provisioner "local-exec" {\n'
             f'    command = "touch {marker}"\n'
             '  }\n  provisioner "local-exec" {\n    when = destroy\n    command = "false"\n  }\n}\n'
@@ -419,6 +555,21 @@ class FolderStackTests(TestCase):
         self.assertEqual(state.read_bytes(), original)
         self.assertIsNone(selected_stack(stack).configuration_id)
 
+    def test_resolved_local_file_paths_are_checked_before_approval(self):
+        self.expect_no_terraform_command()
+        runner = load_runner(selected_stack(self.register()))
+
+        def inspect(filename):
+            runner.inspect_plan({"resource_changes": [{"mode": "managed", "type": "local_file",
+                                 "change": {"after": {"filename": filename}, "actions": ["create"]}}]},
+                                configuration=self.folder)
+
+        inspect("./src_node/index.js")
+        for path in ("../other/input.py", "/state/terraform.tfstate", "./terraform.tfstate"):
+            with self.subTest(path=path), self.assertRaises(ExecutionError) as error:
+                inspect(path)
+            self.assertEqual(error.exception.code, "folder_source_unsupported")
+
     def test_folder_providers_and_script_boundary(self):
         source = self.folder / "main.tf"
         source.write_text('resource "random_id" "suffix" { byte_length = 4 }\n'
@@ -429,9 +580,9 @@ class FolderStackTests(TestCase):
             validate_sandbox_root(self.folder)
         for text in ('resource "local_file" "bad" { filename = "/state/terraform.tfstate" }',
                      'resource "local_file" "bad" { filename = "../bad.txt" }',
-                     'resource "null_resource" "x" { provisioner "remote-exec" { inline = ["false"] } }',
+                     'resource "local_file" "bad" { filename = "terraform.tfstate" }',
                      'module "x" { source = "../other" }',
-                     'resource "terraform_data" "x" { provisioner "file" { source = "a" } }'):
+                     'resource "local_file" "bad" { filename = "app" source = "../private" }'):
             source.write_text(text)
             with self.subTest(text=text), self.assertRaises(UnsupportedSource):
                 validate_sandbox_root(self.folder, terraform_only=True)

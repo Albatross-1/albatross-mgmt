@@ -179,7 +179,7 @@ class ConfigurationPlans:  # 구성 계획 관련 데이터와 동작을 Configu
                           or any(c.get("type") == "aws_s3_bucket" and c["name"] == "database"
                                  for c in plan.get("resource_changes", []))):
                         raise ExecutionError("persistent_scope")
-                self.inspect_plan(plan)  # 구성 계획에서 inspect_plan을 호출한다
+                self.inspect_plan(plan, configuration=configuration)  # 구성 계획에서 inspect_plan을 호출한다
                 self.check_configuration_state(stored, self.verified_state())  # 구성 계획에서 check_configuration_state를 호출한다
                 if plan.get("applyable") is False and not backup_changes:  # applyable 조건에 따라 구성 계획 처리를 나눈다
                     if any(item["change"]["actions"] != ["no-op"] for item in plan.get("resource_changes", ())):  # 구성 계획에서 항목 중 하나라도 조건을 만족하는지 확인한다

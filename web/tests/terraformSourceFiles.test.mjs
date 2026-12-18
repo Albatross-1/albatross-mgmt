@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { postTerraform, putTerraform } from '../src/features/terraform/terraformActionApi.ts'
-import { validTerraformSourcePath } from '../src/features/terraform/terraformSourceFiles.ts'
+import { rootFolderError, validTerraformSourcePath } from '../src/features/terraform/terraformSourceFiles.ts'
 
 test('new files use a relative Terraform path inside the selected configuration', () => {
   for (const path of ['main.tf', 'variables.tf.json', 'modules/network/main.tf']) {
@@ -65,7 +65,7 @@ test('the editor keeps empty directories and nested scripts in the same tree', a
 
 test('editor paths exclude hidden files, credentials, state and operational inputs at all levels', () => {
   for (const path of ['monitoring/setup.sh.tftpl', 'modules/db/init.sh', 'app/server.conf', 'monitoring/grafana/dash.json',
-    'monitoring/status.py', 'tests/example.tftest.hcl', 'ansible/install.yaml']) {
+    'monitoring/status.py', 'src_node/index.js', 'app/styles.css', 'Dockerfile', 'src/main.go', 'tests/example.tftest.hcl', 'ansible/install.yaml']) {
     assert.equal(validTerraformSourcePath(path), true, path)
   }
   for (const path of ['.pki', '..', 'modules/.terraform', 'private-keys', 'modules/secrets', 'boot/credentials',
@@ -75,8 +75,16 @@ test('editor paths exclude hidden files, credentials, state and operational inpu
   }
   for (const path of ['env/vars.yml', 'dev.tfvars.json', 'dev.auto.TFVARS.JSON', 'terraform.tfstate.backup.json',
     'albatross-stack.json', 'test.tfplan.json', 'other/secret.yaml', 'token.ini', 'foo.pem.json', 'modules/id_rsa.conf',
-    'project.multipass', 'test.private_key.yml', 'private-key.pem', 'a/'.repeat(13) + 'main.tf']) {
+    'project.multipass', 'main.tf.bak', 'data.dump', 'app/node_modules/index.js', 'test.private_key.yml', 'private-key.pem', 'a/'.repeat(13) + 'main.tf']) {
     assert.equal(validTerraformSourcePath(path), false, path)
   }
   assert.equal(validTerraformSourcePath('a/'.repeat(12) + 'main.tf'), true)
+})
+
+test('최상위 Terraform 폴더는 기존 구성과 보호 경로를 덮어쓰지 않는다', () => {
+  for (const name of ['test11_dynamoDB', '12-demo', 'lab.v2', 'a'.repeat(64)])
+    assert.equal(rootFolderError(name, []), '', name)
+  for (const name of ['', 'target-v2-amazon', 'worktree', 'default', 'PERSISTENT', '.git', 'a/b', '..',
+    'a.', '_new', 'a'.repeat(65), 'a\n', 'keys', 'tfstate', 'abc.tfvars', 'a.pem', 'albatross-stack.json'])
+    assert.ok(rootFolderError(name, [{ id: 'target-v2-amazon' }]), name)
 })

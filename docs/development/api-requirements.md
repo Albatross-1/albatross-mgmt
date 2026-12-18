@@ -80,6 +80,7 @@ Ansible 배포 목록은 요청마다 한 번 읽는다. 실행 직전에는 스
 - 허용 변수는 `ingress_desired_count` 정수 2~4이며 기본값은 2다. 등록된 루트와 state로 계획한다. 5분 안에 승인한 같은 저장 Plan을 적용한다. 확인 요청을 재전송하면 같은 실행이 반환된다. 성공한 변수 값은 기존 스택 실행 디렉터리에 남긴다.
 - 구성 계획은 `planning`, `ready`, `failed`를 구분한다. 준비된 계획에는 만료 시각과 공개 가능한 리소스 주소·동작 목록을 제공한다. 변경 없는 계획은 빈 목록이며 명시적으로 확인할 수 있다. 계획 생성은 인프라 수정이나 실행 성공을 의미하지 않는다. 승인 후에는 반환된 실행 UUID로 기존 실행 이력과 콘솔을 조회한다.
 - 구성 계획에 삭제, 교체, 리소스 이전이나 가져오기가 포함되면 실행을 막는다. 승인한 저장 Plan은 같은 스택의 상태를 확인한 뒤 적용한다. 삭제는 UI에서 스택 확인 후 바로 삭제를 요청한다. 실행 경로와 계획 원문은 API에서 제공하지 않는다.
+- 미구성 스택에서만 `POST /api/stacks/{stack_id}/terraform/source`로 최상위 구성 폴더를 만든다. 등록된 출처와 실행 잠금을 확인하고 요청의 `configuration_id`를 구성 ID와 편집 경로 규칙으로 검증한다. 기존 경로와 예약 이름을 거부한다. 성공하면 빈 `main.tf`를 만들고 `201`과 구성 목록 항목을 반환한다. 스택 연결과 state는 유지한다.
 - 원본 조회는 선택한 루트 아래의 `directories`와 `files`를 상대 경로로 반환한다. 일반 폴더와 기본 구성의 [지원 형식](../../terraform/README.md#웹에서-하위-폴더와-파일-편집)에 같은 읽기·쓰기 규칙을 적용한다. 숨김 경로, 링크, 개인 입력, state, Plan, 스택 연결 설정과 인증 정보는 제외한다. 첫 Plan 전에는 `initial_folders()` 범위로 제한하며 조회나 저장으로 바인딩을 바꾸지 않는다.
 
 ### 관리 VM과 AWS AZ별 모니터링
@@ -110,7 +111,7 @@ Ansible 배포 목록은 요청마다 한 번 읽는다. 실행 직전에는 스
 - 백업 없이 삭제하려면 `POST .../terraform/destroy`에 `{"skip_backup":{"failed_run_id":"…","stack_name":"…"}}`를 보낸다. `failed_run_id`는 이 스택의 마지막 실행이자 백업 단계에서 실패한 삭제여야 하며, 그 뒤 서비스 가동이 있으면 `409 backup_skip_unavailable`로 거부한다. `stack_name`이 표시 이름과 다르면 `422 backup_skip_name_mismatch`다. 승인은 `skip_backup` 이벤트에 `evidence=<실패 코드>`, `aws_id=<실패한 실행 ID>`로 기록한다. 본문이 없으면 항상 백업부터 실행한다. `GET .../terraform/execution`의 `backs_up_database`는 삭제 전 백업 대상 여부다.
 - V2 Amazon·Ubuntu의 구성 Plan은 state에 관리 중인 DB 백업 버킷이 없을 때 현재 백업 연결이나 같은 스택의 최근 `retain_backup` 성공 이벤트를 확인한다. AWS 계정과 리전이 일치하는 버킷이 있으면 같은 Plan에서 백업 대상으로 연결한다. 연결과 이력이 모두 없거나 버킷이 없어진 경우 새 버킷을 계획한다. 권한 오류나 범위 불일치가 있으면 Plan을 중단하고 콘솔에 사유를 남긴다. 적용 후 `database-backup`의 기존 버킷 표시는 `retained_database_backup_bucket` 출력과 현재 VPC·DB가 일치해야 한다.
 - 웹 실행기는 VM의 설치 계정으로 Terraform을 실행한다. 기존 Unix 소켓에서 받은 작업 사본, state, Plan 교환 디렉터리와 캐시의 파일 식별자를 호스트 경로와 대조한다. 기존 표시용 로그와 실행 잠금을 유지하며 호스트 실행기에 연결할 수 없으면 `sandbox_unavailable`, AWS 인증 정보를 얻을 수 없으면 `sandbox_aws_unavailable`을 반환한다.
-- 일반 폴더는 공급자와 별칭을 Terraform에서 검증하며 생성·삭제용 `local-exec`를 허용한다. 원격 모듈, 작업 폴더 밖을 가리키는 로컬 모듈, 다른 provisioner는 `folder_source_unsupported`로 거절한다. Albatross 구성은 기존 공급자와 리소스 검사를 적용하며 미지원 구성은 `configuration_unsafe`로 차단한다.
+- 일반 폴더에서는 Terraform이 공급자, 모듈과 프로비저너를 검증한다. 원격 모듈, `local-exec`, `remote-exec`, `file`을 허용하고 로컬 파일의 확장자를 제한하지 않는다. 작업 폴더를 벗어나는 로컬 모듈·파일 경로와 state를 가리키는 로컬 파일은 `folder_source_unsupported`로 거절한다. Albatross 구성은 기존 공급자와 리소스 검사를 적용하며 미지원 구성은 `configuration_unsafe`로 차단한다.
 - Apply가 상태를 쓰기 전에 실패하면 기존 적용 구성을 유지한다. 부분 적용으로 state가 바뀌면 해당 실행의 구성으로 삭제할 수 있도록 남긴다. API가 중단되면 다음에 같은 스택 잠금을 획득한 시점에 확인한다.
 - `no_changes`와 삭제 대상 없음은 콘솔에 표시한다. 예시 서비스 가동 여부에 관계없이 새 구성 Plan을 만들 수 있으며, 삭제가 허용된 스택은 확인 후 바로 삭제할 수 있다. 같은 Terraform state 또는 Ansible 가동·중지 대기열에 작업이 있으면 `state_busy` 또는 `service_busy`를 반환한다. `GET /terraform/execution`은 공통 실행이 막혔을 때 `code`, 삭제만 막혔을 때 `destroy_code`를 안내 문구와 함께 제공한다. 실행과 콘솔을 기존 이력에서 조회한다.
 - 팀 Compose의 `worktree`는 두 창이 공유하는 읽기·쓰기 마운트의 스택 폴더다. 웹에서 저장한 파일은 다음 Plan 생성 시 포함된다. 등록 변수와 state는 기존 운영 경로에서 읽는다.

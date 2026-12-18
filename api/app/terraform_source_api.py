@@ -12,8 +12,11 @@ from pydantic import BaseModel, ConfigDict, Field  # pydantic에서 BaseModel �
 
 from .core.http import no_cache  # core.http에서 no_cache를 가져온다
 from .terraform_api import reserve, runner_and_store, same_origin  # terraform_api에서 reserve 등 3개 이름을 가져온다
+from .terraform_source_policy import generated_directory
 from .terraform.editor_policy import MAX_PATH, protected_content, source_path
-from .terraform_configurations import CONFIGURATION_ID  # 실행기와 같은 구성 ID 형식을 쓴다
+from .terraform_configurations import (
+    CONFIGURATION_ID, DEFAULT, PERSISTENT_DIRECTORY, WORKTREE, ConfigurationChoice, catalog_source,
+)  # 실행기와 같은 구성 ID 형식을 쓴다
 from .terraform_execution import ExecutionError, TerraformExecutor  # terraform_execution에서 ExecutionError, TerraformExecutor을 가져온다
 
 router = APIRouter(prefix="/api/stacks/{stack_id}/terraform/source", dependencies=[Depends(no_cache)])  # Terraform 파일 편집 요청을 묶을 라우터를 만든다
@@ -22,6 +25,11 @@ MAX_TREE_FILES = 256  # Terraform 파일 편집의 MAX_TREE_FILES을 정한다
 MAX_TREE_BYTES = 2 * 1024 * 1024  # Terraform 파일 편집의 MAX_TREE_BYTES을 정한다
 MAX_FILE_BYTES = 256 * 1024  # Terraform 파일 편집의 MAX_FILE_BYTES을 정한다
 DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW  # Terraform 파일 편집의 DIRECTORY_FLAGS을 정한다
+
+
+class SourceRootCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    configuration_id: str = Field(pattern=CONFIGURATION_ID)
 
 
 class SourceSave(BaseModel):  # Terraform 파일 편집 요청이나 응답에서 SourceSave를 검증할 기준을 정한다
@@ -48,7 +56,9 @@ class TerraformSource(BaseModel):  # Terraform 파일 편집 요청이나 응답
     error: str | None = None  # 오류 값이 아직 없음을 나타낸다
 
 
-MESSAGES = {  # Terraform 파일 편집의 MESSAGES을 정한다
+MESSAGES = {
+    "source_root_invalid": "예약된 이름이나 민감한 이름은 쓸 수 없습니다. 다른 폴더 이름을 입력하세요.",
+    "source_root_locked": "이미 구성이 연결된 스택입니다. 새 스택에서 폴더를 만드세요.",  # Terraform 파일 편집의 MESSAGES을 정한다
     "configuration_not_found": "선택한 Terraform 구성 폴더를 찾을 수 없습니다.",  # configuration_not_found 값에 표시할 문구를 연결한다
     "source_unavailable": "Terraform 구성 폴더와 파일을 확인하세요.",  # source_unavailable 항목에 대응하는 값을 지정한다
     "source_invalid_path": "폴더 이름이나 파일 형식을 확인하세요. 숨김 경로와 민감한 파일은 저장할 수 없습니다.",  # 원본 유효하지 않은 경로 값에 표시할 문구를 연결한다
@@ -105,7 +115,9 @@ def local_tree(root: Path, *, writable: bool) -> tuple[list[str], list[SourceFil
         # 실제로 방문한 폴더만 노출한다. 디렉터리 심볼릭 링크는 fwalk가 따라가지 않는다.
         if relative.parts:
             directories.append(relative.as_posix())
-        children[:] = [name for name in children if source_path((relative / name).as_posix(), directory=True)]
+        children[:] = [name for name in children
+                       if source_path((relative / name).as_posix(), directory=True)
+                       and not generated_directory(Path(directory) / name)]
         for name in names:
             path = (relative / name).as_posix()
             if not source_path(path):
@@ -147,14 +159,51 @@ def inherit_owner(fd: int, parent: os.stat_result):
         os.fchown(fd, parent.st_uid, parent.st_gid)
 
 
-def save_entry(root: Path, parts: list[str], data: bytes, *, create: bool, folder: bool):
-    with ExitStack() as opened:
-        # 루트부터 마지막 부모까지 디렉터리 FD로 고정해 링크를 통한 경로 이탈을 막는다.
-        directory = os.open(root.anchor, DIRECTORY_FLAGS)
+def open_directory(opened: ExitStack, path: Path) -> int:
+    # 상위 경로가 심볼릭 링크로 바뀌어도 마운트 밖에 쓰지 않는다.
+    directory = os.open(path.anchor, DIRECTORY_FLAGS)
+    opened.callback(os.close, directory)
+    for segment in path.parts[1:]:
+        directory = os.open(segment, DIRECTORY_FLAGS, dir_fd=directory)
         opened.callback(os.close, directory)
-        for segment in (*root.parts[1:], *parts[:-1]):
-            directory = os.open(segment, DIRECTORY_FLAGS, dir_fd=directory)
-            opened.callback(os.close, directory)
+    return directory
+
+
+def create_source_root(catalog: Path, name: str):
+    with ExitStack() as opened:
+        parent = open_directory(opened, catalog)
+        # 다른 스택과 원본 경로를 공유하므로, 이름 선점은 원자적인 mkdir에 맡긴다.
+        os.mkdir(name, mode=0o755, dir_fd=parent)
+        try:
+            child = os.open(name, DIRECTORY_FLAGS, dir_fd=parent)
+            opened.callback(os.close, child)
+            owner = os.fstat(parent)
+            inherit_owner(child, owner)
+            # 소유권 설정까지 마친 빈 파일만 main.tf로 공개한다.
+            temporary = ".albatross-source-" + secrets.token_hex(16)
+            fd = os.open(temporary, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o644, dir_fd=child)
+            opened.callback(os.close, fd)
+            try:
+                inherit_owner(fd, owner)
+                os.link(temporary, "main.tf", src_dir_fd=child, dst_dir_fd=child, follow_symlinks=False)
+            finally:
+                _remove_pending(child, temporary)
+        except OSError:
+            # 다른 요청이 넣은 파일은 건드리지 않고 방금 만든 빈 디렉터리만 정리한다.
+            try:
+                os.rmdir(name, dir_fd=parent)
+            except OSError:
+                pass
+            raise
+
+
+def save_entry(root: Path, parts: list[str], data: bytes, *, create: bool, folder: bool,
+               directories: list[str]):
+    with ExitStack() as opened:
+        directory = open_directory(opened, root.joinpath(*parts[:-1]))
+        # 경로 자체의 누락·링크 오류는 기존대로 반환하고, 목록에 없는 설치 폴더도 보호한다.
+        if len(parts) > 1 and "/".join(parts[:-1]) not in directories:
+            raise source_error(400, "source_invalid_path")
         name = parts[-1]
         if folder:
             os.mkdir(name, mode=0o755, dir_fd=directory)
@@ -202,6 +251,28 @@ def _remove_pending(directory: int, temporary: str):  # Terraform 파일 편집�
         pass  # 이 분기에서는 추가 처리 없이 진행한다
 
 
+@router.post("", status_code=201, response_model=ConfigurationChoice, dependencies=[Depends(same_origin)])
+def create_configuration_folder(stack_id: str, body: SourceRootCreate):
+    name = body.configuration_id
+    if name.lower() in {DEFAULT, WORKTREE, PERSISTENT_DIRECTORY} or not source_path(name, directory=True):
+        raise source_error(400, "source_root_invalid")
+    runner, store = runner_and_store(stack_id, allow_pending=True)
+    if not runner.target.pending:
+        raise source_error(409, "source_root_locked")
+    with reserve(runner, store):
+        try:
+            catalog = catalog_source()
+            if catalog is None:
+                raise source_error(503, "source_unavailable")
+            create_source_root(catalog, name)
+        except FileExistsError:
+            raise source_error(409, "source_file_exists") from None
+        except (OSError, RuntimeError):
+            raise source_error(503, "source_unavailable") from None
+    # 첫 Plan을 승인하기 전에는 스택과 원본을 연결하지 않는다.
+    return ConfigurationChoice(id=name, label=name)
+
+
 @router.get("", response_model=TerraformSource)  # Terraform 파일 편집의 GET 요청을 아래 함수에 연결한다
 def terraform_source(stack_id: str, configuration_id: str | None = Query(None, pattern=CONFIGURATION_ID)):  # 스택 ID, 구성 ID를 받아 Terraform 파일 편집의 terraform_source 작업을 처리한다
     runner, _ = runner_and_store(stack_id, allow_pending=True)  # 실행기, _를 결과에서 나누어 받는다
@@ -247,7 +318,7 @@ def save_source(stack_id: str, body: SourceSave):  # Terraform 파일 편집에�
         ) + len(data) > MAX_TREE_BYTES):
             raise source_error(400, "source_too_large")
         try:
-            save_entry(root, parts, data, create=body.create, folder=folder)
+            save_entry(root, parts, data, create=body.create, folder=folder, directories=snapshot.directories)
         except FileExistsError:  # Terraform 파일 편집에서 FileExistsError을 받아 처리한다
             raise source_error(409, "source_file_exists") from None  # Terraform 파일 편집 처리를 중단하고 source_file_exists 오류를 알린다
         except FileNotFoundError:  # Terraform 파일 편집에서 FileNotFoundError을 받아 처리한다

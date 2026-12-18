@@ -94,7 +94,7 @@ export function TerraformPlanControl({ root, stack, active, block, variableEditi
           const result = await readTerraform<TerraformConfigurations>(root + '/configurations', { signal }) /* 비동기 작업을 마친 뒤 결과를 받는다 */
           if (controller.signal.aborted) return /* 취소된 요청의 응답이 현재 화면을 바꾸지 않도록 확인한다 */
           if (firstChoice && result.configurations?.length === 0) { /* 폴더가 없는 경우와 목록 조회 오류를 구분한다 */
-            setLoadError('선택할 폴더가 없습니다. 관리 VM의 terraform/ 아래에 구성 폴더를 추가하세요.') /* 준비 방법을 안내한다 */
+            setLoadError('선택할 폴더가 없습니다. Terraform 파일에서 새 폴더를 만드세요.') /* 준비 방법을 안내한다 */
             return /* 잘못된 폴더로 계획하지 않는다 */
           } /* 미등록 폴더 안내를 마친다 */
           const current = activeConfiguration(result, boundFolder, firstChoice) /* 연결된 스택만 기존 구성을 불러온다 */

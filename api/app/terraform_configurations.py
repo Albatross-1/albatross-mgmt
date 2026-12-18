@@ -12,7 +12,7 @@ import hcl2  # Terraform 구성 목록에 필요한 hcl2 모듈을 불러온다
 from lark.exceptions import LarkError  # lark.exceptions에서 LarkError을 가져온다
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field  # pydantic에서 AwareDatetime 등 4개 이름을 가져온다
 
-from .terraform_source_policy import GENERATED_DIRS, validate_execution_source  # terraform_source_policy에서 GENERATED_DIRS, validate_execution_source를 가져온다
+from .terraform_source_policy import generated_directory, validate_execution_source  # 폴더 복사와 실행 전 검사에서 같은 제외 규칙을 쓴다
 from .terraform_variables import PlannedResourceChange, StateFingerprint  # terraform_variables에서 PlannedResourceChange, StateFingerprint을 가져온다
 
 
@@ -160,7 +160,7 @@ def validate_backend(name: str, content: bytes):  # Terraform 구성 목록에�
 def validate_sandbox_root(root: Path, *, protect_vpc: bool = False, terraform_only: bool = False):  # Terraform 구성 목록에서 validate_sandbox_root을 호출할 때 필요한 입력과 처리 순서를 정의한다
     for directory, folders, names in os.walk(root, followlinks=False):  # Terraform 구성 목록에서 directory, folders, names을 하나씩 처리한다
         current = Path(directory)  # Path 호출 결과를 현재 값으로 사용한다
-        folders[:] = [folder for folder in folders if folder not in GENERATED_DIRS]  # Terraform 구성 목록 값의 목록 포함 여부를 검사한다
+        folders[:] = [folder for folder in folders if not generated_directory(current / folder)]  # Terraform 구성 목록 값의 목록 포함 여부를 검사한다
         for name in names:  # Terraform 구성 목록에서 이름을 하나씩 처리한다
             if name.endswith(ROOT_FILES):  # name.endswith 조건에 따라 Terraform 구성 목록 처리를 나눈다
                 content = (current / name).read_bytes()  # Terraform 구성 목록의 내용을 정한다
@@ -181,10 +181,9 @@ def snapshot_source(source: Path, destination: Path, *, worktree: bool = False):
         raise error  # Terraform 구성 목록에서 error을 호출부에 전달한다
 
     for directory, folders, files in os.walk(source, followlinks=False, onerror=failed):  # Terraform 구성 목록에서 directory, folders, files을 하나씩 처리한다
-        excluded = set(GENERATED_DIRS)  # Terraform 구성 목록의 excluded를 정한다
-        if worktree:  # worktree 조건에 따라 Terraform 구성 목록 처리를 나눈다
-            excluded.add(".pki")  # excluded에 항목을 추가한다
-        folders[:] = sorted(name for name in folders if name not in excluded)  # Terraform 구성 목록 값의 목록 포함 여부를 검사한다
+        # 웹 파일 목록과 동일하게 의존성·캐시를 제외한 뒤 링크와 용량을 검사한다.
+        folders[:] = sorted(name for name in folders if not (worktree and name == ".pki")
+                            and not generated_directory(Path(directory) / name))
         for name in folders:  # Terraform 구성 목록에서 이름을 하나씩 처리한다
             if (Path(directory) / name).is_symlink():  # 심볼릭 링크를 통한 경로 변경을 검사한다
                 raise ValueError("Symbolic link in Terraform root")  # Terraform 구성 목록에서 ValueError을 호출부에 전달한다

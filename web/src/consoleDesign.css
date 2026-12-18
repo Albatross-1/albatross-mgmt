@@ -443,6 +443,17 @@ html:has(.console-overview) { scrollbar-gutter: stable; } /* 관리 콘솔의 ht
 .console-source-header p, .console-source-body p { margin: 0; } /* 관리 콘솔의 바깥 여백을 지정한다 */
 .console-source-body { display: grid; gap: 16px; padding: 16px 20px 20px; } /* 관리 콘솔의 배치 방식, 항목 간격, 안쪽 여백을 지정한다 */
 .console-source-body .console-plan-configuration { margin: 0; max-inline-size: 28rem; } /* 관리 콘솔의 바깥 여백, max-inline-size를 지정한다 */
+.console-root-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.console-root-row .console-plan-configuration { flex: 1 1 15rem; min-inline-size: 0; }
+.console-root-row select { min-inline-size: 0; max-inline-size: 100%; }
+.console-root-form { display: grid; gap: 8px; }
+.console-root-form .inventory-actions { margin: 0; }
+.console-root-form p { font-size: .875rem; overflow-wrap: anywhere; }
+.console-root-error { color: var(--danger, #b42318); }
+@container (max-width: 460px) {
+  .console-root-form .console-plan-configuration { flex-basis: 100%; max-inline-size: none; }
+  .console-root-form .inventory-actions { margin-inline-start: auto; }
+}
 .console-source-switch { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; } /* 관리 콘솔의 배치 방식, 항목 줄바꿈, 3가지 추가 속성을 지정한다 */
 .console-source-workspace { /* 관리 콘솔에서 같은 스타일을 적용할 요소를 묶는다 */
   --source-pane-height: clamp(240px, 44dvh, 560px); /* 관리 콘솔의 --source-pane-height을 지정한다 */

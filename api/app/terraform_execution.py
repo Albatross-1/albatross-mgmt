@@ -25,7 +25,7 @@ from .terraform_backup_retention import RETAINED_BUCKET_VARIABLE  # terraform_ba
 from .terraform_configurations import initial_folders, ROOT_FILES, has_root_files, validate_backend, without_legacy_account_guard  # terraform_configurations에서 ROOT_FILES 등 4개 이름을 가져온다
 from .terraform_runs import ACTIVE, RunStatus, TerraformEvent, TerraformRunDetail, TerraformRunStore  # terraform_runs에서 ACTIVE 등 5개 이름을 가져온다
 from .terraform_sandbox import sandbox_socket  # terraform_sandbox에서 sandbox_socket을 가져온다
-from .terraform_source_policy import EXTERNAL_VPC_RESOURCES  # terraform_source_policy에서 EXTERNAL_VPC_RESOURCES을 가져온다
+from .terraform_source_policy import EXTERNAL_VPC_RESOURCES, validate_local_files  # terraform_source_policy에서 EXTERNAL_VPC_RESOURCES을 가져온다
 from .terraform_variables import APPROVED_PLAN_EVIDENCE, DESIRED_COUNT, StateFingerprint, VariablePlanPreview, VariableValues  # terraform_variables에서 APPROVED_PLAN_EVIDENCE 등 5개 이름을 가져온다
 
 if sys.platform == "linux":  # sys.platform 값이 비교 기준과 일치하는지 확인한다
@@ -396,13 +396,20 @@ class TerraformExecutor(VariablePlans, ConfigurationSources, ConfigurationPlans,
     def state_option(self, configuration: Path | None) -> tuple[str, ...]:  # Terraform 실행의 state_option 결과를 tuple[str, ...] 형식으로 반환한다
         return (f"-state={self.root / 'terraform.tfstate'}",) if configuration is not None else ()  # Terraform 실행 처리 결과를 호출부에 반환한다
 
-    def inspect_plan(self, plan: dict):  # 계획을 받아 Terraform 실행의 inspect_plan 작업을 처리한다
+    def inspect_plan(self, plan: dict, *, configuration: Path | None = None):  # 계획을 받아 Terraform 실행의 inspect_plan 작업을 처리한다
         for item in plan.get("resource_changes", ()):  # Terraform 실행에서 항목을 하나씩 처리한다
             if blocking_resource_action(item):  # blocking_resource_action 조건에 따라 Terraform 실행 처리를 나눈다
                 raise ExecutionError("apply_destructive")  # Terraform 실행 처리를 중단하고 apply_destructive 오류를 알린다
             actions = item["change"]["actions"]  # Terraform 실행의 작업 목록을 정한다
             if self.target.configuration_id and item.get("mode") == "managed":  # 실행 모드 값이 비교 기준과 일치하는지 확인한다
                 after = item["change"].get("after") or {}  # 변경 항목을 읽어 변경 후 값으로 사용한다
+                if self.target.terraform_only:
+                    # 변수로 받은 파일명도 실제 변경 내역이 준비되면 작업 사본 기준으로 확인한다.
+                    root = configuration or self.root
+                    try:
+                        validate_local_files(item.get("type", ""), after, root, root)
+                    except (OSError, RuntimeError, ValueError):
+                        raise ExecutionError("folder_source_unsupported") from None
                 aws_resource = item.get("provider_name") == "registry.terraform.io/hashicorp/aws" or (
                     not item.get("provider_name") and item.get("type", "").startswith("aws_")
                 )
