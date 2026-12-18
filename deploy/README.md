@@ -4,6 +4,8 @@
 
 ## 개인 VM 업데이트
 
+기존 VM에서 DB 백업을 쓴다면 업데이트 전에 `terraform/persistent/database-backup/`에 `main.tf`와 `.terraform.lock.hcl`이 있는지 확인하세요. 파일이 없다면 깨끗한 `main`에서 `git pull --ff-only origin main`으로 소스를 먼저 받으세요. 작업 브랜치에서는 `git fetch origin main` 후 `git merge origin/main`으로 병합합니다. `update`는 VM에 마운트한 Terraform 원본을 덮어쓰지 않습니다. 이후 [공통 백업 설정](../terraform/README.md#db-백업의-보존-기간)을 수정하면 다음 계획부터 반영됩니다.
+
 `MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update`를 한 번 실행하세요. Compose가 이 프로젝트의 기존 비밀번호 복구 컨테이너 두 개를 정리하고 `gateway`가 `127.0.0.1:8080`을 이어받습니다. 기존 설치에서 포트를 바꿨다면 `MGMT_HTTP_PORT`를 그대로 씁니다. `deploy/.env`를 수정하거나 컨테이너를 미리 내릴 필요가 없습니다.
 
 `MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh ps --status running`으로 `gateway`, `api`, `worker`, `postgres`가 실행 중인지 확인하세요. `schema`는 DB 초기화를 마치면 종료합니다. `personal-recovery`와 `personal-recovery-ingress`는 구버전에서 전환할 때 쓰는 이름으로, 실행 개수는 0입니다. 선택 기능인 `db-recovery`는 별도로 관리합니다.

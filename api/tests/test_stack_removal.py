@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -46,8 +47,8 @@ class StackRemovalTests(TestCase):
         self.store.connect.return_value.__enter__.return_value.execute.return_value.fetchone.return_value = None
         self.enterContext(patch("app.service_lifecycle.demo_active", return_value=False))
         self.client = TestClient(app, base_url=ORIGIN)
-        self.stack = register_stack(StackCreate(display_name="첫 스택", region="ap-northeast-2"), None)
-        self.other = register_stack(StackCreate(display_name="다른 스택", region="ap-northeast-2"), None)
+        self.stack = register_stack(StackCreate(display_name="첫 스택", region="ap-northeast-2"))
+        self.other = register_stack(StackCreate(display_name="다른 스택", region="ap-northeast-2"))
         self.sid = self.stack.stack_id
         self.url = "/api/stacks/" + self.sid + "/deletion"
         self.root = self.base / self.sid
@@ -131,6 +132,13 @@ class StackRemovalTests(TestCase):
     def test_split_plan_and_approval_order(self):
         catalog = self.base / "examples"
         source = catalog / "private"
+        shared = catalog / "persistent" / "database-backup"
+        shared.mkdir(parents=True)
+        for name in ("main.tf", ".terraform.lock.hcl"):
+            shutil.copyfile(Path(__file__).resolve().parents[2] / "terraform/persistent/database-backup" / name,
+                            shared / name)
+        with (shared / "main.tf").open("a") as output:
+            output.write("\n# 수정된 마운트 원본\n")
         source.mkdir(parents=True)
         (source / "database-backup.tf").write_text(
             'variable "enable_db_backups" {default=true}\n'
@@ -143,7 +151,7 @@ class StackRemovalTests(TestCase):
         self.enterContext(patch.object(runner, "prepare_isolated_root"))
         self.enterContext(patch.object(runner, "update", side_effect=lambda store, run, *args: run))
         self.enterContext(patch("app.terraform.persistent_plan.account_id", return_value="123456789012"))
-        self.enterContext(patch("app.terraform.persistent_plan.PersistentState.prepare"))
+        init = self.enterContext(patch("app.terraform.persistent_plan.PersistentState.run"))
         backup_plan = self.enterContext(patch("app.terraform.persistent_plan.PersistentState.plan",
                 return_value=("a"*64, [(address, "create") for address in sorted(RESOURCES)])))
         order = []
@@ -157,7 +165,7 @@ class StackRemovalTests(TestCase):
         def create(persistent, kind, digest):
             self.assertEqual((kind, digest), ("create", "a"*64))
             order.append("backup")
-            persistent.folder.mkdir()
+            self.assertEqual((persistent.folder / "main.tf").read_bytes(), (shared / "main.tf").read_bytes())
             persistent.state.write_text(json.dumps({"outputs": {"bucket_name": {"value": persistent.bucket}}}))
 
         self.enterContext(patch.object(runner, "plan", side_effect=infrastructure_plan))
@@ -170,6 +178,7 @@ class StackRemovalTests(TestCase):
         self.assertEqual(len(saved.preview.changes), 5)
         self.assertEqual(order, [])
         self.assertTrue(saved.preview.persistent_bucket.startswith("albatross-db-123456789012-"))
+        init.assert_called_once_with("init", "-input=false", "-no-color", "-backend=false", "-lockfile=readonly")
         backup_plan.assert_called_once_with("create")
         run = SimpleNamespace(run_id=saved.preview.plan_id)
         with runner.reserve() as lock:

@@ -15,6 +15,7 @@ from .stack_registration import VISIBILITY_FILE, hidden_stack_ids, registration_
 from .stack_removal_checks import check_history, check_idle, check_references, deny, empty_state, owned_stack
 from .stack_removal_s3 import inspect_backup
 from .stacks import StackId
+from .terraform.contracts import PERSISTENT_ERRORS
 from .terraform.repository import TerraformRunStore
 from .terraform_execution import ExecutionError, load_runner, write_runtime_json
 
@@ -109,6 +110,7 @@ def preview_or_remove(stack_id, confirmation=None, *, review=None):
     except ExecutionError as exc:
         if exc.code.startswith("persistent_"):
             raise registration_error(409, exc.code, {
+                **PERSISTENT_ERRORS,
                 "persistent_scope": "전용 백업과 Terraform 관리 대상이 일치하지 않습니다.",
                 "persistent_import_conflict": "가져오기에 AWS 설정 변경이 포함돼 중단했습니다.",
                 "persistent_init_failed": "백업 Terraform 공급자 초기화에 실패했습니다.",

@@ -11,6 +11,7 @@ from botocore.config import Config
 from botocore.exceptions import ClientError
 
 from .stack_registration import registration_error
+from .terraform.persistent_source import DATABASE_BACKUP
 from .terraform.persistent_state import PersistentState, verify_tags, valid_name, checksum
 from .terraform.contracts import write_runtime_json
 
@@ -72,7 +73,8 @@ class Backup:
 
     def prepare_destroy(self, runner, lock, fingerprint):
         persistent = PersistentState(runner, lock, self.identity["account"], self.identity["bucket"])
-        persistent.prepare()
+        # 인프라를 지운 뒤에는 세트가 없어도 소유권을 확인한 기존 백업의 전용 구성을 사용한다.
+        persistent.prepare(DATABASE_BACKUP)
         imported = not persistent.check_state(allow_empty=True)
         if imported:
             # 가져오기 계획은 버킷·설정 5개의 주소만 허용한다. 리소스 생성/삭제는 거부한다.
@@ -102,8 +104,8 @@ class Backup:
         self.verify_owner()
         if self.inventory() != self.versions:
             raise registration_error(409, "STACK_BACKUP_CHANGED", "백업이 변경됐습니다. 삭제 계획을 다시 확인하세요.")
-        write_runtime_json(self.journal, self.identity)
-        persistent.apply("delete", plan)
+        # 구성과 승인한 계획이 일치할 때만 삭제 시작 기록을 남긴다.
+        persistent.apply("delete", plan, before_apply=lambda: write_runtime_json(self.journal, self.identity))
         self.wait_for_absence()
 
     def wait_for_absence(self):

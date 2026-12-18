@@ -23,11 +23,41 @@
 
 ### DB 백업의 보존 기간
 
-웹에서 새 VPC를 만들 때 `albatross-stack.json`에 `"persistent": "database-backup"`이 있고 `enable_db_backups`가 켜져 있으면 버킷과 공개 액세스 차단, 버전 관리, 암호화, 정책은 [백업 전용 구성](../api/app/terraform/persistent/main.tf)에서 관리합니다. 관리 VM의 `runs/<lineage>/persistent/terraform.tfstate`는 VPC state와 독립적입니다. 두 계획을 한 번에 검토하고 승인하면 Terraform이 백업을 먼저 준비합니다. 인프라 구성은 `albatross_retained_db_backup_bucket`으로 받은 버킷에 접근할 권한을 설정합니다.
+`amazon`, `ubuntu`, `target-v2-amazon`, `target-v2-ubuntu`는 [공통 S3 구성](persistent/database-backup/main.tf)을 사용합니다. 네 세트 모두 `albatross-stack.json`에서 같은 이름을 지정합니다.
 
-**인프라 삭제**는 전용 백업을 보존합니다. **스택 삭제**에서 버킷명과 모든 버전을 확인하고 승인하면 Terraform이 전용 백업까지 영구 삭제합니다. 예전 VPC state에 들어 있는 버킷은 운영 중에 옮기지 않습니다. 기존 방식으로 인프라 삭제 시 보존하고 다음 구성이나 스택 삭제 때 전용 state로 가져옵니다.
+```json
+{
+  "vpc_modes": ["new"],
+  "persistent": "database-backup"
+}
+```
 
-일반 Terraform 폴더는 기존 state를 그대로 씁니다. 명령줄에서 예제 폴더를 직접 실행할 때도 웹 전용 백업 계획은 만들어지지 않습니다.
+**일반 Terraform은 `albatross-stack.json` 없이 사용하세요.** 그 폴더에 직접 선언한 S3도 다른 리소스와 함께 해당 스택의 인프라 state로 관리합니다. 공통 폴더 `persistent`는 웹의 구성 목록과 파일 편집기에 표시하지 않습니다.
+
+#### 공통 S3 설정을 바꾸려면
+
+1. 관리 VM의 저장소에서 `terraform/persistent/database-backup/main.tf`를 수정하세요. API가 계획을 만들 때 이 파일과 공급자 버전을 고정한 `.terraform.lock.hcl`을 읽으므로 설정을 바꿔도 이미지를 다시 빌드할 필요가 없습니다.
+2. **운영 현황 → 인프라 구성 → 계획 확인**에서 선택한 스택의 백업 변경 내역을 확인하세요. `enable_db_backups = true`이면 백업 계획도 함께 나옵니다. 그 뒤 공통 파일이 바뀌면 **계획 확인**을 다시 누르세요.
+3. 승인하면 Terraform이 백업을 먼저 준비합니다. 인프라 구성은 `albatross_retained_db_backup_bucket`으로 버킷 이름을 받아 DB 서버의 접근 권한을 설정합니다. 다른 스택에는 각 스택의 계획을 승인할 때 반영됩니다.
+
+`persistent`에 지정할 수 있는 이름은 `database-backup`입니다. 다른 Albatross 세트를 만들 때는 기존 세트의 [백업 변수](target-v2-amazon/database-backup.tf)와 [출력](target-v2-amazon/outputs.tf)을 함께 확인하세요. `albatross_retained_db_backup_bucket`을 받으면 버킷을 중복 생성하지 않고 `retained_database_backup_bucket`으로 같은 이름을 출력해야 합니다. 공통 구성의 다섯 리소스 주소와 계정·리전 검사는 유지하세요.
+
+저장소 루트에서 아래 명령으로 공통 구성을 검사할 수 있습니다. 테스트는 모의 AWS 공급자를 쓰므로 실제 버킷을 만들지 않습니다.
+
+```sh
+terraform -chdir=terraform/persistent/database-backup init -backend=false -input=false -lockfile=readonly
+terraform -chdir=terraform/persistent/database-backup validate
+terraform -chdir=terraform/persistent/database-backup test
+```
+
+#### 기존 스택과 백업은 어떻게 되나요?
+
+백업 state는 관리 VM의 `runs/<lineage>/persistent/terraform.tfstate`에 스택별로 보관합니다. state를 옮기거나 S3를 다시 만들 필요가 없습니다. 구버전에서 VPC와 같은 state에 등록한 버킷도 사용 중에는 그대로 둡니다.
+
+- **인프라 삭제** 후에도 전용 버킷과 백업은 남습니다. 같은 스택을 다시 구성하면 보존한 버킷을 이어 씁니다.
+- **스택 삭제**에서 버킷명과 모든 버전을 확인하고 삭제 계획을 승인하면 Terraform이 그 스택의 전용 백업을 영구 삭제합니다. 구버전에서 보존한 버킷은 재사용하거나 스택을 삭제할 때 소유권 확인 후 전용 state로 가져옵니다.
+
+명령줄에서 예제 폴더를 직접 실행하면 웹의 별도 백업 계획은 만들지 않습니다.
 
 ### Nginx 접속 버튼
 
@@ -74,7 +104,7 @@
 
 실행기는 각 스택의 리전을 `AWS_REGION`과 `AWS_DEFAULT_REGION`에 넣습니다. 일반 폴더에서 AWS 공급자에 리전을 직접 지정했다면 스택 리전과 일치하는지 확인하세요. `target-v2-amazon`과 `target-v2-ubuntu`는 `aws_region` 변수로도 이 값을 받습니다. 두 구성 모두 `zones` 기본값은 서울의 A·C 가용 영역입니다. 다른 리전을 쓸 때는 `zones`의 `availability_zone`도 해당 리전에 맞춰 주세요.
 
-새 스택의 **인프라 구성**에서 팀 폴더를 선택하세요. 팀 폴더는 `albatross-stack.json`에 `"vpc_modes": ["new"]`를 지정합니다. 새 VPC 구성은 `project`와 `aws_region`을 받으며 새 VPC에는 `Project` 태그를 붙입니다. 기존 VPC용 구성은 `albatross-stack.json`에 `"vpc_modes": ["existing"]`을 명시하고 `existing_vpc_id`를 받습니다. [기존 VPC 연결 예시](existing-vpc-security-group/main.tf) · [팀 설치 가이드](../docs/operations/team-install.md#4-같은-웹에서-aws-인프라-구성)
+새 스택의 **인프라 구성**에서 팀 폴더를 선택하세요. 팀 폴더는 `albatross-stack.json`에 `"vpc_modes": ["new"]`를 지정합니다. 새 VPC 구성은 `project`와 `aws_region`을 받으며 새 VPC에는 `Project` 태그를 붙입니다. 이전에 등록한 관측 전용 VPC에 쓸 구성은 `albatross-stack.json`에 `"vpc_modes": ["existing"]`을 명시하고 `existing_vpc_id`를 받습니다. [관측 전용 VPC의 보안 그룹 예시](existing-vpc-security-group/main.tf) · [팀 설치 가이드](../docs/operations/team-install.md#4-같은-웹에서-aws-인프라-구성)
 
 ## 구성별 팀 공통 입력
 

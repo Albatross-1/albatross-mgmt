@@ -5,6 +5,7 @@ from pathlib import Path  # pathlib에서 Path을 가져온다
 from uuid import UUID  # uuid에서 UUID를 가져온다
 from ..terraform_configurations import (  # terraform_configurations 모듈에서 구성 원본에 필요한 이름을 가져온다
     DEFAULT,  # 기본을 관련 항목에 포함한다
+    PERSISTENT_DIRECTORY,
     WORKTREE,  # WORKTREE를 관련 항목에 포함한다
     AppliedConfiguration,  # AppliedConfiguration을 관련 항목에 포함한다
     ConfigurationChoice,  # ConfigurationChoice를 관련 항목에 포함한다
@@ -83,7 +84,7 @@ class ConfigurationSources:  # 구성 원본 관련 데이터와 동작을 Confi
     def worktree_source(self) -> Path | None:  # 구성 원본의 worktree_source 결과를 Path | None 형식으로 반환한다
         if self.target.bound_vpc_id:  # self.target.bound_vpc_id 조건에 따라 구성 원본 처리를 나눈다
             return self.root if has_root_files(self.root) else None  # 구성 원본 처리 결과를 호출부에 반환한다
-        if self.target.configuration_id:  # self.target.configuration_id 조건에 따라 구성 원본 처리를 나눈다
+        if self.target.configuration_id or self.target.stack_id == PERSISTENT_DIRECTORY:
             return None  # 구성 원본 결과가 없음을 반환한다
         if directory := catalog_source():  # 디렉터리 조건에 따라 구성 원본 처리를 나눈다
             source = directory / self.target.stack_id  # 구성 원본의 원본을 정한다

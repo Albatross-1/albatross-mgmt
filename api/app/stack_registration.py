@@ -5,14 +5,15 @@ import os  # 스택 등록에 필요한 os 모듈을 불러온다
 import tempfile  # 스택 등록에 필요한 tempfile 모듈을 불러온다
 from contextlib import contextmanager  # contextlib에서 contextmanager을 가져온다
 from pathlib import Path  # pathlib에서 Path을 가져온다
-from uuid import uuid4  # uuid에서 uuid4를 가져온다
+from typing import Literal
+from uuid import uuid4
 
 from fastapi import HTTPException  # fastapi에서 HTTPException을 가져온다
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator, model_validator  # pydantic에서 BaseModel 등 6개 이름을 가져온다
 
 from .stack_state import ACCOUNT, PROJECT, api_roots, local_states, matches_vpc, read_state  # stack_state에서 ACCOUNT 등 6개 이름을 가져온다
 from .stacks import (  # stacks 모듈에서 스택 등록에 필요한 이름을 가져온다
-    StackConfig, StackId, StackRegistry, VpcId, VpcMode, load_stack_registry, load_web_stack_registry, web_registry_path,  # 스택 설정을 관련 항목에 포함한다
+    StackConfig, StackId, StackRegistry, VpcMode, load_stack_registry, load_web_stack_registry, web_registry_path,  # 스택 설정을 관련 항목에 포함한다
 )  # 스택 등록의 인수 구성을 마친다
 from .terraform_configurations import CONFIGURATION_ID, WORKTREE, catalogue, configuration_modes  # terraform_configurations에서 CONFIGURATION_ID 등 4개 이름을 가져온다
 from .terraform.contracts import TerraformTarget  # 검토한 Plan의 실행 범위를 기준으로 등록한다
@@ -33,17 +34,14 @@ class StackFields(BaseModel):  # 스택 등록 요청이나 응답에서 StackFi
 class StackCreate(StackFields):  # 스택 등록 관련 데이터와 동작을 StackCreate 클래스에 모은다
     display_name: str = Field(min_length=1, max_length=80)  # 표시 이름 필드의 허용값과 기본 동작을 지정한다
     region: str = Field(pattern=r"^[a-z][a-z0-9-]{1,31}$")  # 스택 등록에서 허용하는 입력 형식을 정규식으로 제한한다
-    vpc_mode: VpcMode = "pending"  # 이름과 리전만 받으면 첫 Plan을 기다리는 스택을 등록한다
-    vpc_id: VpcId | None = None  # VPC ID 값이 아직 없음을 나타낸다
+    vpc_mode: Literal["pending", "new", "terraform"] = "pending"  # 이전에 등록한 VPC는 저장된 스택을 읽을 때만 허용한다.
 
     @model_validator(mode="after")  # 모델 검증 과정에서 아래 검사를 수행한다
     def validate_choice(self):  # 스택 등록 입력값이 모델의 조건에 맞는지 검증한다
-        if self.vpc_mode == "pending" and (self.configuration_id is not None or self.vpc_id is not None):  # 등록 요청으로 폴더나 VPC를 미리 연결할 수 없다
+        if self.vpc_mode == "pending" and self.configuration_id is not None:
             raise ValueError("Choose the Terraform folder when planning")  # 기존 모드의 명시적 등록 형식은 아래에서 따로 검증한다
-        if self.vpc_mode in ("new", "terraform") and (not self.configuration_id or self.vpc_id):  # 스택 등록의 VPC 식별자 조건을 검사한다
-            raise ValueError("Choose a configuration without an existing VPC")  # 스택 등록에서 ValueError을 호출부에 전달한다
-        if self.vpc_mode == "existing" and not self.vpc_id:  # 스택 등록의 VPC 식별자 조건을 검사한다
-            raise ValueError("Select the VPC to connect")  # 스택 등록에서 ValueError을 호출부에 전달한다
+        if self.vpc_mode in ("new", "terraform") and not self.configuration_id:
+            raise ValueError("Choose a Terraform configuration")
         return self  # self을 호출부에 반환한다
 
 
@@ -99,7 +97,7 @@ def hidden_stack_ids(registry: Path | None) -> set[str]:  # 스택 등록의 hid
     except FileNotFoundError:  # 스택 등록에서 FileNotFoundError을 받아 처리한다
         return set()  # set 호출 결과를 반환한다
     except (OSError, KeyError, ValueError, TypeError):  # 스택 등록에서 OSError, KeyError, ValueError을 받아 처리한다
-        raise registration_error(503, "STACK_VISIBILITY_UNAVAILABLE", "숨긴 VPC 목록을 읽지 못했습니다.") from None  # 스택 등록 처리를 중단하고 STACK_VISIBILITY_UNAVAILABLE 오류를 알린다
+        raise registration_error(503, "STACK_VISIBILITY_UNAVAILABLE", "숨긴 스택 목록을 읽지 못했습니다.") from None  # 스택 등록 처리를 중단하고 STACK_VISIBILITY_UNAVAILABLE 오류를 알린다
 
 
 def set_stack_hidden(stack_id: str, hidden: bool) -> None:  # 스택 등록에서 stack_hidden을 설정한다
@@ -120,12 +118,6 @@ def check_configuration(configuration_id: str, mode: VpcMode):  # 스택 등록�
     root = catalogue().get(configuration_id)  # catalogue 호출 결과를 루트 값으로 사용한다
     if root is None or mode not in configuration_modes(root):  # 루트 값이 있는지 확인한다
         raise registration_error(409, "STACK_CONFIGURATION_UNSUPPORTED", "스택 유형에 맞는 Terraform 구성을 선택하세요.")  # 스택 등록 처리를 중단하고 STACK_CONFIGURATION_UNSUPPORTED 오류를 알린다
-
-
-def vpc_registered(stacks, region: str, vpc_id: str, project_tag: str | None) -> bool:  # 스택 등록에서 vpc_registered 조건을 판정한다
-    return any(stack.vpc_mode not in ("pending", "terraform") and stack.region == region and (  # any 호출 결과를 반환한다
-        stack.vpc_id == vpc_id or (stack.vpc_id is None and stack.project == project_tag)  # 스택 등록 값과 기대값을 비교한다
-    ) for stack in stacks)  # 스택 등록의 각 항목을 조건에 맞춰 변환한다
 
 
 def vpc_metadata(vpc) -> dict:  # 스택 등록의 vpc_metadata 결과를 dict 형식으로 반환한다
@@ -232,23 +224,15 @@ def initialize_state(registry: Path, stack: StackConfig):  # 스택 등록에서
         staging.rename(root)  # 스택 등록에서 rename를 호출한다
 
 
-def register_stack(body: StackCreate, project_tag: str | None, vpc: dict | None = None) -> StackConfig:  # 스택 등록에서 스택을 등록한다
+def register_stack(body: StackCreate) -> StackConfig:
     with registry_lock() as registry:  # 같은 스택 등록 작업이 겹치지 않도록 잠금을 유지한다
-        existing = current_stacks()  # current_stacks 호출 결과를 existing 값으로 사용한다
-        if body.vpc_id and vpc_registered(existing, body.region, body.vpc_id, project_tag):  # 스택 등록의 VPC 식별자 조건을 검사한다
-            raise registration_error(409, "VPC_ALREADY_REGISTERED", "이미 연결된 VPC입니다.")  # 스택 등록 처리를 중단하고 VPC_ALREADY_REGISTERED 오류를 알린다
         if body.configuration_id:  # body.configuration_id 조건에 따라 스택 등록 처리를 나눈다
             check_configuration(body.configuration_id, body.vpc_mode)  # 스택 등록에서 check_configuration을 호출한다
         stack_id = "stack-" + uuid4().hex[:12]  # 스택 등록의 스택 ID를 정한다
         stack = StackConfig(stack_id=stack_id, display_name=body.display_name, region=body.region, project=stack_id,  # StackConfig 호출 결과를 스택 값으로 사용한다
-                            vpc_mode=body.vpc_mode, vpc_id=body.vpc_id, configuration_id=body.configuration_id,  # 스택 등록의 VPC 실행 모드를 정한다
-                            terraform_lineage=uuid4(), **(vpc_metadata(vpc) if vpc else {}))  # 조건에 맞춰 terraform_lineage를 선택한다
-        if vpc:  # VPC 조건에 따라 스택 등록 처리를 나눈다
-            changes = choose_state(local_states(api_roots(registry)), registry, stack, existing, vpc)  # choose_state 호출 결과를 변경 목록 값으로 사용한다
-            if changes:  # 변경 목록 조건에 따라 스택 등록 처리를 나눈다
-                stack = StackConfig.model_validate({**stack.model_dump(), **changes})  # model_validate 호출 결과를 스택 값으로 사용한다
-        if (stack.vpc_mode == "pending" or stack.configuration_id) and not stack.state_source:  # 선택할 폴더와 무관하게 스택별 빈 state는 한 번만 만든다
-            initialize_state(registry, stack)  # 스택 등록에서 initialize_state를 호출한다
+                            vpc_mode=body.vpc_mode, configuration_id=body.configuration_id,
+                            terraform_lineage=uuid4())
+        initialize_state(registry, stack)  # 새 스택은 항상 독립된 빈 state로 시작한다.
         web = load_web_stack_registry()  # load_web_stack_registry 호출 결과를 Web 값으로 사용한다
         web.stacks.append(stack)  # web.stacks에 항목을 추가한다
         write_runtime_json(registry, web.model_dump(mode="json", exclude_none=True))  # 스택 등록에서 write_runtime_json을 호출한다

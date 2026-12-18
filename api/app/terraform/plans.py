@@ -29,7 +29,7 @@ from ..terraform_configurations import (  # terraform_configurations 모듈에�
 from ..terraform_runs import TerraformRunStore  # terraform_runs에서 TerraformRunStore를 가져온다
 from ..terraform_source_policy import hcl_blocks  # terraform_source_policy에서 hcl_blocks을 가져온다
 from ..terraform_variables import PlannedResourceChange, StateFingerprint  # terraform_variables에서 PlannedResourceChange, StateFingerprint을 가져온다
-from .persistent_plan import backups_enabled, plan_backup, uses_backup_profile
+from .persistent_plan import backups_enabled, plan_backup, selected_backup_profile
 from .contracts import (  # contracts 모듈에서 구성 계획에 필요한 이름을 가져온다
     BACKUP_REUSE_PLAN_ERRORS,  # BACKUP_REUSE_PLAN_ERRORS을 관련 항목에 포함한다
     plan_address,  # 계획 주소를 관련 항목에 포함한다
@@ -153,9 +153,10 @@ class ConfigurationPlans:  # 구성 계획 관련 데이터와 동작을 Configu
                 if not self.target.terraform_only:  # self.target.terraform_only 조건이 성립하지 않는 경우를 처리한다
                     stored.retained_backup_bucket = self.find_retained_backup(configuration or self.root, store)  # stored.retained_backup_bucket 값을 결정할 조건을 비교한다
                 backup_changes = []
-                backup_profile = uses_backup_profile(self, configuration)
+                backup_profile = selected_backup_profile(self, configuration)
                 if backup_profile and backups_enabled(configuration):
-                    backup_changes = plan_backup(self, lock, configuration, stored, console)
+                    backup_changes = plan_backup(self, lock, configuration, stored, console,
+                                                 profile=backup_profile)
                 if console and stored.retained_backup_bucket:  # console 조건에 따라 구성 계획 처리를 나눈다
                     console.append("log", stream="stdout",  # console에 항목을 추가한다
                                    text=f"DB 백업 S3 · {stored.retained_backup_bucket}")  # 문자열을 현재 값에 맞춰 구성한다

@@ -53,11 +53,11 @@ curl -fsS http://127.0.0.1:8001/api/health
 
 운영 설정과 점검·복구 명령은 [운영 가이드](../docs/operations/api.md)에 있습니다. 모의 장애는 운영 현황에서 고른 한 대에만 실행합니다. 중지 후에는 systemd, Patroni 또는 모니터링 서버의 복구 과정을 관측하고 기록합니다. API는 서비스 중지와 서버 중지의 준비 상태를 따로 확인하고, 시작 직전에 선택한 EC2와 복구 설정을 다시 대조합니다. Web·FastAPI·PostgreSQL 시연에 필요한 SSM 문서와 FIS 템플릿은 [실습 가이드](../docs/operations/failover-demo.md)를 참고하세요. API 계약은 [요구사항 문서](../docs/development/api-requirements.md)에 있습니다.
 
-운영 현황에서 표시 이름과 리전으로 스택을 만듭니다. 기존 VPC는 **기존 VPC 연결**에서 등록합니다. 카드의 연필을 누르면 표시 이름을 바꾸거나 관측 전용 VPC에 호환 구성을 연결할 수 있습니다. 웹 등록의 저장 위치와 기존 VPC 연결 방법은 [팀 설치 가이드](../docs/operations/team-install.md#4-같은-웹에서-aws-인프라-구성)를 참고하세요.
+운영 현황에서 표시 이름과 리전으로 스택을 만듭니다. 새 스택에는 첫 Terraform 계획을 승인할 때 폴더를 연결합니다. 카드의 연필을 누르면 표시 이름을 바꾸거나 이전에 등록한 관측 전용 VPC에 호환 구성을 연결할 수 있습니다. 등록 정보와 state 저장 위치는 [팀 설치 가이드](../docs/operations/team-install.md#4-같은-웹에서-aws-인프라-구성)를 참고하세요.
 
 웹에서 인프라를 삭제하면 등록된 DB 백업 S3와 백업 버전은 보존합니다. 보존 버킷은 정리한 인프라의 VPC 구성도에서 빠지고, 삭제 실행 이력에는 백업 보존이 기록됩니다.
 
-웹에서 만든 Albatross 스택이 DB 백업을 사용하면 `app/terraform/persistent/`의 Terraform 구성이 버킷과 설정을 별도 state로 관리합니다. 승인한 계획에서 백업을 먼저 적용하고 출력한 버킷 이름을 인프라에 넘깁니다. 사용 중인 구버전 단일 state는 자동으로 분리하지 않습니다. 인프라 삭제 후 기존 보존 버킷을 재사용하거나 스택을 삭제할 때 Terraform으로 가져옵니다.
+웹에서 DB 백업을 켠 Albatross 스택은 `albatross-stack.json`의 `persistent` 값으로 [공통 백업 구성](../terraform/README.md#db-백업의-보존-기간)을 고릅니다. API는 `MGMT_TERRAFORM_CONFIGURATIONS_DIR` 아래의 `persistent/database-backup/`에서 `main.tf`와 `.terraform.lock.hcl`을 읽어 각 스택의 실행 폴더에 복사합니다. 승인한 계획에서 백업을 먼저 적용하고 출력한 버킷 이름을 인프라에 넘깁니다. 구버전의 단일 state에 등록된 버킷은 그대로 두세요. 인프라 삭제 후 보존 버킷을 재사용하거나 스택을 삭제할 때 Terraform이 전용 state로 가져옵니다.
 
 **스택 삭제**는 `app/stack_removal.py`에서 처리합니다. 미사용 스택이나 인프라 삭제를 확인한 스택만 대상으로 합니다. 백업이 있으면 계정, 리전, 태그, 다른 스택의 참조, 객체 버전과 삭제 마커를 검사합니다. 확인한 계획으로 Terraform이 버킷을 삭제하고 AWS에서 삭제가 확인되면 등록과 전용 state, 저장된 계획을 정리합니다. 작업 이력, 원본 폴더와 복구 키는 남습니다. 일반 Terraform에서 선언한 S3는 해당 구성의 인프라 state를 따릅니다.
 

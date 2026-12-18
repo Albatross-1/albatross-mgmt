@@ -3,12 +3,11 @@ import type { ManagedStack } from './stackScope' /* stackScope에서 타입 정�
 
 export type VpcMode = 'new' | 'existing' | 'terraform' /* 스택 등록에서 사용할 VpcMode 타입을 정의한다 */
 export type VpcTemplate = { id: string; label: string; vpc_modes: VpcMode[] } /* 스택 등록에서 사용할 VpcTemplate 타입을 정의한다 */
-export type DiscoveredVpc = { vpc_id: string; name: string | null; cidr_block: string | null; already_registered: boolean } /* 스택 등록에서 사용할 DiscoveredVpc 타입을 정의한다 */
 
 export type StackRegistration = { /* 스택 등록에서 사용할 StackRegistration 타입을 정의한다 */
   display_name: string /* 표시 이름 항목에 대응하는 값을 지정한다 */
   region: string /* 리전 항목에 대응하는 값을 지정한다 */
-} & ({ vpc_mode?: never; vpc_id?: never } | { vpc_mode: 'existing'; vpc_id: string }) /* 새 스택에는 아직 Terraform 구성이나 VPC가 없다 */
+}
 
 const root = '/api/stacks' /* 루트를 현재 값에 맞춰 구성한다 */
 
@@ -16,12 +15,12 @@ async function request<T>(path: string, signal: AbortSignal, fallback: string, o
   return requestJson<T>(root + path, fallback, { ...options, signal, networkError: fallback, invalidResponse: fallback }) /* 스택 등록 처리 결과를 호출부에 반환한다 */
 } /* request의 처리 범위를 닫는다 */
 
-export async function readVpcRegions(signal: AbortSignal, terraformOnly = false) { /* 스택 등록에서 VPC 리전 목록을 읽는다 */
+export async function readStackRegions(signal: AbortSignal) {
   const fallback = 'AWS 리전 목록을 불러오지 못했습니다.' /* 스택 등록의 fallback을 정한다 */
-  const { regions } = await request<{ regions: string[] }>(terraformOnly ? '/vpc-regions?terraform_only=true' : '/vpc-regions', signal, fallback) /* 비동기 작업을 마친 뒤 리전 목록을 받는다 */
+  const { regions } = await request<{ regions: string[] }>('/vpc-regions?terraform_only=true', signal, fallback)
   if (!Array.isArray(regions) || regions.some((region) => typeof region !== 'string' || !region)) throw new Error(fallback) /* 스택 등록 값의 자료형을 검사한다 */
   return regions /* 리전 목록을 호출부에 반환한다 */
-} /* readVpcRegions의 처리 범위를 닫는다 */
+}
 
 export async function readVpcTemplates(signal: AbortSignal) { /* 스택 등록에서 vpc_templates을 읽는다 */
   const fallback = 'Terraform 구성 목록을 불러오지 못했습니다.' /* 스택 등록의 fallback을 정한다 */
@@ -30,15 +29,6 @@ export async function readVpcTemplates(signal: AbortSignal) { /* 스택 등록�
     || typeof item.label !== 'string' || !Array.isArray(item.vpc_modes))) throw new Error(fallback) /* 앞 조건이 거짓이면 이 조건도 검사한다 */
   return configurations /* configurations을 호출부에 반환한다 */
 } /* readVpcTemplates의 처리 범위를 닫는다 */
-
-export async function discoverVpcs(region: string, signal: AbortSignal) { /* 리전, 신호를 받아 스택 등록의 discoverVpcs 작업을 처리한다 */
-  const fallback = '이 리전의 VPC를 조회하지 못했습니다.' /* 스택 등록의 fallback을 정한다 */
-  const query = new URLSearchParams({ region }) /* 스택 등록의 조회를 정한다 */
-  const { vpcs } = await request<{ vpcs: DiscoveredVpc[] }>('/vpcs?' + query, signal, fallback) /* 비동기 작업을 마친 뒤 VPC 목록을 받는다 */
-  if (!Array.isArray(vpcs) || vpcs.some((vpc) => !vpc || typeof vpc.vpc_id !== 'string' /* 스택 등록 값의 자료형을 검사한다 */
-    || typeof vpc.already_registered !== 'boolean')) throw new Error(fallback) /* 앞 조건이 거짓이면 이 조건도 검사한다 */
-  return vpcs /* VPC 목록을 호출부에 반환한다 */
-} /* discoverVpcs의 처리 범위를 닫는다 */
 
 type StackSettings = { display_name?: string; configuration_id?: string } /* 스택 등록에서 사용할 StackSettings 타입을 정의한다 */
 
