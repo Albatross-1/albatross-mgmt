@@ -16,6 +16,7 @@ from .terraform_source_policy import GENERATED_DIRS, validate_execution_source  
 from .terraform_variables import PlannedResourceChange, StateFingerprint  # terraform_variables에서 PlannedResourceChange, StateFingerprint을 가져온다
 
 
+PERSISTENT_DIRECTORY = "persistent"  # 스택 전용 보존 구성은 독립 실행 목록에서 제외한다.
 DEFAULT = "default"  # Terraform 구성 목록의 기본을 정한다
 WORKTREE = "worktree"  # Terraform 구성 목록의 WORKTREE를 정한다
 APPROVAL = "approved_configuration_plan"  # Terraform 구성 목록의 APPROVAL을 정한다
@@ -100,7 +101,7 @@ def catalogue() -> dict[str, Path]:  # Terraform 구성 목록의 catalogue 결�
     if root is None:  # 루트 값이 있는지 확인한다
         return {}  # Terraform 구성 목록 처리 결과를 호출부에 반환한다
     return {path.name: path for path in sorted(root.iterdir())  # Terraform 구성 목록 처리 결과를 호출부에 반환한다
-            if path.name not in {DEFAULT, WORKTREE} and re.fullmatch(CONFIGURATION_ID, path.name)  # path.name 조건이 성립하지 않는 경우를 처리한다
+            if path.name not in {DEFAULT, WORKTREE, PERSISTENT_DIRECTORY} and re.fullmatch(CONFIGURATION_ID, path.name)  # path.name 조건이 성립하지 않는 경우를 처리한다
             and not path.is_symlink() and path.is_dir() and has_root_files(path)}  # 심볼릭 링크를 통한 경로 변경을 검사한다
 
 

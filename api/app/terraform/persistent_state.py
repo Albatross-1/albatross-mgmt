@@ -4,12 +4,12 @@ from __future__ import annotations
 from hashlib import sha256
 import json
 import logging
-from pathlib import Path
 import re
 
 from botocore.exceptions import BotoCoreError
 
 from .contracts import ExecutionError, write_runtime_json
+from .persistent_source import BUCKET, DATABASE_BACKUP, RESOURCES, read_profile
 
 
 def verify_tags(client, params, project):
@@ -18,12 +18,6 @@ def verify_tags(client, params, project):
     tags = {tag["Key"]: tag["Value"] for tag in client.get_bucket_tagging(**params)["TagSet"]}
     if not expected.items() <= tags.items():
         raise ExecutionError("persistent_scope")
-
-
-TEMPLATE = Path(__file__).parent / "persistent"
-BUCKET = "aws_s3_bucket.database"
-RESOURCES = {BUCKET, "aws_s3_bucket_public_access_block.database", "aws_s3_bucket_versioning.database",
-             "aws_s3_bucket_server_side_encryption_configuration.database", "aws_s3_bucket_policy.database"}
 
 
 def checksum(path):
@@ -88,7 +82,9 @@ class PersistentState:
         self.params = {"account": account, "bucket_name": bucket, "project": target.project, "region": target.region}
         self.bucket = bucket
 
-    def prepare(self):
+    def prepare(self, profile: str):
+        # 원본 전체를 먼저 확인한다. 누락되거나 잘못된 구성으로 기존 실행 사본을 덮지 않는다.
+        files = read_profile(profile)
         for folder in (self.folder, self.runner.plugin_cache):
             folder.mkdir(mode=0o700, exist_ok=True)
             if folder.resolve(strict=True) != folder or not folder.is_dir():
@@ -100,17 +96,17 @@ class PersistentState:
                 "delete.json", "import.tf.json", "destroying.json"
             }):
                 raise ExecutionError("persistent_scope")
-        for filename in ("main.tf", ".terraform.lock.hcl"):
-            path = self.folder / filename
-            if path.is_file() and path.stat().st_nlink != 1:
-                raise ExecutionError("persistent_scope")
-            path.write_bytes((TEMPLATE / filename).read_bytes())
         variables = self.folder / "terraform.tfvars.json"
         if variables.exists() and json.loads(variables.read_bytes()) != self.params:
             raise ExecutionError("persistent_scope")
+        self.check_state(allow_empty=True)
+        for filename, content in files.items():
+            path = self.folder / filename
+            if path.exists() and (not path.is_file() or path.stat().st_nlink != 1):
+                raise ExecutionError("persistent_scope")
+            path.write_bytes(content)
         write_runtime_json(variables, self.params)
         (self.folder / "import.tf.json").unlink(missing_ok=True)
-        self.check_state(allow_empty=True)
         self.run("init", "-input=false", "-no-color", "-backend=false", "-lockfile=readonly")
 
     def run(self, operation, *args):
@@ -173,10 +169,20 @@ class PersistentState:
         finally:
             (self.folder / "import.tf.json").unlink(missing_ok=True)
 
-    def apply(self, kind, expected):
+    def verify_plan(self, kind, expected):
         path = self.folder / (kind + ".tfplan")
         if not expected or checksum(path) != expected:
             raise ExecutionError("persistent_plan_changed")
+        # 승인 전 공통 폴더가 바뀌면 생성·가져오기·삭제 모두 새 계획이 필요하다.
+        for name, content in read_profile(DATABASE_BACKUP).items():
+            if checksum(self.folder / name) != sha256(content).hexdigest():
+                raise ExecutionError("persistent_plan_changed")
+        return path
+
+    def apply(self, kind, expected, *, before_apply=None):
+        path = self.verify_plan(kind, expected)
+        if before_apply is not None:
+            before_apply()
         self.run("apply", "-input=false", "-no-color", "-lock-timeout=0s", str(path))
         self.check_state(destroyed=kind == "delete")
         path.unlink(missing_ok=True)

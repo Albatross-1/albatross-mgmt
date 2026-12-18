@@ -8,23 +8,24 @@ from botocore.exceptions import BotoCoreError, ClientError
 from lark.exceptions import LarkError
 
 from .contracts import ExecutionError
+from .persistent_source import DATABASE_BACKUP
 from .persistent_state import PersistentState, valid_name, verify_tags
 from ..terraform_configurations import parse_configuration
 from ..terraform_variables import PlannedResourceChange
 
 
-def uses_backup_profile(runner, configuration):
+def selected_backup_profile(runner, configuration) -> str | None:
     target = runner.target
     if (not configuration or target.terraform_only or not target.web_managed
             or target.vpc_id or target.bound_vpc_id):
-        return False
+        return None
     descriptor = configuration / "albatross-stack.json"
     if not descriptor.is_file():
-        return False
+        return None
     profile = json.loads(descriptor.read_bytes()).get("persistent")
-    if profile is not None and profile != "database-backup":
+    if profile is not None and profile != DATABASE_BACKUP:
         raise ExecutionError("persistent_scope")
-    return profile == "database-backup"
+    return profile
 
 
 def backups_enabled(configuration: Path):
@@ -77,7 +78,7 @@ def state_bucket(runner):
     return None
 
 
-def plan_backup(runner, lock, configuration: Path, stored, console):
+def plan_backup(runner, lock, configuration: Path, stored, console, *, profile: str):
     """보존 버킷은 가져오고 신규 버킷은 스택별로 고정한 이름을 두 계획에 똑같이 전달한다."""
     target = runner.target
     current = json.loads((runner.root / "terraform.tfstate").read_bytes())
@@ -106,7 +107,7 @@ def plan_backup(runner, lock, configuration: Path, stored, console):
         if retained and not owned:
             s3 = runner.aws_session().client("s3", region_name=target.region)
             verify_tags(s3, {"Bucket": bucket, "ExpectedBucketOwner": account}, target.project)
-        persistence.prepare()
+        persistence.prepare(profile)
         kind = "import" if retained and not owned else "create"
         digest, actions = persistence.plan(kind)
     except (BotoCoreError, ClientError):

@@ -16,7 +16,13 @@ from ..terraform_configurations import BlockedAction, BlockedResourceChange  # t
 
 SOURCE = "dashboard"  # 공용 자료형의 원본을 정한다
 Operation = Literal["apply", "destroy"]  # 지정한 위치에서 Operation을 읽는다
-BACKUP_REUSE_PLAN_ERRORS = {  # 공용 자료형의 BACKUP_REUSE_PLAN_ERRORS을 정한다
+PERSISTENT_ERRORS = {
+    "persistent_source_unavailable": "terraform/persistent/database-backup의 main.tf와 .terraform.lock.hcl을 확인하세요.",
+    "persistent_source_invalid": "공통 백업 구성의 AWS 공급자와 S3 리소스 범위를 확인하세요.",
+    "persistent_plan_changed": "공통 백업 구성이나 계획이 바뀌었습니다. 계획을 다시 확인하세요.",
+}
+BACKUP_REUSE_PLAN_ERRORS = {
+    **PERSISTENT_ERRORS,
     "backup_reuse_history_unavailable": "이 스택의 DB 백업 보존 이력을 읽지 못했습니다.",  # backup_reuse_history_unavailable 값에 표시할 문구를 연결한다
     "backup_reuse_ambiguous": "이 스택에서 마지막으로 보존한 DB 백업 버킷을 한 개로 확인하지 못했습니다.",  # backup_reuse_ambiguous 값에 표시할 문구를 연결한다
     "backup_reuse_unavailable": "보존한 DB 백업 S3를 확인하지 못했습니다. 해당 버킷의 리전과 AWS 조회 권한을 확인하세요.",  # backup_reuse_unavailable 값에 표시할 문구를 연결한다

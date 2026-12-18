@@ -1,4 +1,4 @@
-"""HTTP registration and saved plan. Mutating commands never leave the double below."""
+"""일반 Terraform의 HTTP 등록과 승인. 실제 실행은 임시 state의 내장 terraform_data만 사용한다."""
 
 import json
 import os
@@ -312,6 +312,18 @@ class FolderStackTests(TestCase):
         self.assertEqual(links(first), {})
         command.assert_not_called()
 
+    def test_persistent_is_not_a_stack_or_an_editable_root(self):
+        shared = self.catalog / "persistent"
+        shared.mkdir()
+        (shared / "main.tf").write_text('resource "terraform_data" "unexpected" {}')
+        stack = self.register()
+        templates = self.client.get("/api/stacks/templates").json()["configurations"]
+        self.assertNotIn("persistent", {item["id"] for item in templates})
+        api = f"/api/stacks/{stack}/terraform"
+        self.assertEqual(self.client.get(api + "/source?configuration_id=persistent").status_code, 404)
+        self.assertEqual(self.client.post(api + "/configuration-plans",
+                                         json={"configuration_id": "persistent"}).status_code, 404)
+
     def test_unmarked_roots_only_and_isolated_stack_state(self):
         regions = self.client.get("/api/stacks/vpc-regions?terraform_only=true").json()
         self.assertIn(REGION, regions["regions"])
@@ -421,7 +433,34 @@ class FolderStackTests(TestCase):
                 validate_sandbox_root(self.folder, terraform_only=True)
 
     @skipUnless(sys.platform == "linux" and shutil.which("terraform"), "Linux and Terraform required")
+    def test_generic_http_lifecycle_without_backup_profile(self):
+        start_terraform_sandbox(self, self.root)
+        self.enterContext(patch.object(TerraformExecutor, "aws_session", side_effect=AssertionError("AWS 금지")))
+        self.enterContext(patch("app.terraform.persistent_state.read_profile", side_effect=AssertionError))
+        stack = self.new_stack()
+        route = f"/api/stacks/{stack}/terraform"
+        plans = route + "/configuration-plans"
+        state = self.workspace / stack / "terraform.tfstate"
+        before = state.read_bytes()
+        response = self.client.post(plans, json={"configuration_id": self.folder.name})
+        self.assertEqual(response.status_code, 202, response.text)
+        url = plans + "/" + response.json()["plan_id"]
+        preview = self.client.get(url).json()
+        self.assertEqual(preview["status"], "ready", preview)
+        self.assertEqual(preview["changes"], [{"address": "terraform_data.sample", "actions": ["create"]}])
+        self.assertEqual(state.read_bytes(), before)
+        for endpoint, names in ((url + "/confirm", ["sample"]), (route + "/destroy", [])):
+            response = self.client.post(endpoint, json={})
+            self.assertEqual(response.status_code, 202, response.text)
+            run = list(self.history.runs.values())[-1]
+            self.assertEqual(run.status, "succeeded", run.events[-1].evidence)
+            self.assertEqual([row["name"] for row in json.loads(state.read_bytes())["resources"]], names)
+        self.assertFalse((self.root / "runtime" / str(selected_stack(stack).terraform_lineage) / "persistent").exists())
+        self.assertEqual((self.folder / "terraform.tfstate").read_text(), "outside state")
+
+    @skipUnless(sys.platform == "linux" and shutil.which("terraform"), "Linux and Terraform required")
     def test_web_plan_then_mocked_confirm_and_destroy(self):
+        self.enterContext(patch("app.terraform.persistent_state.read_profile", side_effect=AssertionError))
         start_terraform_sandbox(self, self.root)
         self.enterContext(patch.object(TerraformExecutor, "aws_session", side_effect=AssertionError("AWS not needed")))
         stack = self.register()
