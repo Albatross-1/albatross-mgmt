@@ -390,7 +390,7 @@ function LiveOverviewContent({ onStackConfigured, active, stack, onAudit, awsAva
       <TerraformProgress inventory={inventory} run={terraform.run} progress={progress} status={terraformAvailable ? progressStatus : undefined} /* 운영 현황에서 TerraformProgress을 렌더링한다 */
         working={working} albObservationError={Boolean(albStructure.error)} /* working을 하위 컴포넌트에 전달한다 */
         showStages={!terraformOnly && awsAvailable && terraformAvailable && Boolean(stack || inventory && (!inventory.vpc || provisioning))} /* showStages을 하위 컴포넌트에 전달한다 */
-        controls={awsAvailable && terraformAvailable && stack && stack.vpc_mode !== 'pending' && <TerraformSourceControl key={stack.stack_id} stack={stack} active={active} />} /* controls을 하위 컴포넌트에 전달한다 */
+        controls={awsAvailable && terraformAvailable && stack && <TerraformSourceControl key={stack.stack_id} stack={stack} active={active} />} /* controls을 하위 컴포넌트에 전달한다 */
         actions={<TerraformActions key={stack?.stack_id} stack={stack} refresh={refreshRequest} active={active} run={terraform.run} serviceBusy={serviceBusy} /* 작업 목록을 하위 컴포넌트에 전달한다 */
           prerequisite={operationPrerequisite ?? (terraformAvailable ? undefined : operationGuidance('stack_observation_only'))} /* prerequisite를 하위 컴포넌트에 전달한다 */
           onRun={acceptTerraform} onApplyPending={setApplyPending} onPlanningChange={setPlanPending} onBusyChange={onTerraformBusy} /* onRun을 하위 컴포넌트에 전달한다 */

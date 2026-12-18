@@ -1,9 +1,58 @@
-export type TerraformSourceFile = { path: string; content: string; editable: boolean } /* 구성 파일에서 사용할 TerraformSourceFile 타입을 정의한다 */
-export type TerraformFileDraft = Pick<TerraformSourceFile, 'path' | 'content'> /* 구성 파일에서 사용할 TerraformFileDraft 타입을 정의한다 */
+export type TerraformSourceFile = { path: string; content: string; editable: boolean }
+export type TerraformFileDraft = Pick<TerraformSourceFile, 'path' | 'content'> & {
+  kind: 'directory' | 'file'
+  parent: string
+}
 
-export function validTerraformSourcePath(path: string) { /* 경로를 받아 구성 파일의 validTerraformSourcePath 작업을 처리한다 */
-  const parts = path.split('/') /* split 호출 결과를 parts 값으로 사용한다 */
-  const filename = parts.pop() /* pop 호출 결과를 filename 값으로 사용한다 */
-  return Boolean(path === path.trim() && filename && /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}\.tf(?:\.json)?$/.test(filename) /* Boolean 호출 결과를 반환한다 */
-    && parts.length <= 12 && parts.every((part) => /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}$/.test(part))) /* parts.length 조건도 함께 만족해야 한다 */
-} /* validTerraformSourcePath의 처리 범위를 닫는다 */
+// 웹에서는 입력 중에만 안내하고 API가 경로, 내용, 링크를 다시 확인한다.
+export const sourceExtensions = ['tf', 'hcl', 'tftpl', 'tpl', 'j2', 'sh', 'bash', 'py',
+  'yml', 'yaml', 'json', 'conf', 'cfg', 'ini', 'service', 'toml']
+const protectedName = /(?:^|[._-])(?:tfvars|tfstate|tfplan|state|plan|env|dotenv|vault|sops|secrets?|credentials?|passwords?|passwd|tokens?|auth|private|keys?|api[_-]?key|access[_-]?key|service[_-]?account|certs?|ssh|pki|pem|p12|pfx|kubeconfig|id_(?:rsa|dsa|ecdsa|ed25519)|inventory|backend[_-]?config|locks?|crash|backup[_-]?state)(?:[._-]|$)/i
+
+export function validTerraformSourcePath(path: string, kind: TerraformFileDraft['kind'] = 'file') {
+  const parts = path.split('/')
+  if (path.length > 1024 || path !== path.trim() || parts.length > (kind === 'directory' ? 12 : 13)) return false
+  if (!parts.every(part => /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}$/.test(part) && !part.endsWith('.')
+    && !protectedName.test(part) && !part.toLowerCase().includes('.tfstate') && part.toLowerCase() !== 'albatross-stack.json')) return false
+  return kind === 'directory' || sourceExtensions.some(ext => path.toLowerCase().endsWith('.' + ext))
+}
+
+export function parentPath(path: string) {
+  return path.slice(0, Math.max(0, path.lastIndexOf('/')))
+}
+
+export function newEntryError(path: string, kind: TerraformFileDraft['kind'], directories: string[], files: TerraformSourceFile[]) {
+  if (!validTerraformSourcePath(path, kind)) return '이름과 확장자를 확인하세요. 숨김 경로와 민감한 파일은 추가할 수 없습니다.'
+  if (directories.includes(path) || files.some(file => file.path === path)) return '같은 이름의 폴더나 파일이 있습니다.'
+  const parent = parentPath(path)
+  return parent && !directories.includes(parent) ? '상위 폴더를 먼저 추가하세요.' : ''
+}
+
+export type SourceDirectory = {
+  directories: Map<string, SourceDirectory>
+  files: { name: string; path: string }[]
+}
+
+export function directoryTree(files: TerraformSourceFile[], directories: string[]) {
+  const root: SourceDirectory = { directories: new Map(), files: [] }
+  function ensureDirectory(parts: string[]) {
+    let node = root
+    for (const part of parts) {
+      let child = node.directories.get(part)
+      if (!child) {
+        child = { directories: new Map(), files: [] }
+        node.directories.set(part, child)
+      }
+      node = child
+    }
+    return node
+  }
+  // 빈 폴더와 이전 API가 파일 경로로만 알려 준 폴더를 같은 트리에 합친다.
+  for (const path of directories) ensureDirectory(path.split('/'))
+  for (const { path } of files) {
+    const parts = path.split('/')
+    const name = parts.pop()!
+    ensureDirectory(parts).files.push({ name, path })
+  }
+  return root
+}

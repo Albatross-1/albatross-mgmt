@@ -45,3 +45,38 @@ test('a rejected file save or destroy preserves the error message from the API',
     status: 404, message: '저장할 파일을 찾을 수 없습니다.',
   })
 })
+
+test('the editor keeps empty directories and nested scripts in the same tree', async () => {
+  const { directoryTree, newEntryError, parentPath } = await import('../src/features/terraform/terraformSourceFiles.ts')
+  const files = [{ path: 'main.tf' }, { path: 'boot/setup.sh' }, { path: 'monitoring/grafana/rules.yml' }]
+  const folders = ['boot', 'modules', 'modules/db', 'monitoring', 'monitoring/grafana']
+  const tree = directoryTree(files, folders)
+  assert.equal(tree.directories.get('modules').directories.get('db').files.length, 0)
+  assert.equal(tree.directories.get('monitoring').directories.get('grafana').files[0].name, 'rules.yml')
+  assert.equal(directoryTree(files, []).directories.get('boot').files[0].name, 'setup.sh')
+  assert.equal(parentPath('main.tf'), '')
+  assert.equal(parentPath('modules/db/init.sh'), 'modules/db')
+  assert.equal(newEntryError('modules/db/template.tftpl', 'file', folders, files), '')
+  assert.equal(newEntryError('modules/db/scripts', 'directory', folders, files), '')
+  assert.match(newEntryError('modules/api/main.tf', 'file', folders, files), /상위 폴더/)
+  assert.match(newEntryError('modules/db', 'directory', folders, files), /같은 이름/)
+  assert.match(newEntryError('boot/setup.sh', 'file', folders, files), /같은 이름/)
+})
+
+test('editor paths exclude hidden files, credentials, state and operational inputs at all levels', () => {
+  for (const path of ['monitoring/setup.sh.tftpl', 'modules/db/init.sh', 'app/server.conf', 'monitoring/grafana/dash.json',
+    'monitoring/status.py', 'tests/example.tftest.hcl', 'ansible/install.yaml']) {
+    assert.equal(validTerraformSourcePath(path), true, path)
+  }
+  for (const path of ['.pki', '..', 'modules/.terraform', 'private-keys', 'modules/secrets', 'boot/credentials',
+    'etc/Vault', 'settings/.aws', 'a/b/', 'a//b', 'x'.repeat(121), 'a/'.repeat(12) + 'a']) {
+    assert.equal(validTerraformSourcePath(path, 'directory'), false, path)
+    assert.equal(validTerraformSourcePath(path + '/config.yaml'), false, path)
+  }
+  for (const path of ['env/vars.yml', 'dev.tfvars.json', 'dev.auto.TFVARS.JSON', 'terraform.tfstate.backup.json',
+    'albatross-stack.json', 'test.tfplan.json', 'other/secret.yaml', 'token.ini', 'foo.pem.json', 'modules/id_rsa.conf',
+    'project.multipass', 'test.private_key.yml', 'private-key.pem', 'a/'.repeat(13) + 'main.tf']) {
+    assert.equal(validTerraformSourcePath(path), false, path)
+  }
+  assert.equal(validTerraformSourcePath('a/'.repeat(12) + 'main.tf'), true)
+})

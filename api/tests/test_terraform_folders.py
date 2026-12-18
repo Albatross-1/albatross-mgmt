@@ -80,6 +80,94 @@ class FolderStackTests(TestCase):
         self.assertTrue(item["terraform_available"])  # 첫 계획을 열 수 있어야 한다
         return item["stack_id"]  # 이후 요청은 같은 ID를 사용한다
 
+    @skipUnless(sys.platform == "linux" and shutil.which("terraform"), "Linux and Terraform required")
+    def test_source_editor_keeps_empty_folders_and_updates_the_generic_checkout(self):
+        stack = self.register()
+        url = f"/api/stacks/{stack}/terraform/source"
+        state = self.workspace / stack / "terraform.tfstate"
+        before = state.read_bytes()
+        body = dict(configuration_id=self.folder.name, kind="directory", content="", create=True)
+        for path in ("scripts", "scripts/setup"):
+            result = self.client.put(url, json={**body, "path": path})
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertIn(path, result.json()["directories"])
+        self.assertEqual(self.client.get(url).json()["directories"], ["scripts", "scripts/setup"])
+        self.assertEqual(self.client.put(url, json={**body, "path": "scripts"}).status_code, 409)
+        self.assertEqual(self.client.put(url, json={**body, "path": "gone/sub"}).status_code, 404)
+        self.assertEqual(self.client.put(url, json={**body, "path": "scripts", "create": False}).status_code, 400)
+        self.assertEqual(self.client.put(url, json={**body, "path": "scripts", "content": "x"}).status_code, 400)
+        entry = dict(configuration_id=self.folder.name, path="scripts/setup/init.sh", content="echo first", create=True)
+        self.assertEqual(self.client.put(url, json=entry).status_code, 200)
+        self.assertEqual(self.client.put(url, json=entry).status_code, 409)
+        file = self.folder / entry["path"]
+        file.chmod(0o755)
+        entry.update(content="echo updated", create=False)
+        self.assertEqual(self.client.put(url, json=entry).status_code, 200)
+        self.assertTrue(os.access(file, os.X_OK))
+        self.assertEqual(file.read_text(), "echo updated")
+        self.assertEqual([item["path"] for item in self.client.get(url).json()["files"]], ["main.tf", entry["path"]])
+        self.assertEqual(state.read_bytes(), before)
+        self.assertEqual(self.client.put(url, json={**entry, "configuration_id": "team"}).status_code, 404)
+        self.assertEqual(self.client.put(url, json=entry, headers={"Origin": "http://other.invalid"}).status_code, 403)
+        with load_runner(selected_stack(stack)).reserve():
+            self.assertEqual(self.client.put(url, json=entry).status_code, 409)
+
+    @skipUnless(sys.platform == "linux" and shutil.which("terraform"), "Linux and Terraform required")
+    def test_pending_editor_uses_only_first_plan_choices_and_never_binds_a_stack(self):
+        stack = self.new_stack()
+        url = f"/api/stacks/{stack}/terraform/source"
+        state = (self.workspace / stack / "terraform.tfstate").read_bytes()
+        for name in ("team", self.folder.name):
+            query = {"configuration_id": name}
+            self.assertEqual(self.client.get(url, params=query).status_code, 200)
+            response = self.client.put(url, json={**query, "path": "boot", "create": True, "kind": "directory", "content": ""})
+            self.assertEqual(response.status_code, 200, response.text)
+            entry = {**query, "path": "boot/init.sh.tftpl", "create": True, "content": "echo ok"}
+            self.assertEqual(self.client.put(url, json=entry).status_code, 200)
+            self.assertEqual((self.catalog / name / entry["path"]).read_text(), "echo ok")
+            self.assertNotIn("albatross-stack.json", self.client.get(url, params=query).text)
+        self.assertEqual(self.client.get(url, params={"configuration_id": "vpc"}).status_code, 404)
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(selected_stack(stack).vpc_mode, "pending")
+        self.assertEqual((self.workspace / stack / "terraform.tfstate").read_bytes(), state)
+
+    @skipUnless(sys.platform == "linux" and shutil.which("terraform"), "Linux and Terraform required")
+    def test_protected_source_is_excluded_from_reads_creates_and_overwrites(self):
+        url = f"/api/stacks/{self.register()}/terraform/source"
+        entry = {"configuration_id": self.folder.name, "content": "safe", "create": True}
+        for name in [".terraform", "secrets", "credentials", ".pki", "vault", "keys"]:
+            (self.folder / name).mkdir()
+            (self.folder / name / "hidden.tf").write_text("never expose")
+        for name in ["dev.auto.tfvars.json", "terraform.tfstate.json", "prod.tfplan.json", "secrets.yml", "id_rsa.conf",
+                     "test.pem.json", "api_key.ini", "kubeconfig.yaml", ".env.json"]:
+            (self.folder / name).write_text("never expose")
+        (self.folder / "settings.json").write_text('{"password":"never expose"}')
+        (self.folder / "dump.yaml").write_text("-----BEGIN PRIVATE KEY-----")
+        (self.folder / "blob.json").write_bytes(b"binary\x00data")
+        (self.folder / "bad.ini").write_bytes(b"\xff")
+        (self.folder / "big.conf").write_bytes(b"a" * 262145)
+        (self.folder / "outside").symlink_to(self.catalog / "other", target_is_directory=True)
+        (self.folder / "link.tf").symlink_to(self.catalog / "other" / "main.tf.json")
+        os.link(self.catalog / "team" / "main.tf.json", self.folder / "hard.tf")
+        before = self.client.get(url)
+        self.assertEqual(before.status_code, 200)
+        self.assertEqual(before.json()["directories"], [])
+        self.assertEqual([item["path"] for item in before.json()["files"]], ["main.tf"])
+        for path in ["secrets/a.tf", "modules/../a.tf", ".git/push.sh", "x.tfvars.json", "logs.tfplan.json",
+                     "albatross-stack.json", "a.pem", "vault.yml", "outside/file.tf", "link.tf", "hard.tf"]:
+            for create in (False, True):
+                result = self.client.put(url, json={**entry, "path": path, "create": create})
+                self.assertIn(result.status_code, [400, 404, 409], (path, result.text))
+        self.assertFalse((self.catalog / "other/file.tf").exists())
+        self.assertEqual(self.client.put(url, json={**entry, "path": "settings.json", "create": False}).status_code, 404)
+        self.assertEqual(self.client.put(url, json={**entry, "path": "outside/nested", "kind": "directory", "content": ""}).status_code, 400)
+        for text in ['variable "db_password" { default = "never-expose" }', "token: never-expose", "-----BEGIN RSA PRIVATE KEY-----", '{"serial":1,"lineage":"id"}', "x\\y\x00"]:
+            result = self.client.put(url, json={**entry, "path": "hidden.json", "content": text})
+            self.assertEqual(result.status_code, 400)
+            self.assertNotIn("never-expose", result.text)
+        self.assertFalse((self.folder / "hidden.json").exists())
+        self.assertEqual(self.client.get(url).json(), before.json())
+
     @skipUnless(sys.platform == "linux" and shutil.which("terraform"), "Linux and Terraform required")  # 운영과 같은 상태 잠금을 사용한다
     def test_pending_registration_and_safety(self):  # 새 등록이 이전 스택의 구성이나 상태를 바꾸지 않는지 확인한다
         old = self.register()  # 기존 방식으로 폴더를 지정한 스택이다
