@@ -312,17 +312,21 @@ class FolderStackTests(TestCase):
         self.assertEqual(links(first), {})
         command.assert_not_called()
 
+    @skipUnless(sys.platform == "linux", "Requires a Linux runner")
     def test_persistent_is_not_a_stack_or_an_editable_root(self):
+        # CLI 설치 여부와 관계없이 폴더 접근을 실행 전에 거부해야 한다.
+        self.enterContext(patch("app.terraform_execution.shutil.which", return_value="/bin/false"))
+        self.enterContext(patch.object(TerraformExecutor, "command", side_effect=AssertionError("CLI 실행 금지")))
         shared = self.catalog / "persistent"
         shared.mkdir()
         (shared / "main.tf").write_text('resource "terraform_data" "unexpected" {}')
-        stack = self.register()
         templates = self.client.get("/api/stacks/templates").json()["configurations"]
         self.assertNotIn("persistent", {item["id"] for item in templates})
-        api = f"/api/stacks/{stack}/terraform"
-        self.assertEqual(self.client.get(api + "/source?configuration_id=persistent").status_code, 404)
-        self.assertEqual(self.client.post(api + "/configuration-plans",
-                                         json={"configuration_id": "persistent"}).status_code, 404)
+        for stack in (self.new_stack(), self.register()):
+            api = f"/api/stacks/{stack}/terraform"
+            self.assertEqual(self.client.get(api + "/source?configuration_id=persistent").status_code, 404)
+            self.assertEqual(self.client.post(api + "/configuration-plans",
+                                             json={"configuration_id": "persistent"}).status_code, 404)
 
     def test_unmarked_roots_only_and_isolated_stack_state(self):
         regions = self.client.get("/api/stacks/vpc-regions?terraform_only=true").json()
