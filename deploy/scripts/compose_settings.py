@@ -192,8 +192,8 @@ def update(path, args):
             changes["COMPOSE_PROFILES"] = new_profiles
 
     if "personal-recovery" in profiles:
-        if "MGMT_GATEWAY_PORT" not in settings:
-            changes["MGMT_GATEWAY_PORT"] = value(settings.get("MGMT_PERSONAL_BACKEND_PORT", "18087"))
+        if "MGMT_PERSONAL_BACKEND_PORT" in settings and "MGMT_GATEWAY_PORT" not in settings:
+            changes["MGMT_GATEWAY_PORT"] = value(settings["MGMT_PERSONAL_BACKEND_PORT"])
         if "MGMT_PERSONAL_BACKEND_PORT" in settings:
             remove.add("MGMT_PERSONAL_BACKEND_PORT")
 

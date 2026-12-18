@@ -12,6 +12,10 @@ CCE 스크립트와 점검 대상은 각각 `app/audit/catalog.py`와 `targets.p
 
 구버전 관리 VM도 업데이트할 때 호스트 워커에 `app/ansible_workflow.py`를 복사합니다. 이 파일은 단독으로 불러올 수 있어야 하므로 배포와 복구 이력은 파일 안에서 클래스로 나눕니다.
 
+## 개인 VM의 비밀번호 초기화
+
+팀 Compose의 `app.console_server`가 관리 API와 [로컬 비밀번호 초기화](../docs/operations/api.md#개인-vm-비밀번호-복구)를 한 프로세스에서 처리합니다. 개인 VM에서만 `gateway`가 두 초기화 요청을 전용 Unix 소켓으로 보냅니다. 일반 API 포트로는 초기화할 수 없습니다.
+
 ## API만 실행하기
 
 Git과 Python 3.12 이상, `uv`를 준비하세요. 비공개 저장소를 내려받으려면 본인 GitHub 계정에 읽기 권한이 있어야 합니다. Linux나 WSL 터미널에서 실행하세요. 이미 `.env`가 있다면 복사 명령은 건너뛰세요.

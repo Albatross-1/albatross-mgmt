@@ -2,6 +2,12 @@
 
 [처음 설치하기](../docs/operations/team-install.md) · [릴리스 선택하기](releases/README.md) · [환경변수 예시](.env.example)
 
+## 개인 VM 업데이트
+
+`MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh update`를 한 번 실행하세요. Compose가 이 프로젝트의 기존 비밀번호 복구 컨테이너 두 개를 정리하고 `gateway`가 `127.0.0.1:8080`을 이어받습니다. 기존 설치에서 포트를 바꿨다면 `MGMT_HTTP_PORT`를 그대로 씁니다. `deploy/.env`를 수정하거나 컨테이너를 미리 내릴 필요가 없습니다.
+
+`MGMT_DOCKER_SUDO=1 sh deploy/scripts/team-compose.sh ps --status running`으로 `gateway`, `api`, `worker`, `postgres`가 실행 중인지 확인하세요. `schema`는 DB 초기화를 마치면 종료합니다. `personal-recovery`와 `personal-recovery-ingress`는 구버전에서 전환할 때 쓰는 이름으로, 실행 개수는 0입니다. 선택 기능인 `db-recovery`는 별도로 관리합니다.
+
 ## Terraform 호스트 실행기
 
 웹에서 선택한 [Terraform 폴더](../terraform/README.md#일반-terraform-폴더-실행)는 관리 VM에서 실행합니다. 팀 설치와 업데이트는 기존 `albatross-terraform-sandbox.service`와 소켓 이름을 그대로 씁니다. 실행기는 Bubblewrap 없이 설치 계정으로 Terraform을 시작합니다. 웹에서 바꾼 코드도 이 계정의 파일과 도구에 접근합니다.

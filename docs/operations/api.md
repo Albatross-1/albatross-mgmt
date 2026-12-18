@@ -39,16 +39,11 @@ uv run --env-file .env uvicorn app.main:app --host 127.0.0.1 --port 8001
 
 ### 개인 VM 비밀번호 복구
 
-개인 VM Compose에서만 기존 FastAPI 이미지의 복구 서비스를 별도로 실행합니다. 같은 관리 PostgreSQL 연결과 브라우저의 루프백 `MGMT_AUTH_ORIGIN`, 기존 `MGMT_AUTH_COOKIE_SECURE` 값을 전달합니다. 기존 `albatross` 계정과 인증 테이블을 사용하므로 추가 SQL이나 초기 비밀번호 파일은 필요 없습니다.
+개인 VM에서 `COMPOSE_PROFILES=personal-recovery`를 쓰면 `app.console_server`가 일반 TCP와 전용 Unix 소켓을 한 프로세스에서 엽니다. 수신 소켓에 따라 관리 API와 `app.auth_recovery`를 구분합니다. 복구를 끄면 소켓을 열지 않습니다. 기존 관리 PostgreSQL의 `albatross` 계정과 인증 테이블을 그대로 사용합니다.
 
-```sh
-docker build --tag albatross-local/mgmt-fastapi:password-recovery .
-python -m app.auth_recovery --socket /run/albatross-recovery/password.sock
-```
+`gateway`는 호스트의 루프백에만 포트를 게시합니다. 복구 요청은 로컬 상태 검사와 Docker 호스트에서 들어온 연결만 허용하고, 다른 컨테이너의 직접 요청과 프록시 전달 헤더가 있는 요청은 거절합니다. Nginx는 아래 두 경로에서 본문을 4 KiB로 제한하고 원래 `Host`를 유지해 `/run/albatross-recovery/password.sock`으로 전달합니다. 이 소켓은 `0660`이며 `api`와 `gateway`만 볼륨을 공유합니다.
 
-두 번째 명령은 위 이미지에서 복구 서비스의 Compose `command`로 실행합니다. 복구 사용자가 쓸 수 있는 전용 런타임 디렉터리를 준비하고, 복구 프로세스와 개인 루프백 프록시에만 연결합니다. 소켓 모드는 `0660`이므로 프록시 프로세스에 연결 권한을 부여합니다. Rocky의 SELinux를 적용하는 경우 컨테이너와 호스트 프록시 양쪽에서 접근 가능한 런타임 레이블을 사용합니다. 복구 프로세스의 TCP 포트와 AWS 관련 마운트는 구성하지 않습니다.
-
-개인 VM의 실제 호스트 루프백에 바인딩된 프록시는 브라우저의 `Host`를 유지한 채 두 복구 주소만 이 소켓으로 전달하고, 요청 본문을 4 KiB로 제한합니다. 기존 로컬 SSH 포워딩도 그 루프백 주소로 연결합니다. 같은 Docker 네트워크의 일반 게이트웨이와 TCP API에는 복구 주소를 연결하지 않습니다. [개인 VM 설치 안내](team-install.md)
+API는 등록된 루프백 `MGMT_AUTH_ORIGIN`과 요청의 `Host`를 대조하고 변경할 때는 `Origin`도 확인합니다. 기존 `MGMT_AUTH_COOKIE_SECURE` 설정을 유지합니다. **로컬 접속 권한이 있으면 기존 암호를 몰라도 초기화할 수 있습니다.** [개인 VM 설치 안내](team-install.md)
 
 | 요청 | 응답 |
 | --- | --- |

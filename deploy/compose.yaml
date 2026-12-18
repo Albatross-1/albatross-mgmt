@@ -116,10 +116,12 @@ services: # 기본 5개 서비스와 선택 프로필
 
   api: # FastAPI 관리 API. 컨테이너의 포트를 호스트에 게시하지 않습니다.
     <<: [*api-image, *api-runtime] # 이미지와 VM 사용자 설정
-    command: [python, -m, uvicorn, "${MGMT_API_APP:-app.team_setup:app}", --host, 0.0.0.0, --port, "8001"] # 팀 AWS 연결 또는 수동 AWS 프로필용 진입점
+    command: [python, -m, app.console_server, "${MGMT_API_APP:-app.team_setup:app}"] # 팀 AWS 연결 또는 수동 AWS 프로필용 진입점
     restart: unless-stopped # 관리자가 중지하기 전까지 자동 복구
     environment: # 팀원마다 바꾸는 값은 .env에서 전달합니다.
       <<: [*runtime-env, *db-env, *auth-env, *audit-env, *aws-env, *standalone-env] # 공통 설정
+      ALBATROSS_CONSOLE_PROFILES: &console-profiles "${COMPOSE_PROFILES:-}" # 개인 VM에서만 초기화 소켓을 엽니다.
+      ALBATROSS_NGINX_GID: &nginx-gid "101" # 웹 이미지의 nginx 그룹. 시작할 때 실제 그룹을 확인합니다.
       MGMT_AUTH_BOOTSTRAP_USERNAME: albatross # 처음 생성할 관리 계정
       MGMT_AUTH_BOOTSTRAP_PASSWORD_FILE: /run/secrets/console-auth/initial-password # 초기 비밀번호는 VM 파일에서 읽습니다.
       MGMT_AUTH_INTERNAL_TOKEN_FILE: /run/secrets/console-metrics-token # 내부 지표 요청용 토큰 파일
@@ -145,6 +147,7 @@ services: # 기본 5개 서비스와 선택 프로필
       MGMT_TERRAFORM_CONFIGURATIONS_DIR: /opt/albatross/team-terraform-source # Git 작업 트리와 사용자 지정 구성의 공통 경로
       GIT_SSH_COMMAND: ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes -o UserKnownHostsFile=/run/git-auth/known_hosts -i /run/git-auth/deploy_key # 점검 Git 리포지터리에 승인된 키로 접속
     volumes: # VM의 상태를 데이터 위치별로 연결합니다.
+      - personal-recovery-socket:/run/albatross-recovery # 관리 API의 로컬 초기화 소켓
       - *db-password # 호스트 DB 비밀번호
       - *inventory # 스택과 점검 인벤토리
       - "${MGMT_OPS_DIR:-./ops}/secrets/console-auth:/run/secrets/console-auth:ro,z" # 콘솔 초기 인증 파일
@@ -180,6 +183,8 @@ services: # 기본 5개 서비스와 선택 프로필
         bind: # 커널 파일 연결 옵션
           create_host_path: false # 커널 원본 경로 유지
     depends_on: # 앱 시작 순서 조건
+      personal-recovery: # 이전 프로세스가 소켓을 놓은 뒤 API가 이어받습니다.
+        condition: service_started
       schema: # DB 초기화 작업
         condition: service_completed_successfully # 초기화 정상 종료 후 시작
     healthcheck: # 게이트웨이가 API 준비 상태를 기다립니다.
@@ -214,76 +219,47 @@ services: # 기본 5개 서비스와 선택 프로필
     entrypoint: [/bin/sh, /opt/albatross/team-gateway.sh] # 팀 AWS 콜백을 추가하는 진입점
     command: [nginx, -g, daemon off;] # Nginx를 포그라운드에서 실행
     restart: unless-stopped # 관리자가 중지하기 전까지 자동 복구
-    ports: # 관리 웹은 VM 루프백에서만 접근할 수 있습니다.
-      - "127.0.0.1:${MGMT_GATEWAY_PORT:-${MGMT_HTTP_PORT:-8080}}:80" # 개인 복구에서는 MGMT_GATEWAY_PORT를 별도 내부 포트로 지정
+    ports:
+      - "127.0.0.1:${MGMT_HTTP_PORT:-8080}:80" # 구버전의 내부 전달 포트는 게시하지 않습니다.
+    environment:
+      ALBATROSS_CONSOLE_PROFILES: *console-profiles
+      ALBATROSS_NGINX_GID: *nginx-gid
+      MGMT_RECOVERY_ORIGIN: *console-origin
     volumes: # 팀 AWS 로그인 화면과 콜백 설정
+      - personal-recovery-socket:/run/albatross-recovery:ro # 소켓은 조회와 연결만 허용합니다.
+      - ./ansible/files/console-recovery.conf.template:/opt/albatross/console-recovery.conf.template:ro,z
       - ./ansible/files/team-gateway.sh:/opt/albatross/team-gateway.sh:ro,z # 게이트웨이 시작 스크립트
       - ./ansible/files/aws-callback.conf:/etc/nginx/team-aws-callback.conf:ro,z # AWS 로그인 콜백 라우팅
       - ./ansible/files/aws-setup:/usr/share/nginx/html/setup/aws:ro,z # AWS 연결 정적 UI
     depends_on: # 게이트웨이 시작 순서 조건
+      personal-recovery-ingress: # 기존 호스트 프록시보다 먼저 8080을 바인딩하지 않습니다.
+        condition: service_started
       api: # 관리 API
         condition: service_healthy # API 상태 확인 통과 후 시작
     healthcheck: # 웹 루트 상태 확인
-      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1/"] # 컨테이너 내부 웹 응답 확인
+      test:
+        - CMD-SHELL
+        - >-
+          wget -q -O /dev/null http://127.0.0.1/ &&
+          if [ -f /etc/nginx/console-recovery.enabled ]; then
+            wget -q -O /dev/null --header="Host: $${MGMT_RECOVERY_ORIGIN#*://}" http://127.0.0.1/api/auth/password/recovery;
+          fi
       interval: 5s # 점검 주기
       timeout: 3s # 한 번의 점검 제한 시간
       retries: 20 # 비정상 판정 전 실패 횟수
 
-  personal-recovery: # 개인 VM의 Unix 소켓 전용 비밀번호 복구
-    profiles: [personal-recovery] # 명시적으로 활성화한 VM에서만 사용
-    <<: *api-image # 복구 모듈이 있는 FastAPI 이미지
-    user: "0:0" # 복구 소켓 디렉터리의 소유자를 맞추고 비루트로 전환
-    entrypoint: # Unix 소켓 디렉터리 초기화 후 복구 모듈 시작
-      - /bin/sh # 준비 명령을 실행하는 셸
-      - -ec # 명령 실행 중 오류가 발생하면 종료
-      - | # 프로세스 권한과 소켓 디렉터리 소유권 설정
-        install -d -m 0700 -o "$$ALBATROSS_RUNTIME_UID" -g "$$ALBATROSS_RUNTIME_GID" /run/albatross-recovery
-        exec /usr/local/bin/albatross-entrypoint "$$@"
-      - personal-recovery # 셸에 전달하는 프로세스 이름
-    command: [python, -m, app.auth_recovery, --socket, /run/albatross-recovery/password.sock] # TCP 대신 내부 Unix 소켓을 엽니다.
-    environment: # 관리 DB와 브라우저 출처 설정
-      <<: [*runtime-env, *db-env, *auth-env] # 공통 설정
-    volumes: # DB 비밀번호와 내부 복구 소켓
-      - *db-password # 호스트 DB 비밀번호 읽기 전용
-      - personal-recovery-socket:/run/albatross-recovery # 복구 소켓을 만들 볼륨
-    depends_on: # 복구 서비스 시작 순서 조건
-      api: # 관리 API
-        condition: service_healthy # 기존 인증 API 준비 후 시작
-    restart: unless-stopped # 관리자가 중지하기 전까지 자동 복구
-
-  personal-recovery-ingress: # VM 네트워크의 루프백 전용 진입점
-    profiles: [personal-recovery] # 개인 VM에서 명시적으로 사용
-    <<: *web-image # Nginx가 들어 있는 FE 이미지
-    network_mode: host # VM 호스트 루프백에서 직접 수신
-    user: "${MGMT_UID:-1000}:${MGMT_GID:-1000}" # 운영자에 대응하는 비루트 UID와 GID
-    read_only: true # 컨테이너 루트 파일시스템을 읽기 전용으로 제한
-    cap_drop: [ALL] # 추가 Linux 권한 제거
-    security_opt: [no-new-privileges:true] # 실행 중 추가 권한 획득 차단
-    entrypoint: [/bin/sh, /opt/albatross-recovery/start.sh] # 검증된 포트로 개인 복구 프록시 실행
-    environment: # 복구 프록시가 수신할 포트와 전달할 포트
-      MGMT_RECOVERY_PORT: "${MGMT_HTTP_PORT:-8080}" # 루프백 접속 포트
-      MGMT_RECOVERY_BACKEND_PORT: "${MGMT_GATEWAY_PORT:-${MGMT_HTTP_PORT:-8080}}" # gateway의 별도 루프백 포트. 같은 포트면 진입점이 시작을 거부합니다.
-      MGMT_RECOVERY_ORIGIN: *console-origin # 로그인을 검증할 브라우저 출처
-    volumes: # 프록시 템플릿과 복구 소켓은 읽기 전용
-      - ./scripts/personal-recovery-ingress.sh:/opt/albatross-recovery/start.sh:ro,z # 프록시 시작 스크립트
-      - ./scripts/personal-recovery-nginx.conf.template:/opt/albatross-recovery/nginx.conf.template:ro,z # 루프백 Nginx 구성
-      - personal-recovery-socket:/run/albatross-recovery:ro # 복구 API 소켓 읽기 전용
-    tmpfs: [/tmp:mode=1777] # 프록시가 설정을 렌더링하는 메모리 임시 경로
-    depends_on: # 복구 진입점의 시작 순서 조건
-      gateway: # 일반 요청을 전달할 웹
-        condition: service_healthy # 웹 상태 확인 통과 후 시작
-      personal-recovery: # 비밀번호 복구 모듈
-        condition: service_started # 복구 모듈 시작 후 프록시 시작
-    healthcheck: # 루프백 복구 경로가 준비됐는지 확인
-      test: # 등록된 Host 헤더로 복구 상태 조회
-        - CMD-SHELL # 컨테이너 환경 변수 치환
-        - >- # 루프백의 복구 상태 경로 호출
-          wget -q -O /dev/null --header="Host: $${MGMT_RECOVERY_ORIGIN#*://}"
-          "http://127.0.0.1:$$MGMT_RECOVERY_PORT/api/auth/password/recovery"
-      interval: 5s # 점검 주기
-      timeout: 3s # 한 번의 점검 제한 시간
-      retries: 12 # 비정상 판정 전 실패 횟수
-    restart: unless-stopped # 관리자가 중지하기 전까지 자동 복구
+  # 구버전 update는 새 gateway가 준비된 뒤에야 삭제된 서비스를 정리합니다.
+  # 0개로 축소하면 같은 프로젝트의 두 서비스만 먼저 제거해 소켓과 포트를 넘길 수 있습니다.
+  personal-recovery:
+    <<: *api-image
+    deploy: {replicas: 0}
+    entrypoint: ["/bin/false"]
+  personal-recovery-ingress:
+    <<: *web-image
+    deploy: {replicas: 0}
+    entrypoint: ["/bin/false"]
+    environment:
+      MGMT_RECOVERY_PORT: "${MGMT_HTTP_PORT:-8080}" # 이전 update의 포트 중복 검사 호환
 
   db-recovery: # AWS 워크로드 DB의 선택적 복구 서비스
     profiles: [db-recovery] # 감시·실복구를 승인한 스택에서만 명시적으로 사용
@@ -328,4 +304,4 @@ services: # 기본 5개 서비스와 선택 프로필
 
 volumes: # Compose 프로젝트 이름과 함께 사용하는 로컬 보관소
   database: # 관리 DB 데이터. 데모는 albatross-mgmt-demo 프로젝트로 구분합니다.
-  personal-recovery-socket: # 개인 복구 서비스와 루프백 프록시가 공유할 Unix 소켓
+  personal-recovery-socket: # 관리 API와 로컬 gateway만 공유하는 Unix 소켓

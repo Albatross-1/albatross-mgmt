@@ -190,6 +190,50 @@ jobs:
             terraform -chdir="terraform/$stack" init -backend=false -input=false -lockfile=readonly
             terraform -chdir="terraform/$stack" validate
           done
+      - name: Verify the local-only password reset on the disposable runner
+        env:
+          MGMT_DOCKER_SUDO: '1'
+        run: |
+          sh deploy/scripts/team-compose.sh exec -T worker python - <<'PY'
+          from http.client import HTTPConnection
+          for host, port in (("api", 8001), ("gateway", 80)):
+              for method, action in (("GET", "recovery"), ("POST", "reset")):
+                  client = HTTPConnection(host, port, timeout=5)
+                  client.request(method, "/api/auth/password/" + action, body=b"{}", headers={
+                      "Host": "127.0.0.1:8080", "Origin": "http://127.0.0.1:8080",
+                      "Content-Type": "application/json",
+                  })
+                  status = client.getresponse().status
+                  assert status in (403, 404), (host, method, status)
+                  client.close()
+          PY
+          python - <<'PY'
+          import json, secrets
+          from http.cookiejar import CookieJar
+          from pathlib import Path
+          from urllib.error import HTTPError
+          from urllib.request import HTTPCookieProcessor, Request, build_opener
+
+          origin = "http://127.0.0.1:8080"
+          previous = Path("deploy/ops/secrets/console-auth/initial-password").read_text().strip()
+          new = secrets.token_urlsafe(28)
+          def check(action, expected, data=None, source=origin):
+              opener = build_opener(HTTPCookieProcessor(CookieJar()))
+              request = Request(origin + "/api/auth/" + action, data=json.dumps(data).encode(),
+                                headers={"Origin": source, "Content-Type": "application/json"})
+              try:
+                  with opener.open(request, timeout=15) as response:
+                      status = response.status
+              except HTTPError as err:
+                  status = err.code
+              assert status == expected, (action, status)
+
+          check("password/reset", 403, {"new_password": new}, "https://outside.invalid")
+          check("login", 200, {"username": "albatross", "password": previous})
+          check("password/reset", 204, {"new_password": new})
+          check("login", 401, {"username": "albatross", "password": previous})
+          check("login", 200, {"username": "albatross", "password": new})
+          PY
       - name: Show database initialization errors
         if: failure()
         run: |

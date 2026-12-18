@@ -162,9 +162,14 @@ class AuthenticationIntegrationTests(TestCase):
 
     def start_recovery(self):
         path = Path(self.enterContext(TemporaryDirectory())) / "password.sock"
-        process = subprocess.Popen([sys.executable, "-m", "app.auth_recovery", "--socket", os.fspath(path)],
-                                   env={**os.environ, BOOTSTRAP_FILE_VAR: ""}, stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL)
+        # 실제 통합 진입점에 임시 TCP 포트와 테스트 전용 소켓을 연결한다.
+        process = subprocess.Popen(
+            [sys.executable, "-c",
+             "from pathlib import Path; import sys; from app.console_server import serve; "
+             "serve('app.main:app', path=Path(sys.argv[1]), port=0)", os.fspath(path)],
+            env={**os.environ, BOOTSTRAP_FILE_VAR: "", "ALBATROSS_CONSOLE_PROFILES": "personal-recovery"},
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
 
         def stop():
             if process.poll() is None:
@@ -176,14 +181,14 @@ class AuthenticationIntegrationTests(TestCase):
                     process.wait()
 
         self.addCleanup(stop)
-        deadline = monotonic() + 5
+        deadline = monotonic() + 12
         while monotonic() < deadline and process.poll() is None:
             try:
                 private_request(path, "GET", RECOVERY_URL, origin=None)
                 return path
             except OSError:
                 sleep(0.05)
-        self.fail(f"Recovery worker did not start (exit={process.poll()})")
+        self.fail(f"Console server did not start (exit={process.poll()})")
 
     @skipUnless(os.name == "posix", "Requires a Unix domain socket")
     def test_private_socket_reset_changes_existing_password_and_revokes_sessions_atomically(self):

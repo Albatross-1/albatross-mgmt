@@ -1,6 +1,5 @@
 """Serve personal VM password recovery on a private Unix socket."""  # 계정 복구의 용도와 사용 조건을 설명한다
 
-import argparse  # 계정 복구에 필요한 argparse 모듈을 불러온다
 import errno  # 계정 복구에 필요한 errno 모듈을 불러온다
 import os  # 계정 복구에 필요한 os 모듈을 불러온다
 import socket  # 계정 복구에 필요한 socket 모듈을 불러온다
@@ -13,11 +12,9 @@ from threading import Lock  # threading에서 Lock을 가져온다
 from time import monotonic  # time에서 monotonic를 가져온다
 from urllib.parse import urlsplit  # urllib.parse에서 urlsplit을 가져온다
 
-import uvicorn  # 계정 복구에 필요한 uvicorn 모듈을 불러온다
 from fastapi import APIRouter, Depends, FastAPI, Request, Response  # fastapi에서 APIRouter 등 5개 이름을 가져온다
 from pydantic import BaseModel, ConfigDict  # pydantic에서 BaseModel, ConfigDict을 가져온다
 
-from .core.origin import browser_origin  # core.origin에서 browser_origin을 가져온다
 from .auth import (  # auth 모듈에서 계정 복구에 필요한 이름을 가져온다
     MAX_ATTEMPTS, NO_STORE, RETRY_WINDOW, USERNAME, AuthRoute, NewPassword, auth_connection,  # MAX_ATTEMPTS을 관련 항목에 포함한다
     auth_error, auth_unavailable, lock_account, replace_password, require_same_origin, secure_cookie, update_cookie,  # 인증 오류를 관련 항목에 포함한다
@@ -133,22 +130,3 @@ def recovery_socket(path: Path):  # 경로를 받아 계정 복구의 recovery_s
                         path.unlink()  # 처리에 사용한 경로 파일을 삭제한다
                 except FileNotFoundError:  # 계정 복구에서 FileNotFoundError을 받아 처리한다
                     pass  # 이 분기에서는 추가 처리 없이 진행한다
-
-
-def main():  # 계정 복구에서 명령행 인수를 받아 요청한 작업을 실행한다
-    parser = argparse.ArgumentParser(description=__doc__)  # ArgumentParser 호출 결과를 parser 값으로 사용한다
-    parser.add_argument("--socket", type=Path, required=True)  # 계정 복구에서 add_argument을 호출한다
-    path = parser.parse_args().socket  # parse_args 호출 결과를 경로 값으로 사용한다
-    if os.name != "posix" or not hasattr(socket, "AF_UNIX"):  # os.name 값이 비교 기준과 일치하는지 확인한다
-        parser.error("Personal VM recovery requires a Unix socket")  # 계정 복구에서 error을 호출한다
-    try:  # 계정 복구 작업 중 발생할 예외를 이 범위에서 처리한다
-        app = recovery_app(path, browser_origin())  # recovery_app 호출 결과를 애플리케이션 값으로 사용한다
-        with recovery_socket(path) as listener:  # 계정 복구 처리 후 자원을 정리할 수 있게 범위를 정한다
-            config = uvicorn.Config(app, http="h11", loop="asyncio", proxy_headers=False, access_log=False)  # Config 호출 결과를 설정 값으로 사용한다
-            uvicorn.Server(config).run(sockets=[listener])  # 계정 복구에서 Server을 호출한다
-    except (OSError, ValueError):  # 계정 복구에서 OSError, ValueError을 받아 처리한다
-        parser.exit(1, "Could not serve password recovery. Check the private socket directory and loopback origin.\n")  # 계정 복구에서 exit을 호출한다
-
-
-if __name__ == "__main__":  # 이름 값이 비교 기준과 일치하는지 확인한다
-    main()  # 계정 복구에서 main을 호출한다
