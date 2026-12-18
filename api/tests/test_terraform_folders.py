@@ -80,6 +80,88 @@ class FolderStackTests(TestCase):
         self.assertTrue(item["terraform_available"])  # 첫 계획을 열 수 있어야 한다
         return item["stack_id"]  # 이후 요청은 같은 ID를 사용한다
 
+    def test_root_creation_is_exclusive_and_confined_to_the_pending_catalog(self):
+        self.enterContext(patch("app.terraform_execution.shutil.which", return_value="/bin/false"))
+        self.enterContext(patch.object(TerraformExecutor, "command", side_effect=AssertionError("CLI 실행 금지")))
+        stack = self.new_stack()
+        endpoint = f"/api/stacks/{stack}/terraform/source"
+        body = {"configuration_id": "demo-v1"}
+        self.assertEqual(self.client.post(endpoint, json=body, headers={"Origin": "https://other.invalid"}).status_code, 403)
+        self.assertEqual(self.client.post(f"/api/stacks/{self.register()}/terraform/source", json=body).status_code, 409)
+        with load_runner(selected_stack(stack), allow_pending=True).reserve():
+            self.assertEqual(self.client.post(endpoint, json=body).status_code, 409)
+        for name in ["../outside", "my/test", ".git", "", "a" * 65, "/tmp", "bad\n"]:
+            self.assertEqual(self.client.post(endpoint, json={"configuration_id": name}).status_code, 422, name)
+        for name in ["persistent", "DEFAULT", "worktree", "PERSISTENT", "secrets", "vault", "foo.tfstate", "end."]:
+            self.assertEqual(self.client.post(endpoint, json={"configuration_id": name}).status_code, 400, name)
+        self.assertEqual(self.client.post(endpoint, json={**body, "content": "resource"}).status_code, 422)
+        (self.catalog / "alias").symlink_to(self.root)
+        (self.catalog / "blank").mkdir()
+        (self.catalog / "plain").touch()
+        for name in ["alias", "blank", "plain", "team", self.folder.name]:
+            result = self.client.post(endpoint, json={"configuration_id": name})
+            self.assertEqual(result.status_code, 409, result.text)
+        self.assertFalse((self.root / "main.tf").exists())
+        self.assertFalse((self.catalog / "blank/main.tf").exists())
+        self.assertFalse((self.catalog / "demo-v1").exists())
+        for failures in [[PermissionError()], [None, PermissionError()]]:
+            with patch("app.terraform_source_api.inherit_owner", side_effect=failures):
+                self.assertEqual(self.client.post(endpoint, json=body).status_code, 503)
+            self.assertFalse((self.catalog / "demo-v1").exists())
+        with patch.dict(os.environ, {"MGMT_TERRAFORM_CONFIGURATIONS_DIR": str(self.catalog / "alias")}):
+            self.assertEqual(self.client.post(endpoint, json=body).status_code, 503)
+
+    def test_empty_catalog_accepts_first_folder_and_preserves_files_and_state(self):
+        self.enterContext(patch("app.terraform_execution.shutil.which", return_value="/bin/false"))
+        self.enterContext(patch.object(TerraformExecutor, "command", side_effect=AssertionError("CLI 실행 금지")))
+        stack = self.new_stack()
+        catalog = self.root / "empty"
+        catalog.mkdir()
+        self.enterContext(patch.dict(os.environ, {"MGMT_TERRAFORM_CONFIGURATIONS_DIR": str(catalog)}))
+        api = f"/api/stacks/{stack}/terraform"
+        state = self.workspace / stack / "terraform.tfstate"
+        before = state.read_bytes()
+        body = {"configuration_id": "test11_dynamoDB"}
+        self.assertEqual(self.client.get(api + "/configurations").json()["configurations"], [])
+        created = self.client.post(api + "/source", json=body)
+        self.assertEqual(created.status_code, 201, created.text)
+        self.assertEqual(created.json(), {"id": "test11_dynamoDB", "label": "test11_dynamoDB"})
+        self.assertEqual(self.client.get(api + "/configurations").json(), {
+            "configurations": [created.json()], "active_configuration_id": None})
+        doc = self.client.get(api + "/source", params=body).json()
+        self.assertTrue(doc["writable"])
+        self.assertEqual(doc["files"], [{"path": "main.tf", "content": "", "editable": True}])
+        for path in ["main.tf", "outputs.tf"]:
+            entry = dict(**body, path=path, content="# 변경 보존", create=path != "main.tf")
+            self.assertEqual(self.client.put(api + "/source", json=entry).status_code, 200)
+        self.assertEqual(self.client.post(api + "/source", json=body).status_code, 409)
+        self.assertEqual((catalog / "test11_dynamoDB/main.tf").read_text(), "# 변경 보존")
+        self.assertIsNone(selected_stack(stack).configuration_id)
+        self.assertEqual(state.read_bytes(), before)
+
+    @skipUnless(sys.platform == "linux" and shutil.which("terraform"), "Linux and Terraform required")
+    def test_new_source_files_plan_without_binding_or_applying(self):
+        start_terraform_sandbox(self, self.root)
+        self.enterContext(patch.object(TerraformExecutor, "aws_session", side_effect=AssertionError("AWS 금지")))
+        stack = self.new_stack()
+        state = self.workspace / stack / "terraform.tfstate"
+        before = state.read_bytes()
+        api = f"/api/stacks/{stack}/terraform"
+        body = {"configuration_id": "web-folder"}
+        self.assertEqual(self.client.post(api + "/source", json=body).status_code, 201)
+        for path, content in [("main.tf", 'resource "terraform_data" "demo" { input = local.label }'),
+                              ("locals.tf", 'locals { label = "test" }')]:
+            reply = self.client.put(api + "/source", json=dict(**body, path=path, content=content, create=path != "main.tf"))
+            self.assertEqual(reply.status_code, 200, reply.text)
+        plans = api + "/configuration-plans"
+        response = self.client.post(plans, json=body)
+        self.assertEqual(response.status_code, 202, response.text)
+        preview = self.client.get(plans + "/" + response.json()["plan_id"]).json()
+        self.assertEqual(preview["status"], "ready", preview)
+        self.assertEqual([item["address"] for item in preview["changes"]], ["terraform_data.demo"])
+        self.assertIsNone(selected_stack(stack).configuration_id)
+        self.assertEqual(state.read_bytes(), before)
+
     @skipUnless(sys.platform == "linux" and shutil.which("terraform"), "Linux and Terraform required")
     def test_source_editor_keeps_empty_folders_and_updates_the_generic_checkout(self):
         stack = self.register()

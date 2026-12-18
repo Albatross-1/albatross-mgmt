@@ -69,6 +69,8 @@ Terraform 통합 테스트는 Linux에서 PATH에 Terraform이 있으면 임시 
 
 ## 일반 Terraform 스택
 
+새 스택(`pending`)에서 `POST /api/stacks/{stack_id}/terraform/source`에 `{"configuration_id":"my-lab"}`을 보내면 공용 Terraform 경로에 `my-lab/main.tf`를 만들고 `201`과 목록 항목(`id`, `label`)을 돌려줍니다. 이미 같은 이름의 파일이나 폴더가 있거나 스택에 구성을 연결했다면 `409`를 반환합니다. 폴더를 만들어도 스택의 state나 연결은 바뀌지 않습니다.
+
 `GET /api/stacks/{stack_id}/terraform/source?configuration_id=...`는 선택한 구성의 `directories`와 `files`를 돌려줍니다. 같은 경로의 `PUT`에 `configuration_id`, `path`, `content`, `create`를 보내면 원본을 저장합니다. 빈 폴더를 만들 때만 `kind`를 `directory`, `create`를 `true`, `content`를 빈 문자열로 보내세요. 상위 폴더는 미리 만들어야 합니다. 첫 Plan 전에도 해당 스택에서 고를 수 있는 구성을 편집할 수 있습니다. 저장만으로 스택에 폴더를 연결하거나 Terraform을 실행하지 않습니다.
 
 새 화면은 `POST /api/stacks`에 `display_name`과 `region`만 보냅니다. 서버는 스택 ID와 빈 state를 만들고 `vpc_mode`를 `pending`으로 저장합니다. **인프라 구성**을 열면 `GET /api/stacks/{stack_id}/terraform/configurations`에서 선택 가능한 폴더를 읽습니다. 계획을 다시 만들면 이전 계획은 만료됩니다. 첫 계획을 승인할 때 폴더를 연결하고 같은 state를 사용합니다.

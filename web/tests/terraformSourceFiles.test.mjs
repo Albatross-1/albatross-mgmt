@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { postTerraform, putTerraform } from '../src/features/terraform/terraformActionApi.ts'
-import { validTerraformSourcePath } from '../src/features/terraform/terraformSourceFiles.ts'
+import { rootFolderError, validTerraformSourcePath } from '../src/features/terraform/terraformSourceFiles.ts'
 
 test('new files use a relative Terraform path inside the selected configuration', () => {
   for (const path of ['main.tf', 'variables.tf.json', 'modules/network/main.tf']) {
@@ -79,4 +79,12 @@ test('editor paths exclude hidden files, credentials, state and operational inpu
     assert.equal(validTerraformSourcePath(path), false, path)
   }
   assert.equal(validTerraformSourcePath('a/'.repeat(12) + 'main.tf'), true)
+})
+
+test('최상위 Terraform 폴더는 기존 구성과 보호 경로를 덮어쓰지 않는다', () => {
+  for (const name of ['test11_dynamoDB', '12-demo', 'lab.v2', 'a'.repeat(64)])
+    assert.equal(rootFolderError(name, []), '', name)
+  for (const name of ['', 'target-v2-amazon', 'worktree', 'default', 'PERSISTENT', '.git', 'a/b', '..',
+    'a.', '_new', 'a'.repeat(65), 'a\n', 'keys', 'tfstate', 'abc.tfvars', 'a.pem', 'albatross-stack.json'])
+    assert.ok(rootFolderError(name, [{ id: 'target-v2-amazon' }]), name)
 })

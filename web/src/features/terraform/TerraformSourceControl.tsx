@@ -3,7 +3,8 @@ import { FilePlus2, FolderPlus, Save, X } from 'lucide-react' /* Terraform 소�
 import { useEffect, useId, useRef, useState } from 'react' /* Terraform 소스에 필요한 React 기능을 불러온다 */
 import { ResourceMark } from '../../components/visuals' /* Terraform 소스에 필요한 visuals 모듈을 불러온다 */
 import type { ManagedStack } from '../stacks/stackScope' /* stackScope에서 타입 정보만 가져온다 */
-import { putTerraform, readTerraform, TerraformRequestError } from './terraformActionApi' /* Terraform 소스에 필요한 terraformActionApi 모듈을 불러온다 */
+import { postTerraform, putTerraform, readTerraform, TerraformRequestError } from './terraformActionApi' /* Terraform 소스에 필요한 terraformActionApi 모듈을 불러온다 */
+import { TerraformRootForm } from './TerraformRootForm'
 import { TerraformConfigurationSelect } from './TerraformConfigurationSelect' /* Terraform 소스에 필요한 TerraformConfigurationSelect 모듈을 불러온다 */
 import { activeConfiguration } from './terraformPlanState' /* Terraform 소스에 필요한 terraformPlanState 모듈을 불러온다 */
 import type { TerraformConfigurations } from './terraformPlanState' /* terraformPlanState에서 타입 정보만 가져온다 */
@@ -29,6 +30,7 @@ export function TerraformSourceControl({ stack, active }: { stack: ManagedStack;
   const saveRequest = useRef<AbortController | null>(null) /* 렌더링 사이에 saveRequest을 보관할 참조를 만든다 */
   const [open, setOpen] = useState(false) /* 열림 여부를 화면 상태로 두고 갱신 함수를 받는다 */
   const [catalog, setCatalog] = useState<TerraformConfigurations>() /* 카탈로그를 화면 상태로 두고 갱신 함수를 받는다 */
+  const [creatingRoot, setCreatingRoot] = useState(false)
   const [catalogError, setCatalogError] = useState('') /* 카탈로그 오류를 화면 상태로 두고 갱신 함수를 받는다 */
   const [catalogRetry, setCatalogRetry] = useState(0) /* catalogRetry를 화면 상태로 두고 갱신 함수를 받는다 */
   const [configurationId, setConfigurationId] = useState('') /* 구성 ID를 화면 상태로 두고 갱신 함수를 받는다 */
@@ -50,7 +52,10 @@ export function TerraformSourceControl({ stack, active }: { stack: ManagedStack;
     const controller = new AbortController() /* Terraform 소스 요청을 취소할 제어 객체를 만든다 */
     void readTerraform<TerraformConfigurations>(root + '/configurations', { signal: controller.signal }).then((result) => { /* Terraform 소스 작업의 결과를 기다리지 않고 다음 처리를 계속한다 */
       if (controller.signal.aborted) return /* 취소된 요청의 응답이 현재 화면을 바꾸지 않도록 확인한다 */
-      const initial = activeConfiguration(result, undefined, pending) /* activeConfiguration 호출 결과를 초기 값으로 사용한다 */
+      // 첫 폴더는 목록이 비어 있어도 만들 수 있다.
+      const empty = pending && result.active_configuration_id === null && Array.isArray(result.configurations)
+        && result.configurations.length === 0
+      const initial = empty ? '' : activeConfiguration(result, undefined, pending) /* activeConfiguration 호출 결과를 초기 값으로 사용한다 */
       if (initial === undefined) throw new Error('Invalid configuration list') /* 초기 조건이 성립하지 않는 경우를 처리한다 */
       setCatalog(result) /* 카탈로그를 새 상태로 갱신한다 */
       setConfigurationId(initial) /* 구성 ID를 새 상태로 갱신한다 */
@@ -121,6 +126,32 @@ export function TerraformSourceControl({ stack, active }: { stack: ManagedStack;
     changeNewFile({ kind, parent: directories.includes(parent) ? parent : '', path: '', content: '' })
   }
 
+  async function createRoot(name: string): Promise<string> {
+    if (!catalog || !creatingRoot || !active || !open || !pending || hasDraft || pendingConfiguration || saveRequest.current) return ''
+    const controller = new AbortController()
+    saveRequest.current = controller
+    setSaving(true)
+    try {
+      const created = await postTerraform<TerraformConfigurations['configurations'][number]>(
+        root + '/source', { configuration_id: name }, controller.signal)
+      if (controller.signal.aborted) return ''
+      if (created?.id !== name || created.label !== name) return '폴더 생성 결과를 확인하지 못했습니다. 목록을 다시 여세요.'
+      // 편집기에서만 선택한다. 스택은 첫 Plan을 승인할 때 연결한다.
+      const configurations = [...catalog.configurations, created].sort((a, b) => a.id.localeCompare(b.id))
+      setCatalog({ ...catalog, configurations })
+      setCreatingRoot(false)
+      switchConfiguration(name)
+      return ''
+    } catch (error) {
+      return controller.signal.aborted ? '' : requestMessage(error, '폴더를 만들지 못했습니다. 다시 시도하세요.')
+    } finally {
+      if (saveRequest.current === controller) {
+        saveRequest.current = null
+        setSaving(false)
+      }
+    }
+  }
+
   async function save() { /* Terraform 소스에서 save 작업을 처리한다 */
     if (!change || source?.configuration_id !== configurationId || !active || !open || pendingConfiguration || saveRequest.current) return /* 변경 값이 비교 기준과 일치하는지 확인한다 */
     const controller = new AbortController() /* Terraform 소스 요청을 취소할 제어 객체를 만든다 */
@@ -181,6 +212,7 @@ export function TerraformSourceControl({ stack, active }: { stack: ManagedStack;
 
   return <>{/* Terraform 소스에 표시할 요소를 반환한다 */}
     <button ref={trigger} type="button" className="btn btn-outline ops-button" aria-haspopup="dialog" onClick={() => { /* Terraform 소스 작업 버튼을 화면에 배치한다 */
+      setCreatingRoot(false)
       setCatalog(undefined) /* 카탈로그를 새 상태로 갱신한다 */
       setCatalogError('') /* 카탈로그 오류를 새 상태로 갱신한다 */
       setConfigurationId('') /* 구성 ID를 새 상태로 갱신한다 */
@@ -201,51 +233,59 @@ export function TerraformSourceControl({ stack, active }: { stack: ManagedStack;
           onClick={() => dialog.current?.close()}><X size={19} aria-hidden="true" /></button>{/* Terraform 소스에서 클릭할 때 처리할 작업을 연결한다 */}
       </header>{/* Terraform 소스 머리글을 닫는다 */}
       <div className="console-source-body" aria-busy={saving}>{/* Terraform 소스 영역을 배치한다 */}
-        {catalog && <TerraformConfigurationSelect configurations={catalog.configurations} value={pendingConfiguration ?? configurationId} requireSelection={pending} /* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */
-          disabled={saving} onChange={(id) => { /* Terraform 소스에서 조작을 막을 조건을 지정한다 */
-            if (id === configurationId) setPendingConfiguration(undefined) /* ID 값이 있는지 확인한다 */
-            else if (hasDraft) setPendingConfiguration(id) /* hasDraft 조건에 따라 Terraform 소스 처리를 나눈다 */
-            else switchConfiguration(id) /* 앞의 조건이 맞지 않을 때 적용할 값을 선택한다 */
-          }} />}{/* TerraformSourceControl의 처리 범위를 닫는다 */}
-        {pendingConfiguration && <div className="console-source-switch">{/* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */}
-          <p role="status">구성을 바꾸면 저장하지 않은 편집 내용이 지워집니다.</p>{/* ‘구성을 바꾸면 저장하지 않은 편집 내용이 지워집니다.’ 문단을 표시한다 */}
-          <div className="inventory-actions">{/* Terraform 소스 영역을 배치한다 */}
-            <button type="button" className="btn btn-outline ops-button" onClick={() => setPendingConfiguration(undefined)}>취소</button>{/* ‘취소’ 버튼을 표시한다 */}
-            <button type="button" className="btn btn-solid ops-button" onClick={() => switchConfiguration(pendingConfiguration)}>구성 바꾸기</button>{/* ‘구성 바꾸기’ 버튼을 표시한다 */}
-          </div>{/* Terraform 소스 영역을 닫는다 */}
-        </div>}{/* Terraform 소스 영역을 닫는다 */}
-        {catalogError && <p role="alert">{catalogError}</p>}{/* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */}
-        {(sourceError || source?.error) && <p role="alert">{sourceError || source?.error}</p>}{/* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */}
-        {source?.status === 'unavailable' && !source.error && <p>Terraform 원본을 불러올 수 없습니다.</p>}{/* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */}
-        {!pendingConfiguration && canRead && <>{/* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */}
-          {!writable && <p className="subtle">이 구성은 읽기 전용입니다.</p>}{/* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */}
-          <TerraformSourceWorkspace files={source.files} directories={directories} selectedPath={path} selected={selected} draft={draft} /* Terraform 소스에서 TerraformSourceWorkspace를 렌더링한다 */
-            onSelect={(filePath) => { setPath(filePath); setSaveError(''); setSaved('') }} onEdit={edit} /* onSelect을 하위 컴포넌트에 전달한다 */
-            newFile={newFile} onNewFileChange={changeNewFile} saving={saving} writable={writable} />{/* 신규 파일을 하위 컴포넌트에 전달한다 */}
-        </>}{/* Terraform 소스에서 여러 요소를 추가 태그 없이 묶는다 */}
-        {!pendingConfiguration && newPathError && <p role="status">{newPathError}</p>}{/* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */}
-        {!pendingConfiguration && saveError && <p role="alert">{saveError}</p>}{/* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */}
-        {!pendingConfiguration && <div className="console-source-toolbar">{/* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */}
-          <span role="status">{indicator /* Terraform 소스 문구를 배치한다 */
-            ? <><ResourceMark status={{ label: indicator, tone: 'blue' }} /><span className="visually-hidden">{indicator}</span></> /* Terraform 소스 조건이 참일 때 사용할 값을 정한다 */
-            : saved && <><code>{saved}</code> 저장 완료</>}</span>{/* Terraform 소스 조건이 거짓일 때 사용할 값을 정한다 */}
-          <div className="inventory-actions">{/* Terraform 소스 영역을 배치한다 */}
-            {catalogError && <button type="button" className="btn btn-outline ops-button" onClick={() => { /* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */
-              setCatalogError('') /* 카탈로그 오류를 새 상태로 갱신한다 */
-              setCatalogRetry((previous) => previous + 1) /* CatalogRetry를 새 상태로 갱신한다 */
-            }}>구성 다시 불러오기</button>}{/* TerraformSourceControl의 처리 단계를 마친다 */}
-            {(source || sourceError) && !newFile && <button type="button" className="btn btn-outline ops-button" /* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */
-              disabled={saving} onClick={loadSource}>{hasDraft ? '초안 버리고 원본 다시 불러오기' : '원본 다시 불러오기'}</button>}{/* Terraform 소스에서 조작을 막을 조건을 지정한다 */}
-            {writable && source.directories && !newFile && <button type="button" className="btn btn-outline ops-button" disabled={saving}
-              onClick={() => beginAdd('directory')}><FolderPlus size={16} aria-hidden="true" /> 폴더 추가</button>}
-            {writable && !newFile && <button type="button" className="btn btn-outline ops-button" disabled={saving} /* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */
-              onClick={() => beginAdd('file')}><FilePlus2 size={16} aria-hidden="true" /> 파일 추가</button>}{/* Terraform 소스에서 클릭할 때 처리할 작업을 연결한다 */}
-            {newFile && <button type="button" className="btn btn-outline ops-button" disabled={saving} /* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */
-              onClick={() => changeNewFile(undefined)}>추가 취소</button>}{/* Terraform 소스에서 클릭할 때 처리할 작업을 연결한다 */}
-            {writable && (newFile || selected?.editable) && <button type="button" className="btn btn-solid ops-button" /* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */
-              disabled={!change || saving} onClick={() => void save()}><Save size={16} aria-hidden="true" /> 저장</button>}{/* Terraform 소스에서 조작을 막을 조건을 지정한다 */}
-          </div>{/* Terraform 소스 영역을 닫는다 */}
-        </div>}{/* Terraform 소스 영역을 닫는다 */}
+        {catalog && creatingRoot ? <TerraformRootForm choices={catalog.configurations} saving={saving}
+          onCancel={() => setCreatingRoot(false)} onCreate={createRoot} /> : <>
+          {catalog && <div className="console-root-row">
+            <TerraformConfigurationSelect configurations={catalog.configurations} value={pendingConfiguration ?? configurationId}
+              requireSelection={pending} disabled={saving || !catalog.configurations.length} onChange={(id) => {
+                if (id === configurationId) setPendingConfiguration(undefined)
+                else if (hasDraft) setPendingConfiguration(id)
+                else switchConfiguration(id)
+              }} />
+            {pending && <button type="button" className="btn btn-outline ops-button" disabled={saving || hasDraft}
+              title={hasDraft ? '먼저 편집 내용을 저장하거나 취소하세요.' : '최상위 Terraform 폴더 만들기'}
+              onClick={() => setCreatingRoot(true)}><FolderPlus size={16} aria-hidden="true" /> 새 폴더</button>}
+          </div>}
+          {pendingConfiguration && <div className="console-source-switch">{/* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */}
+            <p role="status">구성을 바꾸면 저장하지 않은 편집 내용이 지워집니다.</p>{/* ‘구성을 바꾸면 저장하지 않은 편집 내용이 지워집니다.’ 문단을 표시한다 */}
+            <div className="inventory-actions">{/* Terraform 소스 영역을 배치한다 */}
+              <button type="button" className="btn btn-outline ops-button" onClick={() => setPendingConfiguration(undefined)}>취소</button>{/* ‘취소’ 버튼을 표시한다 */}
+              <button type="button" className="btn btn-solid ops-button" onClick={() => switchConfiguration(pendingConfiguration)}>구성 바꾸기</button>{/* ‘구성 바꾸기’ 버튼을 표시한다 */}
+            </div>{/* Terraform 소스 영역을 닫는다 */}
+          </div>}{/* Terraform 소스 영역을 닫는다 */}
+          {catalogError && <p role="alert">{catalogError}</p>}{/* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */}
+          {(sourceError || source?.error) && <p role="alert">{sourceError || source?.error}</p>}{/* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */}
+          {source?.status === 'unavailable' && !source.error && <p>Terraform 원본을 불러올 수 없습니다.</p>}{/* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */}
+          {!pendingConfiguration && canRead && <>{/* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */}
+            {!writable && <p className="subtle">이 구성은 읽기 전용입니다.</p>}{/* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */}
+            <TerraformSourceWorkspace files={source.files} directories={directories} selectedPath={path} selected={selected} draft={draft} /* Terraform 소스에서 TerraformSourceWorkspace를 렌더링한다 */
+              onSelect={(filePath) => { setPath(filePath); setSaveError(''); setSaved('') }} onEdit={edit} /* onSelect을 하위 컴포넌트에 전달한다 */
+              newFile={newFile} onNewFileChange={changeNewFile} saving={saving} writable={writable} />{/* 신규 파일을 하위 컴포넌트에 전달한다 */}
+          </>}{/* Terraform 소스에서 여러 요소를 추가 태그 없이 묶는다 */}
+          {!pendingConfiguration && newPathError && <p role="status">{newPathError}</p>}{/* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */}
+          {!pendingConfiguration && saveError && <p role="alert">{saveError}</p>}{/* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */}
+          {!pendingConfiguration && (catalogError || indicator || configurationId) && <div className="console-source-toolbar">{/* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */}
+            <span role="status">{indicator /* Terraform 소스 문구를 배치한다 */
+              ? <><ResourceMark status={{ label: indicator, tone: 'blue' }} /><span className="visually-hidden">{indicator}</span></> /* Terraform 소스 조건이 참일 때 사용할 값을 정한다 */
+              : saved && <><code>{saved}</code> 저장 완료</>}</span>{/* Terraform 소스 조건이 거짓일 때 사용할 값을 정한다 */}
+            <div className="inventory-actions">{/* Terraform 소스 영역을 배치한다 */}
+              {catalogError && <button type="button" className="btn btn-outline ops-button" onClick={() => { /* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */
+                setCatalogError('') /* 카탈로그 오류를 새 상태로 갱신한다 */
+                setCatalogRetry((previous) => previous + 1) /* CatalogRetry를 새 상태로 갱신한다 */
+              }}>구성 다시 불러오기</button>}{/* TerraformSourceControl의 처리 단계를 마친다 */}
+              {(source || sourceError) && !newFile && <button type="button" className="btn btn-outline ops-button" /* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */
+                disabled={saving} onClick={loadSource}>{hasDraft ? '초안 버리고 원본 다시 불러오기' : '원본 다시 불러오기'}</button>}{/* Terraform 소스에서 조작을 막을 조건을 지정한다 */}
+              {writable && source.directories && !newFile && <button type="button" className="btn btn-outline ops-button" disabled={saving}
+                onClick={() => beginAdd('directory')}><FolderPlus size={16} aria-hidden="true" /> 하위 폴더 추가</button>}
+              {writable && !newFile && <button type="button" className="btn btn-outline ops-button" disabled={saving} /* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */
+                onClick={() => beginAdd('file')}><FilePlus2 size={16} aria-hidden="true" /> 파일 추가</button>}{/* Terraform 소스에서 클릭할 때 처리할 작업을 연결한다 */}
+              {newFile && <button type="button" className="btn btn-outline ops-button" disabled={saving} /* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */
+                onClick={() => changeNewFile(undefined)}>추가 취소</button>}{/* Terraform 소스에서 클릭할 때 처리할 작업을 연결한다 */}
+              {writable && (newFile || selected?.editable) && <button type="button" className="btn btn-solid ops-button" /* 표시 조건에 맞는 Terraform 소스 내용만 렌더링한다 */
+                disabled={!change || saving} onClick={() => void save()}><Save size={16} aria-hidden="true" /> 저장</button>}{/* Terraform 소스에서 조작을 막을 조건을 지정한다 */}
+            </div>{/* Terraform 소스 영역을 닫는다 */}
+          </div>}{/* Terraform 소스 영역을 닫는다 */}
+        </>}
       </div>{/* Terraform 소스 영역을 닫는다 */}
     </Dialog>{/* Terraform 소스 Dialog을 닫는다 */}
   </> /* Terraform 소스에서 여러 요소를 추가 태그 없이 묶는다 */
