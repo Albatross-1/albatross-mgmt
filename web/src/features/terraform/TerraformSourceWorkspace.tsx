@@ -85,8 +85,13 @@ export function TerraformSourceWorkspace({ files, directories, selectedPath, sel
               onChange={event => onNewFileChange({ ...newFile, path: event.currentTarget.value })} />
           </label>
         </div>
-        <p id={pathId + '-hint'} className="subtle">이름에는 영문, 숫자, 점, 밑줄, 하이픈을 쓸 수 있습니다.
-          {!folder && <> 지원 형식은 {sourceExtensions.map(ext => '.' + ext).join(' ')}입니다.</>}</p>
+        <div className="console-source-hint">
+          <p id={pathId + '-hint'} className="subtle">영문, 숫자, 점, 밑줄, 하이픈을 쓸 수 있습니다.</p>
+          {!folder && <details>
+            <summary>지원 형식</summary>
+            <p className="mono">{['tf.json', ...sourceExtensions].map(ext => '.' + ext).join(' ')}</p>
+          </details>}
+        </div>
         {!folder && <>
           <label htmlFor={editorId}>새 파일 내용</label>
           <textarea id={editorId} dir="ltr" wrap="off" spellCheck={false} autoCapitalize="off" autoComplete="off"

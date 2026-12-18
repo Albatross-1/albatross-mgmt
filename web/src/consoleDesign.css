@@ -479,11 +479,18 @@ html:has(.console-overview) { scrollbar-gutter: stable; } /* 관리 콘솔의 ht
 .console-source-location label { display: grid; align-content: start; gap: 4px; min-inline-size: 0; font-weight: 600; }
 .console-source-location :is(select, input) { block-size: 44px; }
 .console-source-editor p { font-size: .82rem; line-height: 1.6; }
+.console-source-hint { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; font-size: .82rem; }
+.console-source-hint summary { cursor: pointer; color: var(--blue); }
+.console-source-hint details[open] { flex-basis: 100%; }
+.console-source-editor .console-source-location ~ textarea {
+  min-block-size: 144px; block-size: max(144px, calc(var(--source-pane-height) - 124px));
+}
 .console-source-toolbar > [role="status"] { min-inline-size: 0; overflow-wrap: anywhere; }
 .console-source-toolbar .inventory-actions { flex-wrap: wrap; margin-inline-start: auto; }
 .console-source-workspace { min-block-size: var(--source-pane-height); }
 @container (max-width: 720px) {
-  .console-source-location { grid-template-columns: minmax(0, 1fr); }
+  .console-source-location { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .console-source-editor .console-source-location ~ textarea { block-size: max(144px, calc(var(--source-pane-height) - 224px)); }
 }
 .console-source-editor textarea { min-block-size: 240px; block-size: var(--source-pane-height); resize: vertical; } /* 관리 콘솔의 min-block-size, 블록 방향 크기, resize를 지정한다 */
 @container (max-width: 540px) { /* 관리 콘솔에서 같은 스타일을 적용할 요소를 묶는다 */
