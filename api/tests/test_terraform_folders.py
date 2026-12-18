@@ -80,9 +80,13 @@ class FolderStackTests(TestCase):
         self.assertTrue(item["terraform_available"])  # 첫 계획을 열 수 있어야 한다
         return item["stack_id"]  # 이후 요청은 같은 ID를 사용한다
 
-    def test_root_creation_is_exclusive_and_confined_to_the_pending_catalog(self):
+    def expect_no_terraform_command(self):
+        # 파일 편집과 Plan 결과 검사에는 CLI가 필요 없다. 실제 호출이 발생하면 테스트를 실패시킨다.
         self.enterContext(patch("app.terraform_execution.shutil.which", return_value="/bin/false"))
         self.enterContext(patch.object(TerraformExecutor, "command", side_effect=AssertionError("CLI 실행 금지")))
+
+    def test_root_creation_is_exclusive_and_confined_to_the_pending_catalog(self):
+        self.expect_no_terraform_command()
         stack = self.new_stack()
         endpoint = f"/api/stacks/{stack}/terraform/source"
         body = {"configuration_id": "demo-v1"}
@@ -112,8 +116,7 @@ class FolderStackTests(TestCase):
             self.assertEqual(self.client.post(endpoint, json=body).status_code, 503)
 
     def test_empty_catalog_accepts_first_folder_and_preserves_files_and_state(self):
-        self.enterContext(patch("app.terraform_execution.shutil.which", return_value="/bin/false"))
-        self.enterContext(patch.object(TerraformExecutor, "command", side_effect=AssertionError("CLI 실행 금지")))
+        self.expect_no_terraform_command()
         stack = self.new_stack()
         catalog = self.root / "empty"
         catalog.mkdir()
@@ -162,8 +165,8 @@ class FolderStackTests(TestCase):
         self.assertIsNone(selected_stack(stack).configuration_id)
         self.assertEqual(state.read_bytes(), before)
 
-    @skipUnless(sys.platform == "linux" and shutil.which("terraform"), "Linux and Terraform required")
     def test_source_editor_keeps_empty_folders_and_updates_the_generic_checkout(self):
+        self.expect_no_terraform_command()
         stack = self.register()
         url = f"/api/stacks/{stack}/terraform/source"
         state = self.workspace / stack / "terraform.tfstate"
@@ -194,8 +197,8 @@ class FolderStackTests(TestCase):
         with load_runner(selected_stack(stack)).reserve():
             self.assertEqual(self.client.put(url, json=entry).status_code, 409)
 
-    @skipUnless(sys.platform == "linux" and shutil.which("terraform"), "Linux and Terraform required")
     def test_pending_editor_uses_only_first_plan_choices_and_never_binds_a_stack(self):
+        self.expect_no_terraform_command()
         stack = self.new_stack()
         url = f"/api/stacks/{stack}/terraform/source"
         state = (self.workspace / stack / "terraform.tfstate").read_bytes()
@@ -213,8 +216,8 @@ class FolderStackTests(TestCase):
         self.assertEqual(selected_stack(stack).vpc_mode, "pending")
         self.assertEqual((self.workspace / stack / "terraform.tfstate").read_bytes(), state)
 
-    @skipUnless(sys.platform == "linux" and shutil.which("terraform"), "Linux and Terraform required")
     def test_protected_source_is_excluded_from_reads_creates_and_overwrites(self):
+        self.expect_no_terraform_command()
         url = f"/api/stacks/{self.register()}/terraform/source"
         entry = {"configuration_id": self.folder.name, "content": "safe", "create": True}
         for name in [".terraform", "secrets", "credentials", ".pki", "vault", "keys"]:
@@ -397,8 +400,7 @@ class FolderStackTests(TestCase):
     @skipUnless(sys.platform == "linux", "Requires a Linux runner")
     def test_persistent_is_not_a_stack_or_an_editable_root(self):
         # CLI 설치 여부와 관계없이 폴더 접근을 실행 전에 거부해야 한다.
-        self.enterContext(patch("app.terraform_execution.shutil.which", return_value="/bin/false"))
-        self.enterContext(patch.object(TerraformExecutor, "command", side_effect=AssertionError("CLI 실행 금지")))
+        self.expect_no_terraform_command()
         shared = self.catalog / "persistent"
         shared.mkdir()
         (shared / "main.tf").write_text('resource "terraform_data" "unexpected" {}')
@@ -461,6 +463,7 @@ class FolderStackTests(TestCase):
         self.assertTrue(runner.requires_aws(self.root))
 
     def test_folder_editor_and_plan_skip_environments_but_keep_sources(self):
+        self.expect_no_terraform_command()
         # 배포 폴더와 같은 위치에 가상환경, 설치된 라이브러리, 사용자가 쓴 코드가 섞인 경우.
         url = f"/api/stacks/{self.register()}/terraform/source"
         app = self.folder / "backend"
@@ -552,8 +555,8 @@ class FolderStackTests(TestCase):
         self.assertEqual(state.read_bytes(), original)
         self.assertIsNone(selected_stack(stack).configuration_id)
 
-    @skipUnless(sys.platform == "linux" and shutil.which("terraform"), "Linux and Terraform required")
     def test_resolved_local_file_paths_are_checked_before_approval(self):
+        self.expect_no_terraform_command()
         runner = load_runner(selected_stack(self.register()))
 
         def inspect(filename):
