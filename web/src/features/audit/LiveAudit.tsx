@@ -45,10 +45,11 @@ export function LiveAudit({ stackSelector, stack, nodeId, initialScope = 'auto',
   const serviceScope = scope === 'nginx' || scope === 'postgresql' /* 서비스 범위 값을 결정할 조건을 비교한다 */
   const [inventory, setInventory] = useState<{ roles: Map<string, string>; error?: true }>() /* 인벤토리를 화면 상태로 두고 갱신 함수를 받는다 */
   const stackId = stack?.stack_id /* CCE 점검의 스택 ID를 정한다 */
-  const vpcId = stack?.vpc_id /* CCE 점검의 VPC ID를 정한다 */
+  const vpcId = stack?.vpc_id
+  const needsVpc = Boolean(stack?.vpc_mode === 'new' && !vpcId && catalog && !catalog.targets.length) // 점검 대상이 있는 스택은 VPC 정보가 늦어도 목록을 유지한다.
 
   useEffect(() => { /* CCE 점검 상태와 외부 동작을 동기화한다 */
-    if (!serviceScope || !stackId) return /* CCE 점검의 스택 식별자 조건을 검사한다 */
+    if (!serviceScope || !stackId || needsVpc) return /* CCE 점검의 스택 식별자 조건을 검사한다 */
     return startPolling(async (signal) => { /* startPolling 호출 결과를 반환한다 */
       try { /* CCE 점검 작업 중 발생할 예외를 이 범위에서 처리한다 */
         const next = await fetchAwsInventory(AbortSignal.any([signal, AbortSignal.timeout(15_000)]), stackId) /* 비동기 작업을 마친 뒤 다음을 받는다 */
@@ -65,7 +66,7 @@ export function LiveAudit({ stackSelector, stack, nodeId, initialScope = 'auto',
         return 15_000 /* 15_000를 호출부에 반환한다 */
       } /* LiveAudit의 처리 범위를 닫는다 */
     }).stop /* LiveAudit의 처리 단계를 마친다 */
-  }, [serviceScope, stackId, vpcId]) /* CCE 점검에서 이 값들이 바뀔 때 동작을 다시 계산한다 */
+  }, [serviceScope, stackId, vpcId, needsVpc]) /* CCE 점검에서 이 값들이 바뀔 때 동작을 다시 계산한다 */
 
   useEffect(() => { /* CCE 점검 상태와 외부 동작을 동기화한다 */
     if (catalog) setSelected((previous) => previous.filter((id) => catalog.targets.some((target) => target.id === id))) /* 카탈로그 값이 비교 기준과 일치하는지 확인한다 */
@@ -105,7 +106,7 @@ export function LiveAudit({ stackSelector, stack, nodeId, initialScope = 'auto',
   const pagedTargets = paginate(visibleTargets, targetPage ?? Math.floor(Math.max(0, targetIndex) / targetsPerPage), targetsPerPage) /* paginate 호출 결과를 pagedTargets 값으로 사용한다 */
   const available = visibleTargets.filter(({ id }) => !busyNodes.has(id)).map(({ id }) => id) /* 가용 조건에 맞는 항목만 남긴다 */
   const clearSelection = selected.length > 0 && available.every((id) => selectedIds.has(id)) /* clearSelection 값을 결정할 조건을 비교한다 */
-  const missingNode = nodeId && catalog && !catalog.targets.some(({ id }) => id === nodeId) /* 누락된 노드 조건을 만족하는 항목을 찾는다 */
+  const missingNode = !needsVpc && nodeId && catalog && !catalog.targets.some(({ id }) => id === nodeId) /* 누락된 노드 조건을 만족하는 항목을 찾는다 */
   const validScope = scope === 'auto' || Boolean(catalog?.scopes?.some(({ id }) => id === scope)) /* 유효한 범위 조건을 만족하는 항목을 찾는다 */
   const scopeAvailable = validScope && catalogHasChecks(catalog, scope) /* 범위 가용 값을 결정할 조건을 비교한다 */
   const emptyScope = validScope && catalog?.checks?.some((check) => scope === 'auto' || check.scope === scope) === false /* 비어 있는 범위 조건을 만족하는 항목을 찾는다 */
@@ -118,7 +119,7 @@ export function LiveAudit({ stackSelector, stack, nodeId, initialScope = 'auto',
   const branch = branches.includes(branchChoice) ? branchChoice : '' /* 조건에 맞춰 브랜치를 선택한다 */
   const busy = syncing || Boolean(operation) /* 작업 진행 여부 값을 결정할 조건을 비교한다 */
   const waitingForCatalog = !catalog && !catalogError && !syncError /* waitingForCatalog 값을 결정할 조건을 비교한다 */
-  const waitingForRoles = Boolean(serviceScope && stackId && !inventory && !visibleTargets.length) /* waitingForRoles 값을 결정할 조건을 비교한다 */
+  const waitingForRoles = Boolean(targets.length && serviceScope && stackId && !inventory && !visibleTargets.length) /* waitingForRoles 값을 결정할 조건을 비교한다 */
   const repositoryUnavailable = repository?.branch_status === 'unavailable' /* repositoryUnavailable 값을 결정할 조건을 비교한다 */
   const emptyBranch = source && repository.branch_status === 'ready' && /* 비어 있는 브랜치 값을 결정할 조건을 비교한다 */
     catalog?.checks?.some((check) => check.scope === repositoryScopes[repository.id] && Boolean(check.script)) === false /* CCE 점검 값과 기대값을 비교한다 */
@@ -237,12 +238,18 @@ export function LiveAudit({ stackSelector, stack, nodeId, initialScope = 'auto',
           <section className="card panel cce-panel" aria-labelledby="live-targets-title">{/* CCE 점검 구역을 배치한다 */}
             <header className="panel-heading cce-heading">{/* CCE 점검 머리글을 배치한다 */}
               <h2 id="live-targets-title"><ListChecks size={16} aria-hidden="true" />점검 대상</h2>{/* ‘점검 대상’ 구역 제목을 표시한다 */}
-              {catalog && <span className="badge tag muted cce-count" role="status">{selected.length} / {visibleTargets.length}대 선택</span>}{/* 표시 조건에 맞는 CCE 점검 내용만 렌더링한다 */}
+              {catalog && !needsVpc && <span className="badge tag muted cce-count" role="status">{selected.length} / {visibleTargets.length}대 선택</span>}{/* 표시 조건에 맞는 CCE 점검 내용만 렌더링한다 */}
             </header>{/* CCE 점검 머리글을 닫는다 */}
             {missingNode && <p className="cce-state subtle" role="status">선택한 노드의 점검 등록을 확인하세요.</p>}{/* 표시 조건에 맞는 CCE 점검 내용만 렌더링한다 */}
             {waitingForCatalog ? <div className="panel-body cce-target-loading" aria-busy="true">{/* 표시 조건에 맞는 CCE 점검 내용만 렌더링한다 */}
               <LoadingRows label="점검 대상 조회 중" count={targetsPerPage} />{/* CCE 점검에서 LoadingRows을 렌더링한다 */}
-            </div> : <>{/* CCE 점검 영역을 닫는다 */}
+            </div> : needsVpc ? (
+              <div className="panel-body cce-no-vpc" role="status">
+                <strong>연결된 VPC가 없습니다.</strong>
+                <p className="subtle">인프라를 구성하면 점검할 서버를 선택할 수 있습니다.</p>
+                <a className="btn btn-outline ops-button" href="#overview">운영 현황으로 이동</a>
+              </div>
+            ) : <>
               {Boolean(catalog?.scopes?.length) && <div className="audit-scope cce-scope">{/* 표시 조건에 맞는 CCE 점검 내용만 렌더링한다 */}
                 <label htmlFor="audit-scope">점검 범위</label>{/* ‘점검 범위’ 입력 안내를 표시한다 */}
                 <span className="select-wrap"><select id="audit-scope" className="form-control" value={scope} disabled={busy} onChange={(event) => { /* CCE 점검 문구를 배치한다 */

@@ -90,3 +90,10 @@
   .cce-target-tags { grid-column: 2; justify-content: start; } /* CCE 점검의 열 범위, 주축 정렬을 지정한다 */
   .cce-target-tags .tag-list { justify-content: start; } /* CCE 점검의 주축 정렬을 지정한다 */
 } /* CCE 점검 스타일 적용 범위를 닫는다 */
+
+.cce-no-vpc {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+.cce-no-vpc p { margin: 0 0 4px; }

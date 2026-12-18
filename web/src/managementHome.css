@@ -202,3 +202,11 @@
 @media (max-width: 370px) { /* 관리 홈에서 화면과 사용자 설정이 이 조건에 맞을 때만 적용한다 */
   .home-resource-placeholder .panel-loading-rows { grid-template-columns: repeat(2, minmax(0, 1fr)); } /* 관리 홈의 열 너비를 지정한다 */
 } /* 관리 홈 스타일 적용 범위를 닫는다 */
+
+.home-host-heading { min-block-size: 1.55rem; }
+.home-host-skeleton { display: grid; gap: 10px; padding-block: 6px; }
+.home-host-skeleton i { height: 8px; width: 32%; background: var(--line); border-radius: 6px; }
+.home-host-skeleton i + i { width: 100%; height: 6px; }
+@media (prefers-reduced-motion: no-preference) {
+  .home-host-skeleton { animation: panel-loading-pulse 1.25s ease-in-out infinite alternate; }
+}

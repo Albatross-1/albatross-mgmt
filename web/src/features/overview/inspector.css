@@ -1,4 +1,4 @@
-.console-inspector { container: inspector / inline-size; scroll-margin-block-start: 5rem; } /* 지도 옆 상세 패널의 실제 너비에 맞춰 줄바꿈한다 */
+.console-inspector { container: inspector / inline-size; scroll-margin-block-start: 12px; } /* 고정 메뉴 높이는 html의 scroll-padding을 따른다. */
 .console-inspector > .inspector-heading { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; padding: 12px 16px; } /* 제목과 닫기 버튼 사이를 서비스 정보에 배정한다 */
 .inspector-heading > h2 { white-space: nowrap; } /* 상세 제목의 단어를 나누지 않는다 */
 .inspector-heading > .console-close { grid-column: 3; grid-row: 1; } /* 이름이 길어도 닫기 위치를 고정한다 */

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { HomeAwsRequestError, HomeAwsResponseError, parseFreeTierSnapshot, parseHomeResources, storedFreeTierError } from '../src/features/home/homeAwsData.ts'
+import { creditNotice, HomeAwsRequestError, HomeAwsResponseError, parseFreeTierSnapshot, parseHomeResources, storedFreeTierError } from '../src/features/home/homeAwsData.ts'
 
 const timestamp = '2026-11-29T02:14:00Z'
 const unknownUsage = { service: 'Amazon EC2', usage_type: null, operation: null, region: null, unit: 'Hrs',
@@ -43,4 +43,15 @@ test('stored usage distinguishes missing account, unavailable storage, invalid r
   assert.match(storage, /기록에 접근할 수 없습니다/)
   assert.match(invalid, /응답 형식/)
   assert.equal(new Set([account, storage, invalid, network]).size, 4)
+})
+
+test('credit notices use only known reasons and retain saved usage when the balance is unavailable', () => {
+  const stored = { status: 'ready', billing_month: '2026-11', collected_at: timestamp, usages: [unknownUsage] }
+  for (const [reason, notice] of [['plan_not_found', /찾지 못/], ['access_denied', /권한/],
+    ['no_balance', /제공하지/], ['retry_later', /다시 조회/], ['constructor', /이전 조회/], [undefined, /이전 조회/]]) {
+    const result = parseFreeTierSnapshot({ ...stored, credit: { status: 'unavailable', reason } })
+    assert.match(creditNotice(result.credit), notice)
+    assert.deepEqual(result.usages, stored.usages)
+  }
+  assert.equal(creditNotice({ status: 'ready', remaining_amount: 0, currency: 'USD', collected_at: timestamp }), '')
 })

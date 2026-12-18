@@ -268,7 +268,14 @@ class FreeTierCacheTests(TestCase):
                 snapshot = response.json()
                 self.assertEqual(snapshot["status"], "ready")
                 self.assertEqual(snapshot["usages"][0]["service"], "EC2")
-                self.assertEqual(snapshot["credit"], UNAVAILABLE_CREDIT.model_dump(mode="json"))
+                expected = UNAVAILABLE_CREDIT.model_dump(mode="json")
+                reasons = {
+                    "AccessDeniedException": "access_denied", "ResourceNotFoundException": "plan_not_found",
+                    "InternalServerException": "retry_later", None: "no_balance",
+                }
+                if error_code in reasons:
+                    expected["reason"] = reasons[error_code]
+                self.assertEqual(snapshot["credit"], expected)
                 self.assertEqual(self.cached(), snapshot)
                 stubs.assert_no_pending_responses()
 

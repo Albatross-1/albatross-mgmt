@@ -453,7 +453,14 @@ function LiveOverviewContent({ onStackConfigured, active, stack, onAudit, awsAva
         <header className="panel-heading"><h2 id="overview-map-placeholder-title">AWS 구성도</h2></header>{/* 운영 현황 머리글을 배치한다 */}
         {awaitingInventory ? <div className="panel-body console-map-placeholder-grid">{/* 표시 조건에 맞는 운영 현황 내용만 렌더링한다 */}
           <LoadingRows label="AWS 구성도 조회 중" /><LoadingRows label="가용 영역 조회 중" />{/* 운영 현황에서 LoadingRows을 렌더링한다 */}
-        </div> : <p className="panel-body subtle" role="status">{error ? 'AWS 구성도를 확인하지 못했습니다.' : '아직 표시할 AWS 리소스가 없습니다.'}</p>}{/* 운영 현황 영역을 닫는다 */}
+        </div> : <div className="panel-body console-map-empty" role="status">
+          {error ? <><TriangleAlert size={22} aria-hidden="true" /><strong>AWS 구성도를 불러오지 못했습니다.</strong>
+            <span className="subtle">AWS 연결을 확인한 뒤 새로고침하세요.</span></>
+            : <><Cloud size={24} aria-hidden="true" />
+              <strong>{completedDestroy && !stack.vpc_id ? '인프라 삭제가 완료됐습니다.' : '아직 표시할 AWS 리소스가 없습니다.'}</strong>
+              {!stack.vpc_id && stack.vpc_mode === 'new' && <span className="subtle">인프라를 구성하면 여기에 VPC와 서버가 표시됩니다.</span>}
+            </>}
+        </div>}
       </section>}{/* 운영 현황 구역을 닫는다 */}
       </>}{/* 운영 현황에서 여러 요소를 추가 태그 없이 묶는다 */}
       <div className="console-observation-grid">{/* 운영 현황 영역을 배치한다 */}
@@ -461,7 +468,9 @@ function LiveOverviewContent({ onStackConfigured, active, stack, onAudit, awsAva
           active={active} openRequest={consoleRequest} watchDestroyRun={ownedTerraform?.action === 'destroy' ? ownedTerraform.id : undefined} /* 활성을 하위 컴포넌트에 전달한다 */
           onDestroyUpdate={recordDestroyUpdate} />}{/* onDestroyUpdate를 하위 컴포넌트에 전달한다 */}
         {!terraformOnly && <>{/* 표시 조건에 맞는 운영 현황 내용만 렌더링한다 */}
-        <AnsibleDeployment key={vpcId ?? ''} stackId={stackId} vpcId={vpcId} subtitle={stack?.display_name} active={active} prerequisite={deploymentPrerequisite} /* 운영 현황에서 AnsibleDeployment을 렌더링한다 */
+        <AnsibleDeployment key={vpcId ?? ''} stackId={stackId} vpcId={vpcId} subtitle={stack?.display_name} active={active} prerequisite={deploymentPrerequisite}
+          checkingInventory={awaitingInventory && !operationPrerequisite}
+          noVpc={Boolean(inventory && !vpcId && !error && !operationPrerequisite && !stack?.vpc_id)} /* 운영 현황에서 AnsibleDeployment을 렌더링한다 */
           onViewRun={(runId) => openOperationDetails('service', runId)} /* onViewRun을 하위 컴포넌트에 전달한다 */
           refresh={refreshRequest} observationOnly={!terraformAvailable} /* refresh을 하위 컴포넌트에 전달한다 */
           terraformBusy={terraformBusy || terraformActive || applyPending} onBusyChange={setServiceBusy} onObservation={setDeployment} />{/* Terraform 작업 진행 여부를 하위 컴포넌트에 전달한다 */}

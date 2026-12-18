@@ -119,6 +119,8 @@ DB를 선택하면 `workloads.db.primary`에 Writer의 `/primary` 상태 검사�
 
 팀 로그인 환경에서는 활성 AWS 프로필에서 계정을 확인합니다. 운영 설치와 업데이트가 사용량 테이블을 준비합니다. 홈을 열 때는 저장된 이번 달 자료를 읽고 **사용량 조회**를 눌러야 AWS에 요청합니다.
 
+크레딧만 조회하지 못한 경우에도 사용량은 저장합니다. 원인을 구분할 수 있으면 응답의 `credit.reason`에 `plan_not_found`, `access_denied`, `no_balance`, `retry_later` 중 하나를 담습니다. 이전 기록에는 이 값이 없을 수 있습니다. 잔액이 0이면 `credit.status`는 `ready`입니다.
+
 `GET /api/management/releases`는 이 VM의 호스트 워커가 확인한 팀 릴리스 최대 20건을 최신순으로 반환합니다. [조회 기준](../docs/operations/api.md#관리-콘솔-업데이트-이력)
 
 Web·API·이중화 DB의 서버 자동 복구는 `PUT /api/stacks/{stack_id}/recovery/targets/{instance_id}/server-policy`로 설정합니다. 서비스 복구 시연과 부하 점검은 `/recovery/drills`로 요청합니다. 서버 복구 시연은 `/failover-demo`로 요청합니다. 수동 시작이 가능한 시연에서는 대상 조회가 `manual_demo_id`와 `manual_until`을 반환합니다. `POST /recovery/runs`에 `demo_id`를 함께 보내면 시연이 바뀌거나 종료됐을 때 요청을 거절합니다. 복구 대상 조회의 `counts`는 서비스, `server_counts`는 EC2의 자동·수동 성공 횟수입니다. 점검 중에도 긴급 중지 요청을 받을 수 있습니다. [실행 조건과 기록](../docs/operations/service-recovery.md#복구-시연과-부하-점검)

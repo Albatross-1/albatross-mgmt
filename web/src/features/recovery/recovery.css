@@ -137,3 +137,7 @@
 } /* 장애 복구 스타일 적용 범위를 닫는다 */
 .sr-control .sr-switches button { padding-inline: 5px; font-size: 12px; } /* 장애 복구의 padding-inline, 글자 크기를 지정한다 */
 .sr-control .sr-switch { flex-shrink: 0; } /* 장애 복구의 flex-shrink을 지정한다 */
+
+.sr-summary .sr-mean { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: .25rem .45rem; }
+.sr-summary .sr-mean small { color: var(--muted); font-size: .75rem; }
+.sr-record .sr-evidence > span { max-inline-size: 100%; text-wrap: balance; }

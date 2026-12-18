@@ -78,7 +78,7 @@ export function RecoveryTimeline({ stack, history, records, showSummary, previou
       {records.some(item => !('events' in item) && item.code === 'service_down') && /* 표시 조건에 맞는 복구 타임라인 내용만 렌더링한다 */
         <span>접수 전 복구 대기 <strong>{records.filter(item => !('events' in item) && item.code === 'service_down').length}건</strong></span>}{/* ‘접수 전 복구 대기’ 문구를 표시한다 */}
       <span>종료 작업 성공률 <strong>{figures.rate}</strong></span>{/* ‘종료 작업 성공률’ 문구를 표시한다 */}
-      <span>성공 평균 <strong>{figures.mean}</strong></span>{/* ‘성공 평균’ 문구를 표시한다 */}
+      <span className="sr-mean">성공한 복구 작업 평균 <strong>{figures.mean}</strong>{summary.mean_seconds != null && <small>접수부터 완료까지</small>}</span>
     </section>}{/* 복구 타임라인 구역을 닫는다 */}
     {run && server && <div className="sr-history-layout">{/* 표시 조건에 맞는 복구 타임라인 내용만 렌더링한다 */}
       <div className="sr-browser">{/* 복구 타임라인 영역을 배치한다 */}
@@ -148,7 +148,7 @@ function DemoDetails({ run, stack }: { run: DemoRecovery; stack: ManagedStack })
       <div><span>{result.peerLabel}</span><strong><StatusMark tone={peer ? 'good' : 'muted'} />{peer ? '확인' : '미확인'}</strong>{/* 복구 타임라인 영역을 배치한다 */}
         <small>{record(peer)}</small></div>{/* 복구 타임라인 보조 설명을 배치한다 */}
     </div>{/* 복구 타임라인 영역을 닫는다 */}
-    <div className="sr-evidence"><span>요청부터 결과까지 · {result.duration}</span><span>중지 관측부터 복구까지 · {result.elapsed}</span></div>{/* 복구 타임라인 영역을 배치한다 */}
+    <div className="sr-evidence"><span>시연 요청부터 결과까지 · {result.duration}</span><span>중지 관측부터 복구까지 · {result.elapsed}</span></div>{/* 복구 타임라인 영역을 배치한다 */}
     <RecoveryStages rows={rows} events={run.events} headers={headers} label="모의 장애 관측 단계" />
   </article> /* 복구 타임라인 항목을 닫는다 */
 } /* DemoDetails의 처리 범위를 닫는다 */

@@ -66,7 +66,7 @@ Ansible 배포 목록은 요청마다 한 번 읽는다. 실행 직전에는 스
 - 홈 리소스 요약은 등록 리전에서 계정 단위로 EC2·ELBv2 Describe만 사용한다. 리전별 응답은 60초 동안 재사용하고, 조회 실패를 0건으로 표시하지 않는다.
 - 운영 설치와 업데이트는 기존 무료 한도 스냅샷을 보존하며 테이블과 credit 열을 준비한다. 팀 로그인은 로컬 활성 프로필의 계정을 사용한다. 계정 확인에 실패하면 다른 계정으로 대체하지 않는다.
 - 홈 무료 한도 GET은 AWS 호출 없이 관리 PostgreSQL의 등록 계정·UTC 현재 청구월 스냅샷을 읽는다. 새로고침 POST만 무료 AWS API로 계정과 모든 사용량 페이지를 확인한다. 같은 계정의 요청을 직렬화하며, 전체 페이지와 DB 저장이 성공한 경우에만 마지막 정상 자료를 갱신한다. 0건 성공과 미조회를 구분하고 이전 청구월은 현재 월로 표시하지 않는다.
-- 사용량 수집이 완료되면 같은 계정의 `GetAccountPlanState`에서 Free Tier 크레딧 잔액·통화를 읽고 수집 시각과 함께 같은 스냅샷에 저장한다. 크레딧 조회가 실패하거나 값이 없으면 `credit.status=unavailable`과 `null`을 저장하되 수집한 사용량은 제공한다. 확인된 잔액 0과 미조회 상태를 구분한다. 사용된 크레딧 및 청구액은 AWS Billing 콘솔로 안내한다.
+- 사용량 수집이 완료되면 같은 계정의 `GetAccountPlanState`에서 Free Tier 크레딧 잔액·통화를 읽고 수집 시각과 함께 같은 스냅샷에 저장한다. 크레딧 조회가 실패하거나 값이 없으면 `credit.status=unavailable`과 `null`을 저장하되 수집한 사용량은 제공한다. 선택 필드 `credit.reason`은 플랜 없음(`plan_not_found`), 접근 거부(`access_denied`), 잔액 정보 없음(`no_balance`), 일시 오류(`retry_later`)를 구분한다. 사유가 없는 기존 기록도 읽는다. 확인된 잔액 0과 미조회 상태를 구분한다. 사용된 크레딧 및 청구액은 AWS Billing 콘솔로 안내한다.
 - AWS 인벤토리는 서브넷의 AZ와 유효 `route_table_id`, IPv4·IPv6 기본 경로의 대상 ID·타입·상태, IGW의 VPC 연결, NAT의 상태·소속 서브넷, EC2의 서브넷과 역할을 제공한다. 라우트 연결 전환 중 유효 경로가 불명확하면 해당 서브넷은 `unknown`으로 표시한다. 게이트웨이 수집 성공 후 빈 목록과 조회 불가를 `gateway_status`로 구분한다.
 - NAT의 `availability_mode`는 AWS가 제공한 `zonal` 또는 `regional`이다. AWS 응답에 필드가 없으면 null을 제공한다.
 - 스택의 선택 설정 `database_backup_schedule_file`은 DB EC2의 `albatross-db-backup.timer`에서 읽은 `vpc_id`, `source_instance_id`, `status`, `on_calendar`, `enabled`, `next_run_at`, `observed_at` JSON을 가리킨다. 같은 VPC와 검증된 기존 DB 또는 복제 DB의 기록만 허용한다. 관측이 없으면 워커가 등록한 동일 VPC의 배포 플레이북에서 일일 서울 시각을 읽어 `configured_on_calendar`로 제공한다. 설정으로 활성 여부와 다음 시각을 추정하지 않는다.

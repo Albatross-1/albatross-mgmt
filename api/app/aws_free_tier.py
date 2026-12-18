@@ -44,7 +44,11 @@ class FreeTierUsage(BaseModel):  # 무료 한도 요청이나 응답에서 FreeT
 
 
 class FreeTierCredit(BaseModel):  # 무료 한도 요청이나 응답에서 FreeTierCredit을 검증할 기준을 정한다
-    status: Literal["ready", "unavailable"]  # 상태 필드의 자료형을 지정한다
+    status: Literal["ready", "unavailable"]
+    # 예전 스냅샷에는 사유가 없다. 원본 AWS 오류나 계정 정보는 응답에 넣지 않는다.
+    reason: Literal["plan_not_found", "access_denied", "no_balance", "retry_later"] | None = Field(
+        default=None, exclude_if=lambda reason: reason is None
+    )
     remaining_amount: float | None = Field(default=None, strict=True, ge=0, allow_inf_nan=False)  # remaining_amount 필드의 허용값과 기본 동작을 지정한다
     currency: str | None = Field(default=None, strict=True, pattern=r"^[A-Z]{3}$")  # 무료 한도에서 허용하는 입력 형식을 정규식으로 제한한다
     collected_at: AwareDatetime | None = None  # 수집 시각 값이 아직 없음을 나타낸다
@@ -138,7 +142,17 @@ def fetch_credit(freetier, account: str) -> FreeTierCredit:  # 무료 한도에�
             amount, currency = balance.get("amount"), balance.get("unit")  # 수량, currency를 결과에서 나누어 받는다
             if amount is not None and currency is not None:  # 수량 값이 있는지 확인한다
                 return FreeTierCredit(status="ready", remaining_amount=amount, currency=currency, collected_at=utc_now())  # FreeTierCredit 호출 결과를 반환한다
-    except (BotoCoreError, ClientError, AttributeError, TypeError, ValueError) as exc:  # 무료 한도에서 BotoCoreError, ClientError, AttributeError을 받아 처리한다
+        if plan.get("accountId") == account and balance is None:
+            return FreeTierCredit(status="unavailable", reason="no_balance")
+    except ClientError as exc:
+        code = exc.response.get("Error", {}).get("Code")
+        reason = {
+            "ResourceNotFoundException": "plan_not_found",
+            "AccessDeniedException": "access_denied",
+            "AccessDenied": "access_denied",
+        }.get(code, "retry_later")
+        return FreeTierCredit(status="unavailable", reason=reason)
+    except (BotoCoreError, AttributeError, TypeError, ValueError) as exc:  # SDK 오류와 응답 형식 오류가 사용량까지 가리지 않게 한다
         logger.warning("Free Tier credit balance unavailable (%s)", type(exc).__name__)  # 무료 한도 처리 중 확인한 내용을 로그에 남긴다
     return FreeTierCredit(status="unavailable")  # FreeTierCredit 호출 결과를 반환한다
 

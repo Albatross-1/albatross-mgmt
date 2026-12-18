@@ -7,7 +7,7 @@ const usageLabels = ['service', 'usage_type', 'operation', 'region', 'unit', 'fr
 const usageAmounts = ['actual_usage', 'forecast_usage', 'limit'] as const /* 홈 AWS 요약의 usageAmounts을 정한다 */
 export type FreeTierUsage = Record<typeof usageLabels[number], string | null> & Record<typeof usageAmounts[number], number | null> /* 홈 AWS 요약에서 사용할 FreeTierUsage 타입을 정의한다 */
 export type FreeTierCredit = { status: 'ready'; remaining_amount: number; currency: string; collected_at: string } /* 홈 AWS 요약에서 사용할 FreeTierCredit 타입을 정의한다 */
-  | { status: 'unavailable' } /* 상태를 FreeTierCredit 처리에 사용한다 */
+  | { status: 'unavailable'; reason?: keyof typeof creditMessages } /* 상태를 FreeTierCredit 처리에 사용한다 */
 export type FreeTierSnapshot = { billing_month: string; collected_at: string | null; usages: FreeTierUsage[]; credit?: FreeTierCredit } /* 홈 AWS 요약에서 사용할 FreeTierSnapshot 타입을 정의한다 */
 
 export class HomeAwsRequestError extends Error { /* 홈 AWS 요약 관련 데이터와 동작을 HomeAwsRequestError 클래스에 모은다 */
@@ -71,6 +71,9 @@ function parseFreeTierCredit(value: unknown): FreeTierCredit | undefined { /* �
     && typeof currency === 'string' && /^[A-Z]{3}$/.test(currency) && isTimestamp(collected_at)) { /* string 조건도 함께 만족해야 한다 */
     return { status, remaining_amount, currency, collected_at } /* 홈 AWS 요약 처리 결과를 호출부에 반환한다 */
   } /* parseFreeTierCredit의 처리 범위를 닫는다 */
+  if (status === 'unavailable' && typeof value.reason === 'string' && Object.hasOwn(creditMessages, value.reason)) {
+    return { status, reason: value.reason as keyof typeof creditMessages }
+  }
   return { status: 'unavailable' } /* 홈 AWS 요약 처리 결과를 호출부에 반환한다 */
 } /* parseFreeTierCredit의 처리 범위를 닫는다 */
 
@@ -117,3 +120,17 @@ export async function fetchStoredFreeTierUsage(signal: AbortSignal) { /* 홈 AWS
 export async function refreshFreeTierUsage(signal: AbortSignal) { /* 홈 AWS 요약에서 free_tier_usage를 새로 고친다 */
   return parseFreeTierSnapshot(await getJson('/api/aws/free-tier-usage/refresh', signal, 'POST')) /* parseFreeTierSnapshot 호출 결과를 반환한다 */
 } /* refreshFreeTierUsage의 처리 범위를 닫는다 */
+
+// 잔액 미제공과 실제 잔액 0달러를 구분하고 사유가 없는 이전 기록도 읽는다.
+const creditMessages = {
+  plan_not_found: 'AWS에서 이 계정의 Free Tier 플랜을 찾지 못했습니다.',
+  access_denied: 'Free Tier 플랜 조회 권한이 필요합니다.',
+  no_balance: '이 계정의 Free Tier 플랜에서 잔액을 제공하지 않습니다.',
+  retry_later: '잔액 조회가 지연됐습니다. 잠시 후 사용량을 다시 조회하세요.',
+}
+
+export function creditNotice(credit?: FreeTierCredit) {
+  if (!credit) return '사용량을 조회하면 크레딧 잔액도 함께 조회합니다.'
+  if (credit.status === 'ready') return ''
+  return credit.reason ? creditMessages[credit.reason] : '이전 조회에 잔액 정보가 없습니다. ‘사용량 조회’를 눌러 갱신하세요.'
+}
