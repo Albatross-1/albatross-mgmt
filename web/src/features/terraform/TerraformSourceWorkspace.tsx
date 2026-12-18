@@ -1,6 +1,6 @@
 import { ChevronRight, FileCode2, Folder, FolderOpen } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef } from 'react'
-import { directoryTree, sourceExtensions } from './terraformSourceFiles'
+import { directoryTree } from './terraformSourceFiles'
 import type { SourceDirectory, TerraformFileDraft, TerraformSourceFile } from './terraformSourceFiles'
 
 type TreeProps = {
@@ -87,10 +87,7 @@ export function TerraformSourceWorkspace({ files, directories, selectedPath, sel
         </div>
         <div className="console-source-hint">
           <p id={pathId + '-hint'} className="subtle">영문, 숫자, 점, 밑줄, 하이픈을 쓸 수 있습니다.</p>
-          {!folder && <details>
-            <summary>지원 형식</summary>
-            <p className="mono">{['tf.json', ...sourceExtensions].map(ext => '.' + ext).join(' ')}</p>
-          </details>}
+          {!folder && <p className="subtle">UTF-8 텍스트 파일을 편집할 수 있습니다. 키와 백업 등 민감한 파일은 제외합니다.</p>}
         </div>
         {!folder && <>
           <label htmlFor={editorId}>새 파일 내용</label>

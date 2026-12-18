@@ -77,7 +77,7 @@ Terraform 통합 테스트는 Linux에서 PATH에 Terraform이 있으면 임시 
 
 `GET /api/stacks/templates`는 `terraform/` 바로 아래에서 루트 모듈을 찾습니다. 별도 설정 파일이 없는 폴더는 `vpc_modes: ["terraform"]`으로 반환합니다. 기존 클라이언트에서 `POST /api/stacks`에 `vpc_mode: "terraform"`, `configuration_id`, `display_name`, `region`을 보내면 해당 폴더만 사용하는 스택과 빈 state를 만듭니다.
 
-일반 스택의 공급자 선택은 Terraform에 맡깁니다. `local-exec`는 관리 VM의 실행기 계정으로 동작합니다. 일반 스택도 기존 `configuration-plans`와 `confirm`을 사용합니다. 승인할 때 Plan 만료와 state 변경 여부를 다시 확인합니다. `destroy`는 저장된 적용본을 사용합니다. [입력 파일과 실행 범위](../terraform/README.md#일반-terraform-폴더-실행)를 확인하세요.
+일반 스택은 Terraform이 공급자, 모듈, 프로비저너를 검증합니다. 로컬 파일의 확장자에 제한이 없으므로 Python이나 JavaScript로 Lambda 코드를 생성할 수 있습니다. `local-exec`는 관리 VM의 실행기 계정으로 동작합니다. 일반 스택도 기존 `configuration-plans`와 `confirm`을 사용합니다. 승인할 때 Plan 만료와 state 변경 여부를 다시 확인합니다. `destroy`는 저장된 적용본을 사용합니다. [입력 파일과 실행 범위](../terraform/README.md#일반-terraform-폴더-실행)를 확인하세요.
 
 `local-exec`에서 `ansible-playbook`을 실행하면 **인프라 콘솔 로그**에 `PLAY`, `TASK`, 서버별 결과와 `PLAY RECAP`이 나옵니다. 실행 명령과 인자는 표시하지 않습니다. API는 저장 전에 비밀번호·토큰·개인키 등 식별 가능한 민감값을 가립니다. 이름표 없이 비밀값을 출력하는 작업에는 `no_log: true`를 설정하세요. Plan 단계에서는 플레이북을 실행하지 않습니다.
 

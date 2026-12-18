@@ -6,11 +6,13 @@ import re
 MAX_TREE_DEPTH = 12
 MAX_PATH = 1024
 PART = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,119}")
-# 실행기 설정과 개인 입력은 일반 JSON이나 HCL처럼 보여도 편집 대상에서 뺀다.
-EXTENSIONS = (
-    ".tf", ".hcl", ".tftpl", ".tpl", ".j2", ".sh", ".bash", ".py",
-    ".yml", ".yaml", ".json", ".conf", ".cfg", ".ini", ".service", ".toml",
+# 파일 형식은 UTF-8 본문으로 확인하고 키, 데이터 덤프와 백업 사본은 열지 않는다.
+PRIVATE_SUFFIX = re.compile(
+    r"\.(?:multipass|jks|keystore|kdbx|gpg|asc|ovpn|p8|der|csr|crt|cer|ppk|pub|"
+    r"dump|db|sqlite3?|sql|bak|backup|old|orig|sw[op]|log|zip|tar|tgz|gz|xz|bz2|7z|rar)$",
+    re.I,
 )
+HIDDEN_ENTRIES = {"albatross-stack.json", "pyvenv.cfg", "__pycache__", "node_modules"}
 PROTECTED_NAME = re.compile(
     r"(?:^|[._-])(?:tfvars|tfstate|tfplan|state|plan|env|dotenv|vault|sops|secrets?|credentials?|"
     r"passwords?|passwd|tokens?|auth|private|keys?|api[_-]?key|access[_-]?key|service[_-]?account|"
@@ -38,9 +40,9 @@ def source_path(path: str, *, directory: bool = False) -> list[str] | None:
         return None
     for part in parts:
         if (not PART.fullmatch(part) or part.endswith(".") or PROTECTED_NAME.search(part)
-                or ".tfstate" in part.lower() or part.lower() == "albatross-stack.json"):
+                or ".tfstate" in part.lower() or part.lower() in HIDDEN_ENTRIES):
             return None
-    if not directory and not parts[-1].lower().endswith(EXTENSIONS):
+    if not directory and PRIVATE_SUFFIX.search(parts[-1]):
         return None
     return parts
 

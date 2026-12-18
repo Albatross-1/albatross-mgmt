@@ -19,7 +19,7 @@
 
 웹에서 저장하면 이 VM의 원본이 바뀝니다. 같은 폴더를 쓰는 다른 스택도 다음 계획부터 변경 사항을 읽습니다. Git에는 자동으로 올라가지 않으며, 다른 팀원에게 빈 폴더까지 공유하려면 안에 소스 파일을 넣어 커밋하세요.
 
-지원하는 UTF-8 파일은 `.tf`, `.tf.json`, `.hcl`, `.tftpl`, `.tpl`, `.j2`, `.sh`, `.bash`, `.py`, `.yml`, `.yaml`, `.json`, `.conf`, `.cfg`, `.ini`, `.service`, `.toml`입니다. 하위 폴더는 12단계까지 만들 수 있습니다. 파일 하나는 256 KiB까지, 한 구성은 256개 파일과 합계 2 MiB까지 지원합니다.
+확장자와 관계없이 UTF-8 텍스트를 편집할 수 있습니다. 예를 들어 Lambda 함수의 `hello_lambda.py`, `src_node/index.js`와 확장자가 없는 `Dockerfile`도 열 수 있습니다. 하위 폴더는 12단계까지 만들 수 있습니다. 파일 하나는 256 KiB까지, 한 구성은 256개 파일과 합계 2 MiB까지 지원합니다.
 
 숨김 경로, 링크, `albatross-stack.json`, `tfvars`, state, Plan, 키와 자격 증명 파일은 목록과 저장 대상에서 제외합니다. 파일 내용에서도 일부 인증 정보 형식을 검사하지만 모든 비밀값을 식별할 수는 없습니다. 비밀번호와 토큰은 원본에 직접 쓰지 마세요.
 
@@ -90,14 +90,26 @@ terraform -chdir=terraform/persistent/database-backup test
 
 **계획 확인**을 누르면 Terraform이 공급자를 설치하고 필요한 데이터를 조회합니다. Plan만 확인하려면 내역을 읽고 **닫기**를 누르세요. Plan이 성공해도 적용 단계의 인증과 로컬 명령 실행은 별도로 확인해야 합니다.
 
+### test11부터 test13까지 확인하기
+
+| 예제 | 계획 확인 전에 준비할 것 |
+|---|---|
+| `test11_dynamoDB` | `main.tf`가 있는 폴더를 선택하세요. `backend/venv`는 복사하지 않아도 됩니다. |
+| `test12_lambda`, `test12_lambda2` | 각 예제의 `main.tf`와 `provider.tf`를 같은 폴더에 두세요. 두 예제의 리소스 이름이 겹칠 수 있으므로 같은 계정에 둘 다 적용하려면 먼저 이름을 확인하세요. |
+| `test13_packer` | Packer로 AMI를 만드는 예제입니다. 루트에 Terraform 파일이 없어 구성 목록에 나오지 않습니다. |
+| `test13_packer2` | 서울 리전에서 본인 계정의 `available` 상태인 `ami-web-*` 이미지가 필요합니다. 적용 전에는 `lecture-key`가 기존 키 페어와 겹치는지도 확인하세요. |
+
+Python 가상환경(`pyvenv.cfg` 포함), `.venv`, `node_modules`와 Python 캐시는 웹 목록과 실행 사본에서 뺍니다. 함수 배포에 라이브러리가 필요하면 배포용 ZIP에 포함하세요. 설치 파일을 제외해도 원본 폴더는 그대로 남습니다.
+
 ### 실행 범위
 
 - 일반 폴더에는 `albatross-stack.json`, `project`, `aws_region`이 필요 없습니다. AWS를 사용하는 구성은 홈에서 해당 계정에 로그인하세요. 공급자의 리전은 스택에 선택한 리전과 맞추세요.
-- 폴더 이름은 영문이나 숫자로 시작하고 영문, 숫자, 점, 밑줄, 하이픈을 포함해 64자까지 쓸 수 있습니다. `default`와 `worktree`는 예약된 이름입니다.
-- 일반 폴더는 Terraform이 공급자 주소와 버전을 확인합니다. 관리 VM의 실행기 계정이 작업 사본에서 Terraform을 직접 실행하므로 신뢰하는 폴더만 등록하세요. 공급자와 데이터 소스는 Plan 때도 실행됩니다.
+- 폴더 이름은 영문이나 숫자로 시작하고 영문, 숫자, 점, 밑줄, 하이픈을 포함해 64자까지 쓸 수 있습니다. `default`, `worktree`, `persistent`는 예약된 이름입니다.
+- 일반 폴더에서는 Terraform이 공급자와 모듈을 설치하고 검증합니다. 레지스트리나 Git에 있는 모듈도 쓸 수 있습니다. 관리 VM의 실행기 계정이 작업 사본에서 Terraform을 직접 실행하므로 신뢰하는 폴더만 등록하세요. 공급자와 데이터 소스는 Plan 때도 실행됩니다.
 - `local-exec`는 해당 리소스를 만들거나 삭제할 때 설정에 따라 실행합니다. 플레이북에서 사용하는 파일도 폴더 안에 두세요. 실행기 계정이 `ansible-playbook`, `curl` 등 필요한 명령을 실행할 수 있어야 합니다. 대화형 비밀번호 입력은 지원하지 않습니다.
-- `local_file`로 `inventory.yml`, `inventory.ini`, `ansible.cfg` 등을 작업 사본에 만들 수 있습니다. 원본 폴더에는 복사하지 않습니다.
-- 스택은 등록된 로컬 state를 사용합니다. 별도 backend, Terraform Cloud, 원격 모듈과 `remote-exec`는 지원하지 않습니다. 삭제·교체·이동·가져오기가 포함된 구성 Plan은 적용할 수 없습니다.
+- `remote-exec`와 `file`도 쓸 수 있습니다. 대상 서버의 접속 정보와 연결 경로는 직접 준비하세요.
+- `local_file`과 `local_sensitive_file`에는 파일 확장자 제한이 없습니다. 로컬 모듈과 입력·출력 파일은 작업 폴더 안에 두세요. 실행 중 생성한 파일은 원본 폴더로 복사하지 않습니다.
+- 스택은 등록된 로컬 state를 사용합니다. 별도 backend와 Terraform Cloud 설정은 지원하지 않습니다. 삭제·교체·이동·가져오기가 포함된 구성 Plan은 적용할 수 없습니다.
 - 일반 스택에서는 Terraform 실행 기록과 콘솔을 확인합니다. 예시 서비스, 모니터링, CCE 점검은 Albatross VPC 스택을 선택하세요.
 
 ## Albatross VPC 구성

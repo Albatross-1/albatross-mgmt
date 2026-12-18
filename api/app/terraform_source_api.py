@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field  # pydantic에서 BaseModel �
 
 from .core.http import no_cache  # core.http에서 no_cache를 가져온다
 from .terraform_api import reserve, runner_and_store, same_origin  # terraform_api에서 reserve 등 3개 이름을 가져온다
+from .terraform_source_policy import generated_directory
 from .terraform.editor_policy import MAX_PATH, protected_content, source_path
 from .terraform_configurations import (
     CONFIGURATION_ID, DEFAULT, PERSISTENT_DIRECTORY, WORKTREE, ConfigurationChoice, catalog_source,
@@ -114,7 +115,9 @@ def local_tree(root: Path, *, writable: bool) -> tuple[list[str], list[SourceFil
         # 실제로 방문한 폴더만 노출한다. 디렉터리 심볼릭 링크는 fwalk가 따라가지 않는다.
         if relative.parts:
             directories.append(relative.as_posix())
-        children[:] = [name for name in children if source_path((relative / name).as_posix(), directory=True)]
+        children[:] = [name for name in children
+                       if source_path((relative / name).as_posix(), directory=True)
+                       and not generated_directory(Path(directory) / name)]
         for name in names:
             path = (relative / name).as_posix()
             if not source_path(path):
@@ -194,9 +197,13 @@ def create_source_root(catalog: Path, name: str):
             raise
 
 
-def save_entry(root: Path, parts: list[str], data: bytes, *, create: bool, folder: bool):
+def save_entry(root: Path, parts: list[str], data: bytes, *, create: bool, folder: bool,
+               directories: list[str]):
     with ExitStack() as opened:
         directory = open_directory(opened, root.joinpath(*parts[:-1]))
+        # 경로 자체의 누락·링크 오류는 기존대로 반환하고, 목록에 없는 설치 폴더도 보호한다.
+        if len(parts) > 1 and "/".join(parts[:-1]) not in directories:
+            raise source_error(400, "source_invalid_path")
         name = parts[-1]
         if folder:
             os.mkdir(name, mode=0o755, dir_fd=directory)
@@ -311,7 +318,7 @@ def save_source(stack_id: str, body: SourceSave):  # Terraform 파일 편집에�
         ) + len(data) > MAX_TREE_BYTES):
             raise source_error(400, "source_too_large")
         try:
-            save_entry(root, parts, data, create=body.create, folder=folder)
+            save_entry(root, parts, data, create=body.create, folder=folder, directories=snapshot.directories)
         except FileExistsError:  # Terraform 파일 편집에서 FileExistsError을 받아 처리한다
             raise source_error(409, "source_file_exists") from None  # Terraform 파일 편집 처리를 중단하고 source_file_exists 오류를 알린다
         except FileNotFoundError:  # Terraform 파일 편집에서 FileNotFoundError을 받아 처리한다
