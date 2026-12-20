@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { counts, findingSummary, itemAction, latestReportsByNode, remedyCommand, savedReport } from '../src/features/reports/reportDocument.ts'
+import { counts, findingSummary, itemAction, itemCode, latestReportsByNode, remedyCommand, savedReport } from '../src/features/reports/reportDocument.ts'
+
+test('only KISA rows reach counts and download data even with mixed historical reports', () => {
+  const findings = ['U-01', 'D-08', 'WEB-16', 'linux.auditd.service', 'linux.scap', 'xccdf_rule', 'fastapi.headers', 'U-01-extra']
+    .map((code) => ({ code, scope: 'Linux', status: 'fail', title: code, evidence: code, cce: 'CCE-12345-6' }))
+  const detail = { node_id: 'web-a', report: { platform: { label: 'Linux' }, services: [], findings } }
+  const report = savedReport(detail, '자동')
+  assert.deepEqual(report.rows.map(itemCode), ['U-01', 'D-08', 'WEB-16'])
+  assert.equal(counts(report.rows).fail, 3)
+  assert.equal(detail.report.findings.length, 8)
+  detail.report.findings = findings.slice(3)
+  assert.equal(savedReport(detail, '자동').rows.length, 0)
+})
 
 test('the report shows the current control and its own verification time', () => {
   const current = { code: 'WEB-16', scope: 'Nginx', status: 'pass', title: '서버 버전 제한', evidence: '버전 비표시', checked_at: '2026-11-26T07:00:01Z' }

@@ -71,7 +71,6 @@ locals {
       instance_type       = var.team_defaults.instance_type
       ssh_user            = var.team_defaults.ssh_user
       allow_auditd_repair = false
-      scap                = null
     }
   }
 

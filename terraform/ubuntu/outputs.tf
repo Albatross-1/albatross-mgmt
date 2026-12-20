@@ -52,7 +52,6 @@ output "audit_nodes" {
       ssh_user            = local.instances[name].ssh_user
       ssh_port            = 22
       allow_auditd_repair = local.instances[name].allow_auditd_repair
-      scap                = local.instances[name].scap
     } if local.instances[name].ssh_user != null
   })
 }
@@ -86,7 +85,6 @@ output "deployment_inventory" {
               ansible_user            = local.instances[name].ssh_user
               ansible_ssh_common_args = "-o StrictHostKeyChecking=yes -o HostKeyAlias=${node.id}"
               albatross_node_id       = node.id
-              albatross_scap          = local.instances[name].scap
               }, contains(keys(local.priority_proxies), name) ? {
               albatross_priority_proxy = {
                 bind_port = local.priority_proxy_port

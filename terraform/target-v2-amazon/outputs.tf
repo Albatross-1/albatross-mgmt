@@ -56,7 +56,7 @@ output "instances" {
 # 결과: CCE 보안 점검 대상 목록. EC2 ID → 접속 정보
 #   = 새 구성 서버(etcd·모니터링, 18 target-outputs.tf) + ssh_user가 있는 서비스 서버(기본 6대 모두)
 #   기본값 → 서버 8대: { "i-...(web-a)" = { name = "web-a", address = "10.40.10.x", ssh_user = "ec2-user", ssh_port = 22,
-#                                          allow_auditd_repair = false, scap = null }, ... }
+#                                          allow_auditd_repair = false }, ... }
 output "audit_nodes" {
   description = "CCE 보안 점검에 등록할 SSH 접속 정보입니다. SSH 사용자가 설정된 노드를 EC2 ID로 구분합니다."
   value = merge(local.target_audit_nodes, {
@@ -66,7 +66,6 @@ output "audit_nodes" {
       ssh_user            = var.instances[name].ssh_user            # SSH 사용자. 기본 ec2-user
       ssh_port            = 22                                      # SSH 포트
       allow_auditd_repair = var.instances[name].allow_auditd_repair # auditd 설정을 고쳐도 되는지
-      scap                = var.instances[name].scap                # SCAP 점검 설정(없으면 null)
     } if var.instances[name].ssh_user != null
   })
 }
@@ -104,8 +103,7 @@ output "alb" {
 #     ansible_user            = SSH 사용자(ec2-user)
 #     ansible_ssh_common_args = "-o StrictHostKeyChecking=yes -o HostKeyAlias=<EC2 ID>"
 #                               (서버 지문을 반드시 확인하고, 지문 기록은 IP가 아니라 EC2 ID로 구분 → IP가 재사용돼도 혼동 없음)
-#     albatross_node_id       = EC2 ID
-#     albatross_scap          = SCAP 설정 }
+#     albatross_node_id       = EC2 ID }
 #   기본값 → web: web-a·web-c, api: api-a·api-c, db: db-a, db_standby: db-c, db_restore: (비어 있음)
 output "deployment_inventory" {
   description = "Ansible 배포에 사용할 인벤토리입니다. SSH 사용자가 지정된 EC2를 Web·API·DB·복구 DB로 묶습니다."
@@ -125,7 +123,6 @@ output "deployment_inventory" {
               ansible_user            = var.instances[name].ssh_user
               ansible_ssh_common_args = "-o StrictHostKeyChecking=yes -o HostKeyAlias=${node.id}"
               albatross_node_id       = node.id
-              albatross_scap          = var.instances[name].scap
             } if var.instances[name].role == role && var.instances[name].ssh_user != null
           }
         }

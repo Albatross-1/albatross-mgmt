@@ -110,11 +110,12 @@
 - 사용률은 소수점 셋째 자리에서 반올림해 최대 두 자리로 표시한다. 차트 계산에는 수집한 값을 그대로 사용한다.
 - 구성도와 모니터링 EC2 상세에는 응답을 확인한 Prometheus·Grafana·Loki의 이름과 로고를 표시한다. 개별 응답 상태는 해당 EC2 상세에서 확인한다. 지표 응답의 `process_series`는 별도 모니터링 프로세스 영역에서 표시한다. 호스트 지표가 수집되지 않으면 미수집 상태를 표시하며, 프로세스 상주 메모리나 표본 개수는 호스트 CPU·RAM 차트에 넣지 않는다.
 - 운영 화면은 VPC ID가 확인되면 5초마다 `GET /api/operations/runs?vpc_id=<VPC ID>`를 조회한다. 응답 runs에는 `run_id`(UUID), kind, vpc_id, `inventory_set`, status, updated_at, incident_id와 events가 들어간다. 이벤트는 seq, step, status, observed_at, node_id, evidence를 제공한다. kind는 deploy 또는 recovery다. 실행 상태는 running·succeeded·failed이고, 단계 상태에는 skipped가 추가된다. 단계는 같은 실행에서 seq가 가장 큰 이벤트로 표시한다.
-- 배포의 step 키는 preflight, `prepare_hosts`, telegraf, scap, postgresql, fastapi, nginx, `initial_backup`이다. 최근 가동의 telegraf 단계는 ‘Telegraf 설정’으로 표시한다. 복구의 step 키는 `prepare_hosts`, postgresql, restore다. 조건부 단계는 서버가 `skipped`를 기록했을 때만 건너뜀으로 표시한다. Ansible 단계 완료만으로 실제 변경 여부나 복구 완료를 판단하지 않는다.
+- 배포의 step 키는 preflight, `prepare_hosts`, telegraf, postgresql, fastapi, nginx, `initial_backup`이다. 최근 가동의 telegraf 단계는 ‘Telegraf 설정’으로 표시한다. 복구의 step 키는 `prepare_hosts`, postgresql, restore다. 조건부 단계는 서버가 `skipped`를 기록했을 때만 건너뜀으로 표시한다. Ansible 단계 완료만으로 실제 변경 여부나 복구 완료를 판단하지 않는다.
 - 실행 기록 요청이 실패하면 현재 VPC의 마지막 정상 스냅샷과 UI 조회 시각을 유지하고 ‘업데이트 끊김’을 표시한다. VPC가 바뀌면 이전 VPC의 결과를 숨긴다. 유효한 응답을 다시 받으면 오류 표시를 지우고 스냅샷을 갱신한다.
 - React와 TypeScript를 사용한다. Bootstrap 6은 공통 UI, AG Grid Community는 지표·보고서 표, ECharts는 노드 지표에 사용한다.
 - 관리 화면과 `/api/`는 운영 게이트웨이에서 같은 출처를 사용한다. 로컬에서는 `MGMT_API_TARGET`으로 관리 API 프록시를 지정할 수 있다.
 - 관리 계정 `albatross`의 초기 비밀번호는 Compose에서 `MGMT_AUTH_BOOTSTRAP_PASSWORD_FILE`로 최초 한 번 전달한다. FastAPI와 관리 PostgreSQL이 계정 및 세션을 확인한다. 프런트는 `GET /api/auth/session`과 `POST /api/auth/login`, `/api/auth/logout`, `/api/auth/password`를 동일 출처에서 호출하고 세션 쿠키를 브라우저에 맡긴다. 미인증 401에서는 운영 데이터를 불러오기 전에 로그인 화면을 표시한다. 비밀번호 변경 후 현재 세션은 갱신되고 다른 세션과 기존 비밀번호는 무효화된다. 재시작해도 변경된 비밀번호는 유지된다.
+- 현재 CCE 결과와 HTML·Excel 파일에는 KISA Unix, Web, DBMS 항목만 포함한다. 과거 결과도 같은 기준으로 집계한다. 감사 서비스(`auditd`) 상태와 조치는 별도로 제공한다.
 - KISA 보고서의 자산·항목 관계를 유지한다. Excel은 표지, 자산목록, 점검항목, 종합결과, 상세결과로 구성하며 각 항목의 현재 판정과 확인 시각을 표시한다.
 
 ## 시연 검증

@@ -55,7 +55,7 @@ const filters: { id: ReportFilter; label: string }[] = [ /* 점검 보고서의 
   { id: 'not_applicable', label: assessmentLabels.not_applicable }, /* not_applicable를 점검 보고서 처리에 사용한다 */
 ] /* 점검 보고서의 값 구성을 마친다 */
 
-function ReportDetail({ row, assetName, fixAction, observations, onClose }: { /* 점검 보고서의 ReportDetail을 화면에 구성한다 */
+export function ReportDetail({ row, assetName, fixAction, observations, onClose }: { /* 점검 보고서의 ReportDetail을 화면에 구성한다 */
   onClose: () => void /* onClose 호출에 필요한 인수를 정한다 */
   row: ReportRow; assetName?: string; fixAction?: ReactNode; observations?: NodeScope /* 행 항목에 대응하는 값을 지정한다 */
 }) { /* ReportDetail의 처리 단계를 마친다 */
@@ -126,7 +126,7 @@ function ReportDetail({ row, assetName, fixAction, observations, onClose }: { /*
               <div><dt>조치 방식</dt><dd>{itemAction(row)}</dd></div>{/* ‘조치 방식’ 영역을 표시한다 */}
               <div><dt>재점검</dt><dd>{itemRecheck(row)}</dd></div>{/* ‘재점검’ 영역을 표시한다 */}
             </>}{/* 점검 보고서에서 여러 요소를 추가 태그 없이 묶는다 */}
-            {(row.guide || row.cce) && <div><dt>출처</dt><dd>{itemSource(row)}</dd></div>}{/* 표시 조건에 맞는 점검 보고서 내용만 렌더링한다 */}
+            {row.guide && <div><dt>출처</dt><dd>{itemSource(row)}</dd></div>}{/* 표시 조건에 맞는 점검 보고서 내용만 렌더링한다 */}
           </dl>{/* 점검 보고서 설명 목록을 닫는다 */}
         </details>{/* 점검 보고서 상세 영역을 닫는다 */}
       </div>{/* 점검 보고서 영역을 닫는다 */}

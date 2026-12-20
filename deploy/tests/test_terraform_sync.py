@@ -39,7 +39,15 @@ class DeploymentInputTests(TestCase):
                             for idx, ident in enumerate((node, west), 1)},
         }
         outputs = {key: {"value": value} for key, value in values.items()}
-        published = json.loads(sync.deployment_files(outputs, Path("ops"))["deployment.json"])["all"]
+        # 구 Terraform 출력이 남아도 감사 서비스 조치 권한만 새 인벤토리로 전달한다.
+        values["audit_nodes"][node].update(allow_auditd_repair=True, scap=None)
+        host["albatross_scap"] = None
+        exported = sync.deployment_files(outputs, Path("ops"))
+        published = json.loads(exported["deployment.json"])["all"]
+        registered = json.loads(exported["terraform-audit.json"])[node]
+        self.assertNotIn("scap", registered)
+        self.assertTrue(registered["allow_auditd_repair"])
+        self.assertNotIn("albatross_scap", published["children"]["web"]["hosts"][node])
         self.assertEqual(published["vars"]["loki_push_urls"], [target, west_target])
         hosts = published["children"]["web"]["hosts"]
         self.assertEqual(hosts[node]["albatross_loki"], {"az": "eu-west-1b", "host": "frontend",

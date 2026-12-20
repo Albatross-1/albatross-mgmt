@@ -37,7 +37,7 @@ from app.stack_state import WORKER_INDEX, read_state, web_rows, web_state_root, 
 SCRIPTS = Path(__file__).resolve().parent
 SERVICE_STEPS = ("postgresql", "fastapi", "nginx")
 SERVICE_TARGETS = {"postgresql": ("db:db_restore", 5432), "fastapi": ("api", 8000), "nginx": ("web", 80)}
-CALLBACK_STEPS = ("preflight", "prepare_hosts", "telegraf", "scap", *SERVICE_STEPS, "initial_backup")
+CALLBACK_STEPS = ("preflight", "prepare_hosts", "telegraf", *SERVICE_STEPS, "initial_backup")
 SERVICE_OPERATION_TIMEOUT = 8 * 60
 APP_PLAYBOOK = "/opt/albatross/image-deploy/delivery/deploy.yml"
 # 서비스 중지 전 DB 백업에 따로 주는 시간. 위의 작업 시간에서 빼지 않는다.

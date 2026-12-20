@@ -7,18 +7,12 @@ import re
 import shlex
 import subprocess
 from pathlib import Path
-from tempfile import TemporaryDirectory
-from xml.etree import ElementTree
 
 if __package__:
-    from .kisa_controls import POSTGRESQL_UNIT, amazon_linux_2023, controls_for, guide_for, supported_linux
+    from .kisa_controls import POSTGRESQL_UNIT, controls_for, guide_for, supported_linux
 else:
-    from kisa_controls import POSTGRESQL_UNIT, amazon_linux_2023, controls_for, guide_for, supported_linux
+    from kisa_controls import POSTGRESQL_UNIT, controls_for, guide_for, supported_linux
 
-SCAP_AUDIT_CHECKS = (
-    ("xccdf_org.ssgproject.content_rule_package_audit_installed", "OpenSCAP", "감사 패키지 설치"),
-    ("xccdf_org.ssgproject.content_rule_service_auditd_enabled", "OpenSCAP", "감사 서비스 활성화"),
-)
 NGINX = ("nginx.response.version", "Nginx", "HTTP 응답의 Nginx 버전 노출 제한")
 FASTAPI = ("fastapi.service.reload", "FastAPI", "서비스 실행 인자에서 자동 재로드 비활성화")
 
@@ -114,55 +108,6 @@ def fastapi_finding():
     return finding(*check, "pass", "systemd ExecStart에 --reload가 없습니다.")
 
 
-def scap_rule_observation(data, check):
-    rule_id, _, _ = check
-    rule = data.find(f".//{{*}}rule-result[@idref='{rule_id}']")
-    result = rule.findtext("{*}result") if rule is not None else None
-    status = result if result in {"pass", "fail"} else "unknown"
-    assessment = {"notapplicable": "not_applicable", "notchecked": "manual", "informational": "manual"}.get(result)
-    observation = finding(*check, status, f"XCCDF 판정 {result or '미확인'}", assessment=assessment)
-    source_rule = data.find(f".//{{*}}Rule[@id='{rule_id}']")
-    if source_rule is not None:
-        for ident in source_rule.findall("{*}ident"):
-            if re.fullmatch(r"CCE-[0-9]+-[0-9]", ident.text or ""):
-                observation["cce"] = ident.text
-                break
-    return observation
-
-
-def scap_findings(platform, datastream, profile):
-    if amazon_linux_2023(platform):
-        return [finding("linux.scap", platform["label"], "OpenSCAP 적용 여부", "unknown",
-                        "Amazon Linux 2023에는 이 배포의 OpenSCAP 데이터스트림을 적용하지 않습니다.",
-                        assessment="not_applicable")]
-
-    def unavailable(reason):
-        return [finding(*check, "unknown", reason) for check in SCAP_AUDIT_CHECKS]
-
-    version = platform["version"].split(".")
-    expected = {
-        ("rocky", ("9",)): "ssg-rl9-ds.xml",
-        ("ubuntu", ("24", "04")): "ssg-ubuntu2404-ds.xml",
-    }
-    key = (platform["id"], tuple(version[:1] if platform["id"] == "rocky" else version[:2]))
-    if expected.get(key) != Path(datastream).name or not profile:
-        return unavailable("대상 OS와 SCAP 데이터스트림을 확인하세요.")
-
-    with TemporaryDirectory(prefix="albatross-xccdf-") as scratch:
-        results = Path(scratch) / "result.xml"
-        arguments = ["oscap", "xccdf", "eval", "--profile", profile]
-        for rule_id, _, _ in SCAP_AUDIT_CHECKS:
-            arguments.extend(("--rule", rule_id))
-        proc = read_command(*arguments, "--results", str(results), datastream, timeout=75)
-        if proc is None or proc.returncode not in {0, 2}:
-            return unavailable("OpenSCAP 실행 결과를 읽지 못했습니다.")
-        try:
-            data = ElementTree.parse(results).getroot()
-        except (OSError, ElementTree.ParseError):
-            return unavailable("XCCDF 결과 파일을 읽지 못했습니다.")
-        return [scap_rule_observation(data, check) for check in SCAP_AUDIT_CHECKS]
-
-
 def collect(scope="auto"):
     platform = os_release()
     observed = running_services()
@@ -172,9 +117,6 @@ def collect(scope="auto"):
     if scope in {"auto", "linux"}:
         findings.extend(controls_for("linux", platform["label"], platform, True, read_command, nginx_finding))
         findings.append({**auditd_finding(platform), "guide": guide_for("linux.auditd.service")})
-        datastream = os.getenv("ALBATROSS_SCAP_DATASTREAM")
-        if datastream or amazon_linux_2023(platform):
-            findings.extend(scap_findings(platform, datastream, os.getenv("ALBATROSS_SCAP_PROFILE", "")))
     for family, label in (("nginx", "Nginx"), ("postgresql", "PostgreSQL")):
         if scope == family or (scope == "auto" and label in names):
             findings.extend(controls_for(family, label, platform, label in names, read_command, nginx_finding))

@@ -125,10 +125,6 @@ variable "instances" {
     instance_type       = string
     ssh_user            = optional(string)
     allow_auditd_repair = optional(bool, false)
-    scap = optional(object({
-      datastream = string
-      profile    = string
-    }))
   }))
   default = {
     web-a = { role = "web", zone = "a", instance_type = "t3.small", ssh_user = "ubuntu" }
@@ -146,17 +142,6 @@ variable "instances" {
       contains(keys(var.zones), node.zone)
     ])
     error_message = "Each instance needs a supported role and a zone key from zones."
-  }
-
-  validation {
-    condition = alltrue([
-      for node in values(var.instances) : node.scap == null ? true : (
-        node.ssh_user != null &&
-        can(regex("^/usr/share/xml/scap/ssg/content/ssg-[a-z0-9_-]+-ds\\.xml$", node.scap.datastream)) &&
-        can(regex("^[A-Za-z0-9_.-]+$", node.scap.profile))
-      )
-    ])
-    error_message = "SCAP configuration requires an SSH user and a valid SCAP content path and profile ID."
   }
 
   validation {

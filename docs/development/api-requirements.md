@@ -162,7 +162,7 @@ Ansible 배포 목록은 요청마다 한 번 읽는다. 실행 직전에는 스
 - `MGMT_ANSIBLE_PROGRESS_DIR`에서 Ansible이 원자적으로 갱신한 `<run_id>.json`을 읽는다. Compose의 경로는 `/etc/albatross/ansible-progress`이며 호스트의 `ops/inventory/ansible-progress`에 대응한다. 경로 설정, 디렉터리 또는 일치하는 실행이 없으면 `runs`는 빈 배열이다.
 - 실행에는 `run_id`(UUID), `kind`(`deploy`, `recovery`), `vpc_id`, `inventory_set`(실제 프로젝트 식별자), `status`(`running`, `succeeded`, `failed`), `updated_at`, `incident_id`(ID 또는 `null`), `events`를 제공한다. VPC ID는 정확히 일치해야 하며 실행별 기록을 최신 갱신순으로 반환한다.
 - 이벤트는 `seq`, `step`, `status`(`running`, `succeeded`, `failed`, `skipped`), `observed_at`, `node_id`, `evidence`를 제공한다. `node_id`와 `evidence`는 `null`일 수 있다. 시각은 RFC3339 UTC로 제공하고, 응답에는 정해진 필드와 콜백이 만든 증거만 포함한다. Ansible 원문 출력과 비밀값은 공개하지 않는다.
-- 배포 단계는 `preflight`, `prepare_hosts`, `telegraf`, `scap`, `postgresql`, `fastapi`, `nginx`, `initial_backup`이다. 복원 단계는 `prepare_hosts`, `postgresql`, `restore`다.
+- 배포 단계는 `preflight`, `prepare_hosts`, `telegraf`, `postgresql`, `fastapi`, `nginx`, `initial_backup`이다. 복원 단계는 `prepare_hosts`, `postgresql`, `restore`다.
 - 실제 복원 플레이북 실행 시 체크아웃에 진행 콜백이 있으면 기존 Ansible 환경에 추가한다. 확인한 VPC ID, 복구 EC2 ID, 프로젝트 식별자 기본값(`backup_project`), 해당 사고 ID를 전달한다. 별도 진행 경로 지정 없이 실행할 때는 인벤토리 옆 `ansible-progress`를 사용한다. 검증 전용 호출은 진행 이벤트를 기록하지 않는다.
 - 진행 상태는 Ansible이 보고한 실행과 단계의 결과다. 실제 설정 변경 여부, DNS 전환과 앱 정상화는 기존 복구·사고 API에서 각 증거를 확인한다.
 
@@ -183,6 +183,7 @@ Ansible 배포 목록은 요청마다 한 번 읽는다. 실행 직전에는 스
    - 대기 또는 실행 중인 CCE 작업이 있으면 실행 버전 변경에 409를 반환한다. 적용 버전은 관리 VM의 모든 스택에서 공통으로 쓴다.
 2. `POST /api/audit/runs`는 노드 ID와 선택 범위를 검증하고 노드별 작업을 등록한다. 선택 범위에 실행할 항목이 없으면 409를 반환한다. 자동 범위에서는 실행 목록이 있는 범위를 대상으로 호스트의 OS와 서비스를 확인한다. 워커가 스크립트 전송, 점검 및 결과 수집의 진행 상황을 저장한다.
 3. `GET /api/audit/runs`와 `GET /api/audit/runs/{run_id}`로 작업 상태, 항목별 증적, 판정 방식과 점검 시각을 읽는다. `POST /api/audit/runs/{run_id}/recheck`는 최근 실행 범위를 다시 확인한다.
+   - 이전 보고서도 조회 시 폐기한 외부 검사 결과를 제외한다. 사고 보고서의 CCE 집계에는 KISA Unix, Web, DBMS 중 해당되는 항목만 넣는다. 감사 서비스 상태와 조치 권한은 유지한다.
    - 항목에는 `verdict_reason`(판정 이유 한 문장, 없으면 `null`)과 `observations`(최대 30행, 없으면 `[]`)가 있다. 각 행은 `target`, `current`, `expected`, `ok`, `decisive`, `note`만 가진다. 지금은 CCE-DBMS 항목만 값을 보낸다. 관리 DB 스키마는 바꾸지 않고 기존 `report` jsonb에 함께 저장한다.
    - 항목에는 `fix_snippet`(고칠 줄만 담은 조각, 없으면 `null`)도 있다. 형식은 `{"language": "sql"|"ini"|"json"|"shell", "title": 문자열(1~200자), "lines": [문자열...](1~20줄, 줄당 200자, 줄바꿈 없음)}`이다. CCE-DBMS가 양호·수집 실패에서는 `null`을 보낸다. 노드와 API 모두 형식이 틀리거나 조각 어디든 비밀값 패턴(`SECRET_PATTERNS`와 SQL 비밀번호 상수 `PASSWORD '…'`)이 보이면 값을 가리지 않고 조각 전체를 `null`로 두며, 점검 결과와 보고서는 거부하지 않는다. 저장된 보고서도 조회할 때 같은 검사를 다시 거친다.
    - 보고서의 `dbms_role`은 DBMS 점검 시점의 역할(`writer`, `streaming`)이며 확인하지 못하면 `null`이다. DBMS가 아닌 범위만 다시 점검하면 직전 DBMS 점검의 역할을 유지한다.

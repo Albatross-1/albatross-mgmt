@@ -384,16 +384,12 @@ AWS 결과의 식별자는 Terraform에서 받은 EC2 인스턴스 ID입니다. 
     "address": "192.0.2.25",
     "ssh_user": "ubuntu",
     "ssh_port": 2222,
-    "allow_auditd_repair": true,
-    "scap": {
-      "datastream": "/usr/share/xml/scap/ssg/content/ssg-ubuntu2404-ds.xml",
-      "profile": "SET_THE_PROFILE_ID_FROM_OSCAP_INFO"
-    }
+    "allow_auditd_repair": true
   }
 }
 ```
 
-`scap`은 선택 사항입니다. 대상 OS에 맞는 데이터스트림에서 `oscap info`로 프로파일을 확인합니다. 점검 화면에서는 서버별 자동 선택 또는 Unix, Web, DB 중 하나를 지정할 수 있습니다. 등록된 점검 스크립트를 갱신한 뒤 승인한 Git 커밋을 `MGMT_AUDIT_REVISION`에 지정합니다.
+점검 화면에서는 서버별 자동 선택 또는 Unix, Web, DB 중 하나를 지정할 수 있습니다. 등록된 점검 스크립트를 갱신한 뒤 승인한 Git 커밋을 `MGMT_AUDIT_REVISION`에 지정합니다.
 
 워커는 고정 커밋의 플레이북과 체크 파일을 가져옵니다. Ansible이 OS·서비스 확인, 스크립트 전송, 점검, 결과 수집 단계에 진입하면 작업의 `progress`를 갱신합니다. 결과에는 등록 IP와 항목별 판정 근거 및 조치 안내가 저장됩니다. 항목별 스크립트 형식은 [Ansible 점검 문서](../../ansible/audit/README.md)에서 확인합니다.
 

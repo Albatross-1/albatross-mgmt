@@ -10,7 +10,6 @@ const stepNames: Record<string, string> = { /* 작업 기록의 단계 이름 �
   preflight: '사전 확인', /* preflight 값에 표시할 문구를 연결한다 */
   prepare_hosts: '서버 준비', /* prepare_hosts 값에 표시할 문구를 연결한다 */
   telegraf: 'Telegraf', /* telegraf 항목에 대응하는 값을 지정한다 */
-  scap: 'OpenSCAP', /* scap 항목에 대응하는 값을 지정한다 */
   postgresql: 'PostgreSQL', /* PostgreSQL 항목에 대응하는 값을 지정한다 */
   fastapi: 'FastAPI', /* fastapi 항목에 대응하는 값을 지정한다 */
   nginx: 'Nginx', /* Nginx 항목에 대응하는 값을 지정한다 */

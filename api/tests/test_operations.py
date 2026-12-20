@@ -50,6 +50,14 @@ class OperationRunTests(TestCase):
         self.assertEqual(response.headers["Cache-Control"], "no-store")
         return response.json()["runs"]
 
+    def test_historical_deployment_keeps_steps_on_both_sides_of_a_retired_step(self):
+        run = self.snapshot()
+        run["events"].extend([dict(run["events"][0], step="scap", seq=2),
+                              dict(run["events"][0], step="postgresql", seq=3)])
+        self.write_snapshot(run)
+        saved, = self.get_runs("vpc-1")
+        self.assertEqual([item["step"] for item in saved["events"]], ["preflight", "postgresql"])
+
     def test_reads_latest_atomic_snapshot_and_keeps_vpcs_and_runs_separate(self):
         deployment = self.snapshot()
         recovery = self.snapshot(kind="recovery")

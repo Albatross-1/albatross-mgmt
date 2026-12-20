@@ -6,7 +6,7 @@ import { ReportSections } from '../../AppShell' /* 시연용 보고서에 필요
 import { demoDbmsNodes, demoScopeLabels, formatDateTime, osForNode } from './demo' /* 시연용 보고서에 필요한 demo 모듈을 불러온다 */
 import type { DemoWeb16, Report, ServerNode } from './demo' /* demo에서 타입 정보만 가져온다 */
 import { ReportDownloadButtons } from '../reports/ReportDownloadButtons' /* 시연용 보고서에 필요한 ReportDownloadButtons 모듈을 불러온다 */
-import type { ReportDocument } from '../reports/reportDocument' /* reportDocument에서 타입 정보만 가져온다 */
+import { isKisaControl, type ReportDocument } from '../reports/reportDocument' /* reportDocument에서 타입 정보만 가져온다 */
 import { Web16Action } from '../audit/Web16Action' /* 시연용 보고서에 필요한 Web16Action 모듈을 불러온다 */
 
 type ReportsProps = { /* 시연용 보고서에서 사용할 ReportsProps 타입을 정의한다 */
@@ -35,7 +35,7 @@ function demoReport(report: Report, nodes: ServerNode[]): ReportDocument { /* �
       id: node.id, name: node.name ?? node.id, platform: osForNode(node), services: node.services.map(({ name }) => name), /* ID 항목에 대응하는 값을 지정한다 */
       ...(demoDbmsNodes[node.id] ? { role: demoDbmsNodes[node.id].role, instanceId: demoDbmsNodes[node.id].instanceId } : {}), /* 시연용 보고서에서 를 호출한다 */
     })), /* demoReport의 처리 범위를 닫는다 */
-    rows: report.findings.map((item) => ({ /* 조회한 행 항목에 대응하는 값을 지정한다 */
+    rows: report.findings.filter(({ code }) => isKisaControl(code)).map((item) => ({ /* 조회한 행 항목에 대응하는 값을 지정한다 */
       assetId: item.nodeId, id: item.id, code: item.code ?? item.id, title: item.label, scope: item.scope, /* assetId 항목에 대응하는 값을 지정한다 */
       status: item.status, assessment: item.assessment, evidence: item.evidence, guide: item.guide, /* 상태 항목에 대응하는 값을 지정한다 */
       checked_at: new Date(item.checkedAt).toISOString(), /* 확인 시각 항목에 대응하는 값을 지정한다 */
@@ -70,19 +70,19 @@ export function Reports({ nodes, remediationNodeId, reports, selectedId, onSelec
               </select><ChevronDown size={16} aria-hidden="true" /></span>{/* 시연용 보고서 선택 목록을 닫는다 */}
             </label>{/* 시연용 보고서 입력 안내를 닫는다 */}
             <div className="button-group">{/* 시연용 보고서 영역을 배치한다 */}
-              <ReportDownloadButtons key={report.id} report={sheet} />{/* 시연용 보고서에서 ReportDownloadButtons을 렌더링한다 */}
+              {sheet.rows.length > 0 && <ReportDownloadButtons key={report.id} report={sheet} />}{/* 시연용 보고서에서 ReportDownloadButtons을 렌더링한다 */}
               {canRecheck && <button className="btn btn-solid ops-button" type="button" disabled={busy} onClick={() => dialog.current?.showModal()}>{/* 표시 조건에 맞는 시연용 보고서 내용만 렌더링한다 */}
-                <Wrench size={16} aria-hidden="true" />조치 후 재점검
+                <Wrench size={16} aria-hidden="true" />auditd 조치 후 재점검
               </button>}{/* 1행 시연용 보고서의 장식 요소를 화면 읽기 순서에서 뺀다 · 시연용 보고서 버튼을 닫는다 */}
             </div>{/* 시연용 보고서 영역을 닫는다 */}
           </div>{/* 시연용 보고서 영역을 닫는다 */}
           {report.kind === 'web16' && <p className="subtle" role="status">WEB-16 재점검 완료 · 현재 보고서 갱신</p>}{/* 표시 조건에 맞는 시연용 보고서 내용만 렌더링한다 */}
-          <AuditReportSheet key={report.id} report={sheet} highlightWeb16={report.scope === 'nginx'} /* 시연용 보고서에서 AuditReportSheet을 렌더링한다 */
+          {sheet.rows.length ? <AuditReportSheet key={report.id} report={sheet} highlightWeb16={report.scope === 'nginx'} /* 시연용 보고서에서 AuditReportSheet을 렌더링한다 */
             renderWeb16={(row) => web16 && row.assetId === web16.nodeId ? <Web16Action /* renderWeb16를 하위 컴포넌트에 전달한다 */
               nodeName={sheet.assets.find(({ id }) => id === row.assetId)?.name ?? row.assetId} evidence={row.evidence} /* 노드 이름을 하위 컴포넌트에 전달한다 */
               change={plannedReport === report.id ? web16.plan : undefined} busy={busy} /* 변경을 하위 컴포넌트에 전달한다 */
               progress={web16Running ? 'WEB-16 적용 및 재점검 중' : undefined} /* 진행률을 하위 컴포넌트에 전달한다 */
-              onPlan={() => setPlannedReport(report.id)} onApply={() => onApplyWeb16(report, row.assetId)} /> : undefined} />{/* onPlan을 하위 컴포넌트에 전달한다 */}
+              onPlan={() => setPlannedReport(report.id)} onApply={() => onApplyWeb16(report, row.assetId)} /> : undefined} /> : <p className="subtle" role="status">이 점검에는 KISA 항목이 없습니다.</p>}{/* onPlan을 하위 컴포넌트에 전달한다 */}
           <Dialog ref={dialog} className="report-action-dialog" aria-labelledby="demo-repair-title">{/* 시연용 보고서에서 Dialog을 렌더링한다 */}
             <h2 id="demo-repair-title">조치 후 재점검</h2>{/* ‘조치 후 재점검’ 구역 제목을 표시한다 */}
             <p><code>{remediationNodeId}</code>의 감사 서비스에 데모 조치를 적용하고 현재 점검 결과를 갱신합니다.</p>{/* remediationNodeId를 문단에 표시한다 */}

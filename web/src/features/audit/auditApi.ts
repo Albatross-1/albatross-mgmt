@@ -92,7 +92,6 @@ export type Finding = { /* 점검 API에서 사용할 Finding 타입을 정의�
   status: Verdict /* 상태 항목에 대응하는 값을 지정한다 */
   assessment?: Assessment | null /* assessment 항목에 대응하는 값을 지정한다 */
   evidence: string /* 판정 근거 항목에 대응하는 값을 지정한다 */
-  cce?: string | null /* CCE 항목에 대응하는 값을 지정한다 */
   remedy?: 'enable_auditd' | null /* remedy 항목에 대응하는 값을 지정한다 */
   guide?: FindingGuide | null /* guide 항목에 대응하는 값을 지정한다 */
   checked_at?: string | null /* 확인 시각 항목에 대응하는 값을 지정한다 */

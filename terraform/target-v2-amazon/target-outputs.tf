@@ -26,7 +26,6 @@ locals {
       ssh_user            = var.target_architecture.ssh_user # 기본 ec2-user(3 target-variables.tf)
       ssh_port            = 22
       allow_auditd_repair = false # auditd 자동 수정 안 함
-      scap                = null  # SCAP 점검 설정 없음
     }
   }
 }

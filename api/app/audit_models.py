@@ -1,3 +1,4 @@
+import json
 import re  # CCE 결과 형식에 필요한 re 모듈을 불러온다
 from datetime import datetime  # datetime에서 datetime를 가져온다
 from hashlib import sha256  # hashlib에서 sha256를 가져온다
@@ -6,7 +7,7 @@ from shlex import join  # shlex에서 join을 가져온다
 from typing import Annotated, Literal  # typing에서 Annotated, Literal을 가져온다
 from uuid import UUID  # uuid에서 UUID를 가져온다
 
-from pydantic import (BaseModel, BeforeValidator, ConfigDict, Field, JsonValue, StringConstraints, ValidationError,  # pydantic에서 BaseModel 등 7개 이름을 가져온다
+from pydantic import (BaseModel, BeforeValidator, ConfigDict, Field, JsonValue, PrivateAttr, StringConstraints, ValidationError,  # pydantic에서 BaseModel 등 7개 이름을 가져온다
                       model_validator)  # model_validator을 CCE 결과 형식 처리에 사용한다
 
 NodeId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]  # CCE 결과 형식의 노드 ID를 정한다
@@ -50,12 +51,6 @@ VerdictReason = Annotated[str, _redacted(600), Field(max_length=600)]  # Verdict
 SNIPPET_SECRET_PATTERNS = (re.compile(r"\bPASSWORD\s+E?'", re.I), *(pattern for pattern, _ in SECRET_PATTERNS))  # SNIPPET_SECRET_PATTERNS 검사에 쓸 정규식을 미리 컴파일한다
 
 
-class ScapPolicy(BaseModel):  # CCE 결과 형식 요청이나 응답에서 ScapPolicy를 검증할 기준을 정한다
-    model_config = ConfigDict(extra="forbid")  # 모델에 정의하지 않은 필드를 거부한다
-    datastream: Annotated[str, StringConstraints(pattern=r"^/usr/share/xml/scap/ssg/content/ssg-[a-z0-9_-]+-ds\.xml$")]  # CCE 결과 형식의 datastream을 정한다
-    profile: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.-]+$")]  # CCE 결과 형식의 프로필을 정한다
-
-
 class AuditSsmRoute(BaseModel):  # CCE 결과 형식 요청이나 응답에서 AuditSsmRoute를 검증할 기준을 정한다
     model_config = ConfigDict(extra="forbid")  # 모델에 정의하지 않은 필드를 거부한다
     region: Annotated[str, StringConstraints(pattern=r"^[a-z]{2}(?:-[a-z0-9]+)+-[0-9]+$", max_length=32)]  # CCE 결과 형식의 리전을 정한다
@@ -75,11 +70,34 @@ class NodeSettings(BaseModel):  # CCE 결과 형식 요청이나 응답에서 No
     ssh_user: Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_.-]{0,31}$")]  # CCE 결과 형식의 SSH 사용자를 정한다
     ssh_port: int = Field(ge=1, le=65535)  # SSH 포트 필드의 허용값과 기본 동작을 지정한다
     allow_auditd_repair: bool = False  # allow_auditd_repair을 거짓으로 설정한다
-    scap: ScapPolicy | None = None  # scap 값이 아직 없음을 나타낸다
     ssm: AuditSsmRoute | None = None  # SSM 값이 아직 없음을 나타낸다
 
-    def fingerprint(self) -> str:  # CCE 결과 형식에서 같은 대상인지 판단할 식별값을 만든다
-        return sha256(self.model_dump_json(exclude={"ssm"} if self.ssm is None else None).encode()).hexdigest()  # sha256 호출 결과를 반환한다
+    _legacy_profile: dict[str, str] | None = PrivateAttr(default=None)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def read_previous_inventory(cls, value, handler):
+        # 이전 인벤토리의 선택값은 기존 서버 지문을 대조할 때만 쓴다.
+        if not isinstance(value, dict) or "scap" not in value:
+            return handler(value)
+        current = dict(value)
+        previous = current.pop("scap")
+        node = handler(current)
+        if previous is not None:
+            if (not isinstance(previous, dict) or previous.keys() != {"datastream", "profile"}
+                    or not all(isinstance(item, str) for item in previous.values())):
+                raise ValueError("기존 점검 대상 설정을 확인하세요.")
+            node._legacy_profile = {key: previous[key] for key in ("datastream", "profile")}
+        return node
+
+    def fingerprint(self) -> str:
+        # 등록 지문은 필드 순서와 null까지 포함하므로 이전 보고서와 같은 형식으로 계산한다.
+        fields = self.model_dump(mode="json", exclude={"ssm"})
+        fields["scap"] = self._legacy_profile
+        if self.ssm is not None:
+            fields["ssm"] = self.ssm.model_dump(mode="json")
+        encoded = json.dumps(fields, ensure_ascii=False, separators=(",", ":"))
+        return sha256(encoded.encode()).hexdigest()
 
 
 class AuditTarget(BaseModel):  # CCE 결과 형식 요청이나 응답에서 AuditTarget을 검증할 기준을 정한다
@@ -274,12 +292,16 @@ class Finding(BaseModel):  # CCE 결과 형식 요청이나 응답에서 Finding
     evidence: str = Field(max_length=1024)  # 판정 근거 필드의 허용값과 기본 동작을 지정한다
     fix_candidates: list[str] = Field(default_factory=list, max_length=100)  # fix_candidates 필드의 허용값과 기본 동작을 지정한다
     remedy: Literal["enable_auditd"] | None = None  # remedy 값이 아직 없음을 나타낸다
-    cce: Annotated[str, StringConstraints(pattern=r"^CCE-[0-9]+-[0-9]$")] | None = None  # CCE 결과 형식의 CCE를 정한다
     guide: FindingGuide | None = None  # guide 값이 아직 없음을 나타낸다
     checked_at: datetime | None = None  # 확인 시각 값이 아직 없음을 나타낸다
     verdict_reason: VerdictReason | None = None  # verdict_reason 값이 아직 없음을 나타낸다
     observations: list[CheckObservation] = Field(default_factory=list, max_length=30)  # 관측 목록 필드의 허용값과 기본 동작을 지정한다
     fix_snippet: Annotated[FixSnippet | None, BeforeValidator(_snippet_or_none)] = None  # fix_snippet 값이 아직 없음을 나타낸다
+
+
+def is_kisa_control(code: str) -> bool:
+    """팀이 관리하는 Unix, Web, DBMS 점검 코드만 보고서에 집계한다."""
+    return re.fullmatch(r"(?:U|WEB|D)-[0-9]{2}", code) is not None
 
 
 class Platform(BaseModel):  # CCE 결과 형식 요청이나 응답에서 Platform을 검증할 기준을 정한다
@@ -301,6 +323,13 @@ class Observation(BaseModel):  # CCE 결과 형식 요청이나 응답에서 Obs
     address: IPv4Address | None = None  # 주소 값이 아직 없음을 나타낸다
     # DBMS 점검 시점의 역할. pg_is_in_recovery() 결과이며 조회하지 못했거나 DBMS를 점검하지 않았으면 None이다.
     dbms_role: DbmsRole | None = None  # DBMS 역할 값이 아직 없음을 나타낸다
+
+    @model_validator(mode="after")
+    def discard_retired_checks(self):
+        # 이전 보고서와 구 워커의 결과를 읽을 때 폐기한 외부 규칙을 재집계하지 않는다.
+        self.findings = [item for item in self.findings
+                         if item.code != "linux.scap" and not item.code.startswith("xccdf_")]
+        return self
 
 
 class CurrentObservation(Observation):  # CCE 결과 형식 관련 데이터와 동작을 CurrentObservation 클래스에 모은다

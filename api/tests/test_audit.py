@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, skipUnless
@@ -52,6 +53,67 @@ def observation(scope="auto", *, repaired=False, nginx_passes=False) -> Observat
         "services": [{"name": "Nginx", "unit": "nginx.service"}],
         "findings": {"auto": [linux, nginx, directory_listing], "linux": [linux], "nginx": [nginx]}[scope],
     })
+
+
+class AuditCompatibilityTests(TestCase):
+    def test_old_inventory_keeps_the_enrollment_key_without_publishing_retired_settings(self):
+        policy = {"datastream": "/usr/share/xml/scap/ssg/content/ssg-ubuntu2404-ds.xml", "profile": "test"}
+        route = {"region": "ap-northeast-2", "vpc_id": "vpc-12345678", "node_id": NODE,
+                 "host_key": "ssh-ed25519 " + "a" * 64}
+        for previous in (None, policy):
+            for via_ssm in (False, True):
+                old = dict(NODE_SETTINGS, scap=previous)
+                if via_ssm:
+                    old["ssm"] = route
+                expected = sha256(json.dumps(old, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+                node = NodeSettings.model_validate(old)
+                self.assertEqual(node.fingerprint(), expected)
+                self.assertNotIn("scap", node.model_dump())
+                if previous is None:
+                    old.pop("scap")
+                    self.assertEqual(NodeSettings.model_validate(old).fingerprint(), expected)
+                old["address"] = "192.0.2.13"
+                self.assertNotEqual(NodeSettings.model_validate(old).fingerprint(), expected)
+        with self.assertRaises(ValueError):
+            NodeSettings.model_validate(dict(NODE_SETTINGS, unexpected=True))
+
+    def test_historical_rows_drop_retired_controls_but_keep_auditd_after_partial_recheck(self):
+        from app.audit_models import CurrentObservation
+        from app.audit_store import snapshot
+
+        raw = observation().model_dump()
+        raw["findings"].extend(dict(raw["findings"][0], code=code, cce="CCE-12345-6")
+                               for code in ("linux.scap", "xccdf_org.ssgproject.content_rule_service_auditd_enabled"))
+        current = CurrentObservation.model_validate(raw)
+        self.assertEqual([row.code for row in current.findings], ["linux.auditd.service", "WEB-16", "WEB-04"])
+        self.assertNotIn("cce", current.findings[0].model_dump())
+        now = datetime.now(UTC)
+        updated = snapshot(observation("nginx", nginx_passes=True), now, {"report": raw, "finished_at": now})
+        self.assertEqual([(row.code, row.status) for row in updated.findings],
+                         [("WEB-16", "pass"), ("linux.auditd.service", "fail")])
+
+    def test_incident_counts_exclude_auditd_and_inapplicable_controls(self):
+        from types import SimpleNamespace
+        from fastapi import Response
+        from app.observations import incidents
+
+        target = SimpleNamespace(incident=SimpleNamespace(target_id=NODE), cce=None)
+        audit = SimpleNamespace(finished_at=datetime.now(UTC), report=observation())
+        audit.report.findings[-1].assessment = "not_applicable"
+        with (
+            patch.object(incidents, "incident_scope", return_value=("prod", "test", "test")),
+            patch.object(incidents, "incident_store") as store,
+            patch.object(incidents, "load_settings") as settings,
+            patch.object(incidents, "AuditStore") as audits,
+        ):
+            store.return_value.detail.return_value = target
+            settings.return_value.nodes = {NODE: NodeSettings.model_validate(NODE_SETTINGS)}
+            audits.return_value.current_detail.return_value = audit
+            result = incidents.incident_detail(uuid4(), Response(), None)
+            self.assertEqual((result.cce.passed, result.cce.failed, result.cce.unknown), (0, 1, 0))
+            audit.report = observation("linux")
+            target.cce = None
+            self.assertIsNone(incidents.incident_detail(uuid4(), Response(), None).cce)
 
 
 class FindingGuideTests(TestCase):
