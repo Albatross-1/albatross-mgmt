@@ -5,6 +5,7 @@ import psycopg  # 점검 이력에 필요한 psycopg 모듈을 불러온다
 from psycopg.rows import dict_row  # psycopg.rows에서 dict_row를 가져온다
 from psycopg.types.json import Jsonb  # psycopg.types.json에서 Jsonb를 가져온다
 
+from .audit_queue import show_positions
 from .audit_fixes import FIX_SCHEMA, FixStore, pending_fix  # audit_fixes에서 FIX_SCHEMA 등 3개 이름을 가져온다
 from .audit_models import AuditDetail, AuditProgress, AuditRun, AuditScope, CurrentObservation, NodeSettings, Observation  # audit_models에서 AuditDetail 등 7개 이름을 가져온다
 
@@ -61,6 +62,7 @@ ALTER TABLE albatross_audit_run ADD COLUMN IF NOT EXISTS audit_scope text NOT NU
     CHECK (audit_scope IN ('auto', 'linux', 'nginx', 'fastapi', 'postgresql'));
 ALTER TABLE albatross_audit_run ADD COLUMN IF NOT EXISTS web16_plan_id uuid;
 ALTER TABLE albatross_audit_run ADD COLUMN IF NOT EXISTS progress jsonb;
+ALTER TABLE albatross_audit_run ADD COLUMN IF NOT EXISTS recheck_code text;
 CREATE TABLE IF NOT EXISTS albatross_web16_plan (
     id uuid PRIMARY KEY,
     source_id uuid NOT NULL UNIQUE REFERENCES albatross_audit_run (id) ON DELETE CASCADE,
@@ -81,7 +83,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS albatross_audit_one_pending
 # 본문 3행 · 요청 시각, 시작 시각, 종료 시각을 점검 이력 본문에 포함한다
 RUN_COLUMNS = """
 id, node_id, node_name, revision, audit_scope, kind, state,
-requested_at, started_at, finished_at, error, web16_plan_id, progress
+requested_at, started_at, finished_at, error, web16_plan_id, progress, recheck_code
 """  # 점검 이력 본문을 구분한다
 
 # 본문 1행 · 점검 이력에 원문 줄바꿈을 유지한다
@@ -105,7 +107,8 @@ class StaleRecheck(Exception):  # 점검 이력 관련 데이터와 동작을 St
     pass  # 이 분기에서는 추가 처리 없이 진행한다
 
 
-def snapshot(report: Observation, finished_at: datetime, current: dict | None = None) -> CurrentObservation:  # 점검 이력의 snapshot 결과를 CurrentObservation 형식으로 반환한다
+def snapshot(report: Observation, finished_at: datetime, current: dict | None = None,
+             *, targeted=False) -> CurrentObservation:  # 점검 이력의 snapshot 결과를 CurrentObservation 형식으로 반환한다
     findings = [item.model_copy(update={"checked_at": finished_at}) for item in report.findings]  # 항목별 판정 값을 결정할 조건을 비교한다
     role = report.dbms_role  # 점검 이력의 역할을 정한다
     if current and report.audit_scope != "auto":  # 현재 값이 비교 기준과 일치하는지 확인한다
@@ -118,7 +121,7 @@ def snapshot(report: Observation, finished_at: datetime, current: dict | None = 
             findings.extend(  # 항목별 판정에 항목을 추가한다
                 item.model_copy(update={"checked_at": item.checked_at or current["finished_at"] or current["requested_at"]})  # 점검 이력에서 model_copy를 호출한다
                 for item in baseline.findings  # 점검 이력에서 항목을 하나씩 처리한다
-                if SERVICE_SCOPES.get(item.scope, "linux") != report.audit_scope  # linux 값이 비교 기준과 일치하는지 확인한다
+                if (targeted or SERVICE_SCOPES.get(item.scope, "linux") != report.audit_scope)  # linux 값이 비교 기준과 일치하는지 확인한다
                 and (item.scope, item.code) not in observed_keys  # item.scope 조건도 함께 만족해야 한다
             )  # snapshot의 인수 구성을 마친다
     return CurrentObservation.model_validate({  # model_validate 호출 결과를 반환한다
@@ -277,7 +280,7 @@ class AuditStore:  # 점검 이력 관련 데이터와 동작을 AuditStore 클�
                     raise PendingRun  # 점검 이력에서 PendingRun을 호출부에 전달한다
                 connection.execute("DELETE FROM albatross_audit_run WHERE node_id = %s AND state = 'failed'", (node_id,))  # albatross_audit_run 삭제할 행을 지정한다
                 jobs.append(AuditRun.model_validate(job))  # 작업 목록에 항목을 추가한다
-        return jobs  # 작업 목록을 호출부에 반환한다
+            return show_positions(connection, jobs)  # 작업 목록을 호출부에 반환한다
 
     def current_runs(self, targets: dict[str, NodeSettings]) -> list[AuditRun]:  # 점검 이력의 current_runs 결과를 list[AuditRun] 형식으로 반환한다
         with self.connect() as connection:  # 점검 이력 처리 후 자원을 정리할 수 있게 범위를 정한다
@@ -285,7 +288,7 @@ class AuditStore:  # 점검 이력 관련 데이터와 동작을 AuditStore 클�
                 f"SELECT {RUN_COLUMNS} FROM albatross_audit_run WHERE {ENROLLED} ORDER BY requested_at DESC, id DESC",  # SELECT을 current_runs 처리에 사용한다
                 enrolled_keys(targets),  # 점검 이력에서 enrolled_keys을 호출한다
             )  # current_runs의 인수 구성을 마친다
-            return [AuditRun.model_validate(row) for row in runs]  # 점검 이력 처리 결과를 호출부에 반환한다
+            return show_positions(connection, [AuditRun.model_validate(row) for row in runs])  # 점검 이력 처리 결과를 호출부에 반환한다
 
     def detail(self, run_id: UUID, targets: dict[str, NodeSettings]) -> AuditDetail | None:  # 점검 이력에서 지정한 항목의 상세 정보를 불러온다
         with self.connect() as connection:  # 점검 이력 처리 후 자원을 정리할 수 있게 범위를 정한다
@@ -293,7 +296,7 @@ class AuditStore:  # 점검 이력 관련 데이터와 동작을 AuditStore 클�
                 f"SELECT {RUN_COLUMNS}, report FROM albatross_audit_run WHERE id = %s AND {ENROLLED}",  # SELECT을 detail 처리에 사용한다
                 (run_id, *enrolled_keys(targets)),  # 실행 ID를 detail 처리에 사용한다
             ).fetchone()  # fetchone를 detail 처리에 사용한다
-            return AuditDetail.model_validate(row) if row else None  # model_validate 호출 결과를 반환한다
+            return show_positions(connection, [AuditDetail.model_validate(row)])[0] if row else None  # model_validate 호출 결과를 반환한다
 
     def current_detail(self, node_id: str, node: NodeSettings) -> AuditDetail | None:  # 점검 이력의 current_detail 결과를 AuditDetail | None 형식으로 반환한다
         with self.connect() as connection:  # 점검 이력 처리 후 자원을 정리할 수 있게 범위를 정한다
@@ -316,9 +319,9 @@ class AuditStore:  # 점검 이력 관련 데이터와 동작을 AuditStore 클�
                 """
                 UPDATE albatross_audit_run
                 SET state = 'failed', finished_at = now(), error = '작업이 중단되었습니다. 현재 상태를 다시 점검하세요.'
-                WHERE state = 'running' AND started_at < now() - %s
+                WHERE state = 'running' AND started_at < now() - CASE WHEN kind='repair' THEN %s ELSE %s END
                 """,  # 점검 이력 본문을 구분한다
-                (timedelta(minutes=8),),  # timedelta를 claim 처리에 사용한다
+                (timedelta(minutes=12), timedelta(minutes=8)),  # timedelta를 claim 처리에 사용한다
             )  # claim의 인수 구성을 마친다
             row = connection.execute(  # 점검 이력의 SQL과 인수를 DB에 전달한다
                 # 본문 1행 · 점검 이력에 원문 줄바꿈을 유지한다
@@ -332,7 +335,7 @@ class AuditStore:  # 점검 이력 관련 데이터와 동작을 AuditStore 클�
                 UPDATE albatross_audit_run SET state = 'running', started_at = now()
                 WHERE id = (
                     SELECT id FROM albatross_audit_run WHERE state = 'queued'
-                    ORDER BY requested_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
+                    ORDER BY (recheck_code IS NULL), requested_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
                 )
                 RETURNING {RUN_COLUMNS}, enrollment_hash
                 """,  # 점검 이력 본문을 구분한다
@@ -370,8 +373,16 @@ class AuditStore:  # 점검 이력 관련 데이터와 동작을 AuditStore 클�
                     SELECT report, requested_at, finished_at FROM albatross_audit_run
                     WHERE node_id = %s AND enrollment_hash = %s AND revision = %s AND state = 'succeeded'
                 """, (run.node_id, job["enrollment_hash"], run.revision)).fetchone()  # 실행, 노드 ID, 작업을 점검 이력 본문에 포함한다
-                stored = Jsonb(snapshot(report, finished_at, current).model_dump(mode="json"))  # Jsonb 호출 결과를 저장된 값으로 사용한다
-                connection.execute("DELETE FROM albatross_audit_run WHERE node_id = %s AND state = 'succeeded'", (run.node_id,))  # albatross_audit_run 삭제할 행을 지정한다
+                # 부분 결과는 동일 등록·동일 커밋·동일 OS의 보고서에만 합친다.
+                if run.recheck_code and (
+                    not current or current["report"]["platform"] != report.platform.model_dump()
+                    or not any(item.code == run.recheck_code for item in report.findings)
+                ):
+                    error = "조치한 항목과 기존 보고서를 대조하지 못했습니다. 같은 범위를 다시 점검하세요."
+                else:
+                    merged = snapshot(report, finished_at, current, targeted=bool(run.recheck_code))
+                    stored = Jsonb(merged.model_dump(mode="json"))
+                    connection.execute("DELETE FROM albatross_audit_run WHERE node_id = %s AND state = 'succeeded'", (run.node_id,))
 
             connection.execute(  # 점검 이력의 SQL과 인수를 DB에 전달한다
                 "UPDATE albatross_audit_run SET state = %s, report = %s, error = %s, finished_at = %s WHERE id = %s",  # albatross_audit_run 갱신할 행을 지정한다

@@ -138,10 +138,32 @@ def build_cce_archive(root: Path, scripts: list[dict], unix_support: tuple[str, 
     return destination  # destination을 호출부에 반환한다
 
 
+# 같은 설정 파일이나 권한 정책을 함께 쓰는 항목만 추가로 확인한다.
+RELATED_CONTROLS = (
+    {"U-02", "U-03"}, {"U-05", "U-10"}, {"WEB-20", "WEB-21"},
+    {"WEB-04", "WEB-06", "WEB-11", "WEB-12", "WEB-14"},
+    {"D-01", "D-02", "D-03", "D-06"}, {"D-04", "D-11", "D-20"},
+)
+
+
+def recheck_controls(code):
+    return next((group for group in RELATED_CONTROLS if code in group), {code})
+
+
+def supports_guard(settings):
+    """이전 보고서는 원래 커밋의 플레이북으로 재확인과 적용을 각각 실행한다."""
+    try:
+        task = settings.git("show", f"{settings.audit_tree}:{FIX_TASK}")
+        return b"albatross_guard_path" in task and b"--guard" in task
+    except AuditUnavailable:
+        return False
+
+
 def run_playbook(  # 원격 점검에서 playbook을 실행한다
     run: AuditRun, node: NodeSettings, settings: AuditSettings, playbook: str, timeout: int,  # 실행 필드의 자료형을 지정한다
     *, on_progress: Callable[[AuditProgress], None] | None = None,  # on_progress을 run_playbook 처리에 사용한다
-    unix_fix: dict | None = None, capture_fix_failure: bool = False,  # 원격 점검의 Unix 조치를 정한다
+    unix_fix: dict | None = None, capture_fix_failure: bool = False,
+    on_confirm: Callable[[FixResult], None] | None = None,  # 원격 점검의 Unix 조치를 정한다
 ) -> bytes:  # run_playbook 호출부에서 받을 반환 형식을 지정한다
     if os.name != "posix":  # os.name 값이 비교 기준과 일치하는지 확인한다
         raise AuditUnavailable("Ansible 점검 워커는 Linux MGMT에서 실행하세요.")  # 원격 점검에서 AuditUnavailable를 호출부에 전달한다
@@ -156,6 +178,11 @@ def run_playbook(  # 원격 점검에서 playbook을 실행한다
         else:  # 원격 점검에서 앞 조건에 해당하지 않는 경우를 처리한다
             files_to_archive = settings.audit_files()  # audit_files 호출 결과를 files_to_archive 값으로 사용한다
         checks = None if unix_fix is not None else settings.scan_checks()  # 검사 목록 값을 결정할 조건을 비교한다
+        if run.recheck_code and checks is not None:
+            selected = recheck_controls(run.recheck_code)
+            checks = [check for check in checks if check.code in selected and check.scope == run.audit_scope]
+            if not any(check.code == run.recheck_code for check in checks):
+                raise AuditUnavailable("고정 커밋에 조치 항목의 점검 스크립트가 없습니다.")
         scripts = [check.model_dump() for check in checks or [] if check.script]  # 스크립트 목록 값을 결정할 조건을 비교한다
         bundled = checks is not None and b"albatross_cce_archive" in settings.git(  # 동봉한 값을 결정할 조건을 비교한다
             "show", f"{settings.audit_tree}:audit.yml"  # show를 run_playbook 처리에 사용한다
@@ -178,6 +205,11 @@ def run_playbook(  # 원격 점검에서 playbook을 실행한다
         if unix_fix is not None:  # Unix 조치 값이 있는지 확인한다
             result_file = root / "cce-fix.json"  # 원격 점검의 결과 파일을 정한다
             variables = {**unix_fix, "albatross_change_path": str(result_file)}  # 원격 점검의 변수 목록을 정한다
+            # 워커 전용 임시 디렉터리는 실행이 끝날 때 자동 정리된다.
+            variables["albatross_fix_directory"] = str(root / "staging")
+            (root / "staging").mkdir(mode=0o700)
+            if on_confirm is not None:
+                variables["albatross_guard_path"] = str(root / "confirm.json")
         elif checks is not None:  # 검사 목록 값이 있는지 확인한다
             variables = {"albatross_cce_codes": [check.code for check in checks],  # 변수 목록 값을 결정할 조건을 비교한다
                          "albatross_progress_path": str(progress_file),  # albatross_progress_path 항목에 대응하는 값을 지정한다
@@ -186,6 +218,9 @@ def run_playbook(  # 원격 점검에서 playbook을 실행한다
                 variables["albatross_cce_archive"] = str(build_cce_archive(root, scripts, unix_support))  # 변수 목록에 키별 값을 기록한다
             else:  # 원격 점검에서 앞 조건에 해당하지 않는 경우를 처리한다
                 variables.update(albatross_cce_scripts=scripts, albatross_cce_unix_support=unix_support)  # 변수 목록을 갱신한다
+            # 짧은 재점검은 DB에 단계가 보이므로 별도의 진행 파일 전송을 생략한다.
+            if run.recheck_code and bundled:
+                variables.pop("albatross_progress_path")
         write_inventory(inventory, run, node, settings, variables)  # 원격 점검에서 write_inventory를 호출한다
         control_directory = root / "ssh"  # 원격 점검의 control_directory를 정한다
         control_directory.mkdir(mode=0o700)  # 원격 점검에서 mkdir을 호출한다
@@ -209,7 +244,10 @@ def run_playbook(  # 원격 점검에서 playbook을 실행한다
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,  # 원격 점검의 stdout을 정한다
             ) as proc:  # proc를 run_playbook 처리에 사용한다
                 try:  # 원격 점검 작업 중 발생할 예외를 이 범위에서 처리한다
-                    status = wait_for_playbook(proc, timeout, progress_file, on_progress if checks is not None else None)  # 상태 값을 결정할 조건을 비교한다
+                    status = wait_for_playbook(
+                        proc, timeout, progress_file, on_progress if checks is not None and not run.recheck_code else None,
+                        on_confirm=on_confirm,
+                    )
                 except subprocess.TimeoutExpired:  # 원격 점검에서 TimeoutExpired를 받아 처리한다
                     try:  # 원격 점검 작업 중 발생할 예외를 이 범위에서 처리한다
                         os.killpg(proc.pid, signal.SIGKILL)  # 원격 점검에서 killpg을 호출한다
@@ -229,7 +267,29 @@ def run_playbook(  # 원격 점검에서 playbook을 실행한다
             raise AuditUnavailable("점검 워커 실행 환경 또는 결과 파일을 확인하세요.") from None  # 원격 점검의 내부 예외 대신 호출부에 전달할 오류를 발생시킨다
 
 
-def wait_for_playbook(proc, timeout, progress_file, on_progress):  # 원격 점검에서 for_playbook을 기다린다
+def confirm_before_apply(proc, timeout, guard_file, on_confirm):
+    """실행별 비공개 디렉터리에서 컨트롤러와 한 번만 승인 결과를 주고받는다."""
+    deadline = time.monotonic() + timeout
+    while not guard_file.is_file():
+        if proc.poll() is not None:
+            raise AuditUnavailable("조치 전 재확인이 완료되지 않았습니다. 변경 계획과 대상 연결을 확인하세요.")
+        if time.monotonic() >= deadline:
+            raise subprocess.TimeoutExpired("ansible-playbook", timeout)
+        time.sleep(0.08)
+    try:
+        fresh = FixResult.model_validate_json(guard_file.read_bytes())
+        on_confirm(fresh)
+        guard_file.with_suffix(".approved").touch(mode=0o600, exist_ok=False)
+    except Exception:
+        guard_file.with_suffix(".rejected").touch(mode=0o600)
+        proc.wait(timeout=max(1, deadline - time.monotonic()))
+        raise
+    return proc.wait(timeout=max(1, deadline - time.monotonic()))
+
+
+def wait_for_playbook(proc, timeout, progress_file, on_progress, *, on_confirm=None):
+    if on_confirm is not None:
+        return confirm_before_apply(proc, timeout, progress_file.parent / "confirm.json", on_confirm)
     if on_progress is None:  # on_progress 값이 있는지 확인한다
         return proc.wait(timeout=timeout)  # wait 호출 결과를 반환한다
     deadline = time.monotonic() + timeout  # 현재 시점을 마감 시각 값으로 기록한다
@@ -300,7 +360,7 @@ def unix_fix_description(settings: AuditSettings, code: str) -> tuple[str, FixDe
         raise AuditUnavailable(f"승인된 {REPOSITORIES[repo_id].name} 조치 스냅샷을 동기화하세요.") from None  # 원격 점검의 내부 예외 대신 호출부에 전달할 오류를 발생시킨다
 
 
-def collect_unix_fix(run, node, settings, code, operation, *, consent=False, backup_id=None, consent_flag=None):  # 원격 점검에서 Unix 조치를 수집한다
+def collect_unix_fix(run, node, settings, code, operation, *, consent=False, backup_id=None, consent_flag=None, on_confirm=None):  # 원격 점검에서 Unix 조치를 수집한다
     """승인된 CCE 조치를 실행한다. consent_flag는 미리보기 계획이 요구한 조건부 동의 옵션이다."""  # 원격 점검 모듈의 책임을 문서화한다
     revision, description = unix_fix_description(settings, code)  # 리비전, 설명을 결과에서 나누어 받는다
     if description.mode != "auto":  # description.mode 값이 비교 기준과 일치하는지 확인한다
@@ -329,7 +389,8 @@ def collect_unix_fix(run, node, settings, code, operation, *, consent=False, bac
             variables["kisa_" + flag[2:].replace("-", "_")] = True  # 변수 목록에 키별 값을 기록한다
     elif operation == "rollback":  # operation 값이 비교 기준과 일치하는지 확인한다
         variables.update(kisa_rollback=True, kisa_backup_id=backup_id)  # 변수 목록을 갱신한다
-    evidence = run_playbook(run, node, settings, FIX_PLAYBOOK, 420, unix_fix=variables, capture_fix_failure=True)  # run_playbook 호출 결과를 판정 근거 값으로 사용한다
+    evidence = run_playbook(run, node, settings, FIX_PLAYBOOK, 420, unix_fix=variables,
+                            capture_fix_failure=True, on_confirm=on_confirm)  # run_playbook 호출 결과를 판정 근거 값으로 사용한다
     try:  # 원격 점검 작업 중 발생할 예외를 이 범위에서 처리한다
         return FixResult.model_validate_json(evidence)  # model_validate_json 호출 결과를 반환한다
     except ValueError:  # 원격 점검에서 ValueError을 받아 처리한다

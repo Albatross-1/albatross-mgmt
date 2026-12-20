@@ -112,6 +112,10 @@ ORDER BY i.detected_at DESC, e.occurred_at, e.id;
 
 `00_audit_schema.sql`은 신규 또는 현재 스키마에 적용할 SQL입니다. 과거 이력형 스키마를 사용하는 DB는 `schema` 작업으로 먼저 이관합니다. 스키마 변경 시 앱의 초기화 코드와 이 저장소의 SQL 및 ERD를 함께 갱신합니다.
 
+### CCE 조치 이력
+
+워커가 시작할 때 기존 DB에 조치 단계(`stage`), 후속 점검 ID(`recheck_id`), 조치한 항목(`recheck_code`)을 저장할 열을 추가합니다. 조치 결과 저장과 후속 점검 접수는 한 트랜잭션에서 처리합니다. 이전 보고서는 새 점검이 성공한 경우에만 바뀝니다.
+
 ## 중지, 재시작, 백업
 
 ```shell

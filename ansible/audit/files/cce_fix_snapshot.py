@@ -7,8 +7,10 @@ import re
 import shlex
 import subprocess
 import sys
+import tarfile
+import time
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 PIN = Path(__file__).with_name("cce_unix_revision.txt")
 DBMS_PIN = Path(__file__).with_name("cce_dbms_revision.txt")
@@ -354,6 +356,21 @@ def validate_result(data, code, operation, rc):
     return data
 
 
+def await_approval(path, result):
+    """워커가 대상 등록과 승인된 계획을 다시 대조할 때까지 실제 적용을 막는다."""
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(result), encoding="utf-8")
+    temporary.replace(path)
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        if path.with_suffix(".approved").is_file():
+            return
+        if path.with_suffix(".rejected").is_file():
+            break
+        time.sleep(0.05)
+    raise ValueError("계획 재확인에 실패해 변경하지 않았습니다.")
+
+
 def main():
     parser = argparse.ArgumentParser()
     tasks = parser.add_subparsers(dest="action", required=True)
@@ -368,21 +385,43 @@ def main():
     select.add_argument("code")
     select.add_argument("destination", type=Path)
     select.add_argument("--repo", type=Path)
+    select.add_argument("--prepare", action="store_true")
     tasks.add_parser("arguments")
     result = tasks.add_parser("result")
     result.add_argument("code")
     result.add_argument("operation")
     result.add_argument("rc", type=int)
+    result.add_argument("--guard", type=Path)
+    result.add_argument("--save", type=Path)
     args = parser.parse_args()
     try:
         if args.action == "index":
             value = index(args.repo, args.sha, args.dbms, args.web)
         elif args.action == "stage":
             value = stage(args.repo, args.sha, args.code, args.destination)
+            if args.prepare:
+                request = {**json.load(sys.stdin), "metadata": value, "code": args.code}
+                # 미리보기와 적용 인수를 각각 검증한다. 적용 동의 옵션은 미리보기에 전달하지 않는다.
+                value = {"execute": arguments(request)}
+                if request["operation"] == "apply":
+                    value["preview"] = arguments({**request, "operation": "dry-run", "consent": {}})
+                # 네트워크 왕복을 줄이기 위해 검증된 파일만 한 번에 보낸다.
+                with tarfile.open(args.destination / "bundle.tar.gz", "w:gz") as bundle:
+                    for name in ("check", "fix"):
+                        bundle.add(args.destination / name, arcname=name)
         elif args.action == "arguments":
             value = arguments(json.load(sys.stdin))
         else:
             value = validate_result(json.load(sys.stdin), args.code, args.operation, args.rc)
+            if args.guard:
+                if args.operation != "dry-run" or args.rc:
+                    raise ValueError("재확인 결과가 유효하지 않습니다.")
+                await_approval(args.guard, value)
+            if args.save:
+                # 검증을 통과한 결과만 한 번에 게시한다. 실패한 조치의 복구 정보도 보존한다.
+                with NamedTemporaryFile("w", encoding="utf-8", dir=args.save.parent, delete=False) as output:
+                    json.dump(value, output, ensure_ascii=False)
+                Path(output.name).replace(args.save)
     except (IndexError, KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError) as exc:
         parser.exit(2, f"{exc}\n")
     print(json.dumps(value, ensure_ascii=False))

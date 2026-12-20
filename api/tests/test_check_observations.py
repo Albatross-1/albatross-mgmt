@@ -234,6 +234,8 @@ class WorkerLogTests(TestCase):
     class Store:
         def __init__(self, run):
             self.run, self.finished = run, None
+            self.fixes = Mock()
+            self.fixes.claim.return_value = None
 
         def claim(self):
             return (self.run, "fingerprint")

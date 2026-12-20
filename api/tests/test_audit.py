@@ -18,7 +18,8 @@ from psycopg.types.json import Jsonb
 from app.audit_models import AuditProgress, FindingGuide, FixDescription, FixResult, NodeSettings, Observation
 from app.audit_runner import CCE_FILES, KISA_FILES, AuditUnavailable
 from app.audit_source import REPOSITORIES
-from app.audit_store import AuditStore
+from app.audit_store import AuditStore, PendingRun
+from app.audit_fixes import StaleFix
 from app.audit_worker import process_one
 from app.main import app
 from tests import isolate_management_endpoint
@@ -584,6 +585,102 @@ class AuditIntegrationTests(TestCase):
         self.assertEqual(self.client.get(f"{API}/runs").json(), [])
         self.assertEqual(self.client.get(f"{API}/runs/{new}").status_code, 404)
         self.assertIsNone(self.store.current_detail(REPLACEMENT, NodeSettings.model_validate({**NODE_SETTINGS, "address": "192.0.2.12"})))
+
+
+    def test_recheck_keeps_other_findings_and_locks_the_node(self):
+        self.ready_catalog()
+        self.queue_scan()
+        self.finish_scan(observation())
+        node = NodeSettings.model_validate(NODE_SETTINGS)
+        prior = self.store.current_detail(NODE, node)
+        fix = self.store.fixes
+        code = "WEB-16"
+        first = fix.queue(NODE, node, prior.revision, code, "preview", source_id=prior.id)
+        self.assertEqual(first.queue_position, 1)
+        preview = FixResult(code=code, contract_version=2, operation="dry-run", outcome="planned",
+                            changed=False, backup_id=None, rollback="not_requested", plan=["hide version"],
+                            message="", before={"status": "fail", "evidence": "version"}, after=None)
+        fix.finish(fix.claim(), preview)
+        job = fix.queue(NODE, node, prior.revision, code, "apply", source_id=prior.id, job_id=first.id)
+        self.assertEqual(job.queue_position, 1)
+        other = node.model_copy(update={"name": "다른 서버"})
+        second = self.store.enqueue({REPLACEMENT: other}, prior.revision)[0]
+        self.assertEqual(second.queue_position, 2)
+
+        def apply(*args, on_confirm, **kwargs):
+            self.assertEqual(fix.get(NODE, node.fingerprint(), code).stage, "verifying")
+            on_confirm(preview)
+            self.assertEqual(fix.get(NODE, node.fingerprint(), code).stage, "applying")
+            return preview.model_copy(update={"operation": "apply", "outcome": "applied", "changed": True,
+                                              "backup_id": "20261211T000000Z.aA012345"})
+
+        with patch("app.audit_worker.supports_guard", return_value=True), \
+                patch("app.audit_worker.collect_unix_fix", side_effect=apply) as execute:
+            self.assertTrue(process_one(self.store))
+            self.assertEqual(execute.call_count, 1)
+        queued = fix.get(NODE, node.fingerprint(), code)
+        self.assertEqual((queued.recheck_state, queued.queue_position), ("queued", 1))
+        with self.assertRaises(PendingRun):
+            self.store.enqueue({NODE: node}, prior.revision)
+        with self.assertRaises(StaleFix):
+            fix.queue(NODE, node, prior.revision, code, "rollback", job_id=first.id)
+        run = self.finish_scan(observation("nginx", nginx_passes=True))
+        self.assertEqual((run.recheck_code, run.id), (code, queued.recheck_id))
+        self.assertEqual(fix.get(NODE, node.fingerprint(), code).recheck_state, "succeeded")
+        report = self.store.current_detail(NODE, node)
+        rows = {item.code: item for item in report.report.findings}
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(rows[code].status, "pass")
+        self.assertEqual(rows["WEB-04"].checked_at, prior.finished_at)
+        self.assertEqual(rows["linux.auditd.service"].checked_at, prior.finished_at)
+
+        # 후속 보고서에서 대상 항목이 빠지면 이전 증거를 그대로 남기고 실패를 알린다.
+        fix.queue(NODE, node, prior.revision, code, "rollback", job_id=first.id)
+        fix.finish(fix.claim(), preview.model_copy(update={"operation": "rollback", "rollback": "restored"}))
+        self.finish_scan(observation("linux"))
+        self.assertEqual(fix.get(NODE, node.fingerprint(), code).recheck_state, "failed")
+        self.assertEqual(self.store.current_detail(NODE, node).id, report.id)
+
+    def test_changed_plan_never_reaches_apply(self):
+        self.ready_catalog()
+        self.queue_scan()
+        self.finish_scan(observation())
+        node = NodeSettings.model_validate(NODE_SETTINGS)
+        prior = self.store.current_detail(NODE, node)
+        fix = self.store.fixes
+        code = "WEB-16"
+        approved = FixResult(code=code, contract_version=2, operation="dry-run", outcome="planned",
+                             changed=False, backup_id=None, rollback="not_requested", plan=["hide version"],
+                             message="", before={"status": "fail", "evidence": "version"}, after=None)
+        for difference in ({"plan": ["other"]}, {"consent_required": True}, {"code": "WEB-04"}):
+            first = fix.queue(NODE, node, prior.revision, code, "preview", source_id=prior.id)
+            fix.finish(fix.claim(), approved)
+            fix.queue(NODE, node, prior.revision, code, "apply", source_id=prior.id, job_id=first.id)
+
+            def simulate(*args, on_confirm, **kwargs):
+                on_confirm(approved.model_copy(update=difference))
+                self.fail("승인이 바뀌었는데도 적용했습니다.")
+
+            with patch("app.audit_worker.supports_guard", return_value=True), \
+                    patch("app.audit_worker.collect_unix_fix", side_effect=simulate):
+                self.assertTrue(process_one(self.store))
+            failed = fix.get(NODE, node.fingerprint(), code)
+            self.assertEqual(failed.state, "failed")
+            self.assertIn("미리보기", failed.error)
+            self.assertIsNone(failed.recheck_id)
+
+    def test_parallel_claims_are_unique(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        targets = {f"i-{index:017d}": NodeSettings.model_validate(NODE_SETTINGS)
+                   for index in range(1, 4)}
+        queued = self.store.enqueue(targets, self.revision)
+        with ThreadPoolExecutor(max_workers=6) as workers:
+            results = list(workers.map(lambda _: self.store.claim(), range(6)))
+        ids = [row[0].id for row in results if row]
+        self.assertCountEqual(ids, [job.id for job in queued])
+        with self.assertRaises(PendingRun):
+            self.store.enqueue(targets, self.revision)
 
     def test_old_history_migrates_to_one_current_snapshot(self):
         first_id, second_id = uuid4(), uuid4()

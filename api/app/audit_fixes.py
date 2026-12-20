@@ -5,6 +5,7 @@ from uuid import uuid4  # uuid에서 uuid4를 가져온다
 
 from psycopg.types.json import Jsonb  # psycopg.types.json에서 Jsonb를 가져온다
 
+from .audit_queue import queue_positions
 from .audit_models import AuditRun, FixJob, is_dbms  # audit_models에서 AuditRun 등 3개 이름을 가져온다
 
 # 본문 1행 · Unix 조치에 원문 줄바꿈을 유지한다
@@ -49,11 +50,13 @@ CREATE TABLE IF NOT EXISTS albatross_audit_fix (
     error text,
     UNIQUE (node_id, code)
 );
+ALTER TABLE albatross_audit_fix ADD COLUMN IF NOT EXISTS stage text;
+ALTER TABLE albatross_audit_fix ADD COLUMN IF NOT EXISTS recheck_id uuid;
 CREATE UNIQUE INDEX IF NOT EXISTS albatross_audit_fix_one_pending
     ON albatross_audit_fix (node_id) WHERE state IN ('queued', 'running');
 """  # Unix 조치 본문을 구분한다
 
-FIX_COLUMNS = "id, source_id, node_id, revision, code, operation, state, preview, result, backup_id, error"  # Unix 조치의 조치 열 목록을 정한다
+FIX_COLUMNS = "id, source_id, node_id, revision, code, operation, state, preview, result, backup_id, error, stage, recheck_id"  # Unix 조치의 조치 열 목록을 정한다
 
 
 class StaleFix(Exception):  # Unix 조치 관련 데이터와 동작을 StaleFix 클래스에 모은다
@@ -80,9 +83,16 @@ class FixStore:  # Unix 조치 관련 데이터와 동작을 FixStore 클래스�
         # 조치 기록은 화면을 마지막으로 연 사용자의 브랜치와 무관하게 조회한다.
         with self.connect() as conn:
             row = conn.execute(f"""
-                SELECT {FIX_COLUMNS} FROM albatross_audit_fix
+                SELECT {FIX_COLUMNS},
+                       (SELECT r.state FROM albatross_audit_run r WHERE r.id = recheck_id
+                          AND r.node_id = albatross_audit_fix.node_id
+                          AND r.enrollment_hash = albatross_audit_fix.enrollment_hash) AS recheck_state
+                FROM albatross_audit_fix
                 WHERE node_id=%s AND enrollment_hash=%s AND code=%s
             """, (node_id, fingerprint, code)).fetchone()
+            if row and (row["state"] == "queued" or row["recheck_state"] == "queued"):
+                pending_id = row["recheck_id"] or row["id"]
+                row["queue_position"] = queue_positions(conn, [pending_id]).get(pending_id)
         return FixJob.model_validate(row) if row else None
 
     def queue(self, node_id, node, revision, code, operation, *, source_id=None, job_id=None, consent=False):  # 노드 ID, 노드를 받아 Unix 조치의 queue 작업을 처리한다
@@ -134,7 +144,7 @@ class FixStore:  # Unix 조치 관련 데이터와 동작을 FixStore 클래스�
                     ON CONFLICT (node_id, code) DO UPDATE SET id=excluded.id, source_id=excluded.source_id,
                         node_name=excluded.node_name, enrollment_hash=excluded.enrollment_hash,
                         revision=excluded.revision, operation='preview', state='queued', consent=false,
-                        preview=NULL, result=NULL, backup_id=NULL, error=NULL, requested_at=now(), started_at=NULL
+                        stage=NULL, recheck_id=NULL, preview=NULL, result=NULL, backup_id=NULL, error=NULL, requested_at=now(), started_at=NULL
                     RETURNING {FIX_COLUMNS}
                 """, (uuid4(), source_id, node_id, node.name, fingerprint, revision, code)).fetchone()  # 원본 ID, 노드 ID, 노드를 Unix 조치 본문에 포함한다
             else:  # Unix 조치에서 앞 조건에 해당하지 않는 경우를 처리한다
@@ -151,10 +161,11 @@ class FixStore:  # Unix 조치 관련 데이터와 동작을 FixStore 클래스�
                 # 본문 2행 · albatross_audit_fix 갱신할 행을 지정한다
                 # 본문 3행 · 요청 시각, 시작 시각, 오류를 Unix 조치 본문에 포함한다
                 row = conn.execute(f"""
-                    UPDATE albatross_audit_fix SET state='queued', operation=%s, consent=%s,
+                    UPDATE albatross_audit_fix SET state='queued', stage=NULL, recheck_id=NULL, operation=%s, consent=%s,
                         requested_at=now(), started_at=NULL, error=NULL WHERE id=%s RETURNING {FIX_COLUMNS}
                 """, (operation, consent, job_id)).fetchone()  # 작업 ID를 Unix 조치 본문에 포함한다
-        return FixJob.model_validate(row)  # model_validate 호출 결과를 반환한다
+            row["queue_position"] = queue_positions(conn, [row["id"]]).get(row["id"])
+        return FixJob.model_validate(row)
 
     def claim(self):  # Unix 조치에서 워커가 처리할 대기 작업을 가져온다
         with self.connect() as conn:  # Unix 조치 처리 후 자원을 정리할 수 있게 범위를 정한다
@@ -162,7 +173,7 @@ class FixStore:  # Unix 조치 관련 데이터와 동작을 FixStore 클래스�
             # 본문 2행 · albatross_audit_fix 갱신할 행을 지정한다
             # 본문 3행 · 상태, 시작 시각 조건에 맞는 행을 가려낸다
             conn.execute("""
-                UPDATE albatross_audit_fix SET state='failed', error='조치 작업이 중단되었습니다. 대상 상태를 확인하세요.'
+                UPDATE albatross_audit_fix SET state='failed', stage=NULL, error='조치 작업이 중단되었습니다. 대상 상태를 확인하세요.'
                 WHERE state='running' AND started_at < now() - %s
             """, (timedelta(minutes=16),))  # 분을 Unix 조치 본문에 포함한다
             # 본문 1행 · Unix 조치 쿼리에 열이나 매개변수를 연결한다
@@ -171,11 +182,20 @@ class FixStore:  # Unix 조치 관련 데이터와 동작을 FixStore 클래스�
             # 본문 4행 · Unix 조치에서 조회 결과의 정렬 순서를 정한다
             # 본문 5행 · Unix 조치 쿼리에 열이나 매개변수를 연결한다
             return conn.execute("""
-                UPDATE albatross_audit_fix SET state='running', started_at=now() WHERE id=(
+                UPDATE albatross_audit_fix SET state='running', started_at=now(),
+                    stage=CASE WHEN operation='apply' THEN 'verifying' ELSE operation END WHERE id=(
                     SELECT id FROM albatross_audit_fix WHERE state='queued'
                     ORDER BY requested_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
                 ) RETURNING *
             """).fetchone()  # Unix 조치 쿼리에 열이나 매개변수를 연결한다
+
+    def mark_applying(self, job):
+        with self.connect() as conn:
+            return conn.execute("""
+                UPDATE albatross_audit_fix SET stage='applying'
+                WHERE id=%s AND state='running' AND operation='apply' AND stage='verifying'
+                  AND started_at=%s
+            """, (job["id"], job["started_at"])).rowcount == 1
 
     def finish(self, job, result=None, error=None):  # 작업, 결과를 받아 Unix 조치의 finish 작업을 처리한다
         operation = job["operation"]  # 지정한 위치에서 operation을 읽는다
@@ -187,14 +207,23 @@ class FixStore:  # Unix 조치 관련 데이터와 동작을 FixStore 클래스�
             backup = None  # 백업 값이 아직 없음을 나타낸다
         data = Jsonb(result.model_dump(mode="json")) if result is not None else None  # 데이터 값을 결정할 조건을 비교한다
         field = "preview" if operation == "preview" else "result"  # field 값을 결정할 조건을 비교한다
-        with self.connect() as conn:  # Unix 조치 처리 후 자원을 정리할 수 있게 범위를 정한다
-            # 본문 1행 · Unix 조치 쿼리에 열이나 매개변수를 연결한다
-            # 본문 2행 · albatross_audit_fix 갱신할 행을 지정한다
-            # 본문 3행 · ID, 상태 조건에 맞는 행을 가려낸다
-            conn.execute(f"""
-                UPDATE albatross_audit_fix SET state=%s, {field}=%s, backup_id=%s, error=%s
-                WHERE id=%s AND state='running'
-            """, (state, data, backup, error, job["id"]))  # 상태, 데이터, 백업을 Unix 조치 본문에 포함한다
+        # 조치와 후속 점검 사이에 다른 요청이 끼어들지 않도록 한 트랜잭션으로 넘긴다.
+        recheck_id = uuid4() if state == "succeeded" else None
+        with self.connect() as conn:
+            conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 42))", (job["node_id"],))
+            saved = conn.execute(f"""
+                UPDATE albatross_audit_fix SET state=%s, {field}=%s, backup_id=%s, error=%s,
+                    stage=NULL, recheck_id=%s
+                WHERE id=%s AND state='running' AND started_at=%s
+            """, (state, data, backup, error, recheck_id, job["id"], job["started_at"]))
+            if saved.rowcount and recheck_id:
+                conn.execute("""
+                    INSERT INTO albatross_audit_run
+                        (id, node_id, node_name, enrollment_hash, revision, audit_scope, recheck_code, kind, state)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,'scan','queued')
+                """, (recheck_id, job["node_id"], job["node_name"], job["enrollment_hash"],
+                      job["revision"], self.audit_run(job).audit_scope, job["code"]))
+                conn.execute("DELETE FROM albatross_audit_run WHERE node_id=%s AND state='failed'", (job["node_id"],))
 
     @staticmethod  # 객체 상태를 참조하지 않고 호출할 수 있게 한다
     def audit_run(job):  # 작업을 받아 Unix 조치의 audit_run 작업을 처리한다

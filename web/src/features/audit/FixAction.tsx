@@ -5,7 +5,7 @@ import type { FixDescription, FixJob } from './auditApi' /* auditApi에서 타�
 import { FixConsent, FixOperationDialog, FixStatus } from './FixOperationDialog' /* 조치 요청에 필요한 FixOperationDialog 모듈을 불러온다 */
 import type { Tone } from '../../components/visuals' /* visuals에서 타입 정보만 가져온다 */
 import { startPolling } from '../../observations/polling' /* 조치 요청에 필요한 polling 모듈을 불러온다 */
-import { fixNeedsConsent, fixNodeNotice, fixOutcomeNotice } from './fixPresentation.ts' /* 조치 요청에 필요한 fixPresentation.ts 모듈을 불러온다 */
+import { fixPending as isPending, fixProgress, fixNeedsConsent, fixNodeNotice, fixOutcomeNotice } from './fixPresentation.ts' /* 조치 요청에 필요한 fixPresentation.ts 모듈을 불러온다 */
 import type { ReportRow } from '../reports/reportDocument' /* reportDocument에서 타입 정보만 가져온다 */
 
 const commandLabels = { apply: '적용 명령', rollback: '롤백 명령', reference: '참고 명령', describe: '상세 안내' } /* 조치 요청의 명령 라벨 목록을 정한다 */
@@ -57,9 +57,6 @@ function FixGuide({ fix, candidates }: { fix: FixDescription; candidates?: strin
 } /* FixGuide의 처리 범위를 닫는다 */
 
 const statusLabels = { pass: '양호', fail: '취약', unknown: '확인 필요' } /* 조치 요청의 상태 라벨 목록을 정한다 */
-const progressLabels = { preview: '변경 계획 확인 중', apply: '조치 및 재점검 진행 중', rollback: '롤백 및 재점검 진행 중' } /* 조치 요청의 진행률 라벨 목록을 정한다 */
-const isPending = (job?: FixJob | null) => job?.state === 'queued' || job?.state === 'running' /* 조치 요청에서 사용할 isPending 함수를 정의한다 */
-
 export function FixAction({ row, fix, reportId, nodeName, busy, executable, onRecheck, onReportRefresh }: { /* 조치 요청의 FixAction을 화면에 구성한다 */
   row: ReportRow /* 행 항목에 대응하는 값을 지정한다 */
   fix: FixDescription /* 조치 항목에 대응하는 값을 지정한다 */
@@ -94,7 +91,7 @@ export function FixAction({ row, fix, reportId, nodeName, busy, executable, onRe
         setJob(next) /* 작업을 새 상태로 갱신한다 */
         setReadError(undefined) /* ReadError을 새 상태로 갱신한다 */
         if (isPending(next)) return 1_200 /* isPending 조건에 해당하면 여기서 결과를 반환한다 */
-        if (next?.state === 'succeeded' && next.operation !== 'preview' && isPending(previous) && /* 다음 값이 비교 기준과 일치하는지 확인한다 */
+        if (next?.state === 'succeeded' && next.recheck_state !== 'failed' && next.operation !== 'preview' && isPending(previous) && /* 다음 값이 비교 기준과 일치하는지 확인한다 */
             next.id === previous?.id && next.operation === previous.operation) onReportRefresh(node, reportId) /* 조치 요청 값과 기대값을 비교한다 */
       } catch (failure) { /* 조치 요청에서 처리 중 발생한 오류를 받아 처리한다 */
         if (signal.aborted || submitting.current) return /* 취소된 요청의 응답이 현재 화면을 바꾸지 않도록 확인한다 */
@@ -114,7 +111,9 @@ export function FixAction({ row, fix, reportId, nodeName, busy, executable, onRe
   const mode = manual ? '수동' : needsConsent ? '동의 필요' : '자동' /* 조건에 맞춰 실행 모드를 선택한다 */
   const previewNotice = fixOutcomeNotice(code, preview) /* fixOutcomeNotice 호출 결과를 미리보기 안내 값으로 사용한다 */
   const resultNotice = job?.operation === 'apply' ? fixOutcomeNotice(code, result) : undefined /* 결과 안내 값을 결정할 조건을 비교한다 */
-  const failure = submitError ?? job?.error /* 조치 요청의 실패를 정한다 */
+  const recheckFailed = job?.recheck_state === 'failed'
+  const failure = submitError ?? job?.error ?? (recheckFailed
+    ? '재점검에 실패해 이전 보고서를 유지했습니다. 같은 범위를 다시 점검하세요.' : undefined) /* 조치 요청의 실패를 정한다 */
   const complete = !progress && !submitError && job?.state === 'succeeded' /* complete 값을 결정할 조건을 비교한다 */
   const disabled = busy || Boolean(progress) /* 비활성 상태 값을 결정할 조건을 비교한다 */
 
@@ -132,7 +131,7 @@ export function FixAction({ row, fix, reportId, nodeName, busy, executable, onRe
         : { job_id: job?.id, source_id: reportId, consent: operation === 'apply' && accepted }) /* 조치 요청 조건이 거짓일 때 사용할 값을 정한다 */
       previousJob.current = next /* 조치 요청의 previousJob.current을 정한다 */
       setJob(next) /* 작업을 새 상태로 갱신한다 */
-      if (next.state === 'succeeded' && next.operation !== 'preview') onReportRefresh(node, reportId) /* next.state 값이 비교 기준과 일치하는지 확인한다 */
+      if (next.state === 'succeeded' && !isPending(next) && next.recheck_state !== 'failed' && next.operation !== 'preview') onReportRefresh(node, reportId) /* next.state 값이 비교 기준과 일치하는지 확인한다 */
     } catch (failure) { /* 조치 요청에서 처리 중 발생한 오류를 받아 처리한다 */
       setSubmitError(failure instanceof Error ? failure.message : '조치 요청에 실패했습니다.') /* SubmitError을 새 상태로 갱신한다 */
     } finally { /* 조치 요청 성공 여부와 관계없이 마무리한다 */
@@ -154,9 +153,9 @@ export function FixAction({ row, fix, reportId, nodeName, busy, executable, onRe
   const review = !progress && (rollbackReview || Boolean(preview)) /* 검토 값을 결정할 조건을 비교한다 */
   const doneLabel = job?.operation === 'rollback' ? '롤백 완료' /* doneLabel 값을 결정할 조건을 비교한다 */
     : resultNotice?.label ?? (result?.outcome === 'no_change' ? '변경 없음' : result?.outcome === 'planned' ? '추가 조치 필요' : '조치 완료') /* 조치 요청 조건이 거짓일 때 사용할 값을 정한다 */
-  const pendingLabel = readError ? '조치 상태 다시 확인 중' : job?.state === 'queued' && !action ? '요청 접수 · 실행 대기' : progress && progressLabels[progress] /* 대기 중인 라벨 값을 결정할 조건을 비교한다 */
+  const pendingLabel = readError ? '조치 상태 다시 확인 중' : action ? '요청 전송 중' : fixProgress(job)
   const status: { label: string; tone: Tone; spinning?: boolean } | undefined = pendingLabel ? { label: pendingLabel, tone: 'blue', spinning: !readError } /* 조건에 맞춰 상태를 선택한다 */
-    : failure ? { label: '조치 실패', tone: 'bad' } /* 조치 요청 조건이 거짓일 때 사용할 값을 정한다 */
+    : failure ? { label: recheckFailed ? doneLabel + ' · 재점검 실패' : '조치 실패', tone: 'bad' } /* 조치 요청 조건이 거짓일 때 사용할 값을 정한다 */
       : complete ? { label: doneLabel, tone: resultNotice || result?.outcome === 'planned' ? 'muted' : 'good' } /* 조치 요청 조건이 거짓일 때 사용할 값을 정한다 */
         : undefined /* 조치 요청 조건이 거짓일 때 사용할 값을 정한다 */
   return <section className="web16-action" aria-label={`${code} 조치`}>{/* 조치 요청 구역을 배치한다 */}
@@ -205,7 +204,7 @@ export function FixAction({ row, fix, reportId, nodeName, busy, executable, onRe
           {actionable && needsConsent && <FixConsent accepted={accepted} onChange={setAccepted} />}{/* 표시 조건에 맞는 조치 요청 내용만 렌더링한다 */}
         </>}{/* 조치 요청에서 여러 요소를 추가 태그 없이 묶는다 */}
         {result && !progress && <div className="web16-plan">{/* 표시 조건에 맞는 조치 요청 내용만 렌더링한다 */}
-          <h3>재점검 결과</h3>{/* ‘재점검 결과’ 항목 제목을 표시한다 */}
+          <h3>{job?.operation === 'rollback' ? '롤백 결과' : '조치 결과'}</h3>{/* ‘재점검 결과’ 항목 제목을 표시한다 */}
           {resultNotice && <p>{resultNotice.message}</p>}{/* 표시 조건에 맞는 조치 요청 내용만 렌더링한다 */}
           {result.after && <p><strong>{statusLabels[result.after.status]}</strong> · {result.after.evidence}</p>}{/* 표시 조건에 맞는 조치 요청 내용만 렌더링한다 */}
           {result.message && <p className="fix-message-lines">{result.message}</p>}{/* 표시 조건에 맞는 조치 요청 내용만 렌더링한다 */}
