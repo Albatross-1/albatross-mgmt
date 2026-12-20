@@ -53,7 +53,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS albatross_audit_fix_one_pending
     ON albatross_audit_fix (node_id) WHERE state IN ('queued', 'running');
 """  # Unix 조치 본문을 구분한다
 
-FIX_COLUMNS = "id, source_id, node_id, code, operation, state, preview, result, backup_id, error"  # Unix 조치의 조치 열 목록을 정한다
+FIX_COLUMNS = "id, source_id, node_id, revision, code, operation, state, preview, result, backup_id, error"  # Unix 조치의 조치 열 목록을 정한다
 
 
 class StaleFix(Exception):  # Unix 조치 관련 데이터와 동작을 StaleFix 클래스에 모은다
@@ -76,16 +76,14 @@ class FixStore:  # Unix 조치 관련 데이터와 동작을 FixStore 클래스�
     def __init__(self, connect):  # Unix 조치 객체의 초기 상태와 사용할 자원을 설정한다
         self.connect = connect  # Unix 조치의 connect을 정한다
 
-    def get(self, node_id, fingerprint, revision, code):  # Unix 조치에서 지정한 키에 해당하는 항목을 읽는다
-        with self.connect() as conn:  # Unix 조치 처리 후 자원을 정리할 수 있게 범위를 정한다
-            # 본문 1행 · 행을 Unix 조치 본문에 포함한다
-            # 본문 2행 · Unix 조치에 필요한 열과 조회 대상을 정한다
-            # 본문 3행 · 노드 ID, enrollment_hash, 리비전 조건에 맞는 행을 가려낸다
+    def get(self, node_id, fingerprint, code):
+        # 조치 기록은 화면을 마지막으로 연 사용자의 브랜치와 무관하게 조회한다.
+        with self.connect() as conn:
             row = conn.execute(f"""
                 SELECT {FIX_COLUMNS} FROM albatross_audit_fix
-                WHERE node_id=%s AND enrollment_hash=%s AND revision=%s AND code=%s
-            """, (node_id, fingerprint, revision, code)).fetchone()  # 노드 ID, 지문, 리비전을 Unix 조치 본문에 포함한다
-        return FixJob.model_validate(row) if row else None  # model_validate 호출 결과를 반환한다
+                WHERE node_id=%s AND enrollment_hash=%s AND code=%s
+            """, (node_id, fingerprint, code)).fetchone()
+        return FixJob.model_validate(row) if row else None
 
     def queue(self, node_id, node, revision, code, operation, *, source_id=None, job_id=None, consent=False):  # 노드 ID, 노드를 받아 Unix 조치의 queue 작업을 처리한다
         fingerprint = node.fingerprint()  # fingerprint 호출 결과를 지문 값으로 사용한다

@@ -8,7 +8,7 @@ from pathlib import Path
 from subprocess import CompletedProcess
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from app.audit_models import (AuditDetail, AuditSsmRoute, AuditTarget, CurrentObservation, Finding, NodeSettings,
@@ -252,7 +252,7 @@ class WorkerLogTests(TestCase):
                                        "state": "running", "requested_at": datetime.now(UTC), "started_at": None,
                                        "finished_at": None, "error": None})
         store = self.Store(run)
-        with (patch.object(audit_worker, "registered_target", return_value=(None, NodeSettings(
+        with (patch.object(audit_worker, "registered_target", return_value=(Mock(repository_revisions=lambda: {"dbms": "d" * 40}), NodeSettings(
                   name="db-1", address="10.0.1.5", ssh_user="ec2-user", ssh_port=22))),
               patch("app.audit_runner.run_playbook", return_value=playbook_output),
               self.assertLogs(level=logging.DEBUG) as logs):
@@ -272,5 +272,6 @@ class WorkerLogTests(TestCase):
     def test_saved_report_has_secrets_hidden(self):
         (report, error), logs = self.process(self.leaky_report(LEAKY["observations"]))
         self.assertIsNone(error)
+        self.assertEqual(report.source_revisions, {"dbms": "d" * 40})
         self.assertEqual(report.dbms_role, "writer")
         assert_no_secret(self, f"{report.model_dump_json()}\n{logs}")

@@ -116,7 +116,9 @@ export type AuditRun = { /* 점검 API에서 사용할 AuditRun 타입을 정의
   progress?: { stage: 'discovering' | 'staging' | 'checking' | 'collecting'; scopes: CceScope[]; codes: string[]; platform?: string | null } | null /* 진행률 항목에 대응하는 값을 지정한다 */
 } /* AuditRun의 처리 범위를 닫는다 */
 export type AuditDetail = AuditRun & { /* 점검 API에서 사용할 AuditDetail 타입을 정의한다 */
+  snapshot_available?: boolean | null
   report: { /* 보고서 항목에 대응하는 값을 지정한다 */
+    source_revisions?: Partial<Record<CceRepository['id'], string>>
     platform: { label: string }; address?: string | null; services: { name: string; unit: string }[]; findings: Finding[] /* platform 항목에 대응하는 값을 지정한다 */
     dbms_role?: DbmsRole | null /* DBMS 역할 항목에 대응하는 값을 지정한다 */
   } | null /* AuditDetail의 처리 단계를 마친다 */
@@ -165,12 +167,12 @@ export const syncCatalog = (source?: { repository: CceRepository['id']; branch: 
   post<Catalog>('/catalog/sync', source ?? {}, signal) /* post을 syncCatalog 처리에 사용한다 */
 export const getAuditRuns = (signal: AbortSignal) => auditRequest<AuditRun[]>('/runs', { signal }) /* 점검 API에서 사용할 getAuditRuns 함수를 정의한다 */
 
-export function scanRequest(scope: ScanScope, active: () => boolean) { /* 범위, 활성을 받아 점검 API의 scanRequest 작업을 처리한다 */
+export function scanRequest(scope: ScanScope, active: () => boolean, revision: string) { /* 범위, 활성을 받아 점검 API의 scanRequest 작업을 처리한다 */
   const path = scopedApi('/api/audit/runs') /* scopedApi 호출 결과를 경로 값으로 사용한다 */
   return (nodeIds: string[]) => { /* 점검 API 처리 결과를 호출부에 반환한다 */
     if (!active() || path !== scopedApi('/api/audit/runs')) throw new Error('선택한 VPC가 변경됐습니다.') /* 활성 값이 비교 기준과 일치하는지 확인한다 */
     return requestJson<AuditRun[]>(path, '점검 API에 연결하지 못했습니다.', jsonPost({ /* 점검 API 처리 결과를 호출부에 반환한다 */
-      node_ids: nodeIds, ...(scope === 'auto' ? {} : { audit_scope: scope }), /* 노드 ID 목록 항목에 대응하는 값을 지정한다 */
+      node_ids: nodeIds, revision, ...(scope === 'auto' ? {} : { audit_scope: scope }), /* 노드 ID 목록 항목에 대응하는 값을 지정한다 */
     })) /* scanRequest의 처리 범위를 닫는다 */
   } /* scanRequest의 처리 범위를 닫는다 */
 } /* scanRequest의 처리 범위를 닫는다 */
@@ -190,12 +192,12 @@ export function useAuditCatalog(active: boolean, syncOnEntry = false, scope?: st
   const [request, setRequest] = useState(0) /* 요청을 화면 상태로 두고 갱신 함수를 받는다 */
   const [syncing, setSyncing] = useState(false) /* syncing을 화면 상태로 두고 갱신 함수를 받는다 */
   const [syncError, setSyncError] = useState<string>() /* syncError을 화면 상태로 두고 갱신 함수를 받는다 */
-  const attemptedSync = useRef(false) /* 렌더링 사이에 attemptedSync를 보관할 참조를 만든다 */
+  const syncedRequest = useRef<number | undefined>(undefined) /* 렌더링 사이에 attemptedSync를 보관할 참조를 만든다 */
   const catalogVersion = useRef(0) /* 렌더링 사이에 카탈로그 버전을 보관할 참조를 만든다 */
 
   useEffect(() => { /* 점검 API 상태와 외부 동작을 동기화한다 */
     if (!active) { /* 활성 조건이 성립하지 않는 경우를 처리한다 */
-      attemptedSync.current = false /* attemptedSync.current을 거짓으로 설정한다 */
+      syncedRequest.current = undefined /* attemptedSync.current을 거짓으로 설정한다 */
       setState({}) /* 상태를 새 상태로 갱신한다 */
       setSyncing(false) /* Syncing을 새 상태로 갱신한다 */
       setSyncError(undefined) /* SyncError을 새 상태로 갱신한다 */
@@ -215,12 +217,14 @@ export function useAuditCatalog(active: boolean, syncOnEntry = false, scope?: st
       try { /* 점검 API 작업 중 발생할 예외를 이 범위에서 처리한다 */
         let catalog = await getCatalog(controller.signal) /* 비동기 작업을 마친 뒤 카탈로그를 받는다 */
         if (obsolete()) return /* obsolete 조건에 따라 점검 API 처리를 나눈다 */
-        if (syncOnEntry && !attemptedSync.current && catalog.repositories?.length) { /* syncOnEntry 조건에 따라 점검 API 처리를 나눈다 */
+        if (syncOnEntry && syncedRequest.current !== request && catalog.repositories?.length) { /* syncOnEntry 조건에 따라 점검 API 처리를 나눈다 */
           setState({ catalog }) /* 상태를 새 상태로 갱신한다 */
-          attemptedSync.current = true /* attemptedSync.current을 참으로 설정한다 */
+          setSyncError(undefined)
           setSyncing(true) /* Syncing을 새 상태로 갱신한다 */
           try { /* 점검 API 작업 중 발생할 예외를 이 범위에서 처리한다 */
             catalog = await syncCatalog(undefined, controller.signal) /* 비동기 작업을 마친 뒤 카탈로그를 받는다 */
+            // 취소된 요청은 완료로 기록하지 않아 화면을 다시 열었을 때 최신 버전을 확인한다.
+            if (!obsolete()) syncedRequest.current = request
           } catch (error) { /* 점검 API에서 처리 중 발생한 오류를 받아 처리한다 */
             if (!obsolete()) { /* obsolete 조건이 성립하지 않는 경우를 처리한다 */
               setSyncError(error instanceof Error ? error.message : 'CCE main 브랜치를 동기화하지 못했습니다.') /* SyncError을 새 상태로 갱신한다 */
@@ -234,6 +238,7 @@ export function useAuditCatalog(active: boolean, syncOnEntry = false, scope?: st
         if (!obsolete()) setState({ catalog }) /* obsolete 조건이 성립하지 않는 경우를 처리한다 */
       } catch (error) { /* 점검 API에서 처리 중 발생한 오류를 받아 처리한다 */
         if (!obsolete()) { /* obsolete 조건이 성립하지 않는 경우를 처리한다 */
+          setSyncing(false)
           setState({ error: error instanceof Error ? error.message : '점검 설정을 조회하지 못했습니다.' }) /* 상태를 새 상태로 갱신한다 */
           timer = window.setTimeout(load, idleRefreshMs) /* 타이머 타이머로 다음 처리를 예약한다 */
         } /* load의 처리 범위를 닫는다 */
@@ -255,6 +260,7 @@ export function useAuditCatalog(active: boolean, syncOnEntry = false, scope?: st
         setSyncing(false) /* Syncing을 새 상태로 갱신한다 */
         return /* 점검 API 처리를 여기서 끝낸다 */
       } /* useAuditCatalog의 처리 범위를 닫는다 */
+      if (syncOnEntry && state.catalog?.repositories?.length) setSyncing(true)
       setRequest((previous) => previous + 1) /* 요청을 새 상태로 갱신한다 */
     }, /* useAuditCatalog의 처리 범위를 닫는다 */
   } /* useAuditCatalog의 처리 범위를 닫는다 */

@@ -216,6 +216,7 @@ class FixResult(BaseModel):  # CCE 결과 형식 요청이나 응답에서 FixRe
 
 
 class FixJob(BaseModel):  # CCE 결과 형식 요청이나 응답에서 FixJob를 검증할 기준을 정한다
+    revision: Revision
     id: UUID  # ID 필드의 자료형을 지정한다
     source_id: UUID  # 원본 ID 필드의 자료형을 지정한다
     node_id: NodeId  # 노드 ID 필드의 자료형을 지정한다
@@ -316,6 +317,7 @@ class Service(BaseModel):  # CCE 결과 형식 요청이나 응답에서 Service
 
 
 class Observation(BaseModel):  # CCE 결과 형식 요청이나 응답에서 Observation을 검증할 기준을 정한다
+    source_revisions: dict[Literal["unix", "web", "dbms"], Revision] = Field(default_factory=dict)
     audit_scope: AuditScope = "auto"  # CCE 결과 형식의 점검 범위를 정한다
     platform: Platform  # platform 필드의 자료형을 지정한다
     services: list[Service] = Field(max_length=100)  # 서비스 목록 필드의 허용값과 기본 동작을 지정한다
@@ -361,10 +363,12 @@ class AuditRun(BaseModel):  # CCE 결과 형식 요청이나 응답에서 AuditR
 
 
 class AuditDetail(AuditRun):  # CCE 결과 형식 관련 데이터와 동작을 AuditDetail 클래스에 모은다
+    snapshot_available: bool | None = None
     report: CurrentObservation | None  # 보고서 필드의 자료형을 지정한다
 
 
 class StartScans(BaseModel):  # CCE 결과 형식 요청이나 응답에서 StartScans을 검증할 기준을 정한다
+    revision: Revision | None = None
     model_config = ConfigDict(extra="forbid")  # 모델에 정의하지 않은 필드를 거부한다
     node_ids: list[NodeId] = Field(min_length=1, max_length=10)  # 노드 ID 목록 필드의 허용값과 기본 동작을 지정한다
     audit_scope: ScanScope = "auto"  # CCE 결과 형식의 점검 범위를 정한다

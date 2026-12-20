@@ -44,6 +44,7 @@ th,td{border:1px solid #d2deee;text-align:left;padding:7px;vertical-align:top;wh
 h1,h2{line-height:1.3}code{overflow-wrap:anywhere}.table{overflow:auto}.table table{min-width:1260px}</style></head>
 <body><h1>${title}</h1><p>${report.demo ? '데모 · ' : ''}${escapeHtml(time)} KST · 최근 점검 범위 ${escapeHtml(report.scope)}</p>
 <p>보고서 <code>${escapeHtml(report.id)}</code> · 점검 버전 <code>${escapeHtml(report.revision)}</code></p>
+${(report.sources ?? []).map(({ name, revision }) => '<p>' + escapeHtml(name) + ' <code>' + escapeHtml(revision) + '</code></p>').join('')}
 <h2>자산목록</h2>${reportTable(assetHeaders, assetRows(report))}
 <h2>종합결과</h2>${reportTable(summaryHeaders, summaryRows(report))}
 <h2>상세결과</h2><div class="table">${reportTable(detailHeaders, detailRows(report))}</div></body></html>`) /* 1행 보고서, ID, HTML을 보고서 내보내기 본문에 포함한다 · 2행 보고서 내보내기 html을 배치한다 · 3행 보고서 내보내기 head를 배치한다 · 4행 보고서 내보내기 style를 배치한다 · 5행 문자열, 왼쪽, 위쪽을 보고서 내보내기 본문에 포함한다 · 6행 한 줄, 높이, 코드를 보고서 내보내기 본문에 포함한다 · 7행 보고서 내보내기 body를 배치한다 · 8행 ‘보고서’ 문단을 표시한다 · 9행 ‘자산목록’ 구역 제목을 표시한다 · 10행 ‘종합결과’ 구역 제목을 표시한다 · ‘상세결과’ 구역 제목을 표시한다 */
@@ -88,6 +89,7 @@ export async function exportReportXlsx(report: ReportDocument) { /* 보고서 �
     ['점검일시 (KST)', new Date(report.createdAt + KST_OFFSET)], /* 신규를 저장할 열을 정의한다 */
     ['최근 점검 범위', report.scope], /* ‘최근 점검 범위’ 문구를 보고서 내보내기에 포함한다 */
     ['점검 버전', report.revision], /* ‘점검 버전’ 문구를 보고서 내보내기에 포함한다 */
+    ...(report.sources ?? []).map(({ name, revision }) => [name, revision]),
     ['환경', report.demo ? '데모' : '운영'], /* ‘환경’ 문구를 보고서 내보내기에 포함한다 */
     ['자산 수', report.assets.length], /* ‘자산 수’ 문구를 보고서 내보내기에 포함한다 */
     ['전체 항목', totals.total], /* ‘전체 항목’ 문구를 보고서 내보내기에 포함한다 */

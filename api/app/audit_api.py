@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, ConfigDict, Field  # pydantic에서 BaseModel 등 3개 이름을 가져온다
 
 from .audit_models import AuditDetail, AuditRun, AuditTarget, CceCheck, FixCode, FixJob, NodeId, NodeSettings, ScanScope, ScopeOption, StartScans, is_dbms  # audit_models에서 AuditDetail 등 12개 이름을 가져온다
-from .audit_runner import FIX_SOURCES, AuditSettings, AuditUnavailable, FixIndexCache, load_settings, missing_baseline, unix_fix_description  # audit_runner에서 FIX_SOURCES 등 7개 이름을 가져온다
+from .audit_runner import AuditSettings, AuditUnavailable, FixIndexCache, load_settings, missing_baseline, unix_fix_description  # 점검 버전과 조치 조건을 확인한다
 from .audit_source import (  # audit_source 모듈에서 CCE 점검 요청에 필요한 이름을 가져온다
     BRANCH_PREFIX, PUBLIC_GIT_OPTIONS, REPOSITORIES, AuditSourceBusy, BranchIndex, BranchSource,  # 브랜치 접두사를 관련 항목에 포함한다
     RepositoryId, RepositorySelection, active_source, discover_branches, external_repositories_enabled, publish_source,  # 저장소 ID를 관련 항목에 포함한다
@@ -140,16 +140,6 @@ def catalog(request: Request, settings: Settings) -> Catalog:  # CCE 점검 요�
 
 def fetch_selection(settings: AuditSettings, repo_id: RepositoryId, branch: str, tip: str,  # CCE 점검 요청에서 선택 정보를 조회한다
                     *, timeout: int) -> RepositorySelection:  # 제한 시간을 fetch_selection 처리에 사용한다
-    approval = settings.fix_approval(repo_id)  # fix_approval 호출 결과를 approval 값으로 사용한다
-    if approval and branch == approval.branch:  # approval 값이 비교 기준과 일치하는지 확인한다
-        pin = approval.revision  # CCE 점검 요청의 pin을 정한다
-        try:  # CCE 점검 요청 작업 중 발생할 예외를 이 범위에서 처리한다
-            settings.git("cat-file", "-e", f"{pin}^{{commit}}")  # CCE 점검 요청에서 git을 호출한다
-        except AuditUnavailable:  # CCE 점검 요청에서 AuditUnavailable를 받아 처리한다
-            settings.git(*PUBLIC_GIT_OPTIONS, "fetch", "--no-tags", "--no-recurse-submodules",  # CCE 점검 요청에서 git을 호출한다
-                         "--no-write-fetch-head", "--", REPOSITORIES[repo_id].remote, pin, timeout=timeout)  # write를 fetch_selection 처리에 사용한다
-        return RepositorySelection(branch=branch, revision=pin)  # RepositorySelection 호출 결과를 반환한다
-    # The advertised object may already be present from an earlier sync, including a main with no checks.
     try:  # CCE 점검 요청 작업 중 발생할 예외를 이 범위에서 처리한다
         settings.git("cat-file", "-e", f"{tip}^{{commit}}")  # CCE 점검 요청에서 git을 호출한다
     except AuditUnavailable:  # CCE 점검 요청에서 AuditUnavailable를 받아 처리한다
@@ -187,8 +177,9 @@ def apply_repository_sync(settings: AuditSettings, indexes: dict[RepositoryId, B
                 continue  # 현재 항목을 건너뛰고 다음 항목을 검사한다
             raise HTTPException(status_code=503, detail=f"{repository.name}의 브랜치를 불러오지 못했습니다.")  # CCE 점검 요청에서 HTTPException을 호출부에 전달한다
         if not (tip := index.revisions.get(branch)):  # tip 조건이 성립하지 않는 경우를 처리한다
-            if automatic:  # 자동 조건에 따라 CCE 점검 요청 처리를 나눈다
-                continue  # 현재 항목을 건너뛰고 다음 항목을 검사한다
+            if automatic:
+                indexes[repo_id] = replace(index, status="unavailable")
+                continue
             raise HTTPException(status_code=422, detail="Git 저장소에서 조회한 브랜치를 선택하세요.")  # CCE 점검 요청에서 HTTPException을 호출부에 전달한다
         if selections.get(repo_id) == RepositorySelection(branch=branch, revision=tip):  # selections.get 값이 비교 기준과 일치하는지 확인한다
             continue  # 현재 항목을 건너뛰고 다음 항목을 검사한다
@@ -207,10 +198,11 @@ def apply_repository_sync(settings: AuditSettings, indexes: dict[RepositoryId, B
             continue  # 현재 항목을 건너뛰고 다음 항목을 검사한다
         selections, candidate = updated, prepared  # selections, 후보를 결과에서 나누어 받는다
 
-    if selections == original:  # selections 값이 비교 기준과 일치하는지 확인한다
-        return candidate  # 후보를 호출부에 반환한다
-    if candidate.revision != current_revision and open_audit_store().has_pending_jobs():  # candidate.revision 값이 비교 기준과 일치하는지 확인한다
-        raise HTTPException(status_code=409, detail="대기 중이거나 실행 중인 CCE 작업이 끝난 뒤 동기화하세요.")  # CCE 점검 요청에서 HTTPException을 호출부에 전달한다
+    if selections == original:
+        if not selections or candidate.repository_revisions():
+            return candidate
+        candidate = with_selections(candidate, selections, fix_indexes)
+    # 대기 중인 작업과 기존 보고서도 이전 버전을 읽을 수 있도록 커밋별 참조를 보관한다.
     for repo_id, selection in selections.items():  # CCE 점검 요청에서 repo_id, selection을 하나씩 처리한다
         if selection != original.get(repo_id):  # 선택 정보 값이 비교 기준과 일치하는지 확인한다
             settings.git("update-ref", f"refs/albatross/audit-repository/{repo_id}/{selection.revision}",  # CCE 점검 요청에서 git을 호출한다
@@ -245,11 +237,6 @@ def sync_catalog(request: Request, settings: Settings, body: SyncCatalog | None 
             request.app.state.audit_branch_index = indexes  # CCE 점검 요청의 request.app.state.audit_branch_index을 정한다
             if automatic:  # 자동 조건에 따라 CCE 점검 요청 처리를 나눈다
                 branches = dict.fromkeys(indexes, "main")  # fromkeys 호출 결과를 브랜치 목록 값으로 사용한다
-                base = replace(settings, revision=settings.base_revision, source=None)  # replace 호출 결과를 base 값으로 사용한다
-                for repo_id in FIX_SOURCES:  # CCE 점검 요청에서 저장소 ID를 하나씩 처리한다
-                    approval = base.fix_approval(repo_id)  # fix_approval 호출 결과를 approval 값으로 사용한다
-                    if approval and repo_id in indexes:  # approval 조건에 따라 CCE 점검 요청 처리를 나눈다
-                        branches[repo_id] = approval.branch  # 브랜치 목록에 키별 값을 기록한다
             elif body.repository is not None and body.repository in indexes:  # body.repository 값이 있는지 확인한다
                 branches = {body.repository: body.branch}  # CCE 점검 요청의 브랜치 목록을 정한다
             else:  # CCE 점검 요청에서 앞 조건에 해당하지 않는 경우를 처리한다
@@ -270,7 +257,22 @@ def audit_detail(run_id: UUID, settings: Settings) -> AuditDetail:  # CCE 점검
     record = open_audit_store().detail(run_id, settings.nodes)  # open_audit_store 호출 결과를 기록 값으로 사용한다
     if record is None:  # 기록 값이 있는지 확인한다
         raise HTTPException(status_code=404, detail="현재 등록된 서버의 점검 결과를 찾지 못했습니다.")  # CCE 점검 요청에서 HTTPException을 호출부에 전달한다
-    return record  # 기록을 호출부에 반환한다
+    if record.state == "succeeded":
+        try:
+            settings.for_revision(record.revision)
+        except AuditUnavailable:
+            record.snapshot_available = False
+        else:
+            record.snapshot_available = True
+    return record
+
+
+def pinned_settings(settings: AuditSettings, revision: str) -> AuditSettings:
+    """클라이언트가 보낸 SHA 대신 저장된 보고서나 조치 작업의 실행 버전을 사용한다."""
+    try:
+        return settings.for_revision(revision)
+    except AuditUnavailable:
+        raise HTTPException(409, "점검 당시 버전이 없습니다. 새 점검을 실행하세요.") from None
 
 
 def require_scan_scope(settings: AuditSettings, scope: ScanScope) -> None:  # 설정, 범위를 받아 CCE 점검 요청의 require_scan_scope 작업을 처리한다
@@ -283,6 +285,9 @@ def require_scan_scope(settings: AuditSettings, scope: ScanScope) -> None:  # �
 
 @router.post("/runs", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(json_request)])  # CCE 점검 요청의 POST 요청을 아래 함수에 연결한다
 def start_scans(body: StartScans, settings: QueueSettings) -> list[AuditRun]:  # CCE 점검 요청에서 runs 경로의 POST 요청을 처리한다
+    # 화면에 표시된 버전이 선택 도중 바뀌면 다른 코드로 접수하지 않는다.
+    if body.revision is not None and body.revision != settings.revision:
+        raise HTTPException(409, "점검 스크립트가 변경됐습니다. 다시 조회한 뒤 점검을 시작하세요.")
     require_scan_scope(settings, body.audit_scope)  # CCE 점검 요청에서 require_scan_scope를 호출한다
     node_ids = set(body.node_ids)  # CCE 점검 요청의 노드 ID 목록을 정한다
     if node_ids - settings.nodes.keys():  # 노드 ID 목록 조건에 따라 CCE 점검 요청 처리를 나눈다
@@ -294,12 +299,13 @@ def start_scans(body: StartScans, settings: QueueSettings) -> list[AuditRun]:  #
 
 
 @router.post("/runs/{run_id}/repair", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(json_request)])  # CCE 점검 요청의 POST 요청을 아래 함수에 연결한다
-def repair_and_recheck(run_id: UUID, settings: QueueSettings) -> AuditRun:  # CCE 점검 요청에서 repair 경로의 POST 요청을 처리한다
+def repair_and_recheck(run_id: UUID, settings: Settings) -> AuditRun:  # CCE 점검 요청에서 repair 경로의 POST 요청을 처리한다
     audit_store = open_audit_store()  # open_audit_store 호출 결과를 점검 저장소 값으로 사용한다
     current = audit_store.detail(run_id, settings.nodes)  # detail 호출 결과를 현재 값으로 사용한다
     if current is None:  # 현재 값이 있는지 확인한다
         raise HTTPException(status_code=404, detail="현재 등록된 서버의 점검 결과를 찾지 못했습니다.")  # CCE 점검 요청에서 HTTPException을 호출부에 전달한다
 
+    settings = pinned_settings(settings, current.revision)
     node = settings.nodes[current.node_id]  # 지정한 위치에서 노드를 읽는다
     if not node.allow_auditd_repair:  # node.allow_auditd_repair 조건이 성립하지 않는 경우를 처리한다
         raise HTTPException(status_code=403, detail="이 노드는 감사 서비스 자동 조치 대상으로 등록되지 않았습니다.")  # CCE 점검 요청에서 HTTPException을 호출부에 전달한다
@@ -314,7 +320,7 @@ def repair_and_recheck(run_id: UUID, settings: QueueSettings) -> AuditRun:  # CC
 
 
 @router.post("/runs/{run_id}/recheck", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(json_request)])  # CCE 점검 요청의 POST 요청을 아래 함수에 연결한다
-def recheck_report(run_id: UUID, settings: QueueSettings) -> AuditRun:  # CCE 점검 요청에서 recheck 경로의 POST 요청을 처리한다
+def recheck_report(run_id: UUID, settings: Settings) -> AuditRun:  # CCE 점검 요청에서 recheck 경로의 POST 요청을 처리한다
     audit_store = open_audit_store()  # open_audit_store 호출 결과를 점검 저장소 값으로 사용한다
     current = audit_store.detail(run_id, settings.nodes)  # detail 호출 결과를 현재 값으로 사용한다
     if current is None:  # 현재 값이 있는지 확인한다
@@ -324,6 +330,7 @@ def recheck_report(run_id: UUID, settings: QueueSettings) -> AuditRun:  # CCE �
     if current.audit_scope == "fastapi":  # current.audit_scope 값이 비교 기준과 일치하는지 확인한다
         raise HTTPException(status_code=409, detail="Unix·Web·DB 범위로 새 점검을 실행하세요.")  # CCE 점검 요청에서 HTTPException을 호출부에 전달한다
 
+    settings = pinned_settings(settings, current.revision)
     node = settings.nodes[current.node_id]  # 지정한 위치에서 노드를 읽는다
     require_scan_scope(settings, current.audit_scope)  # CCE 점검 요청에서 require_scan_scope를 호출한다
     try:  # CCE 점검 요청 작업 중 발생할 예외를 이 범위에서 처리한다
@@ -357,11 +364,29 @@ def fix_target(settings: AuditSettings, node_id: NodeId):  # 설정, 노드 ID�
 @router.get("/fixes/{node_id}/{code}")  # CCE 점검 요청의 GET 요청을 아래 함수에 연결한다
 def read_fix(node_id: NodeId, code: FixCode, settings: Settings) -> FixJob | None:  # CCE 점검 요청에서 code 경로의 GET 요청을 처리한다
     node = fix_target(settings, node_id)  # fix_target 호출 결과를 노드 값으로 사용한다
-    return open_audit_store().fixes.get(node_id, node.fingerprint(), settings.revision, code)  # open_audit_store 호출 결과를 반환한다
+    store = open_audit_store()
+    job = store.fixes.get(node_id, node.fingerprint(), code)
+    if job is None or job.backup_id or job.state in ("queued", "running"):
+        return job
+    current = store.current_detail(node_id, node)
+    return job if current and current.revision == job.revision else None
 
 
-def queue_unix_fix(settings, node_id, code, operation, **options):  # CCE 점검 요청에서 Unix 조치를 대기열에 넣는다
-    node = fix_target(settings, node_id)  # fix_target 호출 결과를 노드 값으로 사용한다
+def queue_unix_fix(settings, node_id, code, operation, **options):
+    node = fix_target(settings, node_id)
+    store = open_audit_store()
+    if operation == "rollback":
+        # 보고서가 교체된 뒤에도 백업을 만든 버전의 조치 스크립트만 사용한다.
+        job = store.fixes.get(node_id, node.fingerprint(), code)
+        if not job or not job.backup_id or job.id != options.get("job_id"):
+            raise HTTPException(409, "이 조치의 백업을 찾을 수 없습니다.")
+        revision = job.revision
+    else:
+        current = store.current_detail(node_id, node)
+        if current is None or current.id != options.get("source_id"):
+            raise HTTPException(409, "현재 서버의 최신 점검 결과를 확인하세요.")
+        revision = current.revision
+    settings = pinned_settings(settings, revision)
     _, description = unix_fix_description(settings, code)  # _, 설명을 결과에서 나누어 받는다
     if description.mode != "auto":  # description.mode 값이 비교 기준과 일치하는지 확인한다
         raise HTTPException(409, "이 항목은 안내 패널에서 확인한 뒤 운영자가 직접 조치해야 합니다.")  # CCE 점검 요청에서 HTTPException을 호출부에 전달한다
@@ -373,25 +398,25 @@ def queue_unix_fix(settings, node_id, code, operation, **options):  # CCE 점검
         if reason := missing_baseline(code):  # 사유 조건에 따라 CCE 점검 요청 처리를 나눈다
             raise HTTPException(422, reason)  # CCE 점검 요청에서 HTTPException을 호출부에 전달한다
         if operation == "apply" and not options.get("consent"):  # apply 값이 비교 기준과 일치하는지 확인한다
-            job = open_audit_store().fixes.get(node_id, node.fingerprint(), settings.revision, code)  # open_audit_store 호출 결과를 작업 값으로 사용한다
-            if job and job.preview and job.preview.consent_required:  # 작업 조건에 따라 CCE 점검 요청 처리를 나눈다
+            job = store.fixes.get(node_id, node.fingerprint(), code)  # DBMS 미리보기에서 요구한 동의를 다시 확인한다
+            if job and job.revision == revision and job.preview and job.preview.consent_required:  # 작업 조건에 따라 CCE 점검 요청 처리를 나눈다
                 raise HTTPException(422, "조치 영향에 대한 명시적 동의가 필요합니다.")  # CCE 점검 요청에서 HTTPException을 호출부에 전달한다
     try:  # CCE 점검 요청 작업 중 발생할 예외를 이 범위에서 처리한다
-        return open_audit_store().fixes.queue(node_id, node, settings.revision, code, operation, **options)  # open_audit_store 호출 결과를 반환한다
+        return store.fixes.queue(node_id, node, settings.revision, code, operation, **options)  # 저장 직전에도 보고서와 조치 버전이 일치하는지 검증한다
     except StaleFix as exc:  # CCE 점검 요청에서 처리 중 발생한 오류를 받아 처리한다
         raise HTTPException(409, str(exc)) from None  # CCE 점검 요청의 내부 예외 대신 호출부에 전달할 오류를 발생시킨다
 
 
 @router.post("/fixes/{node_id}/{code}/preview", status_code=202, dependencies=[Depends(json_request)])  # CCE 점검 요청의 POST 요청을 아래 함수에 연결한다
-def preview_fix(node_id: NodeId, code: FixCode, body: StartFixPreview, settings: QueueSettings) -> FixJob:  # CCE 점검 요청에서 preview 경로의 POST 요청을 처리한다
+def preview_fix(node_id: NodeId, code: FixCode, body: StartFixPreview, settings: Settings) -> FixJob:  # CCE 점검 요청에서 preview 경로의 POST 요청을 처리한다
     return queue_unix_fix(settings, node_id, code, "preview", source_id=body.source_id)  # queue_unix_fix 호출 결과를 반환한다
 
 
 @router.post("/fixes/{node_id}/{code}/apply", status_code=202, dependencies=[Depends(json_request)])  # CCE 점검 요청의 POST 요청을 아래 함수에 연결한다
-def apply_fix(node_id: NodeId, code: FixCode, body: ConfirmFix, settings: QueueSettings) -> FixJob:  # CCE 점검 요청에서 apply 경로의 POST 요청을 처리한다
+def apply_fix(node_id: NodeId, code: FixCode, body: ConfirmFix, settings: Settings) -> FixJob:  # CCE 점검 요청에서 apply 경로의 POST 요청을 처리한다
     return queue_unix_fix(settings, node_id, code, "apply", **body.model_dump())  # queue_unix_fix 호출 결과를 반환한다
 
 
 @router.post("/fixes/{node_id}/{code}/rollback", status_code=202, dependencies=[Depends(json_request)])  # CCE 점검 요청의 POST 요청을 아래 함수에 연결한다
-def rollback_fix(node_id: NodeId, code: FixCode, body: ConfirmFix, settings: QueueSettings) -> FixJob:  # CCE 점검 요청에서 rollback 경로의 POST 요청을 처리한다
+def rollback_fix(node_id: NodeId, code: FixCode, body: ConfirmFix, settings: Settings) -> FixJob:  # CCE 점검 요청에서 rollback 경로의 POST 요청을 처리한다
     return queue_unix_fix(settings, node_id, code, "rollback", job_id=body.job_id)  # queue_unix_fix 호출 결과를 반환한다

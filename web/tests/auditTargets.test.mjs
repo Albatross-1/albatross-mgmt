@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { auditTargetsForScope, repositoryForScope, repositoryScopes } from '../src/features/audit/auditTargets.ts'
+import { auditTargetsForScope, repositoryForScope, repositoryScopes, unavailableSources } from '../src/features/audit/auditTargets.ts'
 
 const targets = ['i-w1', 'i-w2', 'i-db', 'i-standby', 'i-api', 'vm-local', 'unknown'].map((id) => ({ id, name: 'same-label', allow_auditd_repair: false }))
 const roles = new Map([['i-w1', 'web'], ['i-db', 'db'], ['i-standby', 'db_standby'], ['i-api', 'api']])
@@ -37,4 +37,16 @@ test('Web and DB select only registered IDs confirmed by role or service evidenc
 test('Unix and automatic scope keep all registered targets even if role discovery is unavailable', () => {
   assert.equal(auditTargetsForScope(targets, 'linux', new Map(), new Map()), targets)
   assert.equal(auditTargetsForScope(targets, 'auto', new Map(), new Map()), targets)
+})
+
+test('한 저장소만 동기화에 실패하면 이전 SHA를 최신으로 표시하거나 실행하지 않는다', () => {
+  const repos = [
+    { id: 'unix', name: 'CCE-UNIX', source: { revision: 'new' }, branch_status: 'ready' },
+    { id: 'web', name: 'CCE-WEB', source: { revision: 'old' }, branch_status: 'unavailable' },
+    { id: 'dbms', name: 'CCE-DBMS', source: null, branch_status: 'ready' },
+  ]
+  assert.deepEqual(unavailableSources(repos, 'auto'), ['CCE-WEB', 'CCE-DBMS'])
+  assert.deepEqual(unavailableSources(repos, 'linux'), [])
+  assert.deepEqual(unavailableSources(repos, 'nginx'), ['CCE-WEB'])
+  assert.deepEqual(unavailableSources([], 'auto'), [])
 })

@@ -7,7 +7,7 @@ import { auditScopeLabel, catalogHasChecks, getAuditReport, pendingRun, requestR
 import { useAuditRuns } from '../audit/AuditRunsProvider' /* 보고서에 필요한 AuditRunsProvider 모듈을 불러온다 */
 import type { AuditDetail, AuditScope } from '../audit/auditApi' /* auditApi에서 타입 정보만 가져온다 */
 import { ReportDownloadButtons } from './ReportDownloadButtons' /* 보고서에 필요한 ReportDownloadButtons 모듈을 불러온다 */
-import { displayedVerdict, itemAssessment, latestReportsByNode, reportRow, savedReport, type ReportRow } from './reportDocument' /* 보고서에 필요한 reportDocument 모듈을 불러온다 */
+import { displayedVerdict, itemAssessment, latestReportsByNode, reportRow, reportVersionAvailable, savedReport, type ReportRow } from './reportDocument' /* 보고서에 필요한 reportDocument 모듈을 불러온다 */
 import { FixAction } from '../audit/FixAction' /* 보고서에 필요한 FixAction 모듈을 불러온다 */
 import { failedDbPeers, hasCheckObservations, nodeReport } from './checkObservations' /* 보고서에 필요한 checkObservations 모듈을 불러온다 */
 import type { NodeReport } from './checkObservations' /* checkObservations에서 타입 정보만 가져온다 */
@@ -82,13 +82,14 @@ export function LiveReports({ preferredNodeId, onSelect, onAuditRequested, await
   const latestAttempt = runs.find((run) => run.node_id === selection?.node_id) /* latestAttempt 조건을 만족하는 항목을 찾는다 */
   const hasPendingRun = latestAttempt && pendingRun(latestAttempt) /* hasPendingRun 값을 결정할 조건을 비교한다 */
   const target = catalog?.targets.find(({ id }) => id === selected?.node_id) /* 대상 조건을 만족하는 항목을 찾는다 */
-  const currentCatalog = selected && selected.id === selectedId && target && catalog?.ready && catalog.revision === selected.revision && !hasPendingRun /* 현재 카탈로그 값을 결정할 조건을 비교한다 */
-  const canRecheck = currentCatalog && catalogHasChecks(catalog, selected.audit_scope) /* canRecheck 값을 결정할 조건을 비교한다 */
+  const pinned = selected && selected.id === selectedId && target && reportVersionAvailable(selected, catalog?.revision)
+  const canRecheck = pinned && !hasPendingRun && selected.audit_scope !== 'fastapi' &&
+    (selected.snapshot_available === true || catalogHasChecks(catalog, selected.audit_scope))
   // auditd는 별도로 표시하되 서버별 조치 권한과 재점검 경로는 그대로 사용한다.
   const [auditNode, setAuditNode] = useState<string>()
   const auditService = selected?.report?.findings.find(({ code }) => code === 'linux.auditd.service')
   const auditRow = selected && auditService && reportRow(selected.node_id, auditService)
-  const canRepair = currentCatalog && target.allow_auditd_repair && auditRow?.status === 'fail' &&
+  const canRepair = pinned && !hasPendingRun && target.allow_auditd_repair && auditRow?.status === 'fail' &&
     auditRow.remedy === 'enable_auditd' && !auditRow.guide?.fix
 
   function renderFix(row: ReportRow) {
@@ -97,7 +98,7 @@ export function LiveReports({ preferredNodeId, onSelect, onAuditRequested, await
     if (!fix) return undefined /* 조치 값이 있는지 확인한다 */
     if (row.status === 'unknown' && itemAssessment(row) !== 'manual') return undefined /* row.status 값이 있는지 확인한다 */
     if (row.status === 'pass' && fix.mode === 'manual') return undefined /* row.status 값이 있는지 확인한다 */
-    const executable = row.guide?.fix_revision && catalog?.revision === selected.revision && target && /* executable 값을 결정할 조건을 비교한다 */
+    const executable = row.guide?.fix_revision && pinned && /* executable 값을 결정할 조건을 비교한다 */
       (row.code !== 'linux.auditd.service' || target.allow_auditd_repair) /* 행을 LiveReports 처리에 사용한다 */
     if (row.status === 'pass' && !executable) return undefined /* row.status 값이 있는지 확인한다 */
     return <FixAction executable={Boolean(executable)} row={row} fix={fix} reportId={report.id} nodeName={selected.node_name} /* 보고서에서 FixAction을 렌더링한다 */
@@ -136,6 +137,8 @@ export function LiveReports({ preferredNodeId, onSelect, onAuditRequested, await
           <RefreshCw size={15} aria-hidden="true" />다시 조회
         </button>}{/* 1행 보고서의 장식 요소를 화면 읽기 순서에서 뺀다 · 보고서 버튼을 닫는다 */}
       </div>}{/* 보고서 영역을 닫는다 */}
+      {selected?.id === selectedId && selected?.snapshot_available === false &&
+        <p className="report-read-error" role="status">점검 당시 버전이 없어 조치와 재점검을 할 수 없습니다. 새 점검을 실행하세요.</p>}
       {(selection || loadingRuns) && <div className="card panel report-toolbar report-controls">{/* 표시 조건에 맞는 보고서 내용만 렌더링한다 */}
         <label className="report-select">{/* 보고서 입력 안내를 배치한다 */}
           <span className="report-select-heading"><Server size={16} aria-hidden="true" />점검 서버

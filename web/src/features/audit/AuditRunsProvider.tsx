@@ -15,7 +15,7 @@ type Jobs = { /* 점검 진행 상태에서 사용할 Jobs 타입을 정의한�
   followReport: (node: string, report: string) => void /* followReport 호출에 필요한 인수를 정한다 */
   resultFocus?: { runId?: string } /* resultFocus 항목에 대응하는 값을 지정한다 */
   clearResultFocus: () => void /* clearResultFocus 호출에 필요한 인수를 정한다 */
-  scan: (ids: string[], scope: ScanScope) => Promise<string | undefined> /* scan 호출에 필요한 인수를 정한다 */
+  scan: (ids: string[], scope: ScanScope, revision: string) => Promise<string | undefined> /* scan 호출에 필요한 인수를 정한다 */
   track: (runs: AuditRun[], total?: number) => void /* track 호출에 필요한 인수를 정한다 */
 } /* Jobs의 처리 범위를 닫는다 */
 const Runs = createContext<Jobs | null>(null) /* 점검 진행 상태의 실행 목록을 정한다 */
@@ -108,8 +108,8 @@ export function AuditRunsProvider({ active, children }: { active: boolean; child
     reload() /* 점검 진행 상태에서 reload를 호출한다 */
   } /* track의 처리 범위를 닫는다 */
 
-  async function scan(ids: string[], scope: ScanScope) { /* ID 목록, 범위를 받아 점검 진행 상태의 scan 작업을 처리한다 */
-    const result = await submitScans(ids, scanRequest(scope, () => mounted.current)) /* 비동기 작업을 마친 뒤 결과를 받는다 */
+  async function scan(ids: string[], scope: ScanScope, revision: string) { /* ID 목록, 범위를 받아 점검 진행 상태의 scan 작업을 처리한다 */
+    const result = await submitScans(ids, scanRequest(scope, () => mounted.current, revision)) /* 비동기 작업을 마친 뒤 결과를 받는다 */
     track(result.accepted, result.total) /* 점검 진행 상태에서 track을 호출한다 */
     return result.error /* result.error을 호출부에 반환한다 */
   } /* scan의 처리 범위를 닫는다 */

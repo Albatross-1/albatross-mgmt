@@ -19,7 +19,7 @@ Linux 기본 점검은 설치된 systemd 유닛을 확인해 Unix·Nginx·Postgr
 
 ## UNIX 항목 조치
 
-관리 앱은 승인한 CCE-UNIX SHA에서 점검과 조치 스크립트를 함께 동기화합니다. UNIX 보고서는 계약 v2와 `--describe` 메타데이터를 확인한 항목에 조치 실행 또는 수동 안내를 표시합니다. `remediate-kisa.yml`은 실행할 fix와 같은 SHA의 점검 파일을 대상 한 대에 임시로 복사합니다.
+관리 앱은 점검을 시작할 때 선택한 CCE-UNIX `main` 커밋에서 점검과 조치 스크립트를 함께 동기화합니다. UNIX 보고서는 계약 v2와 `--describe` 메타데이터를 확인한 항목에 조치 실행 또는 수동 안내를 표시합니다. `remediate-kisa.yml`은 실행할 fix와 같은 SHA의 점검 파일을 대상 한 대에 임시로 복사합니다.
 
 기본은 미리보기입니다. `kisa_apply=true`로 적용하고 `kisa_rollback=true`와 `kisa_backup_id`로 백업을 복구합니다. SSH·인증·shadow에 영향을 주는 항목에는 운영자 동의가 필요합니다. [UNIX 명령과 기존 백업 복구](../docs/cce-remediation.md)
 
@@ -27,9 +27,21 @@ Linux 기본 점검은 설치된 systemd 유닛을 확인해 Unix·Nginx·Postgr
 
 ## PostgreSQL 항목 조치
 
-D 항목은 승인한 CCE-DBMS SHA의 점검과 조치 스크립트를 사용합니다. 같은 `remediate-kisa.yml`로 미리보기, 적용, 롤백을 실행합니다. D-02·D-03은 primary에서, D-08·D-14·D-26은 서버마다 실행합니다. 나머지 7개는 수동 조치 안내를 표시합니다. [PostgreSQL 조치와 기준값](../docs/cce-remediation.md#postgresql-항목-조치-cce-dbms)
+D 항목은 점검할 때 고정한 CCE-DBMS `main` 커밋의 점검과 조치 스크립트를 사용합니다. 같은 `remediate-kisa.yml`로 미리보기, 적용, 롤백을 실행합니다. D-02·D-03은 primary에서, D-08·D-14·D-26은 서버마다 실행합니다. 나머지 7개는 수동 조치 안내를 표시합니다. [PostgreSQL 조치와 기준값](../docs/cce-remediation.md#postgresql-항목-조치-cce-dbms)
 
 ## 팀 점검 스크립트 등록
+
+**팀 저장소에서 `check/`를 바꾸면 같은 항목의 `fix/`도 수정해서 한 커밋에 올려 주세요.** 관리 앱은 두 파일을 같은 커밋에서 읽습니다. 파일이 서로 다른 판정 기준을 쓰면 조치 후에도 취약으로 남을 수 있습니다.
+
+| 저장소 | 점검 파일 예시 | 함께 수정할 조치 파일 |
+| --- | --- | --- |
+| CCE-UNIX | `check/U-16.sh` | `fix/U-16-fix.sh` |
+| CCE-WEB | `check/WEB-16.sh` | `fix/WEB-16-fix.sh` |
+| CCE-DBMS | `check/D-08.sh` | `fix/D-08-fix.sh` |
+
+병합 전에 `--contract-version`이 `2`를 반환하는지, `--describe`의 항목 코드와 동의 조건이 맞는지 확인하세요. 격리된 대상에서 미리보기와 적용 결과를 확인한 뒤 재점검합니다. 롤백을 지원하면 원래 설정으로 돌아오는지 확인하세요. 점검과 조치 파일이 짝을 이루지 않거나 조치 설명을 검증할 수 없으면 관리 화면에서 해당 조치를 제공하지 않습니다.
+
+### 관리 앱에 기본 점검 추가
 
 항목별 Bash 스크립트는 코드명으로 저장합니다. 예를 들어 `U-16.sh`, `WEB-16.sh`, `D-08.sh`를 아래 위치에 둡니다.
 
@@ -57,7 +69,7 @@ DBMS 범위를 점검하면 `SELECT pg_is_in_recovery()`를 읽기 전용으로 
 
 기본 Unix 스크립트와 공통 파일은 이 커밋에서 가져왔습니다. 관리 앱에 포함한 U-45와 U-49는 RPM 계열의 DNF 캐시와 로그를 쓰지 않도록 패치 확인을 수동으로 남깁니다. [CCE-UNIX의 c277a42](https://github.com/Albatross-1/CCE-UNIX/tree/c277a420ab53f0bc6979b928689c888a645121ec/check)
 
-웹에서 CCE 저장소와 브랜치를 고르고 **스크립트 동기화**를 누르면 해당 브랜치의 `check/` 파일을 사용합니다. 워커는 관리 앱에 고정된 플레이북과 항목 목록으로 점검을 실행합니다. `MGMT_AUDIT_REPO_DIR`에는 통합 저장소 또는 플레이북이 저장소 루트에 있는 기존 점검 체크아웃을 쓸 수 있습니다.
+팀 설정에서 **CCE 점검**을 열면 세 저장소의 `main`을 동기화합니다. 다른 브랜치를 시험할 때는 웹에서 CCE 저장소와 브랜치를 고르고 **스크립트 동기화**를 누르면 해당 브랜치의 `check/` 파일로 점검합니다. 다른 브랜치에서는 조치 스크립트를 실행하지 않습니다. 워커는 관리 앱에 고정된 플레이북과 항목 목록으로 점검을 실행합니다. `MGMT_AUDIT_REPO_DIR`에는 통합 저장소 또는 플레이북이 저장소 루트에 있는 기존 점검 체크아웃을 쓸 수 있습니다.
 
 ## 점검 기준값(인자)
 
@@ -88,7 +100,7 @@ KISA 가이드가 "승인 목록", "지정된 IP", "기관 정책"으로 남긴 
 
 ## 점검 실행
 
-관리 화면의 **CCE 점검**에서 승인한 스크립트를 동기화한 뒤 등록 노드와 범위를 선택해 **점검 실행**을 누릅니다. 관리 워커는 승인된 Git 리비전의 [audit.yml](audit.yml)을 노드별로 실행합니다. 워커가 `target` 인벤토리, 검증된 SSH 설정, `albatross_cce_archive` 및 `albatross_report_path`를 준비하고 결과를 저장합니다. `recheck.yml`을 단독으로 실행하려면 `target` 그룹이 있는 인벤토리와 CCE 아카이브, 보고서 경로를 준비하세요. 두 경로는 Ansible 컨트롤러 기준으로 `--extra-vars`에 넘깁니다. 경로가 빠지면 호스트에 접속하기 전에 오류가 납니다. 재점검은 근거만 수집합니다. 감사 서비스 조치는 `remediate-kisa.yml`의 `linux.auditd.service`로 실행합니다. [워커 설정](../../docs/operations/api.md#cce-점검-및-보고서)
+관리 화면의 **CCE 점검**에서 저장소별 커밋을 확인한 뒤 등록 노드와 범위를 선택해 **점검 실행**을 누릅니다. 관리 워커는 승인된 Git 리비전의 [audit.yml](audit.yml)을 노드별로 실행합니다. 워커가 `target` 인벤토리, 검증된 SSH 설정, `albatross_cce_archive` 및 `albatross_report_path`를 준비하고 결과를 저장합니다. `recheck.yml`을 단독으로 실행하려면 `target` 그룹이 있는 인벤토리와 CCE 아카이브, 보고서 경로를 준비하세요. 두 경로는 Ansible 컨트롤러 기준으로 `--extra-vars`에 넘깁니다. 경로가 빠지면 호스트에 접속하기 전에 오류가 납니다. 재점검은 근거만 수집합니다. 감사 서비스 조치는 `remediate-kisa.yml`의 `linux.auditd.service`로 실행합니다. [워커 설정](../../docs/operations/api.md#cce-점검-및-보고서)
 
 ## CCE 일괄 조치
 

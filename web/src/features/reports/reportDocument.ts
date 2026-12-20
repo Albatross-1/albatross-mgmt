@@ -30,6 +30,7 @@ export type ReportDocument = { /* 보고서 문서에서 사용할 ReportDocumen
   id: string /* ID 항목에 대응하는 값을 지정한다 */
   createdAt: number /* 생성 시각 항목에 대응하는 값을 지정한다 */
   revision: string /* 리비전 항목에 대응하는 값을 지정한다 */
+  sources?: { name: string; revision: string }[]
   scope: string /* 범위 항목에 대응하는 값을 지정한다 */
   demo?: boolean /* 모의 장애 항목에 대응하는 값을 지정한다 */
   assets: ReportAsset[] /* assets 항목에 대응하는 값을 지정한다 */
@@ -54,6 +55,11 @@ export function reportRow(assetId: string, item: Finding): ReportRow {
   return { ...item, id: [assetId, item.scope, item.code].join(':'), assetId }
 }
 
+// 이전 API가 보관 여부를 알려주지 않을 때만 현재 카탈로그와 비교한다.
+export function reportVersionAvailable(detail: AuditDetail, currentRevision?: string) {
+  return detail.snapshot_available ?? (Boolean(currentRevision) && currentRevision === detail.revision)
+}
+
 export function savedReport(detail: AuditDetail, scope: string, instanceId?: string | null): ReportDocument | undefined { /* 상세 정보, 범위를 받아 보고서 문서의 savedReport 작업을 처리한다 */
   if (!detail.report) return /* detail.report 조건이 성립하지 않는 경우를 처리한다 */
   const asset: ReportAsset = { /* 보고서 문서의 asset을 정한다 */
@@ -69,6 +75,10 @@ export function savedReport(detail: AuditDetail, scope: string, instanceId?: str
     id: detail.id, /* ID 항목에 대응하는 값을 지정한다 */
     createdAt: Date.parse(detail.finished_at ?? detail.requested_at), /* 생성 시각 항목에 대응하는 값을 지정한다 */
     revision: detail.revision, /* 리비전 항목에 대응하는 값을 지정한다 */
+    sources: (['unix', 'web', 'dbms'] as const).flatMap((id) => {
+      const revision = detail.report?.source_revisions?.[id]
+      return revision ? [{ name: 'CCE-' + id.toUpperCase(), revision }] : []
+    }),
     scope, /* 범위를 관련 항목에 포함한다 */
     assets: [asset], /* assets 항목에 대응하는 값을 지정한다 */
     rows: detail.report.findings.filter(({ code }) => isKisaControl(code)).map((item) => reportRow(asset.id, item)),

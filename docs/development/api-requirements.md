@@ -178,11 +178,12 @@ Ansible 배포 목록은 요청마다 한 번 읽는다. 실행 직전에는 스
 - 관리 호스트는 등록 스택의 실제 VPC에서 실행 중이며 SSM으로 접속할 수 있는 EC2를 찾는다. API와 점검 워커는 같은 읽기 전용 대상 목록을 사용하고, 생성 시각과 스택·리전·VPC·EC2 범위를 검증한다. 호스트는 EC2별 SSM SSH 경로를 점검 시 열며 기존 수동 등록 경로도 지원한다.
 - 등록된 Terraform state에서 VPC가 교체되면 CCE는 같은 state의 리전·계정·프로젝트를 대조해 새 VPC의 EC2를 조회한다. 다른 스택이 등록한 VPC는 해당 스택에서만 점검할 수 있다. 두 state가 같은 미등록 VPC를 가리키면 두 스택 모두 점검 대상이 비어 있다.
 
-1. 관리 API가 시작되면 릴리스 이미지에 포함한 기본 점검 소스 또는 VM에 지정한 리비전을 준비한다. `GET /api/audit/catalog`는 로컬 카탈로그와 적용 버전을 읽는다. CCE 화면을 열면 `POST /api/audit/catalog/sync`에 `{}`를 보내 세 공개 저장소의 `main`을 조회한다. `{"repository":"unix","branch":"feature/unix"}`를 보내면 선택한 브랜치를 수동 반영한다.
+1. 관리 API가 시작되면 릴리스 이미지에 포함한 기본 점검 소스 또는 VM에 지정한 리비전을 준비한다. `GET /api/audit/catalog`는 로컬 카탈로그와 적용 버전을 읽는다. CCE 화면을 열거나 **다시 조회**를 누르면 `POST /api/audit/catalog/sync`에 `{}`를 보내 세 공개 저장소의 `main`을 조회한다. `{"repository":"unix","branch":"feature/unix"}`를 보내면 선택한 브랜치를 수동 반영한다.
    - 정상 조회한 브랜치는 실행할 스크립트가 0개여도 200으로 응답한다. `repositories[].source`에 적용한 브랜치와 커밋을 반환하고, 해당 범위의 `checks`는 0개다. 저장소 조회 실패는 `branch_status: unavailable`과 마지막 적용 버전으로 표시한다. 적용한 카탈로그를 읽을 수 없으면 503을 반환한다.
-   - 대기 또는 실행 중인 CCE 작업이 있으면 실행 버전 변경에 409를 반환한다. 적용 버전은 관리 VM의 모든 스택에서 공통으로 쓴다.
-2. `POST /api/audit/runs`는 노드 ID와 선택 범위를 검증하고 노드별 작업을 등록한다. 선택 범위에 실행할 항목이 없으면 409를 반환한다. 자동 범위에서는 실행 목록이 있는 범위를 대상으로 호스트의 OS와 서비스를 확인한다. 워커가 스크립트 전송, 점검 및 결과 수집의 진행 상황을 저장한다.
-3. `GET /api/audit/runs`와 `GET /api/audit/runs/{run_id}`로 작업 상태, 항목별 증적, 판정 방식과 점검 시각을 읽는다. `POST /api/audit/runs/{run_id}/recheck`는 최근 실행 범위를 다시 확인한다.
+   - 새 점검에 사용할 목록은 관리 VM의 모든 스택이 공유한다. 동기화해도 이미 접수한 작업은 저장된 실행 버전을 유지한다. `main`에서 같은 커밋의 `check/`와 `fix/`를 함께 가져오고 조치 계약 v2를 검증한다. 다른 브랜치에서는 점검만 허용한다.
+2. `POST /api/audit/runs`는 노드 ID와 선택 범위를 검증하고 접수 시점의 `revision`을 노드별 작업에 저장한다. 요청에 포함된 `revision`이 현재 버전과 다르면 409를 반환한다. 선택 범위에 실행할 항목이 없으면 409를 반환한다. 자동 범위에서는 실행 목록이 있는 범위를 대상으로 호스트의 OS와 서비스를 확인한다. 워커가 스크립트 전송, 점검 및 결과 수집의 진행 상황을 저장한다.
+3. `GET /api/audit/runs`와 `GET /api/audit/runs/{run_id}`로 작업 상태, 항목별 증적, 판정 방식과 점검 시각을 읽는다. `POST /api/audit/runs/{run_id}/recheck`는 해당 보고서의 실행 버전과 범위를 다시 사용한다.
+   - 보고서의 `report.source_revisions`에 세 저장소의 원본 커밋을 기록한다. 미리보기, 조치와 재점검은 저장된 실행 버전을 사용한다. 롤백은 해당 백업을 만든 버전을 사용한다. 실행본이 사라진 경우 `snapshot_available: false`로 표시하고 기존 보고서 조회만 허용한다.
    - 이전 보고서도 조회 시 폐기한 외부 검사 결과를 제외한다. 사고 보고서의 CCE 집계에는 KISA Unix, Web, DBMS 중 해당되는 항목만 넣는다. 감사 서비스 상태와 조치 권한은 유지한다.
    - 항목에는 `verdict_reason`(판정 이유 한 문장, 없으면 `null`)과 `observations`(최대 30행, 없으면 `[]`)가 있다. 각 행은 `target`, `current`, `expected`, `ok`, `decisive`, `note`만 가진다. 지금은 CCE-DBMS 항목만 값을 보낸다. 관리 DB 스키마는 바꾸지 않고 기존 `report` jsonb에 함께 저장한다.
    - 항목에는 `fix_snippet`(고칠 줄만 담은 조각, 없으면 `null`)도 있다. 형식은 `{"language": "sql"|"ini"|"json"|"shell", "title": 문자열(1~200자), "lines": [문자열...](1~20줄, 줄당 200자, 줄바꿈 없음)}`이다. CCE-DBMS가 양호·수집 실패에서는 `null`을 보낸다. 노드와 API 모두 형식이 틀리거나 조각 어디든 비밀값 패턴(`SECRET_PATTERNS`와 SQL 비밀번호 상수 `PASSWORD '…'`)이 보이면 값을 가리지 않고 조각 전체를 `null`로 두며, 점검 결과와 보고서는 거부하지 않는다. 저장된 보고서도 조회할 때 같은 검사를 다시 거친다.

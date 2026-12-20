@@ -221,6 +221,9 @@ export function AuditReportSheet({ report, highlightWeb16, renderWeb16, renderFi
           <dl>{/* 점검 보고서 설명 목록을 배치한다 */}
             <div><dt>보고서</dt><dd><code title={report.id}>{report.id.slice(0, 12)}</code></dd></div>{/* ‘보고서’ 영역을 표시한다 */}
             <div><dt>점검 버전</dt><dd><code title={report.revision}>{report.revision.slice(0, 12)}</code></dd></div>{/* ‘점검 버전’ 영역을 표시한다 */}
+            {report.sources?.map(({ name, revision }) => (
+              <div key={name}><dt>{name}</dt><dd><code title={revision}>{revision.slice(0, 12)}</code></dd></div>
+            ))}
           </dl>{/* 점검 보고서 설명 목록을 닫는다 */}
         </div>{/* 점검 보고서 영역을 닫는다 */}
       </header>{/* 점검 보고서 머리글을 닫는다 */}
