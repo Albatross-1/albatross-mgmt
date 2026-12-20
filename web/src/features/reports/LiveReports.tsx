@@ -1,13 +1,13 @@
 import { ChevronDown, FileText, RefreshCw, Server, Wrench } from 'lucide-react' /* 보고서에 쓸 아이콘을 선택한다 */
 import { useEffect, useRef, useState } from 'react' /* 보고서에 필요한 React 기능을 불러온다 */
-import { AuditReportSheet } from './AuditReportSheet' /* 보고서에 필요한 AuditReportSheet 모듈을 불러온다 */
+import { AuditReportSheet, ReportDetail } from './AuditReportSheet' /* 보고서에 필요한 AuditReportSheet 모듈을 불러온다 */
 import { LoadingPanel } from '../../components/PanelLoading' /* 보고서에 필요한 PanelLoading 모듈을 불러온다 */
 import { ReportSections } from '../../AppShell' /* 보고서에 필요한 AppShell 모듈을 불러온다 */
 import { auditScopeLabel, catalogHasChecks, getAuditReport, pendingRun, requestRecheck, requestRepair, useAuditCatalog } from '../audit/auditApi' /* 보고서에 필요한 auditApi 모듈을 불러온다 */
 import { useAuditRuns } from '../audit/AuditRunsProvider' /* 보고서에 필요한 AuditRunsProvider 모듈을 불러온다 */
 import type { AuditDetail, AuditScope } from '../audit/auditApi' /* auditApi에서 타입 정보만 가져온다 */
 import { ReportDownloadButtons } from './ReportDownloadButtons' /* 보고서에 필요한 ReportDownloadButtons 모듈을 불러온다 */
-import { itemAssessment, latestReportsByNode, savedReport } from './reportDocument' /* 보고서에 필요한 reportDocument 모듈을 불러온다 */
+import { displayedVerdict, itemAssessment, latestReportsByNode, reportRow, savedReport, type ReportRow } from './reportDocument' /* 보고서에 필요한 reportDocument 모듈을 불러온다 */
 import { FixAction } from '../audit/FixAction' /* 보고서에 필요한 FixAction 모듈을 불러온다 */
 import { failedDbPeers, hasCheckObservations, nodeReport } from './checkObservations' /* 보고서에 필요한 checkObservations 모듈을 불러온다 */
 import type { NodeReport } from './checkObservations' /* checkObservations에서 타입 정보만 가져온다 */
@@ -36,6 +36,7 @@ export function LiveReports({ preferredNodeId, onSelect, onAuditRequested, await
 
   useEffect(() => { /* 보고서 상태와 외부 동작을 동기화한다 */
     dialog.current?.close() /* 대화상자를 LiveReports 처리에 사용한다 */
+    setAuditNode((id) => id === nodeId ? id : undefined)
     setLoadError(undefined) /* LoadError을 새 상태로 갱신한다 */
     setActionError(undefined) /* 작업 오류를 새 상태로 갱신한다 */
     if (!selectedId) return /* 선택한 ID 조건이 성립하지 않는 경우를 처리한다 */
@@ -56,7 +57,7 @@ export function LiveReports({ preferredNodeId, onSelect, onAuditRequested, await
   const instanceIds = new Map(catalog?.targets.map(({ id, instance_id }) => [id, instance_id ?? null])) /* 인스턴스 ID 목록 항목을 키별로 관리한다 */
   const report = selected && savedReport(selected, auditScopeLabel(catalog, selected.audit_scope), instanceIds.get(selected.node_id)) /* 보고서 값을 결정할 조건을 비교한다 */
   // 현재 상태 표가 있는 보고서를 읽을 때만 다른 서버의 최신 보고서를 불러와 같은 DBMS 항목을 노드별로 보여 준다.
-  const wantsPeers = Boolean(selected?.report?.findings.some( /* wantsPeers 조건을 만족하는 항목을 찾는다 */
+  const wantsPeers = Boolean(report?.rows.some( /* wantsPeers 조건을 만족하는 항목을 찾는다 */
     (item) => item.scope.toLowerCase() === 'postgresql' && hasCheckObservations(item), /* 보고서 값과 기대값을 비교한다 */
   )) /* LiveReports의 인수 구성을 마친다 */
   const peerRuns = wantsPeers ? reports.filter(({ node_id }) => node_id !== selected?.node_id) : [] /* peerRuns 조건에 맞는 항목만 남긴다 */
@@ -83,8 +84,26 @@ export function LiveReports({ preferredNodeId, onSelect, onAuditRequested, await
   const target = catalog?.targets.find(({ id }) => id === selected?.node_id) /* 대상 조건을 만족하는 항목을 찾는다 */
   const currentCatalog = selected && selected.id === selectedId && target && catalog?.ready && catalog.revision === selected.revision && !hasPendingRun /* 현재 카탈로그 값을 결정할 조건을 비교한다 */
   const canRecheck = currentCatalog && catalogHasChecks(catalog, selected.audit_scope) /* canRecheck 값을 결정할 조건을 비교한다 */
-  const canRepair = currentCatalog && target.allow_auditd_repair && /* canRepair 값을 결정할 조건을 비교한다 */
-    selected.report?.findings.some(({ status, remedy, guide }) => status === 'fail' && remedy === 'enable_auditd' && !guide?.fix) /* 보고서 조회 결과에 포함할 열을 선택한다 */
+  // auditd는 별도로 표시하되 서버별 조치 권한과 재점검 경로는 그대로 사용한다.
+  const [auditNode, setAuditNode] = useState<string>()
+  const auditService = selected?.report?.findings.find(({ code }) => code === 'linux.auditd.service')
+  const auditRow = selected && auditService && reportRow(selected.node_id, auditService)
+  const canRepair = currentCatalog && target.allow_auditd_repair && auditRow?.status === 'fail' &&
+    auditRow.remedy === 'enable_auditd' && !auditRow.guide?.fix
+
+  function renderFix(row: ReportRow) {
+    if (!report || !selected) return undefined
+    const fix = row.guide?.fix /* 보고서의 조치를 정한다 */
+    if (!fix) return undefined /* 조치 값이 있는지 확인한다 */
+    if (row.status === 'unknown' && itemAssessment(row) !== 'manual') return undefined /* row.status 값이 있는지 확인한다 */
+    if (row.status === 'pass' && fix.mode === 'manual') return undefined /* row.status 값이 있는지 확인한다 */
+    const executable = row.guide?.fix_revision && catalog?.revision === selected.revision && target && /* executable 값을 결정할 조건을 비교한다 */
+      (row.code !== 'linux.auditd.service' || target.allow_auditd_repair) /* 행을 LiveReports 처리에 사용한다 */
+    if (row.status === 'pass' && !executable) return undefined /* row.status 값이 있는지 확인한다 */
+    return <FixAction executable={Boolean(executable)} row={row} fix={fix} reportId={report.id} nodeName={selected.node_name} /* 보고서에서 FixAction을 렌더링한다 */
+      onRecheck={canRecheck ? () => void submit('recheck') : undefined} /* onRecheck을 하위 컴포넌트에 전달한다 */
+      busy={Boolean(hasPendingRun || action || selected.id !== selectedId)} onReportRefresh={jobs.followReport} /> /* 작업 진행 여부를 하위 컴포넌트에 전달한다 */
+  }
 
   function retryRead() { /* 보고서에서 read를 재시도한다 */
     if (jobs.error) jobs.reload() /* jobs.error 조건에 따라 보고서 처리를 나눈다 */
@@ -132,7 +151,9 @@ export function LiveReports({ preferredNodeId, onSelect, onAuditRequested, await
           </span>{/* 보고서 문구를 닫는다 */}
         </label>{/* 보고서 입력 안내를 닫는다 */}
         {report ? <div className="report-options">{/* 표시 조건에 맞는 보고서 내용만 렌더링한다 */}
-          <ReportDownloadButtons key={report.id} report={report} />{/* 보고서에서 ReportDownloadButtons을 렌더링한다 */}
+          {auditRow && <button type="button" className="btn btn-outline ops-button" aria-haspopup="dialog"
+            onClick={() => setAuditNode(auditRow.assetId)}>auditd · {displayedVerdict(auditRow).label}</button>}
+          {report.rows.length > 0 && <ReportDownloadButtons key={report.id} report={report} />}{/* 보고서에서 ReportDownloadButtons을 렌더링한다 */}
           <button className={`btn ${canRepair ? 'btn-outline' : 'btn-solid'} ops-button`} type="button" disabled={!canRecheck || Boolean(action)} /* 보고서 작업 버튼을 화면에 배치한다 */
             onClick={() => void submit('recheck')}><RefreshCw size={16} aria-hidden="true" />같은 범위 재점검</button>{/* 보고서에서 클릭할 때 처리할 작업을 연결한다 */}
           {canRepair && <button className="btn btn-solid ops-button" type="button" disabled={Boolean(action)} onClick={() => dialog.current?.showModal()}><Wrench size={16} aria-hidden="true" />auditd 조치 후 재점검</button>}{/* 표시 조건에 맞는 보고서 내용만 렌더링한다 */}
@@ -143,20 +164,13 @@ export function LiveReports({ preferredNodeId, onSelect, onAuditRequested, await
       </p>}{/* 1행 오류를 보고서 본문에 포함한다 · 보고서 문단을 닫는다 */}
       {report && selected?.id !== selectedId && !loadError && <p className="subtle" role="status">새 결과를 불러오는 동안 이전 보고서를 표시합니다.</p>}{/* 표시 조건에 맞는 보고서 내용만 렌더링한다 */}
       {report && selected?.web16_plan_id && selected.id === selectedId && <p className="subtle" role="status">WEB-16 재점검 완료 · 현재 보고서 갱신</p>}{/* 표시 조건에 맞는 보고서 내용만 렌더링한다 */}
-      {report && selected ? <AuditReportSheet key={selected.node_id} report={report} highlightWeb16={selected.audit_scope === 'nginx'} /* 표시 조건에 맞는 보고서 내용만 렌더링한다 */
+      {selected && auditRow && auditNode === auditRow.assetId && <ReportDetail
+        row={auditRow} assetName={selected.node_name} fixAction={renderFix(auditRow)} onClose={() => setAuditNode(undefined)} />}
+      {report && selected ? (
+        report.rows.length ? <AuditReportSheet key={selected.node_id} report={report} highlightWeb16={selected.audit_scope === 'nginx'} /* 표시 조건에 맞는 보고서 내용만 렌더링한다 */
         peers={peers} failedPeers={failedPeers} peersPending={peersPending} /* peers을 하위 컴포넌트에 전달한다 */
-        renderFix={(row) => { /* renderFix을 하위 컴포넌트에 전달한다 */
-          const fix = row.guide?.fix /* 보고서의 조치를 정한다 */
-          if (!fix) return undefined /* 조치 값이 있는지 확인한다 */
-          if (row.status === 'unknown' && itemAssessment(row) !== 'manual') return undefined /* row.status 값이 있는지 확인한다 */
-          if (row.status === 'pass' && fix.mode === 'manual') return undefined /* row.status 값이 있는지 확인한다 */
-          const executable = row.guide?.fix_revision && catalog?.revision === selected.revision && target && /* executable 값을 결정할 조건을 비교한다 */
-            (row.code !== 'linux.auditd.service' || target.allow_auditd_repair) /* 행을 LiveReports 처리에 사용한다 */
-          if (row.status === 'pass' && !executable) return undefined /* row.status 값이 있는지 확인한다 */
-          return <FixAction executable={Boolean(executable)} row={row} fix={fix} reportId={report.id} nodeName={selected.node_name} /* 보고서에서 FixAction을 렌더링한다 */
-            onRecheck={canRecheck ? () => void submit('recheck') : undefined} /* onRecheck을 하위 컴포넌트에 전달한다 */
-            busy={Boolean(hasPendingRun || action || selected.id !== selectedId)} onReportRefresh={jobs.followReport} /> /* 작업 진행 여부를 하위 컴포넌트에 전달한다 */
-        }} /> : !loadError && ( /* LiveReports의 처리 단계를 마친다 */
+        renderFix={renderFix} /> : <p className="subtle" role="status">이 점검에는 KISA 항목이 없습니다.</p>
+      ) : !loadError && ( /* LiveReports의 처리 단계를 마친다 */
         selectedId || loadingRuns /* 보고서 조회 결과에 포함할 열을 선택한다 */
           ? <LoadingPanel label={selectedId ? '점검 결과 조회 중' : '보고서 조회 중'} count={13} /> /* 보고서 조건이 참일 때 사용할 값을 정한다 */
           : jobs.runs && <section className="card panel report-no-results" role="status">{/* 보고서 조건이 거짓일 때 사용할 값을 정한다 */}

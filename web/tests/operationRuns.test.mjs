@@ -30,6 +30,7 @@ test('shows concurrent executions and retains the most recent terminal run for a
 
 test('renders only observed steps, retaining the highest recorded sequence and explicit skips', () => {
   const events = [
+    event(1, 'scap', 'skipped'),
     event(9, 'initial_backup', 'skipped'),
     event(4, 'postgresql', 'succeeded'),
     event(2, 'postgresql', 'running'),

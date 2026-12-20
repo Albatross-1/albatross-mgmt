@@ -103,7 +103,9 @@ def deployment_files(outputs: dict, ops: Path, *, include_loki: bool = True) -> 
     checked(inventory_vars["db_hostname"], r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}", "db_hostname")
     for cidr in inventory_vars["db_app_networks"]:
         IPv4Network(cidr)
-    audited = values["audit_nodes"]
+    # 이전 Terraform 출력에서 폐기한 선택 필드는 새 인벤토리에 복사하지 않는다.
+    audited = {key: {k: v for k, v in node.items() if k != "scap"}
+               for key, node in values["audit_nodes"].items()}
     exported_ids = set()
     for group in inventory["all"]["children"].values():
         group.get("vars", {}).pop("albatross_loki", None)
@@ -111,11 +113,10 @@ def deployment_files(outputs: dict, ops: Path, *, include_loki: bool = True) -> 
             host.pop("albatross_loki", None)
             checked(node_id, r"i-[a-f0-9]+", "instance ID")
             node = audited[node_id]
-            scap = host.setdefault("albatross_scap", node.get("scap"))
+            host.pop("albatross_scap", None)
             if (
                 node_id in exported_ids or host["albatross_node_id"] != node_id
                 or host["ansible_host"] != node["address"] or host["ansible_user"] != node["ssh_user"]
-                or scap != node.get("scap")
             ):
                 raise ValueError("Deployment and CCE inventories refer to different instances")
             IPv4Address(node["address"])

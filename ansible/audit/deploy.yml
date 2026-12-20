@@ -32,9 +32,6 @@
 - name: Start observing workloads before service deployment
   ansible.builtin.import_playbook: deploy-observability.yml
 
-- name: Prepare OpenSCAP on nodes with a registered profile
-  ansible.builtin.import_playbook: deploy-scap.yml
-
 - name: Deploy PostgreSQL first
   ansible.builtin.import_playbook: deploy-db.yml
   vars:

@@ -112,6 +112,7 @@ export function recoveryOperationRuns(runs: readonly OperationRun[], incidentId:
 export function latestOperationSteps(events: readonly OperationEvent[]): OperationEvent[] { /* 이벤트 목록을 받아 작업 상태의 latestOperationSteps 작업을 처리한다 */
   const byStep = new Map<string, OperationEvent>() /* byStep 항목을 키별로 관리한다 */
   for (const event of events) { /* 작업 상태에서 이벤트를 하나씩 처리한다 */
+    if (event.step === 'scap') continue // 이전 실행에만 있는 단계는 표시하지 않는다.
     const previous = byStep.get(event.step) /* get 호출 결과를 이전 값으로 사용한다 */
     if (!previous || previous.seq < event.seq) byStep.set(event.step, event) /* 이전 조건이 성립하지 않는 경우를 처리한다 */
   } /* latestOperationSteps의 처리 범위를 닫는다 */

@@ -12,12 +12,12 @@ from time import monotonic, sleep  # time에서 monotonic, sleep을 가져온다
 from uuid import uuid4  # uuid에서 uuid4를 가져온다
 
 PLAYBOOKS = (  # 배포 작업 큐의 PLAYBOOKS을 정한다
-    "deploy.yml", "prepare-hosts.yml", "deploy-scap.yml",  # deploy를 배포 작업 큐 처리에 사용한다
+    "deploy.yml", "prepare-hosts.yml",  # deploy를 배포 작업 큐 처리에 사용한다
     "deploy-db.yml", "deploy-api.yml", "deploy-web.yml", "deploy-priority-proxy.yml", "backup-db.yml",  # deploy를 배포 작업 큐 처리에 사용한다
 )  # 배포 작업 큐의 인수 구성을 마친다
 ROLE_NAMES = ("example_db", "example_api", "example_web", "priority_proxy")  # 배포 작업 큐의 역할 이름 목록을 정한다
 SUPPORT_FILES = (  # 배포 작업 큐의 SUPPORT_FILES을 정한다
-    "files/postgres_recovery.py", "files/extract_ubuntu_scap.py", "tasks/db-aws-cli.yml",  # 파일 목록을 배포 작업 큐 처리에 사용한다
+    "files/postgres_recovery.py", "tasks/db-aws-cli.yml",  # 파일 목록을 배포 작업 큐 처리에 사용한다
     "vars/Ubuntu.yml", "callback_plugins/albatross_progress.py", "verify-example-deployment.yml",  # vars을 배포 작업 큐 처리에 사용한다
 )  # 배포 작업 큐의 인수 구성을 마친다
 PATRONI_DEPLOYMENT_FILES = ("deploy-patroni-app-db.yml", "tasks/read-patroni-db-role.yml")  # 배포 작업 큐의 PATRONI_DEPLOYMENT_FILES을 정한다

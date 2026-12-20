@@ -210,11 +210,6 @@ variable "instances" {
     instance_type       = string                # 서버 크기(CPU·메모리 등급). 예) t3.small
     ssh_user            = optional(string)      # Ansible·점검이 SSH로 접속할 사용자. 비우면 인벤토리에서 빠짐
     allow_auditd_repair = optional(bool, false) # CCE 점검이 auditd(감사 로그) 설정을 고쳐도 되는지. 기본 false
-    # scap: OpenSCAP 보안 점검 설정(선택). 비우면(null) SCAP 점검을 하지 않습니다.
-    scap = optional(object({
-      datastream = string # 점검 규칙 파일 경로. 예) /usr/share/xml/scap/ssg/content/ssg-al2023-ds.xml
-      profile    = string # 그 파일 안에서 고를 점검 묶음(프로필) ID
-    }))
   }))
   # 기본값: 서버 6대. AZ a와 c에 web·api를 한 대씩, DB는 a에 운영(db), c에 대기(db_standby)
   # AMI = 서버를 만들 때 쓰는 OS 설치 이미지. ami_id를 비웠으므로 최신 Amazon Linux 2023을 씁니다(4 auto-defaults.tf).
@@ -244,27 +239,7 @@ variable "instances" {
     error_message = "Each instance needs a supported role and a zone key from zones."
   }
 
-  # 검사 2: scap을 적은 서버는 설정이 올바른가?
-  #   조건식 A ? B : C = 파이썬 (B if A else C)
-  #   서버마다: scap이 null이면 → true(검사할 것 없음)
-  #             scap이 있으면   → 아래 세 가지가 모두 true여야 함
-  #     1) ssh_user가 있는가(점검은 SSH로 접속하므로)
-  #     2) datastream 경로가 /usr/share/xml/scap/ssg/content/ssg-(소문자·숫자·_·-)-ds.xml 모양인가
-  #        (HCL 문자열의 "\\." 은 정규식의 \. = 진짜 점 한 개)
-  #     3) profile이 영문·숫자·_ . - 로만 되어 있는가
-  # 기본값으로 계산: 6대 모두 scap이 없음 → [true ×6] → alltrue → true → 통과
-  validation {
-    condition = alltrue([
-      for node in values(var.instances) : node.scap == null ? true : (
-        node.ssh_user != null &&
-        can(regex("^/usr/share/xml/scap/ssg/content/ssg-[a-z0-9_-]+-ds\\.xml$", node.scap.datastream)) &&
-        can(regex("^[A-Za-z0-9_.-]+$", node.scap.profile))
-      )
-    ])
-    error_message = "SCAP configuration requires an SSH user and a valid SCAP content path and profile ID."
-  }
-
-  # 검사 3: AZ마다 web과 api가 최소 한 대씩 있는가? (한 AZ가 멈춰도 다른 AZ가 서비스하도록)
+  # 검사 2: AZ마다 web과 api가 최소 한 대씩 있는가? (한 AZ가 멈춰도 다른 AZ가 서비스하도록)
   # 처음 나오는 함수:
   #   anytrue(l) = 파이썬 any(l). 하나라도 true인가
   #   flatten(l) = 이중 목록을 한 줄로 펴기. 파이썬 [x for sub in l for x in sub]
@@ -282,7 +257,7 @@ variable "instances" {
     error_message = "Create at least one web and one api node in each zone."
   }
 
-  # 검사 4: 운영 DB(db)는 정확히 1대이고, 복구용 DB(db_restore)는 운영 DB와 다른 AZ에 있는가?
+  # 검사 3: 운영 DB(db)는 정확히 1대이고, 복구용 DB(db_restore)는 운영 DB와 다른 AZ에 있는가?
   #   [for 서버 in 목록 : 서버 if 조건] = 파이썬 [서버 for 서버 in 목록 if 조건] (조건에 맞는 것만 골라내기)
   #   1) role이 "db"인 서버만 골라 개수가 1인가
   #        기본값: [db-a] → length 1 → true

@@ -45,6 +45,15 @@ export function latestReportsByNode(runs: readonly AuditRun[]): AuditRun[] { /* 
   return [...reports.values()] /* 보고서 문서 처리 결과를 호출부에 반환한다 */
 } /* latestReportsByNode의 처리 범위를 닫는다 */
 
+// 보고서와 내보내기는 팀 점검 코드만 공유한다. 서버별 감사 서비스 상태는 별도로 다룬다.
+export function isKisaControl(code?: string) {
+  return !!code && /^(?:U|WEB|D)-[0-9]{2}$/.test(code)
+}
+
+export function reportRow(assetId: string, item: Finding): ReportRow {
+  return { ...item, id: [assetId, item.scope, item.code].join(':'), assetId }
+}
+
 export function savedReport(detail: AuditDetail, scope: string, instanceId?: string | null): ReportDocument | undefined { /* 상세 정보, 범위를 받아 보고서 문서의 savedReport 작업을 처리한다 */
   if (!detail.report) return /* detail.report 조건이 성립하지 않는 경우를 처리한다 */
   const asset: ReportAsset = { /* 보고서 문서의 asset을 정한다 */
@@ -62,15 +71,15 @@ export function savedReport(detail: AuditDetail, scope: string, instanceId?: str
     revision: detail.revision, /* 리비전 항목에 대응하는 값을 지정한다 */
     scope, /* 범위를 관련 항목에 포함한다 */
     assets: [asset], /* assets 항목에 대응하는 값을 지정한다 */
-    rows: detail.report.findings.map((item) => ({ ...item, id: `${asset.id}:${item.scope}:${item.code}`, assetId: asset.id })), /* 조회한 행 항목에 대응하는 값을 지정한다 */
+    rows: detail.report.findings.filter(({ code }) => isKisaControl(code)).map((item) => reportRow(asset.id, item)),
   } /* savedReport의 처리 범위를 닫는다 */
 } /* savedReport의 처리 범위를 닫는다 */
 
-export const itemCode = (row: ReportRow) => row.cce ?? row.code /* 보고서 문서에서 사용할 항목 코드 함수를 정의한다 */
+export const itemCode = (row: ReportRow) => row.code /* 보고서 문서에서 사용할 항목 코드 함수를 정의한다 */
 export const itemCategory = (row: ReportRow) => row.guide?.category ?? '설정 점검' /* 보고서 문서에서 사용할 itemCategory 함수를 정의한다 */
 export const itemSource = (row: ReportRow) => /* 보고서 문서에서 사용할 항목 원본 함수를 정의한다 */
   row.guide?.edition && row.guide.page ? `${row.guide.edition} KISA 상세가이드 p. ${row.guide.page}` : /* ‘상세가이드’ 문구를 보고서 문서에 포함한다 */
-    row.guide ? '프로젝트 기준' : row.cce ? 'OpenSCAP · CCE' : '—' /* ‘프로젝트 기준’ 문구를 보고서 문서에 포함한다 */
+    row.guide ? '프로젝트 기준' : '—' /* ‘프로젝트 기준’ 문구를 보고서 문서에 포함한다 */
 export function itemAssessment(row: ReportRow): Assessment | undefined { /* 행을 받아 보고서 문서의 itemAssessment 작업을 처리한다 */
   return row.assessment ?? (row.guide?.method === 'manual' ? 'manual' : row.status !== 'unknown' ? 'automatic' : undefined) /* 보고서 문서의 조건 충족 여부를 반환한다 */
 } /* itemAssessment의 처리 범위를 닫는다 */

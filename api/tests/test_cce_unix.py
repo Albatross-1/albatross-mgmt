@@ -158,17 +158,34 @@ class UnixScriptTests(TestCase):
                 finding = self.run_script({"status": status, "evidence": "Legacy"})
                 self.assertEqual((finding["status"], finding["assessment"]), (verdict, assessment))
 
-    def test_supported_platforms_and_scap(self):
+    def test_supported_platforms(self):
         for distro, version, supported in (
             ("amzn", "2023", True), ("amzn", "2", False), ("rocky", "9.7", True),
             ("ubuntu", "24.04", True), ("rocky", "8", False), ("ubuntu", "22.04", False),
         ):
             with self.subTest(distro=distro, version=version):
                 self.assertEqual(kisa_controls.supported_linux({"id": distro, "version": version}), supported)
-        with patch.object(audit_node, "read_command") as command:
-            findings = audit_node.scap_findings(self.platform, "/data/ssg-rl9-ds.xml", "profile")
-        command.assert_not_called()
-        self.assertEqual(findings[0]["assessment"], "not_applicable")
+
+    def test_linux_auditd_stays_repairable_without_optional_scanners(self):
+        disabled = {"LoadState": "loaded", "UnitFileState": "disabled", "ActiveState": "inactive"}
+        for distro, version in (("amzn", "2023"), ("ubuntu", "24.04")):
+            platform = {"id": distro, "version": version, "label": f"{distro} {version}"}
+            plan = {"platform": platform, "services": [], "issues": [], "scopes": ["linux"],
+                    "codes": ["linux.auditd.service"], "audit_scope": "linux"}
+            with (
+                self.subTest(distro=distro),
+                TemporaryDirectory() as directory,
+                patch.object(audit_node, "os_release", return_value=platform),
+                patch.object(audit_node, "running_services", return_value=[]),
+                patch.object(audit_node, "properties", return_value=disabled),
+                patch.object(audit_node, "controls_for", return_value=[]),
+                patch.object(audit_node, "read_command") as command,
+            ):
+                for report in (audit_node.collect("linux"), cce_checks.scan(plan, Path(directory))):
+                    finding, = report["findings"]
+                    self.assertEqual((finding["code"], finding["status"], finding["remedy"]),
+                                     ("linux.auditd.service", "fail", "enable_auditd"))
+                command.assert_not_called()
 
     def test_shared_unix_verdicts_override_bundled_legacy_scripts(self):
         from app.audit_models import Finding

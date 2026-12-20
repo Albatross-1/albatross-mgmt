@@ -8,7 +8,6 @@ locals {
       ssh_user            = var.target_architecture.ssh_user
       ssh_port            = 22
       allow_auditd_repair = false
-      scap                = null
     }
   }
 }

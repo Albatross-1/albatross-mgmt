@@ -90,7 +90,6 @@ def write_inventory(path: Path, run: AuditRun, node: NodeSettings, settings: Aud
         "ansible_ssh_common_args": shlex.join(ssh_args),  # ansible_ssh_common_args 항목에 대응하는 값을 지정한다
         "albatross_report_path": str(path.parent / "report.json"),  # albatross_report_path 항목에 대응하는 값을 지정한다
         "albatross_audit_scope": run.audit_scope,  # albatross_audit_scope 항목에 대응하는 값을 지정한다
-        "albatross_scap": node.scap.model_dump() if node.scap else {},  # albatross_scap 항목에 대응하는 값을 지정한다
         **(variables or {}),  # 변수 목록을 write_inventory 처리에 사용한다
     }}}}  # write_inventory의 처리 범위를 닫는다
     path.write_text(json.dumps(payload), encoding="utf-8")  # 원격 점검에서 write_text을 호출한다

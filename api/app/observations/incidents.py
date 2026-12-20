@@ -5,6 +5,7 @@ import psycopg  # 사고 기록에 필요한 psycopg 모듈을 불러온다
 from collections import Counter  # collections에서 Counter을 가져온다
 from uuid import UUID  # uuid에서 UUID를 가져온다
 from fastapi import Response, APIRouter  # fastapi에서 Response, APIRouter을 가져온다
+from ..audit_models import is_kisa_control
 from ..audit_runner import AuditUnavailable, load_settings  # audit_runner에서 AuditUnavailable, load_settings을 가져온다
 from ..audit_store import AuditStore  # audit_store에서 AuditStore를 가져온다
 from ..core.http import error, mode  # core.http에서 error, mode를 가져온다
@@ -58,7 +59,12 @@ def incident_detail(incident_id: UUID, response: Response, stack: StackSelection
         result.cce_unavailable = True  # result.cce_unavailable를 참으로 설정한다
         return result  # 결과를 호출부에 반환한다
     if audit and audit.report and audit.finished_at:  # 점검 조건에 따라 사고 기록 처리를 나눈다
-        counts = Counter(finding.status for finding in audit.report.findings if finding.assessment != 'not_applicable')  # 집계 값을 결정할 조건을 비교한다
+        counts = Counter(
+            finding.status for finding in audit.report.findings
+            if is_kisa_control(finding.code) and finding.assessment != "not_applicable"
+        )  # 집계 값을 결정할 조건을 비교한다
+        if not counts:  # 집계할 KISA 항목이 없을 때 0건을 점검 완료로 표시하지 않는다.
+            return result
         result.cce = IncidentCce(node_id=node_id, checked_at=audit.finished_at, passed=counts['pass'],  # IncidentCce 호출 결과를 result.cce 값으로 사용한다
                                  failed=counts['fail'], unknown=counts['unknown'])  # 사고 기록의 실패를 정한다
     return result  # 결과를 호출부에 반환한다

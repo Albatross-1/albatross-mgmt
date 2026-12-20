@@ -23,7 +23,7 @@ const statusLabels: Record<string, string> = { /* 배포 상세의 상태 라벨
 const stageLabels: Record<string, string> = { /* 배포 상세의 stageLabels을 정한다 */
   source: '배포 소스 버전', terraform: '인프라 확인', vpn: 'Client VPN', inventory: '인벤토리와 사설 SSH 경로', ssh: 'SSH 호스트 키와 OS', /* 원본 값에 표시할 문구를 연결한다 */
   deployment: '플레이북 실행', preflight: '배포 준비', prepare_hosts: '호스트 준비', telegraf: 'Telegraf 설정', /* 배포 값에 표시할 문구를 연결한다 */
-  scap: 'OpenSCAP', postgresql: 'PostgreSQL', fastapi: 'FastAPI', nginx: 'Nginx', initial_backup: '초기 백업', logs: 'Loki 로그 수집', /* scap 값에 표시할 문구를 연결한다 */
+  postgresql: 'PostgreSQL', fastapi: 'FastAPI', nginx: 'Nginx', initial_backup: '초기 백업', logs: 'Loki 로그 수집', /* 설치 단계별 표시 이름을 연결한다 */
   postgresql_verify: 'PostgreSQL 쿼리', fastapi_verify: 'FastAPI DB 조회', nginx_verify: 'Nginx 응답', /* postgresql_verify 항목에 대응하는 값을 지정한다 */
   postgresql_stop: 'PostgreSQL 중지', fastapi_stop: 'FastAPI 중지', nginx_stop: 'Nginx 중지', /* postgresql_stop 항목에 대응하는 값을 지정한다 */
   stop_backup: '중지 전 DB 백업', /* stop_backup 값에 표시할 문구를 연결한다 */
@@ -116,6 +116,7 @@ const waitingMark: ResourceStatus = { tone: 'muted', label: '확인 대기' } /*
 function latestStages(events: Stage[]) { /* 이벤트 목록을 받아 배포 상세의 latestStages 작업을 처리한다 */
   const byStep = new Map<string, Stage>() /* byStep 항목을 키별로 관리한다 */
   for (const stage of [...events].sort((a, b) => b.seq - a.seq)) { /* 배포 상세에서 stage를 하나씩 처리한다 */
+    if (stage.step === 'scap') continue // 이전 배포 기록의 폐기된 단계를 숨긴다.
     if (!byStep.has(stage.step)) byStep.set(stage.step, stage) /* byStep.has 조건이 성립하지 않는 경우를 처리한다 */
   } /* latestStages의 처리 범위를 닫는다 */
   return Array.from(byStep.values()).reverse() /* from 호출 결과를 반환한다 */

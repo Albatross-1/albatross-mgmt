@@ -42,7 +42,6 @@ output "audit_nodes" {
       ssh_user            = var.instances[name].ssh_user
       ssh_port            = 22
       allow_auditd_repair = var.instances[name].allow_auditd_repair
-      scap                = var.instances[name].scap
     } if var.instances[name].ssh_user != null
   })
 }
@@ -76,7 +75,6 @@ output "deployment_inventory" {
               ansible_user            = var.instances[name].ssh_user
               ansible_ssh_common_args = "-o StrictHostKeyChecking=yes -o HostKeyAlias=${node.id}"
               albatross_node_id       = node.id
-              albatross_scap          = var.instances[name].scap
             } if var.instances[name].role == role && var.instances[name].ssh_user != null
           }
         }

@@ -12,9 +12,10 @@ Linux 기본 점검은 설치된 systemd 유닛을 확인해 Unix·Nginx·Postgr
 | Nginx | WEB-04·16·18·19 설정과 로컬 HTTP의 서버 버전 표시 |
 | PostgreSQL | D-08 기본 클러스터의 비밀번호 저장 기본값과 SCRAM 이외 방식의 저장 건수 |
 | Unix 프로젝트 기준 | auditd 유닛의 설치·활성·가동 설정 |
-| OpenSCAP | 등록한 OS 프로파일과 데이터스트림에서 감사 패키지·서비스 두 규칙의 판정 |
 
-목록에서 `method: automatic`이고 내장 점검 또는 Git 스크립트가 준비된 항목이 실행 대상에 포함됩니다. KISA 코드, 프로젝트 기준 ID와 OpenSCAP의 CCE ID는 원래 식별자를 사용합니다. WEB-16의 자동 판정은 표준 Nginx 설정과 로컬 HTTP 응답을 검사합니다.
+`method: automatic`이고 내장 점검 또는 Git 스크립트가 준비된 항목을 실행합니다. WEB-16은 표준 Nginx 설정과 로컬 HTTP 응답을 검사합니다.
+
+서버에 `auditd`를 설치했는지, 부팅할 때 자동으로 시작하는지, 지금 실행 중인지 따로 확인합니다. KISA 보고서에는 Unix(`U-xx`), Web(`WEB-xx`), DBMS(`D-xx`) 항목만 집계합니다.
 
 ## UNIX 항목 조치
 

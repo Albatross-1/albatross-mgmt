@@ -328,13 +328,8 @@ def scan(plan, directory):
                                                        audit_node.read_command, audit_node.nginx_finding, codes=built_in))
         results.extend(script_finding(code, label, directory, platform, deadline, baseline)
                        for code in selected if code in scripts)
-        if family == "linux":
-            if "linux.auditd.service" in selected and "linux.auditd.service" not in scripts:
-                results.append({**audit_node.auditd_finding(platform), "guide": kisa_controls.guide_for("linux.auditd.service")})
-            datastream = os.getenv("ALBATROSS_SCAP_DATASTREAM")
-            if datastream or kisa_controls.amazon_linux_2023(platform):
-                results.extend(item for item in audit_node.scap_findings(platform, datastream, os.getenv("ALBATROSS_SCAP_PROFILE", ""))
-                               if item["assessment"] != "manual")
+        if family == "linux" and "linux.auditd.service" in selected and "linux.auditd.service" not in scripts:
+            results.append({**audit_node.auditd_finding(platform), "guide": kisa_controls.guide_for("linux.auditd.service")})
     report = {"audit_scope": plan["audit_scope"], "platform": platform, "services": services, "findings": results}
     if "postgresql" in plan["scopes"]:
         report["dbms_role"] = dbms_role()
