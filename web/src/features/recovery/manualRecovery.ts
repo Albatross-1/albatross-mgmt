@@ -43,8 +43,6 @@ export type RecoveryTarget = { /* 수동 복구에서 사용할 RecoveryTarget �
   manual_demo_id?: string | null /* 수동 모의 장애 ID 항목에 대응하는 값을 지정한다 */
   manual_until?: string | null /* manual_until 항목에 대응하는 값을 지정한다 */
   server_mode?: 'automatic' | 'manual' | 'custom' | null /* 서버 실행 모드 항목에 대응하는 값을 지정한다 */
-  server_counts?: { automatic: number; manual: number } /* 서버 집계 항목에 대응하는 값을 지정한다 */
-  counts?: { automatic: number; manual: number } /* 집계 항목에 대응하는 값을 지정한다 */
   policy?: RecoveryPolicy /* 정책 항목에 대응하는 값을 지정한다 */
 } /* RecoveryTarget의 처리 범위를 닫는다 */
 

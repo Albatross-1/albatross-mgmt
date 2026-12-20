@@ -125,7 +125,6 @@ export function ManualRecoveryControl({ stackId, vpc, instanceId, name, fallback
   } /* toggleServer의 처리 범위를 닫는다 */
   const paused = Boolean(policy?.maintenance) /* Boolean 호출 결과를 paused 값으로 사용한다 */
   const busy = requesting || locked || target?.reason === 'deployment_busy' /* 작업 진행 여부 값을 결정할 조건을 비교한다 */
-  const counts = target?.counts /* 수동 복구의 집계를 정한다 */
   return ( /* 수동 복구 처리 결과를 호출부에 반환한다 */
     <section className={'sr-control' + (paused ? ' is-paused' : '')} aria-label="장애 복구">{/* 수동 복구 구역을 배치한다 */}
       <header><h3>장애 복구</h3>{/* ‘장애 복구’ 머리글을 표시한다 */}
@@ -169,12 +168,6 @@ export function ManualRecoveryControl({ stackId, vpc, instanceId, name, fallback
         {!demoId && policy?.auto_restart && !database && !paused && !waiting && policy.automatic_available && <p>서비스와 같은 ALB 대상이 연속 2회 응답에 실패하면 자동 복구를 시도합니다. 직접 중지하기 전에 점검을 시작하세요.</p>}{/* 표시 조건에 맞는 수동 복구 내용만 렌더링한다 */}
         {policy && !policy.automatic_available && <p>자동 재시작을 지원하는 호스트 워커를 확인하세요.</p>}{/* 표시 조건에 맞는 수동 복구 내용만 렌더링한다 */}
       </div>{/* 수동 복구 영역을 닫는다 */}
-      {counts && servicePolicy && <div className="sr-counts">{/* 표시 조건에 맞는 수동 복구 내용만 렌더링한다 */}
-        <span>서비스 복구 성공</span><strong>자동 {counts.automatic}회</strong><strong>수동 {counts.manual}회</strong>{/* ‘서비스 복구 성공’ 문구를 표시한다 */}
-      </div>}{/* 수동 복구 영역을 닫는다 */}
-      {target?.server_counts && <div className="sr-counts">{/* 표시 조건에 맞는 수동 복구 내용만 렌더링한다 */}
-        <span>서버 복구 성공</span><strong>자동 {target.server_counts.automatic}회</strong><strong>수동 {target.server_counts.manual}회</strong>{/* ‘서버 복구 성공’ 문구를 표시한다 */}
-      </div>}{/* 수동 복구 영역을 닫는다 */}
       {run && <div className="sr-last">{/* 표시 조건에 맞는 수동 복구 내용만 렌더링한다 */}
         {run.status === 'succeeded' && <ShieldCheck size={15}/>}{/* 표시 조건에 맞는 수동 복구 내용만 렌더링한다 */}
         <b>{run.status === 'running' || run.status === 'queued' ? '진행 중' : '최근 작업'} · {recoveryRunLabel(run)}</b> · {recoveryRunMessage(run)}{/* 수동 복구 b를 배치한다 */}
