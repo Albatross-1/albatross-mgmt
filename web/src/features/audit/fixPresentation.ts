@@ -1,4 +1,4 @@
-import type { FixDescription, FixResult } from './auditApi' /* auditApi에서 타입 정보만 가져온다 */
+import type { FixDescription, FixJob, FixResult } from './auditApi' /* auditApi에서 타입 정보만 가져온다 */
 
 const primaryOnly = new Set(['D-02', 'D-03']) /* primaryOnly 항목의 중복을 없앤다 */
 const everyNode = new Set(['D-08', 'D-14', 'D-26']) /* everyNode 항목의 중복을 없앤다 */
@@ -22,3 +22,24 @@ export function fixOutcomeNotice(code: string, result?: FixResult | null) { /* �
     return { label: '부분 적용', message: '자동으로 바꿀 수 있는 설정은 적용했습니다. 남은 수동 조치를 확인하세요. 적용한 변경은 롤백할 수 있습니다.' } /* 조치 결과 처리 결과를 호출부에 반환한다 */
   } /* fixOutcomeNotice의 처리 범위를 닫는다 */
 } /* fixOutcomeNotice의 처리 범위를 닫는다 */
+
+// 백업 저장이 끝난 뒤에도 새 보고서가 저장될 때까지 같은 요청을 추적한다.
+export function fixPending(job?: FixJob | null) {
+  return job?.state === 'queued' || job?.state === 'running'
+    || job?.recheck_state === 'queued' || job?.recheck_state === 'running'
+}
+
+const stageLabels = {
+  preview: '변경 계획 확인 중', verifying: '현재 설정 재확인 중', applying: '변경 적용 중', rollback: '백업 복원 중',
+}
+
+export function fixProgress(job?: FixJob | null) {
+  if (!job || !fixPending(job)) return undefined
+  if (job.state === 'queued' || job.recheck_state === 'queued') {
+    const step = job.recheck_state === 'queued' ? '재점검' : '실행'
+    return step + ' 대기' + (job.queue_position ? ' · ' + job.queue_position + '번째' : '')
+  }
+  if (job.recheck_state === 'running') return job.code + ' 및 관련 항목 재점검 중'
+  if (job.stage) return stageLabels[job.stage]
+  return job.operation === 'apply' ? '조치 진행 중' : stageLabels[job.operation]
+}

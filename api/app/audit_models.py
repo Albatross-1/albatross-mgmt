@@ -223,6 +223,10 @@ class FixJob(BaseModel):  # CCE 결과 형식 요청이나 응답에서 FixJob�
     code: FixCode  # 코드 필드의 자료형을 지정한다
     operation: Literal["preview", "apply", "rollback"]  # operation 필드의 자료형을 지정한다
     state: Literal["queued", "running", "ready", "failed", "succeeded"]  # 상태 필드의 자료형을 지정한다
+    queue_position: int | None = Field(default=None, ge=1)
+    stage: Literal["preview", "verifying", "applying", "rollback"] | None = None
+    recheck_id: UUID | None = None
+    recheck_state: Literal["queued", "running", "succeeded", "failed"] | None = None
     preview: FixResult | None  # 미리보기 필드의 자료형을 지정한다
     result: FixResult | None  # 결과 필드의 자료형을 지정한다
     backup_id: BackupId | None  # 백업 ID 필드의 자료형을 지정한다
@@ -359,6 +363,8 @@ class AuditRun(BaseModel):  # CCE 결과 형식 요청이나 응답에서 AuditR
     finished_at: datetime | None  # 종료 시각 필드의 자료형을 지정한다
     error: str | None  # 오류 필드의 자료형을 지정한다
     web16_plan_id: UUID | None = None  # web16_plan_id 값이 아직 없음을 나타낸다
+    recheck_code: FixCode | None = None
+    queue_position: int | None = Field(default=None, ge=1)
     progress: AuditProgress | None = None  # 진행률 값이 아직 없음을 나타낸다
 
 

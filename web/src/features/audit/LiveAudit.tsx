@@ -330,7 +330,9 @@ export function LiveAudit({ stackSelector, stack, nodeId, initialScope = 'auto',
                         <strong>{run.node_name}</strong>{/* run.node_name를 강조 문구에 표시한다 */}
                         <span className={'badge tag ' + status.tone}>{/* CCE 점검 문구를 배치한다 */}
                           <StatusMark tone={status.tone} icon={run.state === 'running' ? LoaderCircle : undefined} />{/* CCE 점검에서 StatusMark을 렌더링한다 */}
-                          {run.state === 'running' && run.progress ? stages[run.progress.stage] : status.label}{/* 표시 조건에 맞는 CCE 점검 내용만 렌더링한다 */}
+                          {run.state === 'queued' && run.queue_position ? '대기 · ' + run.queue_position + '번째'
+                            : run.state === 'running' && run.recheck_code ? run.recheck_code + ' 재점검 중'
+                            : run.state === 'running' && run.progress ? stages[run.progress.stage] : status.label}{/* 표시 조건에 맞는 CCE 점검 내용만 렌더링한다 */}
                         </span>{/* CCE 점검 문구를 닫는다 */}
                       </div>{/* CCE 점검 영역을 닫는다 */}
                       <div className="cce-run-meta">{/* CCE 점검 영역을 배치한다 */}

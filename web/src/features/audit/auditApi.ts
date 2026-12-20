@@ -48,9 +48,14 @@ export type FixResult = { /* 점검 API에서 사용할 FixResult 타입을 정�
   after: { status: Verdict; evidence: string } | null /* 변경 후 항목에 대응하는 값을 지정한다 */
 } /* FixResult의 처리 범위를 닫는다 */
 export type FixJob = { /* 점검 API에서 사용할 FixJob 타입을 정의한다 */
+  code: string
   id: string /* ID 항목에 대응하는 값을 지정한다 */
   source_id: string /* 원본 ID 항목에 대응하는 값을 지정한다 */
   operation: 'preview' | 'apply' | 'rollback' /* operation 항목에 대응하는 값을 지정한다 */
+  queue_position?: number | null
+  stage?: 'preview' | 'verifying' | 'applying' | 'rollback' | null
+  recheck_id?: string | null
+  recheck_state?: 'queued' | 'running' | 'succeeded' | 'failed' | null
   state: 'queued' | 'running' | 'ready' | 'failed' | 'succeeded' /* 상태 항목에 대응하는 값을 지정한다 */
   preview: FixResult | null /* 미리보기 항목에 대응하는 값을 지정한다 */
   result: FixResult | null /* 결과 항목에 대응하는 값을 지정한다 */
@@ -107,6 +112,8 @@ export type AuditRun = { /* 점검 API에서 사용할 AuditRun 타입을 정의
   revision: string /* 리비전 항목에 대응하는 값을 지정한다 */
   audit_scope?: AuditScope /* 점검 범위 항목에 대응하는 값을 지정한다 */
   kind: 'scan' | 'repair' /* 유형 항목에 대응하는 값을 지정한다 */
+  queue_position?: number | null
+  recheck_code?: string | null
   state: 'queued' | 'running' | 'succeeded' | 'failed' /* 상태 항목에 대응하는 값을 지정한다 */
   requested_at: string /* 요청 시각 항목에 대응하는 값을 지정한다 */
   started_at: string | null /* 시작 시각 항목에 대응하는 값을 지정한다 */

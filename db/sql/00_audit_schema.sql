@@ -26,6 +26,7 @@ ALTER TABLE public.albatross_audit_run
 
 ALTER TABLE public.albatross_audit_run ADD COLUMN IF NOT EXISTS web16_plan_id uuid;
 ALTER TABLE public.albatross_audit_run ADD COLUMN IF NOT EXISTS progress jsonb;
+ALTER TABLE public.albatross_audit_run ADD COLUMN IF NOT EXISTS recheck_code text;
 
 CREATE TABLE IF NOT EXISTS public.albatross_web16_plan (
     id uuid PRIMARY KEY,

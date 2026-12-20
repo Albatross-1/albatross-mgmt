@@ -2,6 +2,25 @@
 
 전체 배포는 [deploy.yml](deploy.yml)에서 시작합니다. Telegraf 지표 수집만 확인하려면 [deploy-observability.yml](deploy-observability.yml)을 실행합니다. 인벤토리와 배포 절차는 [배포 가이드](../docs/deploy.md)를 참고하세요.
 
+## 가동 중 확인할 작업
+
+| 단계 | 작업과 확인 위치 |
+| --- | --- |
+| 서버 준비 | [접속과 OS 확인](prepare-hosts.yml) |
+| DB 준비 | [Patroni 클러스터 초기화](deploy-patroni-bootstrap.yml)와 [앱 DB 설정](deploy-patroni-app-db.yml) |
+| 서비스 설치 | [FastAPI](deploy-api.yml)와 [Nginx](deploy-web.yml) 설정, 배포 파일 반영 |
+| 결과 확인 | [서비스 응답 확인](verify-example-deployment.yml)과 [DB 백업](backup-db.yml) |
+
+API와 Web 설치를 준비하는 동안 DB 초기화도 진행합니다. 콘솔에는 각 단계의 로그가 섞여 보일 수 있습니다.
+
+## 재구성 후 DB 복원
+
+Patroni 스택에 앱 DB가 없으면 [deploy-patroni-app-db.yml](deploy-patroni-app-db.yml)이 보존된 S3 백업 중 최신 것을 복원합니다. 백업이 없으면 빈 DB로 시작하고, 앱 DB가 이미 있으면 데이터를 그대로 둡니다. 복원에 실패하면 배포를 멈춥니다. 단일 DB 배포 방식은 달라지지 않습니다. [복원 기준과 실서버 확인 순서](../docs/db-operations.md#재구성한-patroni의-자동-복원)
+
+## 장애 시연과 정상 중지
+
+Web의 Nginx와 FastAPI는 장애로 프로세스가 종료되면 각 서버의 systemd가 2초 뒤 다시 시작합니다. 두 서비스 모두 60초에 최대 5번까지 시작하도록 제한합니다. 정상 서비스 중지에는 이 정책이 작동하지 않습니다. PostgreSQL 복구는 Patroni가 담당합니다. [장애 시연 준비와 확인 방법](../../docs/operations/failover-demo.md)을 참고하세요.
+
 ## 서비스 로그 시간
 
 [서버 준비 단계](prepare-hosts.yml)에서 Amazon Linux 2023과 Ubuntu 24.04의 Web·API·DB 서버를 한국 시간(Asia/Seoul)으로 맞춥니다. 설치된 서비스를 다시 켤 때도 시간대를 확인합니다. 이미 실행 중인 서비스의 상태를 조회하거나 중지할 때는 설정을 바꾸지 않습니다.
@@ -21,14 +40,6 @@ PostgreSQL은 바인드 값을 기록하지 않습니다. SQL에 직접 적은 �
 [파일 읽기 모듈](files/postgres_log_reader.py)은 읽은 위치를 저장해 수집기를 다시 시작하면 남은 행부터 읽습니다. 갑자기 종료하면 마지막 묶음이 중복될 수 있습니다. 서버를 재부팅하면 임시 파일과 읽은 위치가 함께 지워집니다.
 
 [SQL 필터](files/postgres_sql.py)는 `pglast==6.17`로 문자열과 숫자를 가리고 주석을 뺍니다. 비밀번호 변경문, 설정값이 든 `SET` 문장, 분석하지 못한 SQL은 원문을 전송하지 않습니다. 오류에는 SQLSTATE와 값이 가려진 실행문만 남깁니다. 기존 Telegraf가 저널을 Loki로 보냅니다. `실행 시작`은 감사 설정에 따라 실행 전에 기록한 문장입니다. SQL이 기록돼도 트랜잭션이 커밋됐는지는 별도로 확인해야 합니다.
-
-## 재구성 후 DB 복원
-
-Patroni 스택에 앱 DB가 없으면 [deploy-patroni-app-db.yml](deploy-patroni-app-db.yml)이 보존된 S3 백업 중 최신 것을 복원합니다. 백업이 없으면 빈 DB로 시작하고, 앱 DB가 이미 있으면 데이터를 그대로 둡니다. 복원에 실패하면 배포를 멈춥니다. 단일 DB 배포 방식은 달라지지 않습니다. [복원 기준과 실서버 확인 순서](../docs/db-operations.md#재구성한-patroni의-자동-복원)
-
-## 장애 시연과 정상 중지
-
-Web의 Nginx와 FastAPI는 장애로 프로세스가 종료되면 각 서버의 systemd가 2초 뒤 다시 시작합니다. 두 서비스 모두 60초에 최대 5번까지 시작하도록 제한합니다. 정상 서비스 중지에는 이 정책이 작동하지 않습니다. PostgreSQL 복구는 Patroni가 담당합니다. [장애 시연 준비와 확인 방법](../../docs/operations/failover-demo.md)을 참고하세요.
 
 ## Telegraf 지표 확인이 실패할 때
 

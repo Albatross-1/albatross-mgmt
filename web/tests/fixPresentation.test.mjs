@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { fixNeedsConsent, fixNodeNotice, fixOutcomeNotice } from '../src/features/audit/fixPresentation.ts'
+import { fixPending, fixProgress, fixNeedsConsent, fixNodeNotice, fixOutcomeNotice } from '../src/features/audit/fixPresentation.ts'
 
 const partial = { outcome: 'incomplete', reason_code: 'manual_action_required', changed: true, backup_id: '20261211T000000Z.aA012345' }
 const skipped = { outcome: 'no_change', reason_code: 'standby_skipped', changed: false, backup_id: null }
@@ -31,4 +31,18 @@ test('UNIX fixes keep their existing consent and result display', () => {
   assert.equal(fixNeedsConsent('U-01', { requires_consent: true }, null), true)
   assert.equal(fixOutcomeNotice('U-16', partial), undefined)
   assert.equal(fixOutcomeNotice('U-16', skipped), undefined)
+})
+
+test('조치 대기 순서부터 보고서 저장까지 추적하고 실패하면 멈춘다', () => {
+  const job = { code: 'U-02', operation: 'apply', state: 'running' }
+  assert.equal(fixProgress({ ...job, state: 'queued', queue_position: 4 }), '실행 대기 · 4번째')
+  assert.equal(fixProgress({ ...job, stage: 'verifying' }), '현재 설정 재확인 중')
+  assert.equal(fixProgress({ ...job, stage: 'applying' }), '변경 적용 중')
+  job.state = 'succeeded'
+  assert.equal(fixProgress({ ...job, recheck_state: 'queued', queue_position: 2 }), '재점검 대기 · 2번째')
+  assert.match(fixProgress({ ...job, recheck_state: 'running' }), /U-02.*재점검 중/)
+  for (const recheck_state of ['failed', 'succeeded', undefined]) {
+    assert.equal(fixPending({ ...job, recheck_state }), false)
+    assert.equal(fixProgress({ ...job, recheck_state }), undefined)
+  }
 })
