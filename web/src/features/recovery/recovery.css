@@ -1,7 +1,7 @@
 .sr-control { --sr-blue: #204e92; --sr-muted: #50647d; --sr-border: #d5e0ed; color: #162e4c; } /* 장애 복구의 --sr-blue, --sr-muted, 2가지 추가 속성을 지정한다 */
 .sr-control { margin: 16px 12px; padding: 16px; border-radius: 14px; background: #f4f8fe; border: 1px solid var(--sr-border); display: grid; gap: 12px; font-size: 14px; } /* 장애 복구의 바깥 여백, 안쪽 여백, 6가지 추가 속성을 지정한다 */
 .sr-control.is-paused { background: #fff9ec; border-color: #e9bd65; } /* 장애 복구의 배경, 테두리 색상을 지정한다 */
-.sr-control header, .sr-actions, .sr-counts, .sr-hold { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } /* 장애 복구의 배치 방식, 교차축 정렬, 2가지 추가 속성을 지정한다 */
+.sr-control header, .sr-actions, .sr-hold { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; } /* 장애 복구의 배치 방식, 교차축 정렬, 2가지 추가 속성을 지정한다 */
 .sr-control header { justify-content: space-between; } /* 장애 복구의 주축 정렬을 지정한다 */
 .sr-control h3, .sr-control p { margin: 0; } /* 장애 복구의 바깥 여백을 지정한다 */
 .sr-control h3 { font-size: 18px; font-weight: 700; } /* 장애 복구의 글자 크기, 글자 굵기를 지정한다 */
@@ -19,10 +19,8 @@
 .sr-switch::before { content: ""; height: 9px; width: 9px; display: block; border-radius: 50%; background: #fff; } /* 장애 복구의 content, 높이, 4가지 추가 속성을 지정한다 */
 [aria-pressed=true] .sr-switch { background: #127253; } /* 장애 복구의 배경을 지정한다 */
 [aria-pressed=true] .sr-switch::before { transform: translateX(11px); } /* 장애 복구의 위치와 크기 변환을 지정한다 */
-.sr-last, .sr-message, .sr-counts { font-size: 13px; color: var(--sr-muted); line-height: 1.55; } /* 장애 복구의 글자 크기, 글자색, 줄 높이를 지정한다 */
+.sr-last, .sr-message { font-size: 13px; color: var(--sr-muted); line-height: 1.55; } /* 장애 복구의 글자 크기, 글자색, 줄 높이를 지정한다 */
 .sr-last svg { display: inline; vertical-align: middle; color: #127253; margin-right: 4px; } /* 장애 복구의 배치 방식, vertical-align, 2가지 추가 속성을 지정한다 */
-.sr-counts { border-top: 1px solid var(--sr-border); padding-top: 10px; } /* 장애 복구의 border-top, padding-top을 지정한다 */
-.sr-counts span { margin-right: auto; } /* 장애 복구의 margin-right을 지정한다 */
 .sr-link { background: transparent; padding: 0; border: 0; color: #204e92; font-weight: 700; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; } /* 장애 복구의 배경, 안쪽 여백, 6가지 추가 속성을 지정한다 */
 .sr-history { scroll-margin-top: 90px; overflow: hidden; } /* 장애 복구의 scroll-margin-top, 넘친 내용 처리를 지정한다 */
 .sr-empty { display: flex; align-items: center; gap: 10px; color: var(--muted); } /* 장애 복구의 배치 방식, 교차축 정렬, 2가지 추가 속성을 지정한다 */
