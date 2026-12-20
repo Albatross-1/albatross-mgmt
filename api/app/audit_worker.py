@@ -18,9 +18,9 @@ logger = logging.getLogger(__name__)  # 모듈 이름으로 점검 워커 로그
 def registered_target(run, fingerprint):  # 실행, 지문을 받아 점검 워커의 registered_target 작업을 처리한다
     settings = load_settings()  # load_settings 호출 결과를 설정 값으로 사용한다
     node = settings.nodes.get(run.node_id)  # get 호출 결과를 노드 값으로 사용한다
-    if node is None or node.fingerprint() != fingerprint or settings.revision != run.revision:  # 노드 값이 있는지 확인한다
-        raise AuditUnavailable("대상 등록 또는 점검 커밋이 변경되었습니다. 현재 등록을 확인하세요.")  # 점검 워커에서 AuditUnavailable를 호출부에 전달한다
-    return settings, node  # 점검 워커 처리 결과를 호출부에 반환한다
+    if node is None or node.fingerprint() != fingerprint:  # 노드 값이 있는지 확인한다
+        raise AuditUnavailable("점검 대상 등록이 변경되었습니다. 현재 등록을 확인하세요.")  # 점검 워커에서 AuditUnavailable를 호출부에 전달한다
+    return settings.for_revision(run.revision), node  # 점검 워커 처리 결과를 호출부에 반환한다
 
 
 def process_unix_fix(store: AuditStore) -> bool:  # 점검 워커에서 process_unix_fix 조건을 판정한다

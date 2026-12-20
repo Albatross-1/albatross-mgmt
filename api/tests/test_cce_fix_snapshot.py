@@ -119,6 +119,8 @@ class SnapshotTest(TestCase):
             fix.stage(self.repo, "0" * 40, "U-01", self.root / "wrong")
 
     def test_sync_pairs_validated_fixes_with_their_own_snapshot_checks(self):
+        self.write("check/U-01.sh", "echo latest-main-check\n")
+        main_sha = self.commit("New check and compatible fix")
         for path in ("check", "fix"):
             subprocess.run(["git", "-C", str(self.repo), "rm", "-rq", path], check=True)
         self.write("ansible/audit/files/kisa_controls.json", json.dumps([
@@ -129,18 +131,25 @@ class SnapshotTest(TestCase):
         self.write("ansible/audit/" + FIX_PIN, self.sha + "\nmain\n")
         management = self.commit("Management base")
         settings = AuditSettings(management, self.repo, {}, Path("/dev/null"), None)
-        selection = fetch_selection(settings, "unix", "main", "0" * 40, timeout=5)
-        self.assertEqual(selection, RepositorySelection(branch="main", revision=self.sha))
+        selection = fetch_selection(settings, "unix", "main", main_sha, timeout=5)
+        self.assertEqual(selection, RepositorySelection(branch="main", revision=main_sha))
         snapshot = settings.assemble_checks({"unix": selection})
-        self.assertIn(b"approval-source-check", settings.git("show", f"{snapshot}:files/checks/unix/U-01.sh"))
+        self.assertEqual(settings.git("show", f"{snapshot}:{FIX_PIN}").decode(), main_sha + "\nmain\n")
+        self.assertIn(b"latest-main-check", settings.git("show", f"{snapshot}:files/checks/unix/U-01.sh"))
         self.assertIn(b"contract-version", settings.git("show", f"{snapshot}:files/cce-unix/fix/U-01-fix.sh"))
         index = json.loads(settings.git("show", f"{snapshot}:{FIX_INDEX}"))
-        self.assertEqual(index["revision"], self.sha)
+        self.assertEqual(index["revision"], main_sha)
         self.assertEqual(set(index["controls"]), {"U-01"})
         with patch.object(kisa_controls, "FIX_INDEX", index):
             self.assertTrue(kisa_controls.guide_for("U-01")["remediable"])
-            self.assertEqual(kisa_controls.guide_for("U-01")["fix_revision"], self.sha)
+            self.assertEqual(kisa_controls.guide_for("U-01")["fix_revision"], main_sha)
             self.assertFalse(kisa_controls.guide_for("U-16")["remediable"])
+
+        # 수동 선택한 브랜치는 같은 SHA여도 main 조치 권한을 상속하지 않는다.
+        with patch.object(AuditSettings, "fix_index", side_effect=AssertionError("manual branch")):
+            manual = settings.assemble_checks({"unix": RepositorySelection(branch="topic", revision=main_sha)})
+        self.assertFalse(settings.git("ls-tree", manual, "--", FIX_INDEX))
+        self.assertNotEqual(snapshot, manual)
 
     def test_rejects_unconsented_apply_and_validates_rollback_id(self):
         request = {"metadata": metadata("U-01", "--accept-access-impact"), "code": "U-01",

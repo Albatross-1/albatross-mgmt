@@ -17,6 +17,7 @@ from psycopg.types.json import Jsonb
 
 from app.audit_models import AuditProgress, FindingGuide, FixDescription, FixResult, NodeSettings, Observation
 from app.audit_runner import CCE_FILES, KISA_FILES, AuditUnavailable
+from app.audit_source import REPOSITORIES
 from app.audit_store import AuditStore
 from app.audit_worker import process_one
 from app.main import app
@@ -273,8 +274,72 @@ class AuditIntegrationTests(TestCase):
         self.assertNotIn("hunter2SECRET", stored)
         self.assertEqual(self.client.get(f"{API}/catalog").json()["targets"][0]["instance_id"], None)
 
-    def test_unix_fix_consent_recheck_and_backup_survive_report_replacement(self):
+    def enable_test_repositories(self):
+        # GitHub 대신 테스트 전용 Git 저장소 세 개에 실제 커밋을 만든다.
+        env = {"MGMT_AUDIT_EXTERNAL_REPOSITORIES": "1", "GIT_CONFIG_COUNT": str(len(REPOSITORIES))}
+        for i, repo in enumerate(REPOSITORIES.values()):
+            path = self.nodes_path.parent / repo.name
+            path.mkdir()
+            self.git(path, "init", "-q", "-b", "main")
+            env[f"GIT_CONFIG_KEY_{i}"] = f"url.{path.as_uri()}.insteadOf"
+            env[f"GIT_CONFIG_VALUE_{i}"] = repo.remote
+        self.enterContext(patch.dict(os.environ, env))
+
+    def publish_test_main(self, version):
+        tips = {}
+        for key, code in (("unix", "U-16"), ("web", "WEB-16"), ("dbms", "D-08")):
+            path = self.nodes_path.parent / REPOSITORIES[key].name
+            (path / "check").mkdir(exist_ok=True)
+            (path / "check" / f"{code}.sh").write_text(f"# main {version} {code}\\n")
+            self.git(path, "add", ".")
+            self.git(path, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", version)
+            tips[key] = self.git(path, "rev-parse", "HEAD")
         self.ready_catalog()
+        return self.client.get(f"{API}/catalog").json()["revision"], tips
+
+    def test_queued_scan_and_report_recheck_keep_their_three_commits(self):
+        self.enable_test_repositories()
+        before, tips = self.publish_test_main("A")
+        response = self.client.post(f"{API}/runs", json={"node_ids": [NODE], "revision": before})
+        self.assertEqual(response.status_code, 202, response.text)
+        run_id = response.json()[0]["id"]
+        after, updated = self.publish_test_main("B")
+        self.assertNotEqual(before, after)
+        self.assertEqual(self.client.post(f"{API}/runs", json={"node_ids": [REPLACEMENT], "revision": before}).status_code, 409)
+
+        with patch("app.audit_runner.run_playbook", return_value=observation().model_dump_json()) as play:
+            self.assertTrue(process_one(self.store))
+            self.assertEqual(play.call_args.args[2].revision, before)
+            detail = self.report(run_id)
+            self.assertTrue(detail["snapshot_available"])
+            self.assertEqual(detail["report"]["source_revisions"], tips)
+            repeat = self.client.post(f"{API}/runs/{run_id}/recheck", json={})
+            self.assertEqual(repeat.status_code, 202, repeat.text)
+            self.assertEqual(repeat.json()["revision"], before)
+            self.assertTrue(process_one(self.store))
+            self.assertEqual(play.call_args.args[2].revision, before)
+            self.assertEqual(self.report(repeat.json()["id"])["report"]["source_revisions"], tips)
+            fresh = self.queue_scan()
+            self.assertTrue(process_one(self.store))
+            self.assertEqual(self.report(fresh)["report"]["source_revisions"], updated)
+            self.assertEqual(play.call_args.args[2].revision, after)
+
+    def test_lost_snapshot_does_not_use_new_main_for_previous_report(self):
+        self.enable_test_repositories()
+        before, _ = self.publish_test_main("A")
+        run_id = self.queue_scan()
+        self.finish_scan(observation())
+        self.publish_test_main("B")
+        self.git(Path(os.environ["MGMT_AUDIT_REPO"]), "update-ref", "-d", f"refs/albatross/audit-revisions/{before}")
+        self.assertFalse(self.report(run_id)["snapshot_available"])
+        for action in ("repair", "recheck"):
+            self.assertEqual(self.client.post(f"{API}/runs/{run_id}/{action}", json={}).status_code, 409)
+        self.assertEqual(self.client.post(f"{API}/fixes/{NODE}/WEB-16/preview", json={"source_id": run_id}).status_code, 409)
+        self.assertFalse(process_one(self.store))
+
+    def test_unix_fix_consent_recheck_and_backup_survive_report_replacement(self):
+        self.enable_test_repositories()
+        before, _ = self.publish_test_main("A")
         run_id = self.queue_scan(scope="linux")
         report = observation("linux").model_copy(update={"findings": [
             observation("linux").findings[0].model_copy(update={"code": "U-01", "remedy": None})
@@ -304,9 +369,11 @@ class AuditIntegrationTests(TestCase):
                 patch("app.audit_worker.collect_unix_fix", side_effect=[preview, preview, applied, rolled]) as execute:
             request = self.client.post(path + "/preview", json={"source_id": run_id})
             self.assertEqual(request.status_code, 202, request.text)
+            self.publish_test_main("B")
             self.assertTrue(process_one(self.store))
             job = self.client.get(path).json()
             self.assertEqual(job["state"], "ready")
+            self.assertEqual(job["revision"], before)
             confirm = {"job_id": job["id"], "source_id": run_id}
             self.assertEqual(self.client.post(path + "/apply", json=confirm).status_code, 422)
             self.assertEqual(execute.call_count, 1)
@@ -317,7 +384,7 @@ class AuditIntegrationTests(TestCase):
             self.assertEqual(request.status_code, 202, request.text)
             self.assertTrue(process_one(self.store))
             self.assertEqual(self.client.get(path).json()["backup_id"], backup)
-            self.finish_scan(report)
+            self.assertEqual(self.finish_scan(report).revision, before)
             self.assertEqual(self.client.get(f"{API}/runs/{run_id}").status_code, 404)
             request = self.client.post(path + "/rollback", json={"job_id": job["id"]})
             self.assertEqual(request.status_code, 202, request.text)
@@ -325,6 +392,9 @@ class AuditIntegrationTests(TestCase):
             self.assertEqual(self.client.get(path).json()["result"]["rollback"], "restored")
             self.assertIsNone(self.client.get(path).json()["backup_id"])
             self.assertEqual(execute.call_args.kwargs["backup_id"], backup)
+            self.assertTrue(all(call.args[0].revision == before for call in lookup.call_args_list))
+            self.assertTrue(all(call.args[2].revision == before for call in execute.call_args_list))
+            self.assertEqual(self.finish_scan(report).revision, before)
 
     def dbms_scan(self, code):
         run_id = self.queue_scan(scope="postgresql")

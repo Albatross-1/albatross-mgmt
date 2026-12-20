@@ -97,7 +97,6 @@ class AuditSourceTests(TestCase):
             "MGMT_AUDIT_NODES": str(nodes), "MGMT_AUDIT_KNOWN_HOSTS": str(hosts), **remote_settings,
         }, clear=True))
         self.store = self.enterContext(patch("app.audit_api.open_audit_store")).return_value
-        self.store.has_pending_jobs.return_value = False
         self.client = self.enterContext(TestClient(app))
 
     @staticmethod
@@ -193,18 +192,14 @@ class AuditSourceTests(TestCase):
         self.assertEqual(repeated.json()["revision"], applied.json()["revision"])
         self.store.enqueue.assert_not_called()
 
-    def test_main_refresh_defers_during_scans_and_keeps_an_unavailable_repository(self):
+    def test_main_refresh_retains_queued_revision_and_keeps_an_unavailable_repository(self):
         applied = self.client.post(SYNC, json={})
         self.assertEqual(applied.status_code, 200, applied.text)
         git(self.remotes["web"], "checkout", "-q", "main")
         write(self.remotes["web"], "check/WEB-16.sh", "# main Web backup\n")
         web_tip = commit(self.remotes["web"], "Add Web main check")
 
-        self.store.has_pending_jobs.return_value = True
-        self.assertEqual(self.client.post(SYNC, json={}).status_code, 409)
-        self.assertEqual(self.client.get(CATALOG).json()["revision"], applied.json()["revision"])
-
-        self.store.has_pending_jobs.return_value = False
+        before = applied.json()["revision"]
         with patch("app.audit_source.repository_branches", side_effect=lambda repo:
                    BranchIndex("unavailable") if repo.name == "CCE-UNIX" else repository_branches(repo)):
             refreshed = self.client.post(SYNC, json={})
@@ -213,7 +208,64 @@ class AuditSourceTests(TestCase):
         self.assertEqual(repos["unix"]["branch_status"], "unavailable")
         self.assertEqual(repos["unix"]["source"]["revision"], self.unix_main)
         self.assertEqual(repos["web"]["source"], {"branch": "main", "revision": web_tip})
+        settings = load_settings()
+        self.assertNotEqual(settings.revision, before)
+        self.assertEqual(settings.for_revision(before).repository_revisions(), self.default_tips)
+        self.assertEqual(settings.repository_revisions()["web"], web_tip)
+        stale = self.client.post("/api/audit/runs", json={"node_ids": ["fixture"], "revision": before})
+        self.assertEqual(stale.status_code, 409)
         self.store.enqueue.assert_not_called()
+
+    def test_all_main_tips_replace_bundled_pins_and_retain_distinct_same_content_commits(self):
+        # 세 저장소 모두 예전 릴리스 핀과 다른 main의 SHA를 고정한다.
+        audit = self.management / "ansible/audit/files"
+        for key in REPOSITORIES:
+            write(audit, f"cce_{key}_revision.txt", "f" * 40 + "\nmain\n")
+        revision = commit(self.management, "Old release pins")
+        git(self.repo, "fetch", "-q", str(self.management), revision)
+        indexes = []
+
+        def build(sha, key):
+            indexes.append((key, sha))
+            return {"revision": sha, "controls": {}, "fix_files": []}
+
+        with patch.dict(os.environ, MGMT_AUDIT_REVISION=revision), patch.object(AuditSettings, "fix_index", side_effect=build):
+            first = self.client.post(SYNC, json={})
+            self.assertEqual(first.status_code, 200, first.text)
+            settings = load_settings()
+            self.assertEqual(set(indexes), set(self.default_tips.items()))
+            self.assertEqual({key: settings.fix_pin(key) for key in REPOSITORIES}, self.default_tips)
+            self.assertEqual(settings.repository_revisions(), self.default_tips)
+            tips = {}
+            for key, remote in self.remotes.items():
+                git(remote, "checkout", "-q", "main")
+                write(remote, "README.md", "Only the commit changes, not the script files.")
+                tips[key] = commit(remote, "Update main")
+            updated = self.client.post(SYNC, json={})
+            self.assertEqual(updated.status_code, 200, updated.text)
+            latest = load_settings()
+            self.assertNotEqual(latest.revision, settings.revision)
+            self.assertEqual(latest.repository_revisions(), tips)
+            self.assertEqual({key: latest.fix_pin(key) for key in REPOSITORIES}, tips)
+            previous = latest.for_revision(settings.revision)
+            self.assertEqual(previous.repository_revisions(), self.default_tips)
+            self.assertEqual({key: previous.fix_pin(key) for key in REPOSITORIES}, self.default_tips)
+            # WEB만 수정했을 때 UNIX와 DBMS의 --describe를 다시 실행하지 않는다.
+            indexes.clear()
+            write(self.remotes["web"], "check/WEB-16.sh", "# one more change")
+            newest = commit(self.remotes["web"], "Change only WEB")
+            self.assertEqual(self.client.post(SYNC, json={}).status_code, 200)
+            self.assertEqual(indexes, [("web", newest)])
+            self.assertEqual(load_settings().repository_revisions(), tips | {"web": newest})
+            with self.assertRaises(AuditUnavailable):
+                latest.for_revision(tips["unix"])  # 외부 Git 커밋은 관리 앱의 실행 버전이 아니다.
+
+    def test_missing_main_preserves_saved_source_and_reports_failure(self):
+        first = self.client.post(SYNC, json={}).json()
+        git(self.remotes["web"], "branch", "-D", "main")
+        second = self.client.post(SYNC, json={}).json()
+        self.assertEqual(second["revision"], first["revision"])
+        self.assertEqual(self.by_repository(second)["web"]["branch_status"], "unavailable")
 
     def test_reopening_applies_empty_main_in_place_of_a_manual_branch(self):
         selected = self.client.post(SYNC, json={"repository": "web", "branch": "feature/web"})
@@ -277,14 +329,10 @@ class AuditSourceTests(TestCase):
         self.assertEqual(applied.status_code, 200, applied.text)
         self.assertEqual(self.by_repository(applied.json())["unix"]["source"]["revision"], self.unix_main)
 
-    def test_invalid_branch_and_active_jobs_preserve_the_current_revision(self):
+    def test_invalid_branch_and_concurrent_enqueue_preserve_the_current_revision(self):
         for repository, branch in (("dbms", "missing"), ("unix", "feature/web"), ("unix", "--upload-pack=bad")):
             self.assertEqual(self.client.post(SYNC, json={"repository": repository, "branch": branch}).status_code, 422)
         selection = {"repository": "unix", "branch": "main"}
-        self.store.has_pending_jobs.return_value = True
-        self.assertEqual(self.client.post(SYNC, json=selection).status_code, 409)
-
-        self.store.has_pending_jobs.return_value = False
         with source_lock(self.repo, exclusive=False), patch("app.audit_api.discover_branches") as discover:
             self.assertEqual(self.client.post(SYNC, json=selection).status_code, 409)
         discover.assert_not_called()

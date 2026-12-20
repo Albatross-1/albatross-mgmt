@@ -21,9 +21,14 @@ MGMT_DOCKER_SUDO=1 sh scripts/team-compose.sh deploy
 
 ## 팀 CCE 저장소 동기화
 
-**CCE 점검** 화면을 열면 세 공개 저장소의 `main`을 확인합니다. 실행 목록에 맞는 새 `check/` 스크립트가 있으면 다음 점검부터 적용합니다. 브랜치를 읽었지만 실행할 스크립트가 없으면 적용 버전과 빈 목록을 표시합니다. 이때 해당 범위의 점검 실행 버튼은 꺼집니다. 저장소를 읽지 못한 경우에는 실패 안내와 마지막 적용 버전을 표시합니다. CCE-UNIX와 CCE-DBMS의 `main`은 최신 커밋 대신 관리 앱에 [고정한 SHA](../../ansible/docs/cce-remediation.md)를 사용합니다. [CCE-UNIX](https://github.com/Albatross-1/CCE-UNIX) · [CCE-WEB](https://github.com/Albatross-1/CCE-WEB) · [CCE-DBMS](https://github.com/Albatross-1/CCE-DBMS)
+**CCE 점검**을 열거나 F5 또는 **다시 조회**를 누르면 관리 API가 [CCE-UNIX](https://github.com/Albatross-1/CCE-UNIX), [CCE-WEB](https://github.com/Albatross-1/CCE-WEB), [CCE-DBMS](https://github.com/Albatross-1/CCE-DBMS)의 `main`을 확인합니다. 개인 VM의 별도 작업 폴더에 있는 변경은 `main`에 병합해야 반영됩니다. 점검을 접수한 뒤에는 같은 VM의 다른 스택에서 동기화해도 해당 실행의 버전이 유지됩니다.
 
-다른 브랜치를 시험하려면 저장소와 브랜치를 고른 뒤 **스크립트 동기화**를 누릅니다. **현재 적용**에서 브랜치와 커밋을, **동기화된 점검 항목**에서 목록을 확인합니다. 적용 버전은 관리 VM의 모든 스택에 공통입니다. 대기 중이거나 실행 중인 점검이 있으면 완료한 뒤 화면을 다시 열거나 동기화하세요.
+- **새 기준으로 점검**하려면 **동기화 완료**와 커밋을 확인한 뒤 **점검 실행**을 누르세요. 선택 도중 다른 화면에서 버전이 바뀌면 다시 조회하세요.
+- **같은 판정 기준으로 검증**하려면 보고서에서 **같은 범위 재점검**을 누르세요. 조치 미리보기, 적용, 재점검은 원래 점검 버전을 씁니다. 롤백은 백업을 만든 버전을 씁니다. 저장된 버전이 없으면 실행을 중단하고 기존 보고서는 계속 보여 줍니다.
+- **다른 브랜치를 시험**하려면 저장소와 브랜치를 선택하고 **스크립트 동기화**를 누르세요. 해당 브랜치에서는 점검만 가능합니다. **다시 조회**를 누르면 세 저장소 모두 `main`으로 돌아갑니다.
+- 저장소를 읽지 못하면 마지막으로 확인한 커밋과 오류가 표시됩니다. 화면에서는 실패한 저장소를 사용하는 범위의 새 점검을 막습니다. 저장소에 등록된 항목과 일치하는 점검 파일이 없을 때는 해당 목록이 비어 있습니다.
+
+팀원은 [점검과 조치 스크립트를 같은 커밋에 올리는 방법](../../ansible/audit/README.md#팀-점검-스크립트-등록)을 확인하세요.
 
 기본 설정은 `deploy/.env`의 `MGMT_OPS_DIR`에 있는 `terraform/*/terraform.tfstate`와 `ssh/team-terraform`을 사용합니다. 외부 상태는 `cce_terraform_state_files` 변수에 절대 경로 목록으로 넘깁니다. 적용된 EC2에 연결된 공개 키의 기록을 검증한 뒤에만 `ssh/node_key`를 준비합니다. 키가 이미 있으면 유지하고 일치 여부를 확인합니다. 스택별 `audit_nodes_file`에 이미 값이 있으면 그대로 사용합니다. 호스트 SSM의 게시 ID가 다르면 `cce_inventory_stack_ids`에 해당 매핑을 넣습니다. 예를 들어 등록 ID가 `amazon`이고 게시 ID가 `albatross-amazon`이면 `-e '{"cce_inventory_stack_ids":{"amazon":"albatross-amazon"}}'`을 사용합니다.
 

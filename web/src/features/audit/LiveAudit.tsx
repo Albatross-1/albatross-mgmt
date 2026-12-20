@@ -13,7 +13,7 @@ import { healthForVpc, useServiceHealth } from '../../observations/serviceHealth
 import { fetchAwsInventory } from '../../observations/awsInventory' /* CCE 점검에 필요한 awsInventory 모듈을 불러온다 */
 import { startPolling } from '../../observations/polling' /* CCE 점검에 필요한 polling 모듈을 불러온다 */
 import type { ManagedStack } from '../stacks/stackScope' /* stackScope에서 타입 정보만 가져온다 */
-import { auditTargetsForScope, repositoryForScope, repositoryScopes } from './auditTargets.ts' /* CCE 점검에 필요한 auditTargets.ts 모듈을 불러온다 */
+import { auditTargetsForScope, repositoryForScope, repositoryScopes, unavailableSources } from './auditTargets.ts' /* CCE 점검에 필요한 auditTargets.ts 모듈을 불러온다 */
 import { formatDateTime } from '../../utils/time' /* CCE 점검에 필요한 time 모듈을 불러온다 */
 import { StatusMark } from '../../components/visuals' /* CCE 점검에 필요한 visuals 모듈을 불러온다 */
 import type { Tone } from '../../components/visuals' /* visuals에서 타입 정보만 가져온다 */
@@ -108,7 +108,8 @@ export function LiveAudit({ stackSelector, stack, nodeId, initialScope = 'auto',
   const clearSelection = selected.length > 0 && available.every((id) => selectedIds.has(id)) /* clearSelection 값을 결정할 조건을 비교한다 */
   const missingNode = !needsVpc && nodeId && catalog && !catalog.targets.some(({ id }) => id === nodeId) /* 누락된 노드 조건을 만족하는 항목을 찾는다 */
   const validScope = scope === 'auto' || Boolean(catalog?.scopes?.some(({ id }) => id === scope)) /* 유효한 범위 조건을 만족하는 항목을 찾는다 */
-  const scopeAvailable = validScope && catalogHasChecks(catalog, scope) /* 범위 가용 값을 결정할 조건을 비교한다 */
+  const unavailable = unavailableSources(catalog?.repositories ?? [], scope)
+  const scopeAvailable = validScope && !syncError && !unavailable.length && catalogHasChecks(catalog, scope)
   const emptyScope = validScope && catalog?.checks?.some((check) => scope === 'auto' || check.scope === scope) === false /* 비어 있는 범위 조건을 만족하는 항목을 찾는다 */
   const repositories = catalog?.repositories ?? [] /* CCE 점검의 repositories을 정한다 */
   const repository = repositoryForScope(repositories, scope) /* repositoryForScope 호출 결과를 저장소 값으로 사용한다 */
@@ -173,11 +174,11 @@ export function LiveAudit({ stackSelector, stack, nodeId, initialScope = 'auto',
   } /* sync의 처리 범위를 닫는다 */
 
   async function scan() { /* CCE 점검에서 scan 작업을 처리한다 */
-    if (!scopeAvailable || !selected.length || selectionBlocked || busy || !jobs.runs) return /* 범위 가용 조건이 성립하지 않는 경우를 처리한다 */
+    if (!catalog || !scopeAvailable || !selected.length || selectionBlocked || busy || !jobs.runs) return /* 범위 가용 조건이 성립하지 않는 경우를 처리한다 */
     setError(undefined) /* 오류를 새 상태로 갱신한다 */
     setOperation('scan') /* Operation을 새 상태로 갱신한다 */
     try { /* CCE 점검 작업 중 발생할 예외를 이 범위에서 처리한다 */
-      const warning = await jobs.scan(selected, scope) /* 비동기 작업을 마친 뒤 warning을 받는다 */
+      const warning = await jobs.scan(selected, scope, catalog.revision) /* 비동기 작업을 마친 뒤 warning을 받는다 */
       setError(warning) /* 오류를 새 상태로 갱신한다 */
       setRunPage(0) /* 실행 페이지를 새 상태로 갱신한다 */
       setSelected([]) /* 선택한을 새 상태로 갱신한다 */
@@ -210,6 +211,9 @@ export function LiveAudit({ stackSelector, stack, nodeId, initialScope = 'auto',
                 <span className={'badge tag ' + sourceTone} role="status">{/* CCE 점검 문구를 배치한다 */}
                   <StatusMark tone={sourceTone} icon={sourceTone === 'blue' ? LoaderCircle : undefined} />{sourceLabel}{/* CCE 점검에서 StatusMark을 렌더링한다 */}
                 </span>{/* CCE 점검 문구를 닫는다 */}
+                {!busy && !syncError && unavailable.length > 0 && <p className="cce-source-note" role="alert">
+                  {unavailable.join(', ')} 버전을 확인하지 못했습니다. 다시 조회하세요.
+                </p>}
                 {emptyBranch && !busy && !syncError && <p className="cce-source-note subtle">이 브랜치에 실행할 점검 스크립트가 없습니다.</p>}{/* 표시 조건에 맞는 CCE 점검 내용만 렌더링한다 */}
               </div>{/* CCE 점검 영역을 닫는다 */}
               <div className="cce-catalog-controls">{/* CCE 점검 영역을 배치한다 */}
@@ -311,7 +315,7 @@ export function LiveAudit({ stackSelector, stack, nodeId, initialScope = 'auto',
           <section className="card panel cce-panel" aria-labelledby="live-job-title">{/* CCE 점검 구역을 배치한다 */}
             <header className="panel-heading cce-heading">{/* CCE 점검 머리글을 배치한다 */}
               <h2 id="live-job-title" tabIndex={-1}><Activity size={16} aria-hidden="true" />점검 상태</h2>{/* ‘점검 상태’ 구역 제목을 표시한다 */}
-              <button type="button" className="btn btn-text ops-button" onClick={() => { jobs.reload(); if (!syncing) reloadCatalog() }}><RefreshCw size={14} aria-hidden="true" />다시 조회</button>{/* ‘다시 조회’ 버튼을 표시한다 */}
+              <button type="button" className="btn btn-text ops-button" disabled={busy} onClick={() => { jobs.reload(); setBranchDraft(undefined); reloadCatalog() }}><RefreshCw size={14} aria-hidden="true" />다시 조회</button>{/* ‘다시 조회’ 버튼을 표시한다 */}
             </header>{/* CCE 점검 머리글을 닫는다 */}
             {jobs.error && <p className="cce-state subtle" role="alert">{jobs.error}</p>}{/* 표시 조건에 맞는 CCE 점검 내용만 렌더링한다 */}
             {latestRuns.length ? <>{/* 표시 조건에 맞는 CCE 점검 내용만 렌더링한다 */}

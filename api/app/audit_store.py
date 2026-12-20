@@ -219,22 +219,6 @@ class AuditStore:  # 점검 이력 관련 데이터와 동작을 AuditStore 클�
                     WHERE state = 'succeeded';
             """)  # 점검 이력 쿼리에 열이나 매개변수를 연결한다
 
-    def has_pending_jobs(self) -> bool:  # 점검 이력에서 pending_jobs 조건을 확인한다
-        with self.connect() as connection:  # 점검 이력 처리 후 자원을 정리할 수 있게 범위를 정한다
-            # 본문 1행 · 연결을 점검 이력 본문에 포함한다
-            # 본문 2행 · 점검 이력 조회 결과에 포함할 열을 선택한다
-            # 본문 3행 · 점검 이력에 필요한 열과 조회 대상을 정한다
-            # 본문 4행 · 점검 이력 쿼리에 열이나 매개변수를 연결한다
-            # 본문 5행 · 점검 이력에 필요한 열과 조회 대상을 정한다
-            # 본문 6행 · 대기 중인을 점검 이력 본문에 포함한다
-            return connection.execute("""
-                SELECT EXISTS (
-                    SELECT 1 FROM albatross_audit_run WHERE state IN ('queued', 'running')
-                    UNION ALL
-                    SELECT 1 FROM albatross_audit_fix WHERE state IN ('queued', 'running')
-                ) AS pending
-            """).fetchone()["pending"]  # 대기 중인을 점검 이력 본문에 포함한다
-
     def enqueue(  # 점검 이력에서 검증한 요청을 작업 대기열에 추가한다
         self, targets: dict[str, NodeSettings], revision: str, repair_of: UUID | None = None,  # self을 관련 항목에 포함한다
         *, audit_scope: AuditScope = "auto", recheck_of: UUID | None = None,  # 점검 범위를 enqueue 처리에 사용한다

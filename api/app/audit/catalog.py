@@ -1,6 +1,7 @@
 """CCE 저장소의 고정 커밋과 스크립트 목록을 검증한다."""  # 점검 목록 모듈의 책임을 문서화한다
 
 import json  # 점검 목록에 필요한 json 모듈을 불러온다
+import os
 import re  # 점검 목록에 필요한 re 모듈을 불러온다
 import subprocess  # 점검 목록에 필요한 subprocess 모듈을 불러온다
 import sys  # 점검 목록에 필요한 sys 모듈을 불러온다
@@ -22,6 +23,7 @@ from ..audit_source import (  # audit_source 모듈에서 점검 목록에 필�
 
 PLAYBOOK_FILES = ("audit.yml", "recheck.yml", "files/audit_node.py")  # 점검 목록의 PLAYBOOK_FILES을 정한다
 CONTROL_CATALOG = "files/kisa_controls.json"  # 점검 목록의 CONTROL_CATALOG을 정한다
+SOURCE_MANIFEST = "files/cce_sources.json"
 FIX_INDEX = "files/cce_unix_fixes.json"  # 점검 목록의 조치 순번을 정한다
 FIX_PIN = "files/cce_unix_revision.txt"  # 점검 목록의 FIX_PIN을 정한다
 WEB_FIX_INDEX = "files/cce_web_fixes.json"  # 점검 목록의 Web 조치 순번을 정한다
@@ -79,6 +81,37 @@ class AuditSettings:  # 점검 목록 관련 데이터와 동작을 AuditSetting
     def git(self, *args, timeout: int = 10, data: bytes | None = None, env: dict | None = None) -> bytes:  # 점검 목록의 git 결과를 bytes 형식으로 반환한다
         return audit_git(self.repo, *args, timeout=timeout, data=data, env=env)  # audit_git 호출 결과를 반환한다
 
+    def for_revision(self, revision: str) -> "AuditSettings":
+        """대상과 권한은 현재 등록에서, 실행 코드는 서버가 보관한 점검 버전에서 읽는다."""
+        if not re.fullmatch(r"[0-9a-f]{40}", revision):
+            raise AuditUnavailable("점검 커밋 형식을 확인하세요.")
+        if revision in (self.revision, self.base_revision):
+            self.git("cat-file", "-e", f"{revision}^{{commit}}")
+            return self if revision == self.revision else replace(self, revision=revision, source=None)
+
+        # 외부 저장소 원본이나 임의 Git 객체를 관리용 플레이북으로 실행하지 않는다.
+        for group in ("audit-revisions", "audit-releases"):
+            ref = f"refs/albatross/{group}/{revision}"
+            try:
+                retained = self.git("rev-parse", "--verify", f"{ref}^{{commit}}").strip()
+            except AuditUnavailable:
+                continue
+            if retained == revision.encode("ascii"):
+                return replace(self, revision=revision, source=None)
+        raise AuditUnavailable("점검 당시 버전을 찾을 수 없습니다. 새 점검을 실행하세요.")
+
+    def repository_revisions(self) -> dict[RepositoryId, str]:
+        """보고서에 남길 원본 커밋은 현재 브랜치와 무관하게 실행 트리에서 읽는다."""
+        if not self.git("ls-tree", self.audit_tree, "--", SOURCE_MANIFEST).strip():
+            return {}  # 저장소별 버전을 기록하지 않던 기존 보고서
+        try:
+            data = json.loads(self.git("show", f"{self.audit_tree}:{SOURCE_MANIFEST}"))
+            if not isinstance(data, dict) or data.keys() - REPOSITORIES.keys():
+                raise ValueError
+            return {key: RepositorySelection.model_validate(value).revision for key, value in data.items()}
+        except ValueError:
+            raise AuditUnavailable("점검 스크립트의 저장소별 커밋을 확인할 수 없습니다.") from None
+
     def controls(self) -> list[dict]:  # 점검 목록의 controls 결과를 list[dict] 형식으로 반환한다
         try:  # 점검 목록 작업 중 발생할 예외를 이 범위에서 처리한다
             controls = json.loads(self.git("show", f"{self.audit_tree}:{CONTROL_CATALOG}"))  # JSON을 해석해 controls을 얻는다
@@ -119,11 +152,31 @@ class AuditSettings:  # 점검 목록 관련 데이터와 동작을 AuditSetting
                 result = subprocess.run(  # run 호출 결과를 결과 값으로 사용한다
                     [sys.executable, str(root / Path(FIX_HELPER).name), "index", sha, str(self.repo),  # sys을 fix_index 처리에 사용한다
                      *([f"--{repo_id}"] if repo_id != "unix" else [])],  # 점검 목록 값과 기대값을 비교한다
+                    # 조치 설명을 읽는 하위 프로세스에는 API의 인증 환경변수를 전달하지 않는다.
+                    env={"PATH": "/usr/local/bin:" + os.defpath, "HOME": str(root), "LANG": "C.UTF-8",
+                         "GIT_CONFIG_NOSYSTEM": "1", "PYTHONDONTWRITEBYTECODE": "1"},
+                    cwd=root,
                     capture_output=True, stdin=subprocess.DEVNULL, timeout=90, check=True,  # 점검 목록의 capture_output을 정한다
                 )  # fix_index의 인수 구성을 마친다
                 return json.loads(result.stdout)  # loads 호출 결과를 반환한다
             except (OSError, ValueError, subprocess.SubprocessError):  # 점검 목록에서 OSError, ValueError, SubprocessError을 받아 처리한다
                 raise AuditUnavailable(f"승인한 {REPOSITORIES[repo_id].name} 조치 계약을 읽지 못했습니다.") from None  # 점검 목록의 내부 예외 대신 호출부에 전달할 오류를 발생시킨다
+
+    def retained_fix_index(self, repo_id: RepositoryId, selection: RepositorySelection) -> dict | None:
+        """다른 저장소만 바뀌었으면 같은 실행본에서 검증한 조치 설명을 재사용한다."""
+        if not self.source or self.source.selections.get(repo_id) != selection:
+            return None
+        source = FIX_SOURCES[repo_id]
+        prefix = f"files/{source.directory}/"
+        try:
+            index = json.loads(self.git("show", f"{self.audit_tree}:{source.index}"))
+            if index["revision"] != selection.revision or self.fix_pin(repo_id) != selection.revision:
+                return None
+            paths = self.git("ls-tree", "--name-only", "-rz", self.audit_tree, "--", prefix + "fix/")
+            index["fix_files"] = [path.removeprefix(prefix) for path in paths.decode("ascii").split("\0") if path]
+            return index
+        except (AuditUnavailable, KeyError, TypeError, ValueError):
+            return None
 
     def repository_index_entries(self, repository: CceRepository, revision: str, approved: set[bytes]) -> list[bytes]:  # 점검 목록의 repository_index_entries 결과를 list[bytes] 형식으로 반환한다
         listing = self.git("ls-tree", "-rz", revision, "--", "check/")  # git 호출 결과를 listing 값으로 사용한다
@@ -155,7 +208,15 @@ class AuditSettings:  # 점검 목록 관련 데이터와 동작을 AuditSetting
         base_tree = self.git("rev-parse", "--verify", f"{base.audit_tree}^{{tree}}").decode("ascii").strip()  # git 호출 결과를 base_tree 값으로 사용한다
         controls = base.controls()  # controls 호출 결과를 controls 값으로 사용한다
         changes = []  # 변경 목록 항목을 모을 빈 공간을 준비한다
-        empty_scopes = set()  # empty_scopes 항목을 모을 빈 공간을 준비한다
+
+        def add_file(path: str, content: bytes):
+            blob = self.git("hash-object", "-w", "--stdin", data=content).strip()
+            changes.append(b"100644 " + blob + b"\t" + path.encode() + b"\0")
+
+        # 스크립트 내용이 같아도 원본 커밋이 다르면 별도 실행 버전으로 보존한다.
+        manifest = {key: value.model_dump() for key, value in selections.items()}
+        add_file(SOURCE_MANIFEST, json.dumps(manifest, sort_keys=True).encode())
+        external_scopes = set()
         for repo_id, selection in selections.items():  # 점검 목록에서 repo_id, selection을 하나씩 처리한다
             repository = REPOSITORIES[repo_id]  # 지정한 위치에서 저장소를 읽는다
             listing = self.git("ls-tree", "-rz", base_tree, "--", f"files/checks/{repository.directory}/")  # git 호출 결과를 listing 값으로 사용한다
@@ -166,11 +227,15 @@ class AuditSettings:  # 점검 목록 관련 데이터와 동작을 AuditSetting
                 f"{control['id']}.sh".encode()  # control을 assemble_checks 처리에 사용한다
                 for control in controls if control["scope"] == repository.scope and control["method"] == "automatic"  # 점검 목록에서 control을 하나씩 처리한다
             }  # assemble_checks의 처리 범위를 닫는다
-            if selection.revision == base.fix_pin(repo_id):  # selection.revision 값이 비교 기준과 일치하는지 확인한다
-                source = FIX_SOURCES[repo_id]  # 지정한 위치에서 원본을 읽는다
+            # main만 조치 계약을 검사한다. 임의 브랜치에서는 점검만 허용한다.
+            if selection.branch == "main" and base.fix_approval(repo_id) is not None:
+                source = FIX_SOURCES[repo_id]
+                add_file(source.pin, f"{selection.revision}\nmain\n".encode("ascii"))
                 key = (repo_id, selection.revision)  # 점검 목록의 키를 정한다
                 if key not in fix_indexes:  # 키 조건이 성립하지 않는 경우를 처리한다
-                    fix_indexes[key] = base.fix_index(selection.revision, repo_id)  # fix_indexes에 키별 값을 기록한다
+                    fix_indexes[key] = self.retained_fix_index(repo_id, selection) or base.fix_index(
+                        selection.revision, repo_id,
+                    )  # fix_indexes에 키별 값을 기록한다
                 fixes = fix_indexes[key]  # 지정한 위치에서 fixes을 읽는다
                 if "linux.auditd.service" in fixes["controls"]:  # linux.auditd.service 조건에 따라 점검 목록 처리를 나눈다
                     approved.add(b"auditd.sh")  # approved에 항목을 추가한다
@@ -183,22 +248,18 @@ class AuditSettings:  # 점검 목록 관련 데이터와 동작을 AuditSetting
                         changes.append(mode + b" " + blob + f"\tfiles/{source.directory}/".encode() + path + b"\0")  # 변경 목록에 항목을 추가한다
                 content = json.dumps({"revision": fixes["revision"], "controls": fixes["controls"]},  # 내용을 JSON 문자열로 직렬화한다
                                      ensure_ascii=False).encode()  # 점검 목록의 ensure_ascii를 정한다
-                blob = self.git("hash-object", "-w", "--stdin", data=content).strip()  # git 호출 결과를 blob 값으로 사용한다
-                changes.append(b"100644 " + blob + b"\t" + source.index.encode() + b"\0")  # 변경 목록에 항목을 추가한다
-            entries = self.repository_index_entries(repository, selection.revision, approved)  # repository_index_entries 호출 결과를 entries 값으로 사용한다
-            if not entries:  # entries 조건이 성립하지 않는 경우를 처리한다
-                empty_scopes.add(repository.scope)  # empty_scopes에 항목을 추가한다
-            changes.extend(entries)  # 변경 목록에 항목을 추가한다
-        # Freeze the available checks in the assembled revision used by the API and worker.
-        disabled_defaults = [  # 점검 목록의 disabled_defaults을 정한다
-            control for control in controls if control["scope"] in empty_scopes and control.get("built_in") is True  # 점검 목록의 각 항목을 조건에 맞춰 변환한다
-        ]  # assemble_checks의 값 구성을 마친다
-        if disabled_defaults:  # disabled_defaults 조건에 따라 점검 목록 처리를 나눈다
-            for control in disabled_defaults:  # 점검 목록에서 control을 하나씩 처리한다
-                control["built_in"] = False  # control에 키별 값을 기록한다
-            content = json.dumps(controls, ensure_ascii=False).encode()  # 내용을 JSON 문자열로 직렬화한다
-            blob = self.git("hash-object", "-w", "--stdin", data=content).strip()  # git 호출 결과를 blob 값으로 사용한다
-            changes.append(b"100644 " + blob + b"\t" + CONTROL_CATALOG.encode() + b"\0")  # 변경 목록에 항목을 추가한다
+                add_file(source.index, content)
+            external_scopes.add(repository.scope)
+            changes.extend(self.repository_index_entries(repository, selection.revision, approved))
+
+        # main에서 제거한 항목은 관리 앱의 예전 내장 점검으로 대체하지 않는다.
+        disabled_defaults = [
+            control for control in controls if control["scope"] in external_scopes and control.get("built_in") is True
+        ]
+        if disabled_defaults:
+            for control in disabled_defaults:
+                control["built_in"] = False
+            add_file(CONTROL_CATALOG, json.dumps(controls, ensure_ascii=False).encode())
         with TemporaryDirectory(prefix="albatross-audit-index-") as directory:  # 점검 목록 처리 후 자원을 정리할 수 있게 범위를 정한다
             env = {"GIT_INDEX_FILE": str(Path(directory) / "index")}  # 점검 목록의 환경변수를 정한다
             self.git("read-tree", base_tree, env=env)  # 점검 목록에서 git을 호출한다

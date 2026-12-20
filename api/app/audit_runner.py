@@ -276,7 +276,7 @@ def collect_report(  # 원격 점검에서 보고서를 수집한다
         raise AuditUnavailable("점검 워커 실행 환경 또는 결과 파일을 확인하세요.") from None  # 원격 점검의 내부 예외 대신 호출부에 전달할 오류를 발생시킨다
     if report.audit_scope != run.audit_scope:  # report.audit_scope 값이 비교 기준과 일치하는지 확인한다
         raise AuditUnavailable("고정된 점검 스크립트가 선택한 점검 범위의 결과를 반환하지 않았습니다.")  # 원격 점검에서 AuditUnavailable를 호출부에 전달한다
-    return report.model_copy(update={"address": node.address})  # model_copy 호출 결과를 반환한다
+    return report.model_copy(update={"address": node.address, "source_revisions": settings.repository_revisions()})  # model_copy 호출 결과를 반환한다
 
 
 def missing_baseline(code: str) -> str | None:  # 원격 점검의 missing_baseline 결과를 str | None 형식으로 반환한다

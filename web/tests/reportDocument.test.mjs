@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { counts, findingSummary, itemAction, itemCode, latestReportsByNode, remedyCommand, savedReport } from '../src/features/reports/reportDocument.ts'
+import { counts, findingSummary, itemAction, itemCode, latestReportsByNode, remedyCommand, savedReport, reportVersionAvailable } from '../src/features/reports/reportDocument.ts'
 
 test('only KISA rows reach counts and download data even with mixed historical reports', () => {
   const findings = ['U-01', 'D-08', 'WEB-16', 'linux.auditd.service', 'linux.scap', 'xccdf_rule', 'fastapi.headers', 'U-01-extra']
@@ -110,4 +110,21 @@ test('manual, unconfirmed, excluded and error results do not imply a vulnerabili
     assert.equal(item.remedy, undefined)
     assert.equal(item.check, assessment === 'not_applicable' ? undefined : '점검 기준')
   }
+})
+
+test('조치와 재점검은 최신 main과 달라도 서버에 보관된 점검 버전을 쓴다', () => {
+  const versions = { unix: 'a'.repeat(40), web: 'b'.repeat(40), dbms: 'c'.repeat(40) }
+  const detail = {
+    revision: 'old', snapshot_available: true,
+    report: { source_revisions: versions, platform: { label: 'Linux' }, services: [], findings: [] },
+  }
+  assert.equal(reportVersionAvailable(detail, 'new'), true)
+  assert.equal(reportVersionAvailable({ ...detail, snapshot_available: false }, 'old'), false)
+  assert.equal(reportVersionAvailable({ revision: 'old' }, 'new'), false)
+  assert.equal(reportVersionAvailable({ revision: 'old' }, 'old'), true)
+  assert.deepEqual(savedReport(detail, '자동').sources, [
+    { name: 'CCE-UNIX', revision: versions.unix },
+    { name: 'CCE-WEB', revision: versions.web },
+    { name: 'CCE-DBMS', revision: versions.dbms },
+  ])
 })

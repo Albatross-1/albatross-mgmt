@@ -12,6 +12,12 @@ CCE 스크립트와 점검 대상은 각각 `app/audit/catalog.py`와 `targets.p
 
 구버전 관리 VM도 업데이트할 때 호스트 워커에 `app/ansible_workflow.py`를 복사합니다. 이 파일은 단독으로 불러올 수 있어야 하므로 배포와 복구 이력은 파일 안에서 클래스로 나눕니다.
 
+## CCE 실행 버전
+
+팀 설정에서 `POST /api/audit/catalog/sync`에 `{}`를 보내면 세 저장소의 `main`을 읽습니다. 새 점검은 `POST /api/audit/runs`에 목록에서 받은 `revision`을 함께 보냅니다. 그사이 다른 화면에서 버전을 바꾸면 API는 `409`를 반환합니다.
+
+대기 중인 점검, 조치, 재점검은 DB에 저장한 실행 버전을 씁니다. API와 워커는 같은 Git 저장소를 읽어야 합니다. `refs/albatross/audit-revisions/`는 통합 실행본을, `refs/albatross/audit-repository/`는 저장소별 원본 커밋을 보관합니다. [CCE 동기화와 재점검](../docs/operations/cce-audit.md#팀-cce-저장소-동기화)
+
 ## 개인 VM의 비밀번호 초기화
 
 팀 Compose의 `app.console_server`가 관리 API와 [로컬 비밀번호 초기화](../docs/operations/api.md#개인-vm-비밀번호-복구)를 한 프로세스에서 처리합니다. 개인 VM에서만 `gateway`가 두 초기화 요청을 전용 Unix 소켓으로 보냅니다. 일반 API 포트로는 초기화할 수 없습니다.

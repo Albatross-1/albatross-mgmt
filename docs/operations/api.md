@@ -198,11 +198,11 @@ CCE의 POST 요청은 `Content-Type: application/json`을 사용합니다. 입�
 | 메서드 | 경로 | 동작 |
 | --- | --- | --- |
 | GET | `/api/audit/catalog` | 등록 노드, Unix·Web·DB 범위, 고정 커밋의 자동 점검 목록과 항목별 스크립트 경로 조회 |
-| POST | `/api/audit/catalog/sync` | 설정한 Git 커밋의 점검 파일 동기화 |
-| POST | `/api/audit/runs` | `node_ids`와 `audit_scope`로 점검 등록. `202`와 노드별 작업 ID 반환 |
+| POST | `/api/audit/catalog/sync` | 팀 설정에서는 `{}`로 세 저장소의 `main`을 동기화. `repository`와 `branch`를 지정하면 해당 저장소의 선택 브랜치만 동기화 |
+| POST | `/api/audit/runs` | `node_ids`와 `audit_scope`로 점검 등록. 선택한 목록의 `revision`을 보내면 버전 변경 시 `409` 반환. `202`와 노드별 작업 ID 반환 |
 | GET | `/api/audit/runs` | 현재 등록 노드의 최신 결과와 실제 Ansible 진행 단계, 적용 범위 및 코드 조회 |
 | GET | `/api/audit/runs/{run_id}` | 작업 상태와 저장된 결과 조회. 완료 결과의 `report.findings`에 현재 판정과 `checked_at` 포함 |
-| POST | `/api/audit/runs/{run_id}/recheck` | 현재 결과의 최근 점검 범위를 다시 실행. `202`와 새 작업 반환 |
+| POST | `/api/audit/runs/{run_id}/recheck` | 현재 결과의 점검 버전과 범위로 다시 실행. `202`와 새 작업 반환 |
 | POST | `/api/audit/runs/{run_id}/repair` | 승인된 노드의 취약한 auditd 설정을 조치하고 재점검. `202`와 새 작업 반환 |
 | GET | `/api/audit/fixes/{node_id}/{code}` | 항목별 조치 상태와 백업 ID 조회 |
 | POST | `/api/audit/fixes/{node_id}/{code}/preview` | 최신 취약 결과의 변경 계획 조회 |
@@ -389,7 +389,9 @@ AWS 결과의 식별자는 Terraform에서 받은 EC2 인스턴스 ID입니다. 
 }
 ```
 
-점검 화면에서는 서버별 자동 선택 또는 Unix, Web, DB 중 하나를 지정할 수 있습니다. 등록된 점검 스크립트를 갱신한 뒤 승인한 Git 커밋을 `MGMT_AUDIT_REVISION`에 지정합니다.
+점검 화면에서는 서버별 자동 선택 또는 Unix, Web, DB 중 하나를 지정할 수 있습니다. `MGMT_AUDIT_REVISION`은 관리 플레이북의 기준 커밋입니다. `MGMT_AUDIT_EXTERNAL_REPOSITORIES=1`이면 [팀 저장소 동기화](cce-audit.md#팀-cce-저장소-동기화)에서 읽은 세 저장소의 커밋과 플레이북을 묶어 `revision`을 만듭니다. 새 점검은 접수 시 이 값을 저장하고, 조치와 재점검은 저장한 값을 읽습니다.
+
+완료된 보고서의 `report.source_revisions`에 저장소별 커밋(`unix`, `web`, `dbms`)이 들어갑니다. 이 정보를 수집하기 전의 결과는 빈 객체일 수 있습니다. `snapshot_available`이 `false`이면 기록은 읽을 수 있지만 해당 버전으로 조치하거나 재점검할 수 없습니다.
 
 워커는 고정 커밋의 플레이북과 체크 파일을 가져옵니다. Ansible이 OS·서비스 확인, 스크립트 전송, 점검, 결과 수집 단계에 진입하면 작업의 `progress`를 갱신합니다. 결과에는 등록 IP와 항목별 판정 근거 및 조치 안내가 저장됩니다. 항목별 스크립트 형식은 [Ansible 점검 문서](../../ansible/audit/README.md)에서 확인합니다.
 
