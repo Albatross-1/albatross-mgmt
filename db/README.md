@@ -2,6 +2,48 @@
 
 관리 API의 CCE 점검 큐·현재 판정, 복구 사고 기록과 관리 화면의 데모 데이터를 관리합니다. [DB 구성도와 ERD](../docs/development/db-schema.md)
 
+실제 관리 VM의 계정과 점검 이력은 [운영 관리 DB](#운영-관리-db)에 있습니다. 화면 개발에 필요한 샘플은 [Compose 데모](#compose에서-데모-실행)나 [단독 데모 DB](#단독-데모-postgresql-시작)에서만 불러오세요.
+
+## 운영 관리 DB
+
+운영 PostgreSQL은 [배포 구성](../deploy/)의 `postgres` 서비스와 볼륨을 사용합니다. Compose의 `schema` 작업은 [관리 API](../api/)의 `AuditStore.initialize()`를 실행하고 `01_incident_schema.sql`을 적용합니다. 기존 DB의 마이그레이션도 이 경로에서 처리합니다.
+
+Compose 설정과 DB 암호 파일을 준비한 뒤 `deploy/`에서 실행합니다.
+
+```shell
+docker compose up -d postgres
+docker compose run --rm schema
+docker compose exec postgres psql -X -U albatross -d albatross
+```
+
+접속 명령의 사용자와 DB 이름은 Compose 기본값입니다. `MGMT_DB_USER`나 `MGMT_DB_NAME`을 지정했다면 실제 값으로 바꿉니다. 앱 연결은 `MGMT_DB_DSN` 또는 `MGMT_DB_HOST`, `MGMT_DB_NAME`, `MGMT_DB_USER`, `MGMT_DB_PASSWORD_FILE`을 사용합니다.
+
+현재 점검 결과의 상태를 조회할 수 있습니다.
+
+```sql
+SELECT node_id, node_name, state, audit_scope, finished_at
+FROM public.albatross_audit_run
+ORDER BY requested_at DESC;
+```
+
+사고와 단계별 이벤트를 조회할 수 있습니다.
+
+```sql
+SELECT i.id, i.primary_id, i.target_id, e.kind, e.occurred_at, e.source
+FROM public.albatross_incident AS i
+JOIN public.albatross_incident_event AS e ON e.incident_id = i.id
+WHERE i.environment = 'prod'
+ORDER BY i.detected_at DESC, e.occurred_at, e.id;
+```
+
+`00_audit_schema.sql`은 신규 또는 현재 스키마에 적용할 SQL입니다. 과거 이력형 스키마를 사용하는 DB는 `schema` 작업으로 먼저 이관합니다. 스키마 변경 시 앱의 초기화 코드와 이 저장소의 SQL 및 ERD를 함께 갱신합니다.
+
+### CCE 조치 이력
+
+워커가 시작할 때 기존 DB에 조치 단계(`stage`), 후속 점검 ID(`recheck_id`), 조치한 항목(`recheck_code`)을 저장할 열을 추가합니다. 조치 결과 저장과 후속 점검 접수는 한 트랜잭션에서 처리합니다. 이전 보고서는 새 점검이 성공한 경우에만 바뀝니다.
+
+## 파일 구성
+
 | 파일 | 내용 |
 | --- | --- |
 | `sql/00_audit_schema.sql` | 신규 관리 DB의 테이블, 점검 상태 제약, 노드별 부분 고유 인덱스 |
@@ -19,7 +61,7 @@
 
 ## 단독 데모 PostgreSQL 시작
 
-다음 명령은 저장소 디렉터리에서 실행합니다. PostgreSQL 이미지는 [배포 구성](../deploy/)의 Compose와 같은 `postgres:18.6`을 사용합니다. 데이터는 `albatross-db-demo` 볼륨에 저장되고, PC의 로컬 포트 `55432`로 접속할 수 있습니다. [PostgreSQL Docker 공식 이미지](https://hub.docker.com/_/postgres)
+저장소 루트에서 `cd db`로 이동한 뒤 실행합니다. PostgreSQL 이미지는 [배포 구성](../deploy/)의 Compose와 같은 `postgres:18.6`을 사용합니다. 데이터는 `albatross-db-demo` 볼륨에 저장되고, PC의 로컬 포트 `55432`로 접속할 수 있습니다. [PostgreSQL Docker 공식 이미지](https://hub.docker.com/_/postgres)
 
 Linux 또는 macOS의 Bash
 
@@ -78,45 +120,7 @@ psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 5432 -U albatross -d albatross_demo -
 python scripts/export_demo.py --host 127.0.0.1 --port 5432 --user albatross --database albatross_demo --output demo-fixtures
 ```
 
-## 운영 관리 DB
-
-운영 PostgreSQL은 [배포 구성](../deploy/)의 `postgres` 서비스와 볼륨을 사용합니다. Compose의 `schema` 작업은 [관리 API](../api/)의 `AuditStore.initialize()`를 실행하고 `01_incident_schema.sql`을 적용합니다. 기존 DB의 마이그레이션도 이 경로에서 처리합니다.
-
-Compose 설정과 DB 암호 파일을 준비한 뒤 `deploy/`에서 실행합니다.
-
-```shell
-docker compose up -d postgres
-docker compose run --rm schema
-docker compose exec postgres psql -X -U albatross -d albatross
-```
-
-접속 명령의 사용자와 DB 이름은 Compose 기본값입니다. `MGMT_DB_USER`나 `MGMT_DB_NAME`을 지정했다면 실제 값으로 바꿉니다. 앱 연결은 `MGMT_DB_DSN` 또는 `MGMT_DB_HOST`, `MGMT_DB_NAME`, `MGMT_DB_USER`, `MGMT_DB_PASSWORD_FILE`을 사용합니다.
-
-현재 점검 결과의 상태를 조회할 수 있습니다.
-
-```sql
-SELECT node_id, node_name, state, audit_scope, finished_at
-FROM public.albatross_audit_run
-ORDER BY requested_at DESC;
-```
-
-사고와 단계별 이벤트를 조회할 수 있습니다.
-
-```sql
-SELECT i.id, i.primary_id, i.target_id, e.kind, e.occurred_at, e.source
-FROM public.albatross_incident AS i
-JOIN public.albatross_incident_event AS e ON e.incident_id = i.id
-WHERE i.environment = 'prod'
-ORDER BY i.detected_at DESC, e.occurred_at, e.id;
-```
-
-`00_audit_schema.sql`은 신규 또는 현재 스키마에 적용할 SQL입니다. 과거 이력형 스키마를 사용하는 DB는 `schema` 작업으로 먼저 이관합니다. 스키마 변경 시 앱의 초기화 코드와 이 저장소의 SQL 및 ERD를 함께 갱신합니다.
-
-### CCE 조치 이력
-
-워커가 시작할 때 기존 DB에 조치 단계(`stage`), 후속 점검 ID(`recheck_id`), 조치한 항목(`recheck_code`)을 저장할 열을 추가합니다. 조치 결과 저장과 후속 점검 접수는 한 트랜잭션에서 처리합니다. 이전 보고서는 새 점검이 성공한 경우에만 바뀝니다.
-
-## 중지, 재시작, 백업
+## 데모 DB 중지, 재시작, 백업
 
 ```shell
 docker stop albatross-db-demo

@@ -1,10 +1,6 @@
-# target-v2-ubuntu
-
-[장애 시연](../../docs/operations/failover-demo.md)을 위해 Web·FastAPI·DB 서버마다 한 대만 중지하는 FIS 템플릿을 준비합니다. 중지된 EC2는 AZ B 모니터링 서버의 Grafana와 `recovery.py`가 감지해 다시 켭니다. 계획에 전용 IAM 역할과 정책도 포함됩니다. 시연 리소스가 필요 없으면 첫 적용 전에 `enable_failover_demo = false`로 설정하세요.
+# Ubuntu 24.04 이중화 구성
 
 이 폴더는 [target-v2-amazon](../target-v2-amazon/README.md)과 같은 V2 AWS 인프라를 Ubuntu Server 24.04 LTS(amd64)로 만듭니다. 네트워크, 로드밸런서, Patroni·etcd DB, 모니터링, 자동 복구, Telegram 알림, DB 백업, 도메인 HTTPS 자동화는 Amazon 구성과 같습니다. 다른 점은 운영체제에 딸린 부분뿐이며 3장에 목록을 정리했습니다.
-
-운영 절차(Telegram 알림 켜기, 모니터링 점검, 자동 복구 시험, 문제 해결)는 Amazon 구성과 똑같이 동작하므로 [target-v2-amazon 안내서](../target-v2-amazon/README.md)를 따릅니다. 이름이 다른 값은 3장 표를 보고 바꿔 읽으세요.
 
 ## 1. 한눈에 보기
 
@@ -25,7 +21,7 @@ etcd 투표: DB A + DB C + witness B
 
 공개 ALB 하나가 `/api`와 `/api/*` 요청을 API EC2로 바로 보냅니다. 내부 API 로드밸런서와 ECS(Fargate) HAProxy는 없습니다.
 
-Terraform은 네트워크와 서버만 만듭니다. Nginx, API 앱, PostgreSQL, Patroni, etcd는 Ansible이 설치합니다. 서비스를 배포하기 전에는 ALB가 502나 503을 돌려줄 수 있습니다.
+Terraform이 네트워크, EC2, 지표 수집 기반을 만듭니다. **서비스 가동**을 누르면 Ansible이 Nginx, API 앱, PostgreSQL, Patroni, etcd를 설치합니다. 설치가 끝나기 전에는 ALB가 502 또는 503을 반환할 수 있습니다.
 
 ## 2. 실행
 
@@ -33,13 +29,13 @@ Terraform은 네트워크와 서버만 만듭니다. Nginx, API 앱, PostgreSQL,
 
 **운영 현황 → 스택 추가**에서 이름과 리전을 정하고 스택을 만듭니다. **인프라 구성**에서 `target-v2-ubuntu`를 고른 뒤 **계획 확인**을 눌러 리소스를 검토하고 승인합니다. 처음 만들 때는 계획에 삭제나 교체가 없어야 합니다.
 
-준비할 것은 Amazon 구성과 같습니다(Amazon 안내서 3장).
-
 - **SSH 공개 키:** 팀 설치 프로그램이 만든 `/opt/albatross/team-terraform.pub`를 자동으로 찾습니다.
 - **ALB 접속 허용 IP:** 관리 VM의 개인 입력 파일에 `edge_ipv4_cidrs`로 적습니다. 비워 두면 ALB 접속이 모두 닫힙니다.
 - **Telegram 알림(선택)** · [VM의 두 환경변수](../../docs/operations/team-install.md#telegram-알림-설정)를 설정하면 새 모니터링 서버를 만들 때 관리 API가 SSM에 저장합니다. Amazon과 같은 계정·리전에서 기본 경로 `/albatross-amazon/telegram`을 공유합니다. 이미 SSM에 등록했다면 두 변수를 비워 둡니다. 기존 서버는 첫 부팅 이후 새 값을 자동으로 읽지 않습니다.
 
-새 DB 백업 버킷 이름은 `team.auto.tfvars`의 `albatross-db` 접두사로 시작합니다. 같은 스택을 다시 구성하면 그 버킷을 이어 씁니다. 서비스를 가동하면 최신 백업도 [자동으로 복원](../../ansible/docs/db-operations.md#재구성한-patroni의-자동-복원)합니다. [DB 백업 운영 가이드](../../ansible/docs/db-operations.md#patroni의-s3-백업)
+### DB 백업과 복원
+
+새 DB 백업 버킷 이름은 `team.auto.tfvars`의 `albatross-db` 접두사로 시작합니다. 같은 스택을 다시 구성하면 그 버킷을 이어 씁니다. 서비스 가동 시 앱 DB가 없으면 최신 백업도 [자동으로 복원](../../ansible/docs/db-operations.md#재구성한-patroni의-자동-복원)합니다. [DB 백업 운영 가이드](../../ansible/docs/db-operations.md#patroni의-s3-백업)
 
 웹에서 새 VPC를 만들 때 DB 백업을 켜면 버킷과 설정은 [별도 Terraform 상태](../README.md#db-백업의-보존-기간)에 저장합니다. **인프라 삭제** 후에도 백업을 다시 쓸 수 있습니다. **스택 삭제**에서 영구 삭제를 승인하면 모든 버전과 버킷이 사라집니다.
 
@@ -86,19 +82,21 @@ dns_zone_id     = "Z0123456789ABCDEFGHIJ"
 
 APT 저장소 주소를 바꾸는 까닭은 보안 그룹입니다. 프라이빗 EC2의 외부 연결은 TCP 443만 열려 있는데 Ubuntu 기본 미러는 `http`(80)를 씁니다. 리전 미러 주소(`<리전>.ec2.archive.ubuntu.com`)는 그대로 두고 프로토콜만 바꿉니다.
 
-## 4. 모니터링 서버를 AZ B 한 대로 줄였습니다
+## 4. 모니터링과 장애 복구
 
-AZ A·C에 한 대씩 두던 모니터링 서버를 **AZ B(etcd witness와 같은 구역) 한 대**로 줄였습니다. 지표·로그·대시보드·알림은 예전과 같습니다. AZ A·C의 Web·API·DB 지표와 로그는 모두 이 서버로 모입니다. 모니터링 서브넷은 기본 `10.92.32.0/24`, 서버 IP는 `10.92.32.10`입니다. 다른 대역은 `target_architecture.monitoring_cidr`에 적습니다. 예전 입력값 `monitoring_cidrs`가 남아 있어도 계획은 만들어집니다. 그 값은 쓰지 않습니다.
+[장애 시연](../../docs/operations/failover-demo.md)을 위해 Web·FastAPI·DB 서버마다 한 대만 중지하는 FIS 템플릿을 준비합니다. 중지된 EC2는 AZ B 모니터링 서버의 Grafana와 `recovery.py`가 감지해 다시 켭니다. 계획에 전용 IAM 역할과 정책도 포함됩니다. 시연 리소스가 필요 없으면 첫 적용 전에 `enable_failover_demo = false`로 설정하세요.
 
-- **이미 만든 스택은 인프라 삭제 후 다시 만들어야 합니다.** Web·API·DB의 로그 전송 주소는 첫 부팅 때 정해집니다. 그런데 Terraform은 이미 만든 서버의 부팅 설정 변경을 무시합니다. 적용만 하면 기존 서버가 사라진 A·C 모니터링으로 로그를 계속 보냅니다. 다시 만들어도 앱 DB는 자동 백업과 복원으로 유지됩니다. 예전 모니터링 서버의 지표(15일)와 로그(7일)는 사라집니다. 적용만 했을 때의 계획은 추가 5개, 변경 0개, 삭제 20개입니다.
-- **모니터링 서버 자신이 멈추면 자동으로 되살릴 서버가 없습니다.** 예전에는 A·C가 서로를 다시 켰습니다. `monitoring-b`가 멈추면 AWS 콘솔에서 직접 시작하세요.
+기존에 AZ A와 C에 모니터링 서버를 두던 스택이라면 전환 전에 Web·API·DB의 로그 전송 주소를 확인하세요. 서비스 EC2는 처음 부팅할 때 이 주소를 받습니다. Terraform 설정만 변경하면 기존 서버는 이전 주소로 로그를 보냅니다.
+
 - **AZ B 장애는 etcd witness와 모니터링 서버에 함께 영향을 줍니다.** DB는 etcd 3대 중 2대(AZ A·C)로 계속 동작합니다. 다만 AZ B가 복구될 때까지 지표·로그·알림과 자동 복구는 멈춥니다.
 
 ## 5. 주의사항
 
 - **AWS CLI를 snap으로 설치하지 마세요.** `recovery.py`는 `DynamicUser` systemd 서비스(읽기 전용 파일 시스템, 권한 제한)로 도는데, 이 안에서는 snap-confine이 실행되지 않습니다. 그러면 EC2 조회가 실패하고 Prometheus의 Telegraf 대상이 0개가 되어, 콘솔의 서버 지표와 서비스 상태가 "첫 수집 대기"에 머뭅니다.
 - **모니터링 user data 여유가 적습니다.** 모니터링 서버로 보내는 cloud-init은 압축 후 16KB가 한도입니다. Ubuntu는 AWS CLI 설치와 APT 설정이 더해져 Amazon보다 큽니다. 그래서 `recovery.py` 사본에서는 줄 끝 주석과 빈 줄도 뺍니다. 2026-12-17 기준 크기는 21,140자로, 한도 21,800자까지 약 660자가 남았습니다(CPU·메모리 Telegram 알림을 넣기 전 20,516자). `monitoring/` 파일을 늘리면 `terraform test`의 `ubuntu_boot.tftest.hcl`이 먼저 실패하고 계획 단계의 사전 조건도 막습니다. 설명은 단독 주석 줄로 적으세요. 단독 주석 줄은 서버 사본에서 빠집니다.
-- **`monitoring/` 파일을 바꾸면 모니터링 서버가 교체됩니다.** 웹 콘솔은 교체가 들어간 적용을 막습니다. 이미 만든 환경은 지우고 다시 만드는 편이 가장 간단합니다.
+
+- 모니터링 부팅 파일을 변경하면 EC2 교체가 필요할 수 있습니다. 계획에 교체가 표시되면 영향을 먼저 확인하세요.
+
 - **서비스 EC2는 부팅 설정이 바뀌어도 교체되지 않습니다.** `ami`, `user_data`는 변경을 무시합니다.
 - **재구성 직후 SSM 미등록은 부팅 때 자동으로 처리합니다.** 인프라를 새로 만든 직후 EC2 8대 중 1대가 SSM에 등록되지 않을 때가 있었습니다. Terraform이 IAM 역할과 인스턴스 프로파일을 만들자마자 EC2가 켜지면 SSM Agent가 자격 증명을 받지 못해 첫 등록에 실패합니다(`unable to acquire credentials`). 그 뒤로는 재시도 간격이 길어져 한참 Offline으로 남습니다. 웹은 "배포 대상 확인 중"에서 멈추고 서비스 가동과 삭제 전 DB 백업도 막혔습니다. 지금은 Web·API·DB와 etcd witness가 첫 부팅 때 `boot/ssm-ready.sh`를 별도 systemd 단위(`albatross-ssm-ready`)로 실행합니다. 이 스크립트는 IMDS에서 인스턴스 프로파일 자격 증명이 나올 때까지 10초마다, 최대 10분 동안 확인합니다. 자격 증명이 확인되면 SSM Agent를 한 번 재시작합니다. 10분이 지나도 자격 증명이 없으면 재시작하지 않고 끝내므로 부팅이나 Telegraf 설치를 막지 않습니다. 결과는 서버의 `/var/log/albatross-ssm-ready.log`와 `journalctl -t albatross-ssm-ready`에 남고 자격 증명 값은 기록하지 않습니다. 등록 상태는 `aws ssm describe-instance-information --region ap-northeast-2 --query "InstanceInformationList[].[InstanceId,PingStatus]" --output table`로 봅니다. 첫 부팅 설정이라 이미 만든 스택에는 인프라 삭제 후 다시 만들어야 적용됩니다. 모니터링 서버는 부팅 설정을 바꾸면 교체되므로 넣지 않았습니다.
 
