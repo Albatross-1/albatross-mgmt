@@ -4,12 +4,39 @@
 
 | 하려는 일 | 시작할 곳 |
 | --- | --- |
+| 서비스와 관리 VM의 연결 구조 보기 | [시스템 구성도](#시스템-구성도) |
 | 처음 설치하고 로그인하기 | [설치](#설치) · [팀 설치 가이드](docs/operations/team-install.md) |
 | 기존 VM에 팀 릴리스 적용하기 | [기존 VM 업데이트](#기존-vm-업데이트) · [설정 변경](#vm별-설정) |
 | 스택 만들고 인프라 구성하기 | [AWS 연결과 Plan](#3-aws-연결과-terraform-plan) · [Terraform 폴더 선택](terraform/README.md) |
 | 서비스 가동과 자동 배포 확인하기 | [배포 플레이북](ansible/deployment/README.md) · [CI/CD 설정](deploy/README.md#예시-서비스-자동-배포) |
 | 서버 점검과 조치하기 | [점검 기준과 실행](ansible/audit/README.md) · [조치와 재점검](api/README.md#cce-조치-대기와-재점검) |
 | 화면과 API 개발하기 | [웹](web/README.md) · [FastAPI](api/README.md) · [관리 DB](db/README.md) · [문서 목록](docs/README.md) |
+
+## 시스템 구성도
+
+서울 리전에서 [Amazon Linux 2023](terraform/target-v2-amazon/README.md) 또는 [Ubuntu 24.04](terraform/target-v2-ubuntu/README.md)로 이중화 구성을 만들면 스택 하나에 **EC2 8대**를 사용합니다. 가용 영역(AZ) A와 C에는 각각 Web, API, DB 서버가 한 대씩 있습니다. B에는 etcd 투표 서버와 모니터링 서버가 한 대씩 있습니다.
+
+```mermaid
+flowchart TB
+    user["서비스 사용자"] -->|HTTPS 443| alb["공개 ALB"]
+    admin["운영자"] -->|SSH 포워딩 · 8080| vm["VMware 관리 VM"]
+    alb -->|기본 경로| web
+    alb -->|"/api 및 /api/*"| api
+    vm -.->|Ansible · SSM| app
+    subgraph app["AZ A · C"]
+        web["Nginx · 2대"]
+        api["FastAPI · 2대"] -->|내부 NLB · 5432| db["PostgreSQL · 2대<br/>Patroni · etcd"]
+    end
+    db -->|DB 백업| s3["Amazon S3"]
+    db -.- witness["etcd 투표 서버 · AZ B"]
+    app -.-> monitor["지표·로그 수집 · AZ B<br/>Prometheus · Loki<br/>Grafana"]
+```
+
+공개 ALB는 `/api`와 `/api/*` 요청을 FastAPI로, 나머지 요청을 Nginx로 보냅니다. DB 리더가 바뀌면 내부 NLB가 Patroni의 `/primary` 응답을 확인해 새 연결을 현재 리더로 보냅니다. 리더만 S3에 백업을 저장합니다.
+
+관리 웹의 **인프라 구성**에서 계획을 승인하면 Terraform이 AWS 자원을 만듭니다. **서비스 가동**을 누르면 관리 VM에서 Ansible이 AWS Systems Manager(SSM)를 통해 각 서버에 필요한 프로그램을 설치합니다.
+
+[도메인과 HTTPS 설정](terraform/DOMAIN-HTTPS.md) · [서비스 설치 순서](ansible/deployment/README.md) · [DB 백업과 복원](ansible/docs/db-operations.md)
 
 ## 설치
 
@@ -47,11 +74,15 @@ ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:8080:127.0.0.1:8080 mgmt-test
 
 ### 3. AWS 연결과 Terraform Plan
 
+예시 웹을 열려면 인프라를 구성하기 전에 PC의 공인 IPv4 주소를 `edge_ipv4_cidrs`에 `/32`로 추가하세요. 설정 위치는 [Amazon Linux](terraform/target-v2-amazon/README.md#로컬-입력과-alb-접속-허용-ip)와 [Ubuntu](terraform/target-v2-ubuntu/README.md#웹에서-실행) 안내를 참고하세요.
+
 Grafana 알림을 받으려면 새 모니터링 서버를 만들기 전에 [텔레그램 설정 안내](deploy/README.md)를 따라 관리 VM의 `deploy/.env`에 봇 토큰과 채팅 ID를 입력하고 `update`를 실행하세요. 기존 SSM 값을 그대로 쓰려면 두 칸을 비워 둡니다.
 
 1. 관리 화면에서 **AWS 로그인**을 눌러 본인 AWS 계정으로 로그인하고 필요한 MFA를 마칩니다.
 2. **운영 현황 → 스택 추가**에서 표시 이름과 AWS 리전을 입력하고 **스택 생성**을 누릅니다. 기존 스택은 목록에서 그대로 선택하세요.
 3. **인프라 구성**에서 팀 구성이나 [직접 작성한 Terraform 폴더](terraform/README.md#일반-terraform-폴더-실행)를 고릅니다. **계획 확인**을 눌러 추가·변경·삭제 건수를 봅니다. Plan 확인은 여기서 끝입니다. **승인하고 적용**을 눌러야 실제 AWS 반영이 시작됩니다.
+4. 이중화 구성을 적용한 뒤 **예시 서비스 → 서비스 가동**을 누릅니다. **최근 가동**에서 응답 확인이 끝나면 예시 웹을 엽니다. 관리 콘솔이 HTTPS 주소를 확인하면 Nginx 서버 상세에 **접속** 버튼이 나타납니다.
+5. 예시 웹에 로그인해 항목을 추가한 뒤 페이지를 새로고침하세요. 추가한 항목이 다시 보이면 FastAPI를 통한 DB 쓰기와 조회까지 확인한 것입니다.
 
 [팀 설치 가이드](docs/operations/team-install.md) · [네 구성의 공통 Terraform 입력](terraform/README.md#구성별-팀-공통-입력) · [서비스 배포용 호스트 Ansible 워커](docs/operations/lifecycle.md#호스트-워커와-ssm-연결)
 
