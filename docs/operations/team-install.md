@@ -55,7 +55,17 @@ AWS 로그인 기본 리전은 `us-east-1`입니다. 인프라 리전은 스택�
 
 Amazon v2를 쓰려면 **인프라 구성**에서 `target-v2-amazon`을 선택합니다. 관리 Ansible 설치기는 VM 사용자 홈의 `~/.ssh/albatross-amazon.pub`를 우선 사용합니다. 공개키 파일이 없으면 같은 이름의 기존 개인키에서 공개키를 추출하고, 두 파일이 모두 없으면 설치기가 준비한 VM의 기존 워크로드 공개키를 사용합니다. 공개키 사본과 Terraform 입력은 같은 체크아웃의 `terraform/target-v2-amazon` 아래 Git에서 제외된 경로에 준비합니다. 개인키는 원래 위치에 둡니다. 기존 입력에 직접 지정한 SSH 키가 있으면 그 값을 사용합니다.
 
-스택당 EC2 5대와 NAT 게이트웨이, ALB 등을 사용하므로 AWS 요금이 발생합니다. 허용할 ALB 클라이언트 IP가 있으면 첫 AWS 연결 전에 `.env`에 `MGMT_TEAM_EDGE_IPV4_CIDRS`를 쉼표로 구분하여 지정합니다. 기본값은 문서 예제 주소만 허용합니다.
+[Terraform 폴더](../../terraform/README.md#스택에-맞는-폴더-선택)마다 EC2 대수가 다릅니다. 아래는 스택 하나에 기본값을 적용했을 때의 구성입니다.
+
+| Terraform 폴더 | DB 구성 | EC2 대수 | 인스턴스 유형 |
+| --- | --- | ---: | --- |
+| `amazon` | 단일 DB | 5대 | `t3.small` 5대 |
+| `ubuntu` | DB 이중화 | 8대 | `t3.small` 7대와 `t3.micro` 1대 |
+| `target-v2-amazon`, `target-v2-ubuntu` | [DB 이중화](../../README.md#시스템-구성도) | 8대 | `t3.small` 7대와 `t3.micro` 1대 |
+
+EC2 외에 NAT 게이트웨이와 로드 밸런서 등에도 요금이 발생합니다. 개인 설정이나 일반 Terraform 폴더를 쓴다면 적용 전에 계획에서 자원 수와 유형을 확인하세요.
+
+ALB 접속을 허용할 PC의 공인 IP는 선택한 폴더의 `edge_ipv4_cidrs`에 지정합니다. [Amazon Linux 설정 예시](../../terraform/target-v2-amazon/README.md#로컬-입력과-alb-접속-허용-ip)처럼 해당 PC만 허용하려면 `/32`를 쓰세요. 기존 팀 설치에서 AWS 연결 시 입력 파일을 자동으로 생성하는 경우, 첫 연결 전에 `deploy/.env`의 `MGMT_TEAM_EDGE_IPV4_CIDRS`에 허용 대역을 쉼표로 구분해 적습니다. 이 환경변수의 기본값은 문서 예제 주소만 허용합니다.
 
 이전에 등록한 관측 전용 VPC에 Terraform 구성을 연결하려면 스택 카드의 연필을 누르고 호환 구성을 선택합니다. 예시 `existing-vpc-security-group`은 기존 VPC에 보안 그룹 하나를 둡니다. 기존 Terraform state 등록과 **서비스 가동·중지** 워커 설정은 [실습 스택 등록](lifecycle.md)을 참고합니다.
 
@@ -63,7 +73,7 @@ Amazon v2를 쓰려면 **인프라 구성**에서 `target-v2-amazon`을 선택�
 
 #### EC2 할당량으로 구성이 실패했을 때
 
-EC2 시작 오류가 `VcpuLimitExceeded`이면 선택한 리전에서 On-Demand 표준 인스턴스의 vCPU 할당량과 기존 사용량을 확인합니다. 기본 구성은 스택마다 `t3.small` 5대를 시작합니다. 실행 기록에서 상세 오류를 찾기 어려우면 AWS CloudTrail의 `RunInstances` 이벤트를 확인합니다. [EC2 서비스 할당량](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-resource-limits.html)
+EC2 시작 오류가 `VcpuLimitExceeded`이면 선택한 리전에서 On-Demand 표준 인스턴스의 vCPU 할당량과 기존 사용량을 확인합니다. 계획에 나온 인스턴스 유형별로 필요한 vCPU를 합산해 남은 할당량과 비교하세요. 실행 기록에서 상세 오류를 찾기 어려우면 AWS CloudTrail의 `RunInstances` 이벤트를 확인합니다. [EC2 서비스 할당량](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-resource-limits.html)
 
 중간에 실패한 경우에도 VPC, NAT 게이트웨이, ALB가 남을 수 있습니다. 실습을 중단하려면 같은 스택에서 **인프라 삭제 → 삭제 실행**을 누릅니다. 작업이 완료되면 실행 기록과 AWS 구성도에서 결과를 확인합니다.
 
